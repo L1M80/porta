@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Language Server discovery now reads `hub_*.json` daemon files written by
+  Antigravity 2.x `agy --hub`, so the hub is found with its real CSRF token
+  instead of being dropped as unreachable.
+
 ## [0.16.2] - 2026-09-09
 
 ### Fixed
