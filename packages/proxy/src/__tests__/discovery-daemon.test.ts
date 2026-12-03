@@ -55,11 +55,14 @@ async function closeServer(server: Server): Promise<void> {
   });
 }
 
-async function writeDaemonFile(port: number): Promise<void> {
+async function writeDaemonFile(
+  port: number,
+  fileName = "ls_fake.json",
+): Promise<void> {
   const daemonDir = join(state.tempHome, ".gemini", "antigravity", "daemon");
   await mkdir(daemonDir, { recursive: true });
   await writeFile(
-    join(daemonDir, "ls_fake.json"),
+    join(daemonDir, fileName),
     JSON.stringify({
       pid: 999999,
       httpsPort: port,
@@ -111,6 +114,40 @@ describe("daemon discovery validation", () => {
         {
           pid: 999999,
           httpsPort: port,
+          source: "daemon",
+        },
+      ]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("discovers agy hub daemon files and keeps their csrf token", async () => {
+    const { server, port } = await listen(
+      200,
+      JSON.stringify({ homeDirUri: "file:///home/user" }),
+      "application/json",
+    );
+    try {
+      await writeDaemonFile(port, `hub_${port}.json`);
+      platformMocks.discoverFromProcess.mockResolvedValue([
+        {
+          pid: 999999,
+          csrfToken: "agy_no_csrf",
+          appDataDir: "antigravity",
+          httpsPort: 0,
+          httpPort: 0,
+          lspPort: 0,
+        },
+      ]);
+      const { discoverInstances } = await import("../discovery.js");
+
+      await expect(discoverInstances()).resolves.toMatchObject([
+        {
+          pid: 999999,
+          httpsPort: port,
+          csrfToken: "fake-token",
+          appDataDir: "antigravity",
           source: "daemon",
         },
       ]);

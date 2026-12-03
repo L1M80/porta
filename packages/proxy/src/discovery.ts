@@ -2,7 +2,7 @@
  * Language Server Discovery
  *
  * Finds running Antigravity Language Server instances by:
- * 1. Reading daemon discovery files (~/.gemini/antigravity/daemon/ls_*.json)
+ * 1. Reading daemon discovery files (~/.gemini/antigravity/daemon/{ls,hub}_*.json)
  * 2. Scanning OS processes for language_server executables
  * 3. Merging results from both sources (deduped by PID)
  * 4. Enriching instances with workspaceId via GetWorkspaceInfos RPC
@@ -57,8 +57,12 @@ async function discoverFromDaemon(): Promise<LSInstance[]> {
   for (const { dir: daemonDir, appDataDir } of DAEMON_DIRS) {
     try {
       const files = await readdir(daemonDir);
+      // Workspace LS instances write ls_*.json; Antigravity 2.x `agy --hub`
+      // writes hub_<port>.json with the same pid/ports/csrfToken shape.
       const lsFiles = files.filter(
-        (file) => file.startsWith("ls_") && file.endsWith(".json"),
+        (file) =>
+          (file.startsWith("ls_") || file.startsWith("hub_")) &&
+          file.endsWith(".json"),
       );
 
       for (const file of lsFiles) {
