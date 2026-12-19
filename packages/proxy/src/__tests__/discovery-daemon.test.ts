@@ -129,6 +129,10 @@ describe("daemon discovery validation", () => {
       "application/json",
     );
     try {
+      let receivedCsrfToken: string | string[] | undefined;
+      server.on("request", ({ headers }) => {
+        receivedCsrfToken = headers["x-codeium-csrf-token"];
+      });
       await writeDaemonFile(port, `hub_${port}.json`);
       platformMocks.discoverFromProcess.mockResolvedValue([
         {
@@ -151,6 +155,7 @@ describe("daemon discovery validation", () => {
           source: "daemon",
         },
       ]);
+      expect(receivedCsrfToken).toBe("fake-token");
     } finally {
       await closeServer(server);
     }
