@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-23
+
+### Changed
+
+- Hub discovery regression coverage now checks that the loopback probe
+  receives the daemon file's CSRF token in the `x-codeium-csrf-token` header,
+  not only that the discovered instance keeps it. No runtime behavior
+  changes. (#150)
+
 ## [0.16.3] - 2026-12-03
 
 ### Fixed
@@ -384,7 +393,8 @@ Initial public release.
 - Remote access via Cloudflare Named Tunnel + Pages + Zero Trust
 - Cross-platform support: Linux (Tier 1), Windows (Tier 2), macOS (Tier 3)
 
-[Unreleased]: https://github.com/L1M80/porta/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/L1M80/porta/compare/v0.16.4...HEAD
+[0.16.4]: https://github.com/L1M80/porta/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/L1M80/porta/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/L1M80/porta/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/L1M80/porta/compare/v0.16.0...v0.16.1
