@@ -44,14 +44,10 @@ To access from another device on your home network:
 PORTA_HOST=192.168.1.23
 ```
 
-Devices on the same network can reach the proxy at `http://192.168.1.23:3170`.  
-Wildcard binds (`0.0.0.0`, `::`) are rejected by default and require `PORTA_ALLOW_WILDCARD=1`. Public IPs are rejected at startup for safety.
+Run `pnpm dev`, then open `http://192.168.1.23:3070` from another device on the same network.
+The proxy's default address is `http://192.168.1.23:3170`.
 
-> **Note:** to also access the Vite dev UI from LAN, start it with `--host`:
->
-> ```bash
-> pnpm --filter @porta/web dev -- --host
-> ```
+Wildcard binds (`0.0.0.0`, `::`) are rejected by default and require `PORTA_ALLOW_WILDCARD=1`. Public IPs are rejected at startup for safety.
 
 ## Why Porta?
 
