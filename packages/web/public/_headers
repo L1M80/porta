@@ -1,0 +1,4 @@
+# Cloudflare Pages adds these. The other servers have them in vite.config.ts.
+# To show Porta in a dashboard, add its address after 'self'.
+/*
+  Content-Security-Policy: frame-ancestors 'self'

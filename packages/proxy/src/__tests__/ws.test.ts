@@ -1,11 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { EventEmitter, once } from "node:events";
+import { createServer } from "node:http";
+import { connect, type AddressInfo } from "node:net";
+import { PassThrough } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildRecoverableStepDelta,
+  createConversationSocket,
   getActivePollFetchOffset,
+  readConversationRequest,
   shouldActivateIdlePolling,
-  validateWebSocketUpgrade,
 } from "../ws.js";
-import { getAllowedOrigins } from "../origins.js";
+import { handleUpgrades, refuseOtherPages } from "../upgrade.js";
 
 describe("WS step recovery", () => {
   it("skips overlap before a known poison offset", () => {
@@ -63,56 +68,92 @@ describe("WS step recovery", () => {
   });
 });
 
-describe("WS upgrade validation", () => {
-  it("accepts conversation WS paths from allowed origins", () => {
-    const allowedOrigins = getAllowedOrigins({
-      PORTA_CORS_ORIGINS: "https://porta.example",
+describe("a request for the WebSocket of a conversation", () => {
+  it("names the conversation", () => {
+    const url = "/api/conversations/abc123/ws";
+    expect(readConversationRequest({ url, headers: {} })).toEqual({
+      cascadeId: "abc123",
     });
-
-    expect(
-      validateWebSocketUpgrade(
-        "/api/conversations/abc123/ws",
-        "https://porta.example",
-        3100,
-        allowedOrigins,
-      ),
-    ).toEqual({ ok: true, cascadeId: "abc123" });
   });
 
-  it("keeps the selected target on the WebSocket upgrade", () => {
-    expect(
-      validateWebSocketUpgrade(
-        "/api/conversations/abc123/ws?targetApp=antigravity-ide",
-        "http://localhost:5173",
-        3100,
-      ),
-    ).toEqual({
-      ok: true,
+  it("keeps the selected target", () => {
+    const url = "/api/conversations/abc123/ws?targetApp=antigravity-ide";
+    expect(readConversationRequest({ url, headers: {} })).toEqual({
       cascadeId: "abc123",
       targetApp: "antigravity-ide",
     });
   });
 
-  it("rejects cross-origin upgrades on the WS endpoint", () => {
-    const allowedOrigins = getAllowedOrigins({});
+  it("has a path of its own", () => {
+    const url = "/api/conversations/abc123/stream";
+    expect(readConversationRequest({ url, headers: {} })).toBeUndefined();
+  });
+});
 
-    expect(
-      validateWebSocketUpgrade(
-        "/api/conversations/abc123/ws",
-        "https://evil.example",
-        3100,
-        allowedOrigins,
-      ),
-    ).toEqual({ ok: false, code: "forbidden_origin" });
+describe("a refused WS upgrade", () => {
+  const PATH = "/api/conversations/c-1/ws";
+  const EVIL = "https://evil.example";
+  const handlers = () => [
+    refuseOtherPages(({ origin }) => origin !== EVIL),
+    createConversationSocket(),
+  ];
+
+  it("lets go of a client that does not hang up", async () => {
+    const server = createServer();
+    handleUpgrades(server, handlers());
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    try {
+      socket.write(
+        `GET ${PATH} HTTP/1.1\r\nHost: porta\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: ${EVIL}\r\n\r\n`,
+      );
+      const [answer] = await once(socket, "data");
+      expect(String(answer)).toContain("403 Forbidden");
+
+      await vi.waitFor(async () => {
+        const connections = await new Promise((resolve) =>
+          server.getConnections((_error, count) => resolve(count)),
+        );
+        expect(connections).toBe(0);
+      });
+    } finally {
+      socket.destroy();
+      server.close();
+    }
   });
 
-  it("ignores unrelated upgrade paths", () => {
-    expect(
-      validateWebSocketUpgrade(
-        "/api/conversations/abc123/stream",
-        "http://localhost:5173",
-        3100,
-      ),
-    ).toEqual({ ok: false, code: "not_found" });
+  it("survives a client that resets the connection", () => {
+    const httpServer = new EventEmitter();
+    handleUpgrades(httpServer, handlers());
+    const socket = new PassThrough();
+    httpServer.emit(
+      "upgrade",
+      { url: PATH, headers: { origin: EVIL } },
+      socket,
+      Buffer.alloc(0),
+    );
+
+    // Without a listener, this event would throw.
+    socket.emit("error", new Error("write ECONNRESET"));
+    expect(String(socket.read())).toContain("403 Forbidden");
+  });
+
+  it("does not take the server along when it cannot be read", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const httpServer = new EventEmitter();
+    handleUpgrades(httpServer, [
+      () => {
+        throw new TypeError("Invalid URL");
+      },
+    ]);
+    const socket = new PassThrough();
+    const request = { url: PATH, headers: {} };
+    httpServer.emit("upgrade", request, socket, Buffer.alloc(0));
+
+    expect(socket.destroyed).toBe(true);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
   });
 });

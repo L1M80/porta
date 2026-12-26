@@ -102,6 +102,8 @@ export function spawnLoggedProcess(
   }
   if (child.stderr) {
     child.stderr.pipe(logStream);
+    // Says why the proxy does not start, and who can reach it.
+    if (label === "proxy") child.stderr.pipe(process.stderr);
   }
 
   child.on("error", (err) => {

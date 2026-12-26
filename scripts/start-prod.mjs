@@ -21,6 +21,8 @@ const runners = [
       NODE_ENV: "production",
       PORTA_HOST: process.env.PORTA_HOST || "127.0.0.1",
       PORTA_PORT: process.env.PORTA_PORT || "3170",
+      // It accepts requests from the page there.
+      PORTA_WEB_PORT: process.env.PORTA_WEB_PORT || "5173",
     }
   ),
   spawnLoggedProcess(
