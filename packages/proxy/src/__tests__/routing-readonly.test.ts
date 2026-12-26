@@ -109,6 +109,26 @@ describe("discoverOwnerInstance", () => {
     expect(await discoverOwnerInstance("c-hub", [hubLS], false)).toBe(hubLS);
   });
 
+  it("routes to the hub when another LS with another project reports the conversation too", async () => {
+    const window = makeInstance({ pid: 4, workspaceId: "file_home_user_projectB" });
+    const hub = makeInstance({
+      pid: 5,
+      workspaceId: "file_home_user_projectC",
+      isHub: true,
+    });
+    mockRpcCall.mockResolvedValue({
+      trajectorySummaries: {
+        c1: {
+          stepCount: 30,
+          workspaces: [{ workspaceFolderAbsoluteUri: "file:///home/user/projectA" }],
+        },
+      },
+    });
+
+    expect(await discoverOwnerInstance("c1", [window, hub], true)).toBe(hub);
+    expect(await discoverOwnerInstance("c1", [window, hub], false)).toBe(hub);
+  });
+
   it("keeps writes conservative when multiple unscoped LSes report a workspace-backed conversation", async () => {
     const hubA = makeInstance({ pid: 5, workspaceId: undefined });
     const hubB = makeInstance({ pid: 6, workspaceId: undefined });

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
+  its conversations of every project.
+- On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
+  the name of its program (`agy`).
+
 ## [0.16.4] - 2026-12-23
 
 ### Changed
