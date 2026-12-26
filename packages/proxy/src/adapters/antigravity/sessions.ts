@@ -30,7 +30,12 @@ import {
   fetchTrajectory,
   useOwnWindow,
 } from "./conversations.js";
-import { MAX_CONVERSATIONS, findOnDisk, loadFromDisk } from "./disk.js";
+import {
+  MAX_CONVERSATIONS,
+  findOnDisk,
+  isLoading,
+  loadFromDisk,
+} from "./disk.js";
 import { NOT_RUNNING, noAnswer, sessionGone } from "./errors.js";
 import { projectFromUri } from "./folders.js";
 import type { NativeStep } from "./steps.js";
@@ -86,7 +91,8 @@ export async function listSessions({
 }: SessionQuery): Promise<SessionPage> {
   const wanted = text?.trim() ?? "";
   let loaded = await fetchLoaded();
-  if (await loadRecent(loaded)) loaded = await fetchLoaded();
+  const { hasNew, leftOut } = await loadRecent(loaded);
+  if (hasNew) loaded = await fetchLoaded();
   const sessions = [...loaded]
     .filter(([, { summary, isOpen }]) => isOpen && !isBlank(summary))
     .map(([id, { summary }]) => toSession(id, summary))
@@ -96,26 +102,39 @@ export async function listSessions({
         hasInName(session, wanted),
     )
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // A plain list does not say this, because no search finds them either.
+  const isIncomplete = !!wanted && leftOut.some((id) => !loaded.has(id));
   return {
     sessions: sessions.slice(0, limit),
-    truncated: sessions.length > limit,
+    truncated: sessions.length > limit || isIncomplete,
   };
 }
 
-/** Loads the latest conversations that are only on disk. */
-async function loadRecent(loaded: Map<string, Loaded>): Promise<boolean> {
+/**
+ * Loads the latest conversations that are only on disk. Leaves out older ones,
+ * and those that take too long.
+ */
+async function loadRecent(
+  loaded: Map<string, Loaded>,
+): Promise<{ hasNew: boolean; leftOut: string[] }> {
   const instances = await discovery.getInstances();
   const onDisk = await findOnDisk(instances.map((one) => one.appDataDir));
   const times = new Map(onDisk.map(({ id, mtime }) => [id, mtime]));
   for (const [id, { summary }] of loaded) {
     times.set(id, isoTime(summary.lastModifiedTime) ?? "");
   }
-  const missing = [...times]
+  const ids = [...times]
     .sort(([, a], [, b]) => b.localeCompare(a))
-    .slice(0, MAX_CONVERSATIONS)
-    .flatMap(([id]) => (loaded.has(id) ? [] : [id]));
-  const work = loadFromDisk(missing, instances);
-  return (await withTimeout(work, LOADING_MS).catch(() => 1)) > 0;
+    .map(([id]) => id);
+  const isMissing = (id: string) => !loaded.has(id);
+  const recent = ids.slice(0, MAX_CONVERSATIONS).filter(isMissing);
+  const older = ids.slice(MAX_CONVERSATIONS).filter(isMissing);
+  const work = loadFromDisk(recent, instances);
+  const added = await withTimeout(work, LOADING_MS).catch(() => 1);
+  return {
+    hasNew: added > 0,
+    leftOut: [...recent.filter(isLoading), ...older],
+  };
 }
 
 /**

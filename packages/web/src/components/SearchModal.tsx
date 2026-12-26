@@ -1,16 +1,18 @@
 import { useState } from "react";
+import type { NativeSession } from "../contract";
 import { useSearch, type SearchResult } from "../hooks/useSearch";
 import { IconSearch, IconX } from "./Icons";
 
 interface Props {
+  nameOf: (session: NativeSession) => string;
   onOpen: (target: SearchResult["target"]) => void;
   onClose: () => void;
 }
 
-/** Finds conversations and threads by title and text. */
-export function SearchModal({ onOpen, onClose }: Props) {
+/** Finds conversations, threads and sessions by title and text. */
+export function SearchModal({ nameOf, onOpen, onClose }: Props) {
   const [query, setQuery] = useState("");
-  const { results, searching } = useSearch(query.trim());
+  const { results, missing, searching } = useSearch(query.trim(), nameOf);
 
   return (
     <div className="search-modal-overlay" onClick={onClose}>
@@ -68,6 +70,9 @@ export function SearchModal({ onOpen, onClose }: Props) {
                   : "Type to search across all conversations"}
               </div>
             )
+          )}
+          {missing.length > 0 && (
+            <div className="list-note">{missing.join(" ")}</div>
           )}
         </div>
       </div>

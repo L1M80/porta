@@ -11,7 +11,7 @@ flowchart LR
     Routes --> Hub --> Directory["Environments"] --> Adapters
   end
 
-  Adapters --> Agents["Antigravity"]
+  Adapters --> Agents["Antigravity, Codex, Claude Code"]
 ```
 
 These are parts of one program, not services.
@@ -73,7 +73,7 @@ optional field does not need a new version.
    `describeAdapterContract` from `testing/adapter-contract.ts` against it. This
    suite covers what every adapter must do, such as streaming, cancelling, approvals
    and recovery.
-3. Add the adapter to `index.ts`.
+3. Add the adapter to `local-agents.ts`.
 
 ## Tests
 

@@ -4,10 +4,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Version](https://img.shields.io/badge/version-0.17.0-green)
 
-Remote web interface for [Antigravity](https://antigravity.google/) Agent Manager.  
-Access your local Antigravity sessions from your phone, tablet, or any remote browser through a lightweight LSP bridge.
+Remote web interface for [Antigravity](https://antigravity.google/), Codex, and Claude Code.  
+Continue the agent sessions on your own machine from your phone, tablet, or any remote browser, and bring several agents into [one shared thread](docs/threads.md).
 
-Porta is a two-part system: a **proxy** that bridges your local Antigravity Language Server to the network, and a **web UI** (installable PWA) that gives you a mobile-friendly chat interface.
+Porta is a two-part system: a **server** (the proxy) that runs next to your agents, and a **web UI** (installable PWA) that gives you a mobile-friendly chat interface.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="Porta — desktop and mobile" width="720">
@@ -19,11 +19,13 @@ Porta is a two-part system: a **proxy** that bridges your local Antigravity Lang
 
 ## Quick start
 
-**Prerequisites**: **[Node.js](https://nodejs.org/) ≥ 22**, **[pnpm](https://pnpm.io/) ≥ 10**, and a running
-[Antigravity](https://antigravity.google/) instance.
+**Prerequisites**: **[Node.js](https://nodejs.org/) ≥ 22**, **[pnpm](https://pnpm.io/) ≥ 10**, and at least one agent on
+the same machine: [Antigravity](https://antigravity.google/), Codex, or Claude Code.
 
-> **Warning:** Porta is a bridge to Antigravity. If Antigravity is not
-> running, the proxy will start but cannot connect to any session.
+> **Note:** Antigravity has to be running. Codex and Claude Code are off until you
+> name them in `.env`, for example `PORTA_AGENTS=antigravity,codex,claude-code`.
+> Porta starts their commands by itself, so it is enough that they are installed and
+> signed in.
 
 ```bash
 git clone https://github.com/L1M80/porta.git
@@ -76,41 +78,42 @@ remotely. Here's how Porta compares:
 | **Screen sharing** (VNC, RDP, Parsec) | Pixel stream        | High           | Noticeable                | Poor: tiny text, no touch UX | ✅          |
 | **SSH + port forwarding**             | Raw TCP             | Low            | Low                       | No UI: terminal only         | ✅          |
 | **Cloud IDE** (Codespaces, Gitpod)    | Full workspace      | N/A (cloud)    | Varies                    | Usable but heavy             | ❌          |
-| **Porta**                             | Structured LSP data | **Negligible** | **Real-time** (WebSocket) | **Native PWA**               | ✅          |
+| **Porta**                             | Structured messages | **Negligible** | **Real-time** (WebSocket) | **Native PWA**               | ✅          |
 
 Porta doesn't stream pixels or run your workspace in the cloud. It
-relays structured conversation data through the Antigravity Language
-Server Protocol, so you get:
+relays structured conversation data between your agents and your browser,
+so you get:
 
 - **Near-zero bandwidth**: JSON messages, not video frames
 - **Real-time streaming**: WebSocket push, no polling lag
 - **Native mobile experience**: [installable PWA](docs/pwa.md) with touch-optimized UI
-- **Full privacy**: your code and conversations never leave your machine
-- **No vendor lock-in**: self-hosted, MIT-licensed, works with any Antigravity installation
+- **Full privacy**: Porta keeps your code and conversations on your own machine
+- **No vendor lock-in**: self-hosted, MIT-licensed, works with the agents you already have
 
 ## Shared threads
 
 One topic can stay in one thread, even when the participants change. Discuss a
-design in a chat with Antigravity, invite a second session of it to challenge the
-first, and choose which earlier messages it gets to read. You see the same thread
-on all your devices, also after a restart.
+design with Codex, invite Claude Code to challenge it, and choose which earlier
+messages it gets to read. You see the same thread on all your devices, also after a
+restart.
 
-[Shared threads](docs/threads.md) explains how this works.
+[Shared threads](docs/threads.md) explains how this works and what the agents are
+allowed to do.
 
 ## Limitations
 
 Porta is a **chat interface**, not a full remote IDE. These
-constraints are inherent to its LSP-bridge architecture:
+constraints are inherent to its bridge architecture:
 
-- **Antigravity must be running**: Porta is a bridge, not a
-  standalone tool. No Antigravity instance → no data.
-- **Bounded by Antigravity**: Porta can only expose what the
-  Antigravity Language Server provides. If Antigravity doesn't support
-  a feature, Porta can't offer it either.
+- **It needs an agent**: Porta is a bridge, not a standalone tool. Without
+  Antigravity, Codex, or Claude Code there is nothing to show.
+- **Bounded by the agents**: Porta can only expose what an agent offers to
+  other programs. If the agent doesn't support a feature, Porta can't offer
+  it either.
 - **No code editing or terminal**: Porta relays conversation-level
   data only. Use your local editor or SSH for file operations.
-- **Single user**: The proxy connects to one local Antigravity
-  Language Server. There is no multi-user or multi-tenant model.
+- **Single user**: Everyone who can open your Porta acts as you. There is no
+  multi-user or multi-tenant model.
 
 ### Platform support
 
@@ -144,14 +147,14 @@ flowchart LR
 
   subgraph Local ["Your machine"]
     Proxy["Proxy(:3170)"]
-    LS["Antigravity LS"]
+    Agents["Antigravity, Codex, Claude Code"]
   end
 
-  Browser -- HTTPS --> Pages --> ZT --> Tunnel --> Proxy --> LS
+  Browser -- HTTPS --> Pages --> ZT --> Tunnel --> Proxy --> Agents
   Browser -. local .-> Proxy
 ```
 
-- **Local-only mode** (Quick start above): Browser → Proxy → LS. No cloud services needed.
+- **Local-only mode** (Quick start above): Browser → Proxy → agents. No cloud services needed.
 - **Remote mode**: Cloudflare Pages + Tunnel + Zero Trust for secure remote access without exposing your network.
 
 Cloudflare can be used in two different ways:
@@ -249,9 +252,10 @@ equivalent `wrangler pages deploy` command manually.
 
 ### 5. Secure your API with Cloudflare Access (Zero Trust)
 
-Complete this step **before starting the tunnel**. Porta's proxy exposes
-conversation, command approval, file, and raw RPC endpoints, and it asks for an
-access token only if you set one. CORS is not an authentication boundary.
+Complete this step **before starting the tunnel**. Porta's proxy lets whoever
+reaches it start agents on your machine. It exposes conversation, command
+approval, file, and raw RPC endpoints, and it asks for an access token only if you
+set one. CORS is not an authentication boundary.
 
 Protect **both** your frontend and your API using Cloudflare Access.
 

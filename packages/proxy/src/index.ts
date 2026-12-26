@@ -2,7 +2,6 @@
 
 import { hostname } from "node:os";
 import { getRequiredToken } from "./access.js";
-import { AntigravityAdapter } from "./adapters/antigravity/adapter.js";
 import { stopStandaloneCore } from "./core-manager.js";
 import { findDataFolder } from "./data-folder.js";
 import {
@@ -11,6 +10,7 @@ import {
   isLoopbackHost,
   resolveProxyHost,
 } from "./exposure.js";
+import { agentsOff, createLocalAgents } from "./local-agents.js";
 import { getAllowedHosts, getAllowedOrigins } from "./origins.js";
 import { createPortaServer } from "./server.js";
 
@@ -41,13 +41,14 @@ async function serve(): Promise<() => Promise<void>> {
 
   const address = formatListenAddress(host, port);
   console.log(`🚀 Porta server starting on ${address}`);
-  const adapters = [new AntigravityAdapter()];
+  const adapters = createLocalAgents(env);
   const server = createPortaServer({
     host,
     port,
     dataFolder: findDataFolder(env),
     name: hostname(),
     adapters,
+    agentsOff: agentsOff(adapters),
     allowedOrigins: getAllowedOrigins(env),
     allowedHosts: getAllowedHosts(env),
     accessToken,

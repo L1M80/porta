@@ -3,9 +3,12 @@
  */
 
 import type { Hono } from "hono";
-import { rpc } from "../routing.js";
+import { NOT_RUNNING, noAnswer } from "../adapters/antigravity/errors.js";
+import { AdapterError, toRunError } from "../adapters/types.js";
+import { discovery, rpc } from "../routing.js";
 import { getMetadata } from "../metadata.js";
 import { handleRPCError } from "../errors.js";
+import { readableTitle } from "../hub/prompt.js";
 
 // ── Step text cache ──
 
@@ -73,7 +76,7 @@ async function getStepTexts(cascadeId: string): Promise<string[]> {
       const page = (await rpc.call("GetCascadeTrajectorySteps", {
         metadata,
         cascadeId,
-        offset,
+        stepOffset: offset,
       })) as { steps?: Record<string, unknown>[] };
 
       const steps = page.steps ?? [];
@@ -84,8 +87,8 @@ async function getStepTexts(cascadeId: string): Promise<string[]> {
         if (text) texts.push(text);
       }
 
+      // A page can be short because its steps are large.
       offset += steps.length;
-      if (steps.length < 500) break;
       if (controller.signal.aborted) break;
     }
   } catch {
@@ -96,6 +99,28 @@ async function getStepTexts(cascadeId: string): Promise<string[]> {
 
   stepCache.set(cascadeId, { texts, fetchedAt: Date.now() });
   return texts;
+}
+
+/**
+ * What Antigravity has in memory, by conversation ID. Fails in the same words
+ * as its list of sessions, so that the web app can show them once.
+ */
+async function listConversations(
+  isRetry = false,
+): Promise<Record<string, Record<string, unknown>>> {
+  const instance = await discovery.getInstance();
+  if (!instance) throw new AdapterError("agent_unavailable", NOT_RUNNING);
+  try {
+    const metadata = await getMetadata(true);
+    const { trajectorySummaries = {} } = await rpc.call<{
+      trajectorySummaries?: Record<string, Record<string, unknown>>;
+    }>("GetAllCascadeTrajectories", { metadata }, instance);
+    return trajectorySummaries;
+  } catch {
+    if (isRetry) throw noAnswer();
+    // After a restart, Antigravity has another address. Now Porta looks for it.
+    return listConversations(true);
+  }
 }
 
 /** Run promises with limited concurrency */
@@ -131,15 +156,9 @@ export function registerSearchRoutes(app: Hono): void {
     // Get all conversations
     let trajectories: Record<string, Record<string, unknown>> = {};
     try {
-      const metadata = await getMetadata(true);
-      const resp = (await rpc.call("GetAllCascadeTrajectories", {
-        metadata,
-      })) as {
-        trajectorySummaries?: Record<string, Record<string, unknown>>;
-      };
-      trajectories = resp.trajectorySummaries ?? {};
-    } catch {
-      return c.json({ error: "Failed to list conversations" }, 500);
+      trajectories = await listConversations();
+    } catch (err) {
+      return c.json({ error: toRunError(err).message }, 500);
     }
 
     const entries = Object.entries(trajectories);
@@ -151,7 +170,8 @@ export function registerSearchRoutes(app: Hono): void {
     const searchResults = await pMap(
       entries,
       async ([id, summary]) => {
-        const title = (summary.title as string) ?? id.slice(0, 8);
+        const name = summary.summary as string | undefined;
+        const title = readableTitle(name || id.slice(0, 8));
 
         // Quick check: search title first
         const titleMatch = title.toLowerCase().includes(queryLower);

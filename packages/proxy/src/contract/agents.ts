@@ -43,6 +43,8 @@ export interface EnvironmentInfo {
   kind: "local" | "remote";
   connected: boolean;
   agents: AgentInfo[];
+  /** Porta knows them, but offers them only once PORTA_AGENTS names them. */
+  agentsOff?: Pick<AgentInfo, "adapterId" | "name">[];
 }
 
 /** Which agent on which machine. */

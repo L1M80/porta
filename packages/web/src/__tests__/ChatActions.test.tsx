@@ -79,6 +79,28 @@ describe("useChatActions", () => {
     ]);
   });
 
+  it("opens a new chat outside of any project", async () => {
+    vi.mocked(client.api.startConversation).mockResolvedValueOnce({
+      cascadeId: "new-id",
+    });
+    const { result } = renderHook(
+      () =>
+        useChatActions({
+          ...defaultArgs,
+          activeId: null,
+          currentWorkspaceUri: undefined,
+          projectSlug: undefined,
+        }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.handleSend("test message", null);
+    });
+
+    expect(window.location.pathname).toBe("/unknown/new-id");
+  });
+
   it("removes confirmed optimistic messages by id", async () => {
     const { result } = renderHook(() => useChatActions(defaultArgs), {
       wrapper,

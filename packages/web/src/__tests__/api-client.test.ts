@@ -200,12 +200,30 @@ describe("api client", () => {
       );
     });
 
-    it("asks to update a server that has no items", async () => {
-      stubFetch(404, "404 Not Found", "text/plain");
+    it.each([
+      [
+        "asks to update a server from before the contract",
+        { status: "ok" },
+        "Your Porta server is older than this app. Update the server, then reload this page.",
+      ],
+      [
+        "says how to switch on Antigravity",
+        { status: "ok", contractVersion: 1 },
+        "Antigravity is off on your Porta server. To use it, add antigravity to PORTA_AGENTS in the .env file of Porta there, and restart it.",
+      ],
+    ])("%s when it has no items", async (_, health, message) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          url.endsWith("/api/health")
+            ? Response.json(health)
+            : new Response("404 Not Found", { status: 404 }),
+        ),
+      );
 
       const api = await loadApi();
       await expect(api.getItems("cascade-1", 0)).rejects.toThrow(
-        /^Your Porta server is older than this app\. Update the server, then reload this page\.$/,
+        expect.objectContaining({ message }),
       );
     });
 

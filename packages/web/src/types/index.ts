@@ -1,4 +1,5 @@
 import type {
+  AgentRef,
   ApprovalItem,
   Attachment,
   CommandItem,
@@ -96,4 +97,6 @@ export interface ClientSettings {
   browserNotificationsEnabled: boolean;
   /** Target application engine filter (antigravity vs antigravity-ide vs all). */
   targetApp: TargetApp;
+  /** Agent for new chats. Without one, the first that is ready. */
+  newChatAgent?: AgentRef;
 }

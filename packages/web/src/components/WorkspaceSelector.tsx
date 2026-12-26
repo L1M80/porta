@@ -3,7 +3,8 @@ import { IconFolder } from "./Icons";
 
 interface Props {
   workspaces: { uri: string; name: string }[];
-  selected: string;
+  /** Undefined when the current project is not one of them. */
+  selected?: string;
   onSelect: (uri: string) => void;
 }
 

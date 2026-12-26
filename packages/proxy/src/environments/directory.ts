@@ -15,6 +15,7 @@ interface EnvironmentDirectoryOptions {
   name: string;
   /** The agents on this machine. The directory closes them. */
   adapters: AgentAdapter[];
+  agentsOff?: EnvironmentInfo["agentsOff"];
   /** How long an agent may take to report its status. */
   statusMs?: number;
 }
@@ -23,11 +24,13 @@ interface EnvironmentDirectoryOptions {
 export class EnvironmentDirectory implements AgentDirectory {
   private readonly name: string;
   private readonly adapters: AgentAdapter[];
+  private readonly agentsOff: EnvironmentInfo["agentsOff"];
   private readonly statusMs: number;
 
   constructor(options: EnvironmentDirectoryOptions) {
     this.name = options.name;
     this.adapters = options.adapters;
+    this.agentsOff = options.agentsOff;
     this.statusMs = options.statusMs ?? 2_500;
   }
 
@@ -42,6 +45,7 @@ export class EnvironmentDirectory implements AgentDirectory {
         kind: "local",
         connected: true,
         agents,
+        agentsOff: this.agentsOff,
       },
     ];
   }
@@ -50,6 +54,10 @@ export class EnvironmentDirectory implements AgentDirectory {
     return environmentId === LOCAL_ENVIRONMENT_ID
       ? this.adapters.find((adapter) => adapter.id === adapterId)
       : undefined;
+  }
+
+  environmentName(environmentId: string): string | undefined {
+    return environmentId === LOCAL_ENVIRONMENT_ID ? this.name : undefined;
   }
 
   /** This machine is always there. */

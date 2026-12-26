@@ -905,7 +905,8 @@ export class ThreadHub {
     const agent = participant.agent!;
     const adapter = this.agents.find(agent);
     if (!adapter) {
-      const message = `${participant.name} is not connected to Porta any more.`;
+      const message = await this.whyMissing(participant);
+      if (thread.live.get(runId) !== live) return;
       this.finish(thread, runId, {
         status: "failed",
         text: "",
@@ -985,6 +986,18 @@ export class ThreadHub {
       },
       this.listenerFor(thread.id, runId),
     );
+  }
+
+  /** Says how to get an agent back that Porta does not offer any more. */
+  private async whyMissing({ name, agent }: Participant): Promise<string> {
+    const { environmentId, adapterId } = agent!;
+    const machine = this.agents.environmentName(environmentId);
+    if (!machine) return `${name} is not connected to Porta any more.`;
+    const environments = await this.agents.list();
+    const offered = environments.find(({ id }) => id === environmentId)?.agents;
+    // Names the others too, because whoever the line leaves out is off.
+    const all = [...(offered ?? []).map((info) => info.adapterId), adapterId];
+    return `${name} is off on ${machine}. To use it, set PORTA_AGENTS=${all.join(",")} in the .env file of Porta there, and restart it.`;
   }
 
   /** IDs of the pictures that cannot be read. The thread goes on without them. */

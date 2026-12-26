@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ContractMismatchError, webSocketUrl } from "../api/client";
+import {
+  AntigravityOffError,
+  api,
+  ContractMismatchError,
+  webSocketUrl,
+} from "../api/client";
 import { CONTRACT_VERSION } from "../contract";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
 import type { TargetApp } from "../types";
@@ -101,7 +106,7 @@ interface UseTranscriptStreamResult {
   loading: boolean;
   /** The items could not be loaded. The next try is on its way. */
   loadFailed: boolean;
-  /** What to do when this app and the server do not understand each other. */
+  /** What to do when the server has no transcript that this app can read. */
   versionProblem: string | null;
   /** Whether older items exist above the currently loaded window. */
   hasMore: boolean;
@@ -219,7 +224,10 @@ export function useTranscriptStream(
 
   /** Returns whether another try can help. */
   const reportFailure = useCallback((message: string, err: unknown) => {
-    if (err instanceof ContractMismatchError) {
+    if (
+      err instanceof ContractMismatchError ||
+      err instanceof AntigravityOffError
+    ) {
       setVersionProblem(err.message);
       return false;
     }

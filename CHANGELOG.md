@@ -14,9 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and see on every device who wrote what. Threads stay available after a
   restart, and a turn that could not be finished says so instead of being
   repeated. See [Shared threads](docs/threads.md). (#156)
-- Messages in a shared thread can have pictures. The pictures of a chat come along
-  when it becomes a thread. (#156)
-- The search covers shared threads, too. (#156)
+- Codex and Claude Code can be used next to Antigravity. Porta lists their
+  sessions, goes on with them, streams their answers, and passes their
+  permission requests on to you. Both are off until you set
+  `PORTA_AGENTS=antigravity,codex,claude-code`. (#156)
+- The search covers threads and the sessions of all agents, by title, project
+  and text. It says when it could not look everywhere. (#156)
+- Messages in a shared thread can have pictures. The pictures of a session or a
+  chat come along when it becomes a thread. (#156)
 - A question from Antigravity now also triggers the optional browser
   notification. (#156)
 
@@ -74,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `PORTA_CORS_ORIGINS` only if a server in front of Porta hides that address, or
   for a name of your own over plain HTTP, such as `http://porta.lan`.
 - When the conversations cannot be loaded, the empty sidebar says why.
+- The search shows the titles of Antigravity's conversations instead of their IDs,
+  and finds them by title. It reads each step only once, so conversations with
+  more than 500 steps no longer slow it down by many seconds. (#156)
 - A chat goes on after Antigravity was restarted in the middle of an answer.
   (#156)
 - The text stays in place while older messages load. (#156)

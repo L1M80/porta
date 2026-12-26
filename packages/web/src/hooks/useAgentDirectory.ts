@@ -5,6 +5,7 @@ import type {
   NativeSession,
   ThreadSummary,
 } from "../contract";
+import { notSearched } from "../utils/notSearched";
 import { usePolling } from "./usePolling";
 
 /** The threads, and every agent and session that can join one. */
@@ -14,6 +15,8 @@ export interface AgentDirectory {
   sessions: NativeSession[];
   /** Why there are no threads, if something is wrong with them. */
   problem?: string;
+  /** What `sessions` leaves out, in sentences. */
+  missing: string[];
   /** Folders open in Antigravity on the server's own machine. */
   workspaces: { uri: string; name: string }[];
   refresh: () => void;
@@ -39,6 +42,13 @@ export function useAgentDirectory(
       environments: (enabled && environments.data?.environments) || [],
       sessions: (enabled && sessions.data?.sessions) || [],
       problem: (enabled && !threads.data && threads.error) || undefined,
+      missing:
+        enabled && sessions.data
+          ? notSearched(
+              sessions.data,
+              "Older sessions are not in this list, but the search finds them.",
+            )
+          : [],
       workspaces,
       refresh: () => {
         refreshThreads();

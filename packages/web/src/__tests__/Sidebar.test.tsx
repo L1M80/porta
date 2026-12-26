@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Sidebar } from "../components/Sidebar";
-import type { SessionRef, ThreadSummary } from "../contract";
+import type { NativeSession, ThreadSummary } from "../contract";
 import type { ConversationEntry } from "../hooks/useConversations";
 import { agent, at, human } from "../test/threads";
 import { groupByProject, toSidebarEntries } from "../transforms/sidebarEntries";
@@ -23,10 +23,18 @@ const conversation = (id: string, status = "IDLE"): ConversationEntry => ({
   },
 });
 
-const session = (nativeSessionId: string): SessionRef => ({
+const session = (
+  nativeSessionId: string,
+  more: Partial<NativeSession> = {},
+): NativeSession => ({
   environmentId: "local",
-  adapterId: "antigravity",
+  adapterId: "codex",
   nativeSessionId,
+  title: `Session ${nativeSessionId}`,
+  project,
+  updatedAt: at(2),
+  activity: "idle",
+  ...more,
 });
 
 const thread = (
@@ -48,6 +56,8 @@ const entriesOf = (sources: Partial<Parameters<typeof toSidebarEntries>[0]>) =>
   toSidebarEntries({
     conversations: [],
     threads: [],
+    sessions: [],
+    nameOf: () => "Codex",
     ...sources,
   });
 
@@ -55,12 +65,39 @@ describe("toSidebarEntries", () => {
   it("lists what continues in a thread once, as the thread", () => {
     const entries = entriesOf({
       conversations: [conversation("c1"), conversation("c2")],
-      threads: [thread("th_1", { sessions: [session("c1")] })],
+      sessions: [
+        session("s1"),
+        session("s2"),
+        // Another machine, or a thread this client does not know yet.
+        session("s1", { environmentId: "env_1", title: "On the laptop" }),
+        session("s3", { threadId: "th_new" }),
+        // The same as conversation c2.
+        session("c2", { adapterId: "antigravity" }),
+      ],
+      threads: [
+        thread("th_1", {
+          sessions: [
+            session("s1"),
+            session("c1", { adapterId: "antigravity" }),
+          ],
+        }),
+      ],
     });
     expect(entries.map(({ title }) => title)).toEqual([
       "Thread th_1",
       "Conversation c2",
+      "Session s2",
+      "On the laptop",
     ]);
+  });
+
+  it("leaves the local chats with Antigravity to their own list", () => {
+    // Deleted a moment ago, or from another app than the chosen one.
+    const chat = session("c1", { adapterId: "antigravity" });
+    const elsewhere = { environmentId: "env_1", title: "On the laptop" };
+    expect(
+      entriesOf({ sessions: [chat, { ...chat, ...elsewhere }] }),
+    ).toMatchObject([{ kind: "session", title: "On the laptop" }]);
   });
 
   it("puts what needs an answer first, and chats without a project last", () => {
@@ -169,6 +206,8 @@ describe("Sidebar", () => {
       onDelete: vi.fn(),
       onSettings: vi.fn(),
       onToggle: vi.fn(),
+      nameOf: () => "Codex",
+      missing: [],
       loading: false,
       error,
       connected: true,
@@ -187,12 +226,14 @@ describe("Sidebar", () => {
   const item = (title: string) =>
     screen.getByText(title).closest<HTMLElement>(".sidebar-item")!;
 
-  it("opens and deletes a thread, and shows that it waits", async () => {
+  it("offers to delete threads, but not the sessions of an agent", async () => {
     const entries = entriesOf({
       threads: [thread("th_1", { status: "waiting" })],
+      sessions: [session("s1")],
     });
     const { onDelete, onOpen } = show(entries);
     expect(item("Thread th_1")).toHaveTextContent("Needs your answer");
+    expect(within(item("Session s1")).queryByRole("button")).toBeNull();
 
     await userEvent.click(
       within(item("Thread th_1")).getByTitle("More options"),
@@ -200,8 +241,8 @@ describe("Sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledWith(entries[0]);
 
-    await userEvent.click(item("Thread th_1"));
-    expect(onOpen.mock.calls).toEqual([[entries[0]]]);
+    await userEvent.click(item("Session s1"));
+    expect(onOpen.mock.calls).toEqual([[entries[1]]]);
   });
 
   it("says why it is empty, but keeps what it has when one request fails", () => {

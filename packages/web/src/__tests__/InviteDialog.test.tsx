@@ -40,6 +40,7 @@ const directory: AgentDirectory = {
     session("notes", "website"),
     session("taken", "porta", "th_2"),
   ],
+  missing: [],
   workspaces: [],
   refresh: () => {},
 };
@@ -79,6 +80,22 @@ describe("InviteDialog", () => {
     );
   const submit = () =>
     userEvent.click(screen.getByRole("button", { name: "Invite" }));
+
+  it("says how to switch on more agents when there is only Antigravity", () => {
+    const [codex] = environment().agents;
+    const antigravity = { ...codex, adapterId: "antigravity" };
+    const agentsOff = [{ adapterId: "claude-code", name: "Claude Code" }];
+    const machineWith = (...agents: (typeof codex)[]) => ({
+      environments: [environment({ agents, agentsOff })],
+    });
+    const { change } = open({ environments: [] });
+    const hint = () => screen.queryByText(/PORTA_AGENTS=/);
+    expect(hint()).toBeNull();
+    change(machineWith(antigravity));
+    expect(hint()).toBeVisible();
+    change(machineWith(antigravity, codex));
+    expect(hint()).toBeNull();
+  });
 
   it("shares no earlier message unless it is told to", async () => {
     open();

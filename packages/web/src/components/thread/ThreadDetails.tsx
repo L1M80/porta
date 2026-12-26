@@ -136,7 +136,7 @@ function AgentSettings({
   const nextModel = modelText.trim();
   const { problem, busy, run } = useAction();
   const found = findAgent(environments, participant.agent!);
-  const unavailable = found && whyUnavailable(found);
+  const unavailable = whyUnavailable(environments, participant.agent!);
   const ownChat = ownChatUrl(thread, participant.agent!);
 
   const update = (change: UpdateParticipantRequest) =>

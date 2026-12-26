@@ -1,6 +1,7 @@
 import {
   startTransition,
   useCallback,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useState,
@@ -16,6 +17,8 @@ import { DEFAULT_MODEL } from "../constants";
 interface UseChatActionsArgs {
   /** Null while the page for a new chat is open. */
   activeId: string | null;
+  /** Somebody is writing to another agent on that page. */
+  isTaken?: boolean;
   currentWorkspaceUri: string | undefined;
   projectSlug: string | undefined;
   refresh: () => void;
@@ -70,6 +73,7 @@ interface UseChatActionsResult {
  */
 export function useChatActions({
   activeId,
+  isTaken = false,
   currentWorkspaceUri,
   projectSlug,
   refresh,
@@ -104,15 +108,18 @@ export function useChatActions({
 
   // There are more ways out, such as the Back button. The chat shows what has
   // arrived once it is loaded again. What still waits for its chat, or has
-  // failed, is shown at the next visit to the page for a new chat.
+  // failed, is shown at the next visit to the page for a new chat, unless
+  // somebody is writing to another agent there.
+  const showAside = useEffectEvent(() => {
+    if (activeId !== null || isTaken) return;
+    setLocalMessages((prev) =>
+      prev.map((msg) =>
+        msg.chatId === ASIDE ? { ...msg, chatId: null } : msg,
+      ),
+    );
+  });
   useLayoutEffect(() => {
-    if (activeId === null) {
-      setLocalMessages((prev) =>
-        prev.map((msg) =>
-          msg.chatId === ASIDE ? { ...msg, chatId: null } : msg,
-        ),
-      );
-    }
+    showAside();
     return () =>
       setLocalMessages((prev) =>
         prev
@@ -201,7 +208,9 @@ export function useChatActions({
             leaveChat();
             update({ chatId });
           });
-          navigate(`/${projectSlug}/${cascadeId}`, { replace: true });
+          navigate(`/${projectSlug ?? "unknown"}/${cascadeId}`, {
+            replace: true,
+          });
         }
 
         await api.sendMessage(

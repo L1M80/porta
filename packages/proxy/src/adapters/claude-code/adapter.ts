@@ -1,0 +1,419 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { AccessLevel, AgentCapabilities } from "../../contract/index.js";
+import { hasInName } from "../../name-search.js";
+import { findCommand, type AgentCommand } from "../agent-process.js";
+import { limitImages } from "../turn-images.js";
+import {
+  AdapterError,
+  type AdapterRun,
+  type AdapterSession,
+  type AdapterStatus,
+  type AgentAdapter,
+  type ReadSessionOptions,
+  type RecoverRequest,
+  type RunListener,
+  type RunRequest,
+  type SessionHistory,
+  type SessionPage,
+  type SessionQuery,
+} from "../types.js";
+import { readOpenSessions, type OpenSession } from "./open-sessions.js";
+import { belongsTo, isPath, projectName } from "./projects.js";
+import { RecoveredRun, type RecoveryTiming } from "./recovered-run.js";
+import { ClaudeRun, type Launch, type RunTiming } from "./run.js";
+import { TextSearch } from "./search.js";
+import { Transcripts, type Summary, type Transcript } from "./transcripts.js";
+import { turnsBackwards, type Turn } from "./turns.js";
+
+/** The human's own default can allow more, so the mode is always given. */
+const PERMISSION_MODES: Record<AccessLevel, string> = {
+  ask: "manual",
+  edit: "acceptEdits",
+};
+/**
+ * Tools that reach beyond the run, although Claude Code does not ask before it
+ * uses them. They write to its other sessions, make appointments that only a
+ * process that stays can keep, move the session to a copy of the project, or
+ * go on in the background and never let the turn end.
+ */
+const SWITCHED_OFF = [
+  "SendMessage",
+  "ListAgents",
+  "CronCreate",
+  "CronDelete",
+  "ScheduleWakeup",
+  "EnterWorktree",
+  "Monitor",
+];
+const RUN_ARGS = [
+  "-p",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--include-partial-messages",
+  "--permission-prompt-tool",
+  "stdio",
+  `--disallowedTools=${SWITCHED_OFF.join(",")}`,
+];
+
+export const settingsFor = (promptId: string): string =>
+  `--settings=${JSON.stringify({
+    // Nor may another session of the user write to this one.
+    crossSessionInbound: "refuse",
+    // A Porta that has lost the process knows it again by its arguments.
+    env: { PORTA_PROMPT_ID: promptId },
+  })}`;
+const MODEL_NAME = /^[A-Za-z0-9][\w.:/@[\]-]{0,199}$/;
+/**
+ * Porta may have been started from a session of Claude Code. A process that
+ * inherits these variables would count as a part of that session.
+ */
+const SESSION_VARIABLE =
+  /^(AI_AGENT|CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AGENT_SDK_VERSION|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|(SESSION|CHILD|EFFORT|MESSAGING|SSE|REMOTE|HOST|STARTER).*))$/i;
+/** Transcripts that are looked at together. */
+const BATCH_SIZE = 16;
+
+export interface ClaudeCodeTiming extends RunTiming, RecoveryTiming {
+  /** How long the result of `status()` is used again. */
+  statusMs: number;
+  /** When a search has to end. */
+  searchMs: number;
+}
+
+const DEFAULT_TIMING: ClaudeCodeTiming = {
+  haltMs: 5_000,
+  followUpMs: 5_000,
+  pollMs: 1_000,
+  statusMs: 30_000,
+  searchMs: 3_000,
+};
+
+interface ClaudeCodeAdapterOptions extends Partial<AgentCommand> {
+  env?: NodeJS.ProcessEnv;
+  /** Where Claude Code keeps its files. */
+  configDir?: string;
+  timing?: Partial<ClaudeCodeTiming>;
+}
+
+export class ClaudeCodeAdapter implements AgentAdapter {
+  readonly id = "claude-code";
+  readonly name = "Claude Code";
+  readonly handle = "claude";
+  readonly capabilities: AgentCapabilities = {
+    newSessions: true,
+    copySessions: true,
+    searchContent: true,
+    accessLevels: true,
+  };
+
+  private readonly command: string;
+  private readonly args: string[];
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly configDir: string;
+  private readonly timing: ClaudeCodeTiming;
+  private readonly transcripts: Transcripts;
+  private readonly runs = new Set<ClaudeRun | RecoveredRun>();
+  private lastStatus:
+    { at: number; status: Promise<AdapterStatus> } | undefined;
+
+  constructor(options: ClaudeCodeAdapterOptions = {}) {
+    const { command = "claude", args = [], env = process.env } = options;
+    this.command = command;
+    this.args = args;
+    this.configDir =
+      options.configDir || env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+    this.env = {
+      ...Object.fromEntries(
+        Object.entries(env).filter(([name]) => !SESSION_VARIABLE.test(name)),
+      ),
+      ...(options.configDir ? { CLAUDE_CONFIG_DIR: options.configDir } : {}),
+      // Makes Claude Code say when it has nothing more to do.
+      CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+      // A server in the background would never let the turn end.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    };
+    this.timing = { ...DEFAULT_TIMING, ...options.timing };
+    this.transcripts = new Transcripts(this.configDir);
+  }
+
+  status(): Promise<AdapterStatus> {
+    const { lastStatus } = this;
+    const now = performance.now();
+    if (lastStatus && now - lastStatus.at < this.timing.statusMs) {
+      return lastStatus.status;
+    }
+    const status = this.checkCommand();
+    this.lastStatus = { at: now, status };
+    return status;
+  }
+
+  private async checkCommand(): Promise<AdapterStatus> {
+    const file = findCommand(this.command, this.env);
+    if (!file) {
+      return {
+        state: "unavailable",
+        detail: `Porta could not find "${this.command}". Install Claude Code on this machine, run "claude" once to sign in, and restart Porta.`,
+      };
+    }
+    try {
+      // Node refuses to start these files without a shell.
+      const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(file);
+      const { stdout } = await promisify(execFile)(
+        shell ? `"${file}"` : file,
+        [...this.args, "--version"],
+        { env: this.env, shell, timeout: 10_000, windowsHide: true },
+      );
+      return { state: "ready", version: /\d+(\.\d+)+\S*/.exec(stdout)?.[0] };
+    } catch {
+      return {
+        state: "unavailable",
+        detail: `Claude Code did not start. Run "${this.command} --version" in a terminal to see why.`,
+      };
+    }
+  }
+
+  // ── Sessions ──
+
+  async listSessions({
+    project,
+    text,
+    limit,
+  }: SessionQuery): Promise<SessionPage> {
+    // Claude Code stores the path without symbolic links.
+    const wanted =
+      project && isPath(project)
+        ? await realpath(project).catch(() => project)
+        : project;
+    const words = text?.trim() ?? "";
+    const search = new TextSearch(words, Date.now() + this.timing.searchMs);
+    const [transcripts, open] = await Promise.all([
+      this.transcripts.list(wanted),
+      readOpenSessions(this.configDir),
+    ]);
+
+    const look = async (
+      transcript: Transcript,
+    ): Promise<AdapterSession | undefined> => {
+      const summary = await this.transcripts.summarize(transcript);
+      if (!summary?.isConversation) return undefined;
+      if (wanted && !belongsTo(summary.cwd ?? "", wanted)) return undefined;
+      const session = this.describe(transcript, summary, open);
+      if (hasInName(session, words)) return session;
+      const snippet = await search
+        .findIn(transcript.path)
+        .catch(() => undefined);
+      return snippet === undefined ? undefined : { ...session, snippet };
+    };
+
+    const sessions: AdapterSession[] = [];
+    for (let next = 0; next < transcripts.length; next += BATCH_SIZE) {
+      if (sessions.length > limit) break;
+      const batch = transcripts.slice(next, next + BATCH_SIZE);
+      const found = await Promise.all(batch.map(look));
+      sessions.push(...found.filter((session) => session !== undefined));
+    }
+    return {
+      sessions: sessions.slice(0, limit),
+      truncated: sessions.length > limit || search.isCutShort,
+    };
+  }
+
+  async readSession(
+    nativeSessionId: string,
+    { limit, unlessRevision, withImages }: ReadSessionOptions,
+  ): Promise<SessionHistory | null> {
+    const { transcript, summary } = await this.find(nativeSessionId);
+    const open = await readOpenSessions(this.configDir);
+    const session = this.describe(transcript, summary, open);
+    const revision = [
+      transcript.size,
+      transcript.mtimeMs,
+      session.activity,
+    ].join("-");
+    if (revision === unlessRevision) return null;
+
+    const turns: Turn[] = [];
+    for await (const turn of turnsBackwards(transcript.path)) {
+      if (turns.push(turn) > limit) break;
+    }
+    const [newest] = turns;
+    if (newest?.status === "interrupted" && session.activity === "running") {
+      newest.status = "running";
+    }
+    const oldestFirst = turns
+      .slice(0, limit)
+      .reverse()
+      .map(({ error: _error, ...turn }) => turn);
+    return {
+      session,
+      turns: limitImages(oldestFirst, withImages),
+      truncated: turns.length > limit,
+      revision,
+    };
+  }
+
+  private async find(
+    sessionId: string,
+  ): Promise<{ transcript: Transcript; summary: Summary }> {
+    const transcript = await this.transcripts.find(sessionId);
+    const summary =
+      transcript && (await this.transcripts.summarize(transcript));
+    if (!summary) {
+      throw new AdapterError(
+        "session_not_found",
+        `Claude Code has no session ${sessionId} on this machine. It deletes old sessions after some time.`,
+      );
+    }
+    return { transcript, summary };
+  }
+
+  private describe(
+    { sessionId, mtimeMs }: Transcript,
+    { title, cwd, createdAt }: Summary,
+    openSessions: OpenSession[],
+  ): AdapterSession {
+    const open = openSessions.filter(
+      (session) => session.sessionId === sessionId,
+    );
+    const activities = new Set(open.map(({ activity }) => activity));
+    const isOurs = [...this.runs].some((run) => run.sessionId === sessionId);
+    const isOpenElsewhere = open.some(
+      ({ isHeadless }) => !(isHeadless && isOurs),
+    );
+    return {
+      nativeSessionId: sessionId,
+      title,
+      project: cwd ? { name: projectName(cwd), path: cwd } : undefined,
+      createdAt,
+      updatedAt: new Date(mtimeMs).toISOString(),
+      activity: activities.has("running")
+        ? "running"
+        : activities.has("unknown")
+          ? "unknown"
+          : "idle",
+      ...(isOpenElsewhere ? { openElsewhere: true } : {}),
+    };
+  }
+
+  // ── Runs ──
+
+  startRun(request: RunRequest, listener: RunListener): AdapterRun {
+    return this.track(
+      new ClaudeRun(
+        request,
+        listener,
+        (wanted) => this.prepare(wanted),
+        this.timing,
+      ),
+    );
+  }
+
+  recoverRun(request: RecoverRequest, listener: RunListener): AdapterRun {
+    return this.track(
+      new RecoveredRun(
+        request,
+        listener,
+        this.configDir,
+        this.transcripts,
+        this.timing,
+      ),
+    );
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([...this.runs].map((run) => run.close()));
+  }
+
+  private track<T extends ClaudeRun | RecoveredRun>(run: T): T {
+    this.runs.add(run);
+    void run.ended.then(() => this.runs.delete(run));
+    return run;
+  }
+
+  /** Checks everything that can be known before the prompt is sent. */
+  private async prepare(request: RunRequest): Promise<Launch> {
+    const { nativeSessionId, copy, promptId, model, access } = request;
+    const args = [
+      ...this.args,
+      ...RUN_ARGS,
+      settingsFor(promptId),
+      "--permission-mode",
+      PERMISSION_MODES[access],
+    ];
+    if (model) {
+      if (!MODEL_NAME.test(model)) {
+        throw new AdapterError(
+          "agent_error",
+          `"${model}" is not a model name. Choose another one.`,
+        );
+      }
+      args.push("--model", model);
+    }
+    const launch = { command: this.command, env: this.env };
+    const inNewSession = (cwd: string): Launch => {
+      const sessionId = randomUUID();
+      args.push("--session-id", sessionId);
+      return { ...launch, args, cwd, sessionId };
+    };
+    if (!nativeSessionId)
+      return inNewSession(await existingFolder(request.cwd));
+
+    const { summary } = await this.find(nativeSessionId);
+    const cwd = await existingFolder(summary.cwd ?? request.cwd);
+    args.push("--resume", nativeSessionId);
+    if (copy) {
+      args.push("--fork-session");
+      return inNewSession(cwd);
+    }
+    return {
+      ...launch,
+      args,
+      cwd,
+      sessionId: nativeSessionId,
+      ...((await this.isInWindow(nativeSessionId))
+        ? {
+            notice:
+              "This session is also open in another Claude Code window. That window does not show these messages until you resume the session there.",
+          }
+        : {}),
+    };
+  }
+
+  /** Whether a human has it open as well. Fails while Claude Code works there. */
+  private async isInWindow(nativeSessionId: string): Promise<boolean> {
+    const open = (await readOpenSessions(this.configDir)).filter(
+      ({ sessionId }) => sessionId === nativeSessionId,
+    );
+    if (open.some(({ activity }) => activity === "running")) {
+      throw new AdapterError(
+        "session_busy",
+        "Claude Code is working on this session in another window. Wait until it is done there, or continue in a copy.",
+      );
+    }
+    return open.some(({ isHeadless }) => !isHeadless);
+  }
+}
+
+async function existingFolder(cwd: string | undefined): Promise<string> {
+  if (!cwd) {
+    throw new AdapterError(
+      "agent_error",
+      "Choose a project folder for the new session.",
+    );
+  }
+  const info = await stat(cwd).catch(() => undefined);
+  if (!info?.isDirectory()) {
+    throw new AdapterError(
+      "agent_error",
+      `The folder ${cwd} does not exist. Restore it, or start a new session in another folder.`,
+    );
+  }
+  return cwd;
+}

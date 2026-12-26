@@ -72,19 +72,13 @@ describe("a shared thread", () => {
     "Codex: Put a small cache in front of the store.",
   ];
 
-  it("shows on every client what one agent has answered", async () => {
-    const { thread } = await post<CreateThreadResponse>("/api/threads", {
-      agents: [
-        { environmentId: "local", adapterId: "codex", cwd: "/work/porta" },
-      ],
-      message: {
-        text: "How should we speed up the thread list?",
-        clientMessageId: "first",
-      },
-    });
-    for (const page of [desktop, phone]) {
-      await page.navigate(harness.url(threadUrl(thread)));
-    }
+  it("starts with one agent and opens on a second client", async () => {
+    await desktop.navigate(harness.url("/"));
+    await desktop.waitForPath("/porta");
+    await send(desktop, "How should we speed up the thread list?");
+    await desktop.waitFor(`location.pathname.startsWith("/porta/th_")`);
+
+    await phone.navigate(harness.url(await desktop.path()));
     await expectTranscript(transcript);
   });
 

@@ -17,6 +17,7 @@ import { AccessSelect } from "../AccessSelect";
 import { AgentSelect } from "../AgentSelect";
 import { Dialog } from "../Dialog";
 import { FolderSelect } from "../FolderSelect";
+import { MoreAgentsHint } from "../MoreAgentsHint";
 import { ShareChoice } from "./ShareChoice";
 
 interface Props {
@@ -116,6 +117,7 @@ export function InviteDialog({
             value={agent}
             onChange={choose}
           />
+          <MoreAgentsHint environments={environments} />
         </div>
         {agent && (
           <>

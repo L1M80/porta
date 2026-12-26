@@ -1,4 +1,5 @@
 import { useMemo, useState, useRef, useEffect, useCallback } from "react";
+import type { NativeSession } from "../contract";
 import type { SearchResult } from "../hooks/useSearch";
 import {
   groupByProject,
@@ -22,8 +23,12 @@ interface Props {
   onNew: () => void;
   onDelete: (entry: SidebarEntry) => void;
   onSettings: () => void;
+  /** Names the agent a session belongs to. */
+  nameOf: (session: NativeSession) => string;
   /** Why there are no threads, if something is wrong with them. */
   problem?: string;
+  /** What the entries leave out, in sentences. */
+  missing: string[];
   loading: boolean;
   /** Why the conversations could not be loaded. */
   error: string | null;
@@ -97,7 +102,9 @@ export function Sidebar({
   onNew,
   onDelete,
   onSettings,
+  nameOf,
   problem,
+  missing,
   loading,
   error,
   connected,
@@ -194,7 +201,8 @@ export function Sidebar({
           )}
           {status === "waiting" && <span className="item-dot waiting" />}
           {hasUpdates && <span className="item-dot" />}
-          {!entry.damaged && (
+          {/* Sessions belong to their agent. Porta does not delete them. */}
+          {entry.kind !== "session" && !entry.damaged && (
             <button
               className="sidebar-item-menu-btn"
               onClick={(e) => {
@@ -339,9 +347,14 @@ export function Sidebar({
             );
           })
         )}
+        {missing.length > 0 && (
+          <div className="list-note">{missing.join(" ")}</div>
+        )}
       </div>
 
-      {searchOpen && <SearchModal onOpen={onOpen} onClose={closeSearch} />}
+      {searchOpen && (
+        <SearchModal nameOf={nameOf} onOpen={onOpen} onClose={closeSearch} />
+      )}
     </aside>
   );
 }

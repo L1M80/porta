@@ -8,6 +8,14 @@
   --c-agent: var(--c-accent);
 }
 
+[data-agent="codex"] {
+  --c-agent: 45 188 168;
+}
+
+[data-agent="claude-code"] {
+  --c-agent: 217 119 87;
+}
+
 .thread-author {
   display: inline-flex;
   align-items: center;
@@ -496,6 +504,17 @@ button.thread-reply-link {
   font-family: var(--font-mono);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+/* ── New chat ── */
+
+.new-chat-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px;
 }
 
 @media (hover: hover) {

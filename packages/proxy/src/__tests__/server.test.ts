@@ -47,6 +47,10 @@ async function startServer(
   return started;
 }
 
+/** Only its ID matters here: the server has routes that belong to it. */
+const antigravity = () =>
+  new ScriptedAdapter({ id: "antigravity", name: "Antigravity" });
+
 /** What the tests know when Porta asks for a token. */
 let headers: Record<string, string> = {};
 
@@ -214,6 +218,14 @@ describe("Porta server", () => {
       status: "ok",
     });
   });
+
+  it("names the agents that somebody could switch on", async () => {
+    const agentsOff = [{ adapterId: "codex", name: "Codex" }];
+    server = await startServer([antigravity()], { agentsOff });
+    expect(await call("GET", "/api/environments")).toMatchObject({
+      environments: [{ agents: [{ adapterId: "antigravity" }], agentsOff }],
+    });
+  });
 });
 
 describe("another website", () => {
@@ -248,7 +260,7 @@ describe("another website", () => {
   });
 
   it("cannot make an agent act, not in a one-to-one conversation either", async () => {
-    server = await startServer();
+    server = await startServer([antigravity()]);
     for (const path of ["/api/threads", "/api/conversations"]) {
       const post = (headers: Record<string, string>) =>
         fetch(`http://${base}${path}`, { method: "POST", headers, body: "{}" });
@@ -269,7 +281,7 @@ describe("another website", () => {
   });
 
   it("is told apart from the web app by its address", async () => {
-    server = await startServer();
+    server = await startServer([antigravity()]);
     const post = async (origin: string) => {
       const { status } = await fetch(`http://${base}/api/conversations`, {
         method: "POST",
@@ -324,7 +336,7 @@ describe("a Porta that asks for its access token", () => {
   const COOKIE = { cookie: "theme=dark; porta_access=a%20token%2F1" };
 
   it("tells others only that it is there", async () => {
-    server = await startServer([], { accessToken: "a token/1" });
+    server = await startServer([antigravity()], { accessToken: "a token/1" });
     for (const wrong of [
       {},
       { cookie: "porta_access=another" },
@@ -369,7 +381,7 @@ describe("a Porta that asks for its access token", () => {
   });
 
   it("opens no WebSocket without it", async () => {
-    server = await startServer([], { accessToken: "a token/1" });
+    server = await startServer([antigravity()], { accessToken: "a token/1" });
     for (const path of ["threads/th_1/ws", "conversations/c-1/ws"]) {
       expect(await upgrade(`/api/${path}`)).toBe("HTTP/1.1 401 Unauthorized");
     }
@@ -403,9 +415,22 @@ describe("the one-to-one conversations with Antigravity", () => {
     return status;
   };
 
-  it("are there next to the shared threads", async () => {
+  it("are not there when PORTA_AGENTS leaves Antigravity out", async () => {
     vi.mocked(discovery.getInstances).mockResolvedValue([instance]);
-    server = await startServer();
+    server = await startServer([
+      new ScriptedAdapter({ id: "codex", name: "Codex" }),
+    ]);
+    for (const path of paths) expect(await statusOf(path)).toBe(404);
+    expect(await call("GET", "/api/health")).toMatchObject({
+      status: "ok",
+      languageServers: [],
+    });
+    expect(await upgrade("/api/conversations/c-1/ws")).toBe("");
+  });
+
+  it("are there next to the shared threads otherwise", async () => {
+    vi.mocked(discovery.getInstances).mockResolvedValue([instance]);
+    server = await startServer([antigravity()]);
     for (const path of paths) expect(await statusOf(path)).not.toBe(404);
     expect(await call("GET", "/api/health")).toMatchObject({
       languageServers: [{ pid: 1 }],
@@ -426,7 +451,7 @@ describe("a WebSocket request", () => {
   });
 
   it("is refused from a website that Porta does not know", async () => {
-    server = await startServer();
+    server = await startServer([antigravity()]);
     const from = (origin: string, ...more: string[]) =>
       upgrade("/api/conversations/c-1/ws", [`Origin: ${origin}`, ...more]);
     expect(await from("https://evil.example")).toBe("HTTP/1.1 403 Forbidden");

@@ -1,0 +1,309 @@
+import { randomUUID } from "node:crypto";
+import type {
+  ActivityItem,
+  ApprovalResponse,
+  ItemStatus,
+} from "../../contract/index.js";
+import type { RunEmitter } from "../run-emitter.js";
+import { approvalFor, permissionFor } from "./approvals.js";
+import {
+  asRecord,
+  asRecords,
+  asText,
+  contentBlocks,
+  type Json,
+} from "./json.js";
+import {
+  afterBackgroundWork,
+  isInBackground,
+  toolItem,
+  withResult,
+} from "./tool-items.js";
+
+interface LiveTurnOptions {
+  launch: { sessionId: string; cwd: string };
+  promptId: string;
+  emitter: RunEmitter;
+  send: (line: Json) => void;
+  /** Called when Claude Code has nothing more to say. */
+  onDone: () => void;
+  followUpMs: number;
+}
+
+/** Reports what Claude Code prints while it works on one prompt. */
+export class LiveTurn {
+  /** How the turn went, as far as Claude Code has said. */
+  result: Json | undefined;
+  /** Changes when the human sends "/clear", which starts an empty session. */
+  sessionId: string;
+  private isIdle = true;
+  private isInterrupted = false;
+  private backgroundTasks = 0;
+  private doneTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The answer so far. */
+  private readonly texts: string[] = [];
+  /**
+   * How many of these texts are safe, because a turn ended after them. The
+   * others were only written on the way if another tool call follows.
+   */
+  private answered = 0;
+  private movedTexts = 0;
+  /** Tool calls by their ID. */
+  private readonly items = new Map<string, ActivityItem>();
+  /** IDs of the calls whose work goes on after their result. */
+  private readonly inBackground = new Set<string>();
+  /** Open permission requests by their ID. */
+  private readonly requests = new Map<string, Json>();
+
+  constructor(private readonly options: LiveTurnOptions) {
+    this.sessionId = options.launch.sessionId;
+  }
+
+  receive(line: Json): void {
+    const isFromSubagent = Boolean(line.parent_tool_use_id);
+    switch (line.type) {
+      case "command_lifecycle":
+        if (line.command_uuid === this.options.promptId) this.onAccepted();
+        return;
+      case "system":
+        return this.onSystem(line);
+      case "stream_event":
+        if (!isFromSubagent) this.onStream(asRecord(line.event));
+        return;
+      case "assistant":
+        return this.onMessage(asRecord(line.message), isFromSubagent);
+      case "user":
+        if (!isFromSubagent) this.onToolResult(line);
+        return;
+      case "control_request":
+        return this.onRequest(asText(line.request_id), asRecord(line.request));
+      case "control_cancel_request":
+        return this.onRequestWithdrawn(asText(line.request_id));
+      case "result":
+        this.result = line;
+        return this.endWhenIdle();
+    }
+  }
+
+  /** Throws when the request is not open or the response does not fit it. */
+  respond(approvalId: string, response: ApprovalResponse): void {
+    const request = this.requests.get(approvalId);
+    if (!request) throw new Error("This request is no longer open.");
+    const permission = permissionFor(request, response);
+    this.requests.delete(approvalId);
+    this.setStatus(
+      asText(request.tool_use_id),
+      permission.behavior === "allow" ? "running" : "canceled",
+    );
+    this.options.send({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: approvalId,
+        response: permission,
+      },
+    });
+  }
+
+  /** Asks Claude Code to end the turn now. */
+  interrupt(): void {
+    this.isInterrupted = true;
+    this.options.send({
+      type: "control_request",
+      request_id: randomUUID(),
+      request: { subtype: "interrupt" },
+    });
+  }
+
+  /** The process is gone. Whatever is still open stays unfinished. */
+  close(status: ItemStatus): void {
+    clearTimeout(this.doneTimer);
+    this.requests.clear();
+    for (const [id, item] of this.items) {
+      if (item.status === "running" || item.status === "waiting")
+        this.setStatus(id, status);
+    }
+  }
+
+  private onAccepted(): void {
+    const { emitter, launch, promptId } = this.options;
+    emitter.emit({
+      type: "session",
+      nativeSessionId: this.sessionId,
+      cwd: launch.cwd,
+    });
+    emitter.emit({ type: "accepted", nativeTurnId: promptId });
+  }
+
+  private onSystem(line: Json): void {
+    switch (line.subtype) {
+      case "init":
+        this.sessionId = asText(line.session_id) || this.sessionId;
+        // Confirms the prompt in versions without "command_lifecycle".
+        return this.onAccepted();
+      case "session_state_changed":
+        this.isIdle = line.state === "idle";
+        return this.endWhenIdle();
+      case "background_tasks_changed":
+        this.backgroundTasks = asRecords(line.tasks).length;
+        // Another turn normally begins a moment after a task has ended.
+        return this.endWhenIdle(this.options.followUpMs);
+      case "task_notification": {
+        const id = asText(line.tool_use_id);
+        const item = this.items.get(id);
+        // Any other task tells about its end in the result of its call.
+        if (item && this.inBackground.has(id)) {
+          this.setItem(id, afterBackgroundWork(item, line));
+        }
+        return;
+      }
+    }
+  }
+
+  /**
+   * One prompt can lead to several turns with a result each, because the end
+   * of background work starts another one. Only an idle session is done.
+   */
+  private endWhenIdle(delayMs = 0): void {
+    clearTimeout(this.doneTimer);
+    if (!this.result || !this.isIdle || this.backgroundTasks > 0) return;
+    this.doneTimer = setTimeout(this.options.onDone, delayMs);
+  }
+
+  // ── Text ──
+
+  private onStream(event: Json): void {
+    const { emitter } = this.options;
+    switch (event.type) {
+      case "message_start":
+        this.goOn();
+        // A request that failed halfway is repeated from its beginning.
+        emitter.setDraft(this.texts.join("\n\n"));
+        return;
+      case "content_block_start":
+        if (asRecord(event.content_block).type !== "text") return;
+        emitter.setDraft(this.texts.map((text) => `${text}\n\n`).join(""));
+        return;
+      case "content_block_delta":
+        emitter.appendDraft(asText(asRecord(event.delta).text));
+        return;
+    }
+  }
+
+  /** Called with each block of a message as soon as it is complete. */
+  private onMessage(message: Json, isFromSubagent: boolean): void {
+    // Claude Code writes its own errors as messages. They are in the result.
+    if (isFromSubagent || message.model === "<synthetic>") return;
+    this.goOn();
+    for (const block of contentBlocks(message)) {
+      if (block.type === "text") {
+        this.texts.push(asText(block.text));
+        this.options.emitter.setDraft(this.texts.join("\n\n"));
+      } else if (block.type === "tool_use") {
+        this.moveTextToActivity();
+        this.startTool(block);
+      }
+    }
+  }
+
+  /** Whatever follows a result belongs to another turn. */
+  private goOn(): void {
+    if (!this.result) return;
+    this.result = undefined;
+    this.answered = this.texts.length;
+  }
+
+  private moveTextToActivity(): void {
+    const text = this.texts.splice(this.answered).join("\n\n");
+    if (text.trim()) {
+      this.options.emitter.emit({
+        type: "activity",
+        id: `text-${++this.movedTexts}`,
+        item: { kind: "agent_message", text, status: "done" },
+      });
+    }
+    this.options.emitter.setDraft(this.texts.join("\n\n"));
+  }
+
+  // ── Tools ──
+
+  private startTool({ id, name, input }: Json): void {
+    // The human sees the question itself.
+    if (name === "AskUserQuestion") return;
+    const item = toolItem(
+      asText(name),
+      asRecord(input),
+      this.options.launch.cwd,
+    );
+    this.setItem(asText(id), { ...item, status: "running" });
+  }
+
+  private onToolResult(line: Json): void {
+    const result = asRecord(line.tool_use_result);
+    for (const block of contentBlocks(asRecord(line.message))) {
+      const id = asText(block.tool_use_id);
+      const item = this.items.get(id);
+      if (isInBackground(result)) this.inBackground.add(id);
+      if (!item || this.inBackground.has(id)) continue;
+      // The result of a call that was denied or interrupted only repeats that.
+      if (
+        item.status === "canceled" ||
+        (this.isInterrupted && block.is_error)
+      ) {
+        // The file can be changed already, for example while a hook looks at it.
+        if (item.kind === "file_change" && isCutOff(line, id))
+          this.setStatus(id, "interrupted");
+        continue;
+      }
+      this.setItem(id, withResult(item, block, result));
+    }
+  }
+
+  private setItem(id: string, item: ActivityItem): void {
+    this.items.set(id, item);
+    this.options.emitter.emit({ type: "activity", id, item });
+  }
+
+  private setStatus(id: string, status: ItemStatus): void {
+    const item = this.items.get(id);
+    if (item) this.setItem(id, { ...item, status });
+  }
+
+  // ── Requests to the human ──
+
+  private onRequest(id: string, request: Json): void {
+    if (request.subtype !== "can_use_tool") {
+      // Claude Code waits for an answer to everything it asks.
+      this.options.send({
+        type: "control_response",
+        response: {
+          subtype: "error",
+          request_id: id,
+          error: "Porta does not support this.",
+        },
+      });
+      return;
+    }
+    this.requests.set(id, request);
+    this.setStatus(asText(request.tool_use_id), "waiting");
+    this.options.emitter.emit({
+      type: "approval",
+      request: approvalFor(id, request, this.options.launch.cwd),
+    });
+  }
+
+  private onRequestWithdrawn(id: string): void {
+    const request = this.requests.get(id);
+    if (!request) return;
+    this.requests.delete(id);
+    this.setStatus(asText(request.tool_use_id), "running");
+    this.options.emitter.emit({ type: "approval_closed", approvalId: id });
+  }
+}
+
+/** Whether the human stopped a tool while it worked, and not before. */
+const isCutOff = ({ tool_result_meta }: Json, id: string): boolean =>
+  asRecords(tool_result_meta).some(
+    (call) => call.id === id && call.call_ended === "stopped_during_run",
+  );

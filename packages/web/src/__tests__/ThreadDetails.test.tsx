@@ -53,6 +53,18 @@ describe("ThreadDetails", () => {
     expect(others).toEqual([]);
   });
 
+  it("says how to switch on an agent that is off, and which machine is gone", () => {
+    const settingsOf = (handle: string) =>
+      screen.getByText(`@${handle}`).closest(".agent-settings");
+    expect(settingsOf("agy")).toHaveTextContent(
+      "set PORTA_AGENTS=codex,claude,antigravity in the .env file",
+    );
+    expect(settingsOf("agy-laptop")).toHaveTextContent(
+      "Its machine is not connected to Porta any more.",
+    );
+    expect(settingsOf("codex")).not.toHaveTextContent("PORTA_AGENTS");
+  });
+
   it("changes the model only when the human saves it", async () => {
     const model = screen.getByRole("textbox", { name: "Model of codex" });
     await userEvent.type(model, " gpt-6 ");

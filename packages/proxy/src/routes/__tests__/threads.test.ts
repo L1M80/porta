@@ -528,6 +528,21 @@ describe("the list of sessions", () => {
     expect(sessions[0].threadId).toBeUndefined();
   });
 
+  it("names an agent that a search has to do without", async () => {
+    const problem = { environmentId: "local", adapterId: "claude" };
+    claude.currentStatus = { state: "unavailable", detail: "Sign in first." };
+    expect(await list("q=cache")).toMatchObject({
+      sessions: [{ title: "Cache" }],
+      problems: [{ ...problem, message: "Sign in first." }],
+    });
+    claude.currentStatus = { state: "unavailable" };
+    expect(await list("q=cache")).toMatchObject({
+      problems: [{ ...problem, message: "Claude Code is not available." }],
+    });
+    // Nobody looks for something here, and the list of environments says it.
+    expect(await list("")).toMatchObject({ problems: [] });
+  });
+
   it("still lists the others when one machine cannot answer", async () => {
     laptop.cut();
     expect(await list("project=porta")).toMatchObject({

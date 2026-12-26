@@ -39,13 +39,29 @@ export function findAgent(
 }
 
 /** Why an agent cannot be asked right now, if there is a reason. */
-export function whyUnavailable({
-  environment,
-  agent,
-}: FoundAgent): string | undefined {
+export function whyUnavailable(
+  environments: EnvironmentInfo[],
+  ref: AgentRef,
+): string | undefined {
+  if (environments.length === 0) return undefined; // The list is not here yet.
+  const environment = environments.find(({ id }) => id === ref.environmentId);
+  if (!environment) return "Its machine is not connected to Porta any more.";
   if (!environment.connected) return `${environment.name} is not connected.`;
+  const agent = findAgent(environments, ref)?.agent;
+  if (!agent) {
+    return `This agent is off on ${environment.name}. To use it, set ${agentsSetting(environment, ref.adapterId)} in the .env file of Porta there, and restart it.`;
+  }
   if (agent.state === "ready") return undefined;
   return agent.detail ?? `${agent.name} is not available.`;
+}
+
+/** Names the agents that are on as well, because it switches off all others. */
+export function agentsSetting(
+  { agents }: EnvironmentInfo,
+  ...added: string[]
+): string {
+  const names = [...agents.map(({ adapterId }) => adapterId), ...added];
+  return `PORTA_AGENTS=${names.join(",")}`;
 }
 
 /** The agent's name, with its machine unless it runs next to the server. */

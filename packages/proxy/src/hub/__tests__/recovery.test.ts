@@ -382,6 +382,22 @@ describe("restarting Porta", () => {
     ]);
   });
 
+  it("says how to switch on an agent that is off", async () => {
+    const before = await startThread();
+    before.hub.stop();
+    const { hub } = await lab.start({ local: [claude] });
+    const thread = new ThreadUnderTest(hub, before.id);
+    await thread.ask("@codex go.");
+    expect(thread.runs[0]).toMatchObject({
+      status: "failed",
+      error: {
+        code: "agent_unavailable",
+        message:
+          "Codex is off on local. To use it, set PORTA_AGENTS=claude,codex in the .env file of Porta there, and restart it.",
+      },
+    });
+  });
+
   it("asks an agent that was missing at the start once it is back", async () => {
     const before = await startThread();
     const slow = gate();

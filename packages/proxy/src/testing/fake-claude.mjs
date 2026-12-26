@@ -1,0 +1,794 @@
+/**
+ * Stands in for Claude Code in tests. It takes the arguments, speaks the
+ * protocol and writes the files of `claude -p` 2.1.346.
+ *
+ * Tests reach it through the folder in FAKE_CLAUDE_DIR:
+ * - `behaviors/` says what to do with the next prompts, one file for each
+ * - `log.jsonl` receives a line for every start, prompt and answer
+ */
+
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { parseArgs } from "node:util";
+
+const VERSION = "2.1.346";
+const MODES = [
+  "acceptEdits",
+  "auto",
+  "bypassPermissions",
+  "manual",
+  "dontAsk",
+  "plan",
+];
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const REJECTED = "The user doesn't want to proceed with this tool use.";
+
+const folder = process.env.FAKE_CLAUDE_DIR;
+const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+const cwd = process.cwd();
+
+// ── Behaviors, as steps ──
+
+/**
+ * - `say`: text of the model. `then` is "hang" or "crash".
+ * - `use`: a tool call with `input`, `output`, `error` and `result`, the last
+ *   being the part that only Claude Code sees. `ask` holds extra fields of a
+ *   permission request, `withdraw` takes the request back. With `hang`, the
+ *   tool works until the turn is interrupted. A `subagent` says this text.
+ * - `background`: the tool call only starts work, with this ID. `finish` ends
+ *   that work, and another turn follows, unless it happens `silently`. Only a
+ *   workflow can do this when CLAUDE_CODE_DISABLE_BACKGROUND_TASKS is set.
+ * - `write`: a tool call that puts `content` into the file with this path, for
+ *   real. Then a hook looks at it until the turn is interrupted.
+ * - `endTurn`: a result, although more steps follow. `idle` waits for them.
+ * - `unstreamed`: from here on, messages come in one piece, because the
+ *   service cannot stream.
+ * - `print`, `wait`, `fail`: a raw line, some milliseconds, an API error.
+ */
+const STEPS = {
+  reply: ({ text }) => [{ say: text }],
+  command: ({ command, output, text }) => [
+    { use: "Bash", input: { command }, output },
+    { say: text },
+  ],
+  ask_command: ({ command, allowed, denied }) => [
+    { use: "Bash", input: { command }, ask: {} },
+    { say: ({ behavior }) => (behavior === "allow" ? allowed : denied) },
+  ],
+  ask_question: ({ question, options }) => [
+    {
+      use: "AskUserQuestion",
+      input: {
+        questions: [
+          {
+            question,
+            header: "Choice",
+            options: options.map((label) => ({
+              label,
+              description: `About ${label}`,
+            })),
+            multiSelect: false,
+          },
+        ],
+      },
+      ask: {},
+    },
+    { say: ({ updatedInput }) => updatedInput?.answers[question] ?? "Skipped" },
+  ],
+  hang: ({ partial }) => [{ say: partial, then: "hang" }],
+  fail: ({ message }) => [{ fail: message }],
+  crash: ({ partial }) => [{ say: partial, then: "crash" }],
+  steps: ({ steps }) => steps,
+};
+
+function nextSteps() {
+  const queue = join(folder, "behaviors");
+  const [name] = fs.readdirSync(queue).sort();
+  if (!name) return [{ fail: "No behavior was queued." }];
+  const behavior = JSON.parse(fs.readFileSync(join(queue, name), "utf8"));
+  fs.rmSync(join(queue, name));
+  return STEPS[behavior.kind](behavior);
+}
+
+const log = (entry) =>
+  fs.appendFileSync(join(folder, "log.jsonl"), `${JSON.stringify(entry)}\n`);
+
+// ── Arguments ──
+
+/** Written directly, because `process.exit` does not wait for streams. */
+function exit(message) {
+  fs.writeSync(2, `${message}\n`);
+  process.exit(1);
+}
+
+function readArguments() {
+  const text = { type: "string" };
+  const flag = { type: "boolean" };
+  try {
+    return parseArgs({
+      options: {
+        print: { ...flag, short: "p" },
+        version: flag,
+        verbose: flag,
+        "include-partial-messages": flag,
+        "fork-session": flag,
+        "input-format": text,
+        "output-format": text,
+        "permission-prompt-tool": text,
+        "permission-mode": text,
+        "session-id": text,
+        resume: text,
+        model: text,
+        disallowedTools: text,
+        settings: text,
+      },
+    }).values;
+  } catch (err) {
+    return exit(`error: ${err.message}`);
+  }
+}
+
+const args = readArguments();
+const disallowedTools = args.disallowedTools?.split(",") ?? [];
+if (args.version) {
+  fs.writeSync(1, `${VERSION} (Claude Code)\n`);
+  process.exit(0);
+}
+if (!args.print || args["input-format"] !== "stream-json") {
+  exit(
+    "Error: The fake only supports --print with --input-format=stream-json.",
+  );
+}
+if (!MODES.includes(args["permission-mode"])) {
+  exit(
+    `error: option '--permission-mode <mode>' argument '${args["permission-mode"]}' is invalid. Allowed choices are ${MODES.join(", ")}.`,
+  );
+}
+if (!args.verbose) {
+  exit(
+    "Error: When using --print, --output-format=stream-json requires --verbose",
+  );
+}
+
+// ── Transcript ──
+
+const projects = join(configDir, "projects");
+const projectFolder = join(projects, cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+
+function findTranscript(id) {
+  if (!fs.existsSync(projects)) return undefined;
+  return fs
+    .readdirSync(projects)
+    .map((name) => join(projects, name, `${id}.jsonl`))
+    .find((file) => fs.existsSync(file));
+}
+
+const readEntries = (file) =>
+  fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+const { resume } = args;
+const chosenId = args["session-id"];
+if (chosenId && !UUID.test(chosenId)) {
+  exit("Error: Invalid session ID. Must be a valid UUID.");
+}
+if (chosenId && resume && !args["fork-session"]) {
+  exit(
+    "Error: --session-id with --continue or --resume also needs --fork-session.",
+  );
+}
+if (chosenId && findTranscript(chosenId)) {
+  exit(`Error: Session ID ${chosenId} is already in use.`);
+}
+
+const resumed = resume && findTranscript(resume);
+if (resume && !resumed) {
+  const reason = `No conversation found with session ID: ${resume}`;
+  const result = {
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: [reason],
+  };
+  fs.writeSync(1, `${JSON.stringify(result)}\n`);
+  exit(reason);
+}
+
+let sessionId =
+  args["fork-session"] || !resume ? (chosenId ?? randomUUID()) : resume;
+let transcript =
+  sessionId === resume ? resumed : join(projectFolder, `${sessionId}.jsonl`);
+/** ID of the entry that the next one follows. */
+let leaf = null;
+if (resumed) {
+  const messages = readEntries(resumed).filter(
+    ({ uuid, isSidechain }) => uuid && !isSidechain,
+  );
+  leaf = messages.at(-1)?.uuid ?? null;
+  if (sessionId !== resume) {
+    for (const entry of messages) store({ ...entry, cwd, sessionId });
+  }
+}
+
+function store(entry) {
+  fs.mkdirSync(projectFolder, { recursive: true });
+  fs.appendFileSync(transcript, `${JSON.stringify(entry)}\n`);
+}
+
+/** Adds an entry to the conversation. */
+function record(entry) {
+  const uuid = entry.uuid ?? randomUUID();
+  store({
+    parentUuid: leaf,
+    isSidechain: false,
+    ...entry,
+    uuid,
+    timestamp: new Date().toISOString(),
+    userType: "external",
+    entrypoint: "sdk-cli",
+    cwd,
+    sessionId,
+    version: VERSION,
+  });
+  leaf = uuid;
+}
+
+// ── Registry of open sessions ──
+
+const registry = join(configDir, "sessions", `${process.pid}.json`);
+const startedAt = Date.now();
+
+function register(status) {
+  const stat =
+    process.platform === "linux"
+      ? fs.readFileSync("/proc/self/stat", "utf8")
+      : undefined;
+  fs.mkdirSync(join(configDir, "sessions"), { recursive: true });
+  fs.writeFileSync(
+    registry,
+    JSON.stringify({
+      pid: process.pid,
+      sessionId,
+      cwd,
+      startedAt,
+      procStart: stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[19],
+      version: VERSION,
+      kind: "interactive",
+      entrypoint: "sdk-cli",
+      status,
+      updatedAt: Date.now(),
+    }),
+  );
+}
+
+const unregister = () => fs.rmSync(registry, { force: true });
+process.on("exit", unregister);
+process.on("SIGTERM", () => {
+  unregister();
+  setTimeout(() => process.exit(143), 100);
+});
+
+// ── Output ──
+
+const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+const printed = () =>
+  new Promise((resolve) => process.stdout.write("", resolve));
+const tell = (line) =>
+  print({ ...line, session_id: sessionId, uuid: randomUUID() });
+const system = (subtype, fields) =>
+  tell({ type: "system", subtype, ...fields });
+let canStream = true;
+const stream = (event) =>
+  canStream && tell({ type: "stream_event", event, parent_tool_use_id: null });
+
+const STATUS = { idle: "idle", running: "busy", requires_action: "waiting" };
+
+function changeState(state) {
+  register(tasks.length > 0 ? "busy" : STATUS[state]);
+  if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS === "1") {
+    system("session_state_changed", { state });
+  }
+}
+
+const init = () =>
+  system("init", {
+    cwd,
+    model: args.model ?? "claude-fake",
+    permissionMode:
+      args["permission-mode"] === "manual"
+        ? "default"
+        : args["permission-mode"],
+    claude_code_version: VERSION,
+  });
+
+let messages = 0;
+
+function newMessage() {
+  return {
+    id: `msg_fake${++messages}`,
+    type: "message",
+    role: "assistant",
+    model: args.model ?? "claude-fake",
+    content: [],
+    stop_reason: null,
+    stop_sequence: null,
+    usage: {
+      input_tokens: 100,
+      cache_creation_input_tokens: 20,
+      cache_read_input_tokens: 30,
+      output_tokens: 1,
+    },
+  };
+}
+
+function beginMessage() {
+  const message = newMessage();
+  needsResult = true;
+  system("status", { status: "requesting" });
+  stream({ type: "message_start", message });
+  return { message, blocks: 0 };
+}
+
+const show = ({ message }, block) =>
+  tell({
+    type: "assistant",
+    message: { ...message, content: [block] },
+    parent_tool_use_id: null,
+  });
+
+function beginBlock(current, block, deltas) {
+  const index = current.blocks++;
+  stream({ type: "content_block_start", index, content_block: block });
+  for (const delta of deltas)
+    stream({ type: "content_block_delta", index, delta });
+}
+
+function endBlock(current, block) {
+  show(current, block);
+  stream({ type: "content_block_stop", index: current.blocks - 1 });
+}
+
+function endMessage({ message }, blocks, stop_reason) {
+  const usage = { ...message.usage, output_tokens: 7 };
+  stream({
+    type: "message_delta",
+    delta: { stop_reason },
+    usage: { output_tokens: 7 },
+  });
+  stream({ type: "message_stop" });
+  for (const block of blocks) {
+    record({
+      type: "assistant",
+      message: { ...message, content: [block], stop_reason, usage },
+    });
+  }
+}
+
+function beginText(current, text) {
+  const size = Math.ceil(text.length / 3) || 1;
+  const parts = [0, 1, 2].map((part) =>
+    text.slice(part * size, (part + 1) * size),
+  );
+  beginBlock(
+    current,
+    { type: "text", text: "" },
+    parts.filter(Boolean).map((part) => ({ type: "text_delta", text: part })),
+  );
+}
+
+// ── Turns ──
+
+let interruption = new AbortController();
+/** What resolves the permission requests that are open, by ID. */
+const waiting = new Map();
+/** The last answer to a permission request. */
+let permission = {};
+let tasks = [];
+let lastText = "";
+/** A turn is open, so a result has to follow. */
+let needsResult = false;
+let exitCode = 0;
+
+/** Only ends when the human interrupts the turn. */
+const untilInterrupted = () =>
+  new Promise((_, reject) => {
+    const stop = () => reject(new Error("interrupted"));
+    if (interruption.signal.aborted) stop();
+    interruption.signal.addEventListener("abort", stop);
+  });
+
+async function say(step) {
+  const text = typeof step.say === "string" ? step.say : step.say(permission);
+  const block = { type: "text", text };
+  const current = beginMessage();
+  beginText(current, text);
+  if (step.then === "crash") {
+    await printed();
+    process.kill(process.pid, "SIGKILL");
+  }
+  if (step.then === "hang") {
+    await untilInterrupted().catch((err) => {
+      show(current, block);
+      record({
+        type: "assistant",
+        message: { ...current.message, content: [block] },
+      });
+      throw err;
+    });
+  }
+  endBlock(current, block);
+  endMessage(current, [block], "end_turn");
+  lastText = text;
+}
+
+/** What the model gets to read about a tool that is switched off. */
+function refusalOf({ use: tool, background }) {
+  if (disallowedTools.includes(tool)) {
+    return `Error: No such tool available: ${tool}. ${tool} is disabled for this session, in subagents as well as here.`;
+  }
+  const canDetach =
+    tool === "Workflow" ||
+    process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== "1";
+  return background && !canDetach
+    ? "InputValidationError: An unexpected parameter `run_in_background` was provided"
+    : undefined;
+}
+
+async function use(step) {
+  const block = {
+    type: "tool_use",
+    id: `toolu_fake${messages + 1}`,
+    name: step.use,
+    input: step.input,
+  };
+  const current = beginMessage();
+  const json = JSON.stringify(step.input);
+  beginBlock(current, { ...block, input: {} }, [
+    { type: "input_json_delta", partial_json: json },
+  ]);
+  endBlock(current, block);
+  endMessage(current, [block], "tool_use");
+
+  const refusal = refusalOf(step);
+  if (refusal) {
+    const content = `<tool_use_error>${refusal}</tool_use_error>`;
+    giveResult(block.id, content, true, refusal);
+    return;
+  }
+  const reject = (callEnded) => (err) => {
+    giveResult(block.id, REJECTED, true, "User rejected tool use", callEnded);
+    throw err;
+  };
+  if (step.ask) {
+    const rejected = reject("stopped_before_run");
+    permission = await ask(block, step).catch(rejected);
+  }
+  if ("write" in step) fs.writeFileSync(step.write, step.content);
+  if (step.hang) await untilInterrupted().catch(reject("stopped_during_run"));
+  if (step.ask && permission.behavior !== "allow") {
+    giveResult(
+      block.id,
+      permission.message,
+      true,
+      `Error: ${permission.message}`,
+    );
+    return;
+  }
+  if (step.subagent) workAsSubagent(block, step.subagent);
+  if (step.background) {
+    const task = {
+      task_id: step.background,
+      tool_use_id: block.id,
+      description: step.input.description,
+    };
+    tasks.push(task);
+    listTasks();
+    system("task_started", task);
+    const text = `Workflow launched in background. Task ID: ${step.background}`;
+    const known = { status: "async_launched", taskId: step.background };
+    giveResult(block.id, text, false, known);
+    return;
+  }
+  const output = step.error ?? step.output ?? "";
+  const known = { stdout: output, stderr: "", interrupted: false };
+  giveResult(block.id, output, "error" in step, step.result ?? known);
+}
+
+async function ask(block, step) {
+  const id = randomUUID();
+  changeState("requires_action");
+  print({
+    type: "control_request",
+    request_id: id,
+    request: {
+      subtype: "can_use_tool",
+      tool_name: block.name,
+      display_name: block.name,
+      input: block.input,
+      tool_use_id: block.id,
+      ...step.ask,
+    },
+  });
+  const answer = new Promise((resolve) => waiting.set(id, resolve));
+  try {
+    if (step.withdraw) {
+      print({ type: "control_cancel_request", request_id: id });
+      return { behavior: "allow" };
+    }
+    return await Promise.race([
+      answer,
+      untilInterrupted().catch((err) => {
+        print({ type: "control_cancel_request", request_id: id });
+        throw err;
+      }),
+    ]);
+  } finally {
+    waiting.delete(id);
+    changeState("running");
+  }
+}
+
+/** `callEnded` tells when the human stopped the tool, if at all. */
+function giveResult(id, content, is_error, result, callEnded) {
+  const message = {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: id, content, is_error }],
+  };
+  tell({
+    type: "user",
+    message,
+    parent_tool_use_id: null,
+    tool_use_result: result,
+    ...(callEnded ? { tool_result_meta: [{ id, call_ended: callEnded }] } : {}),
+  });
+  record({
+    type: "user",
+    message,
+    toolUseResult: result,
+    ...(callEnded ? { toolCallEnded: callEnded } : {}),
+  });
+}
+
+function workAsSubagent({ id }, text) {
+  const task = { task_id: `task_${id}`, tool_use_id: id };
+  system("task_started", { ...task, is_backgrounded: false });
+  tell({
+    type: "assistant",
+    message: { ...newMessage(), content: [{ type: "text", text }] },
+    parent_tool_use_id: id,
+  });
+  system("task_notification", { ...task, status: "completed", summary: text });
+}
+
+function endTask({ task_id, tool_use_id }, status, summary) {
+  tasks = tasks.filter((task) => task.task_id !== task_id);
+  system("task_notification", { task_id, tool_use_id, status, summary });
+  listTasks();
+}
+
+const listTasks = () =>
+  system("background_tasks_changed", {
+    tasks: tasks.map(({ task_id, description }) => ({ task_id, description })),
+  });
+
+function finishTask(id) {
+  const task = tasks.find(({ task_id }) => task_id === id);
+  const summary = `Dynamic workflow "${task.description}" completed`;
+  endTask(task, "completed", summary);
+  return summary;
+}
+
+/** Tells the model about work that ended, which starts another turn. */
+async function notify(summary) {
+  await pause(50);
+  needsResult = true;
+  changeState("running");
+  init();
+  record({
+    type: "user",
+    message: {
+      role: "user",
+      content: `<task-notification>\n<summary>${summary}</summary>\n</task-notification>`,
+    },
+    origin: { kind: "task-notification" },
+  });
+}
+
+function giveResultOfTurn(fields) {
+  const { is_error = false } = fields;
+  needsResult = false;
+  exitCode = is_error ? 1 : 0;
+  tell({
+    type: "result",
+    subtype: "success",
+    is_error,
+    stop_reason: null,
+    ...fields,
+  });
+}
+
+function fail(message) {
+  const text = `API Error: 400 ${message}`;
+  const error = {
+    id: randomUUID(),
+    type: "message",
+    role: "assistant",
+    model: "<synthetic>",
+    content: [{ type: "text", text }],
+    stop_reason: "stop_sequence",
+    usage: { input_tokens: 0, output_tokens: 0 },
+  };
+  tell({
+    type: "assistant",
+    message: error,
+    parent_tool_use_id: null,
+    error: "invalid_request",
+    is_api_error_message: true,
+  });
+  record({ type: "assistant", message: error, isApiErrorMessage: true });
+  giveResultOfTurn({ is_error: true, result: text });
+}
+
+async function play(steps) {
+  for (const step of steps) {
+    interruption.signal.throwIfAborted();
+    if ("say" in step) await say(step);
+    else if ("use" in step) await use(step);
+    else if ("write" in step) {
+      const input = { file_path: step.write, content: step.content };
+      await use({ ...step, use: "Write", input, hang: true });
+    } else if ("print" in step) print(step.print);
+    else if ("fail" in step) fail(step.fail);
+    else if ("unstreamed" in step) canStream = false;
+    else if ("wait" in step) {
+      await Promise.race([pause(step.wait), untilInterrupted()]);
+    } else if ("finish" in step) {
+      const summary = finishTask(step.finish);
+      if (!step.silently) await notify(summary);
+    } else if ("endTurn" in step) {
+      giveResultOfTurn({ result: lastText });
+      if (step.idle) changeState("idle");
+    }
+  }
+  if (needsResult) giveResultOfTurn({ result: lastText });
+}
+
+/** Claude Code does "/clear" itself, and goes on in another session. */
+function clear(uuid) {
+  sessionId = randomUUID();
+  transcript = join(projectFolder, `${sessionId}.jsonl`);
+  leaf = null;
+  init();
+  const say = (content, more) =>
+    record({ type: "user", message: { role: "user", content }, ...more });
+  const caveat = "The command below was run directly in Claude Code.";
+  say(`<local-command-caveat>${caveat}</local-command-caveat>`, {
+    isMeta: true,
+  });
+  const args = "<command-args></command-args>";
+  say(`<command-name>/clear</command-name>\n${args}`, { uuid });
+  const content = "<local-command-stdout></local-command-stdout>";
+  record({ type: "system", subtype: "local_command", content });
+  giveResultOfTurn({ result: "" });
+}
+
+async function answer({ uuid, message }) {
+  const texts = message.content.flatMap((block) => block.text ?? []);
+  // The model refuses these.
+  if (texts.includes("")) throw new Error("A block of text is empty.");
+  const text = texts.join("\n\n");
+  log({ kind: "prompt", text });
+  for (const { type, source } of message.content) {
+    if (type !== "image") continue;
+    const { media_type: mimeType, data } = source;
+    log({ kind: "image", image: { mimeType, data } });
+  }
+  interruption = new AbortController();
+  permission = {};
+  needsResult = true;
+  const lifecycle = (state) =>
+    tell({ type: "command_lifecycle", command_uuid: uuid, state });
+  changeState("running");
+  lifecycle("queued");
+  lifecycle("started");
+  if (text === "/clear") {
+    clear(uuid);
+    lifecycle("completed");
+    changeState("idle");
+    return;
+  }
+  store({ type: "queue-operation", operation: "dequeue", sessionId });
+  init();
+  record({ type: "user", message, uuid, promptSource: "sdk" });
+  // It reads these files without asking, but only looks at the last block.
+  const { text: lastText = "" } = message.content.at(-1);
+  for (const [, path] of lastText.matchAll(/(?:^|\s)@(\S+)/g)) {
+    log({ kind: "attached", path });
+  }
+  const reminder =
+    "<system-reminder>\nThe current date is known.\n</system-reminder>";
+  record({
+    type: "attachment",
+    attachment: { type: "date" },
+    rendered: [{ content: reminder }],
+  });
+
+  let state = "completed";
+  try {
+    await play(nextSteps());
+  } catch (err) {
+    if (!interruption.signal.aborted) throw err;
+    // The turn was over, and only work in the background was left.
+    if (!needsResult) return;
+    const marker = {
+      role: "user",
+      content: [{ type: "text", text: "[Request interrupted by user]" }],
+    };
+    tell({ type: "user", message: marker, parent_tool_use_id: null });
+    record({ type: "user", message: marker });
+    const errors = ["[ede_diagnostic] result_type=user"];
+    giveResultOfTurn({
+      subtype: "error_during_execution",
+      is_error: true,
+      errors,
+    });
+    state = "cancelled";
+  }
+  lifecycle(state);
+  store({ type: "last-prompt", lastPrompt: text, leafUuid: leaf, sessionId });
+  changeState("idle");
+}
+
+// ── Input ──
+
+let turn;
+
+function receive(line) {
+  if (line.type === "user") {
+    turn = answer(line);
+  } else if (line.type === "control_response") {
+    log({ kind: "answer", response: line.response });
+    waiting.get(line.response.request_id)?.(line.response.response);
+  } else if (
+    line.type === "control_request" &&
+    line.request.subtype === "interrupt"
+  ) {
+    print({
+      type: "control_response",
+      response: { subtype: "success", request_id: line.request_id },
+    });
+    interruption.abort();
+  }
+}
+
+// Not readline, which also splits lines at U+2028.
+let rest = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => {
+  const lines = (rest + chunk).split("\n");
+  rest = lines.pop();
+  for (const line of lines) receive(JSON.parse(line));
+});
+// Like the real program, this finishes its turn when nobody listens any more.
+process.stdin.on("end", async () => {
+  const message = "Tool permission stream closed before response received";
+  for (const resolve of waiting.values())
+    resolve({ behavior: "deny", message });
+  await turn;
+  for (const task of tasks) endTask(task, "stopped", task.description);
+  await printed();
+  process.exit(exitCode);
+});
+
+log({
+  kind: "start",
+  args: process.argv.slice(2),
+  cwd,
+  env: Object.keys(process.env),
+});
+register("busy");

@@ -14,11 +14,13 @@ interface Props {
 
 /** Chooses an agent, and its machine where more than one has agents. */
 export function AgentSelect({ environments, value, onChange }: Props) {
+  // A browser would show the first agent in place of one that is gone.
+  const listed = value && findAgent(environments, value) && value;
   const optionsOf = ({ id: environmentId, agents }: EnvironmentInfo) =>
     agents.map(({ adapterId }) => {
       const ref = { environmentId, adapterId };
       const name = agentLabel(environments, ref);
-      const unavailable = whyUnavailable(findAgent(environments, ref)!);
+      const unavailable = whyUnavailable(environments, ref);
       return (
         <option
           key={adapterId}
@@ -35,13 +37,13 @@ export function AgentSelect({ environments, value, onChange }: Props) {
     <select
       className="settings-select"
       aria-label="Agent"
-      value={value ? agentKey(value) : ""}
+      value={listed ? agentKey(listed) : ""}
       onChange={({ target }) => {
         const [environmentId, adapterId] = target.value.split("/");
         onChange({ environmentId, adapterId });
       }}
     >
-      {!value && <option value="">Choose an agent</option>}
+      {!listed && <option value="">Choose an agent</option>}
       {environments.length === 1
         ? optionsOf(environments[0])
         : environments.map((environment) => (

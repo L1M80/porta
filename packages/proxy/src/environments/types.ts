@@ -10,6 +10,8 @@ export interface AgentDirectory {
   list(): Promise<EnvironmentInfo[]>;
   /** Undefined when the machine or agent is unknown. */
   find(ref: AgentRef): AgentAdapter | undefined;
+  /** Undefined when the machine is unknown. */
+  environmentName(environmentId: string): string | undefined;
   /** Runs when a machine comes back. Returns an unsubscribe function. */
   onConnected(listener: (environmentId: string) => void): () => void;
   close(): Promise<void>;

@@ -10,6 +10,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { IconChevronLeft, IconCheck } from "./Icons";
+import { MachinesSettings } from "./MachinesSettings";
 import { api } from "../api/client";
 import {
   getBrowserNotificationPermission,
@@ -31,9 +32,16 @@ interface Props {
   settings: ClientSettings;
   onUpdate: (patch: Partial<ClientSettings>) => void;
   onBack: () => void;
+  /** False for a server that knows no other agents. */
+  hasMachines?: boolean;
 }
 
-export function SettingsPanel({ settings, onUpdate, onBack }: Props) {
+export function SettingsPanel({
+  settings,
+  onUpdate,
+  onBack,
+  hasMachines = false,
+}: Props) {
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [fetchError, setFetchError] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -133,6 +141,7 @@ export function SettingsPanel({ settings, onUpdate, onBack }: Props) {
       defaultPlannerType: "conversational",
       browserNotificationsEnabled: false,
       targetApp: "all",
+      newChatAgent: undefined,
     });
     flashSaved();
   }, [onUpdate, flashSaved]);
@@ -271,6 +280,8 @@ export function SettingsPanel({ settings, onUpdate, onBack }: Props) {
             </div>
           </div>
         </div>
+
+        {hasMachines && <MachinesSettings />}
 
         {/* ── Reset ── */}
         <button className="settings-reset-btn" onClick={handleReset}>

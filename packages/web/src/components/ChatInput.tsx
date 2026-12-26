@@ -17,6 +17,9 @@ interface Props {
   onStop: () => void;
   isRunning: boolean;
   disabled?: boolean;
+  /** The human can write already, but not send yet. */
+  isWaiting?: boolean;
+  placeholder?: string;
   draft: string;
   onDraftChange: (text: string) => void;
   picker: ImagePicker;
@@ -97,6 +100,8 @@ export function ChatInput({
   onStop,
   isRunning,
   disabled,
+  isWaiting,
+  placeholder = "Send a message...",
   draft,
   onDraftChange,
   picker,
@@ -130,7 +135,9 @@ export function ChatInput({
 
   const inputDisabled = disabled || picker.isPreparing;
   const canSend =
-    !inputDisabled && (draft.trim() !== "" || picker.images.length > 0);
+    !inputDisabled &&
+    !isWaiting &&
+    (draft.trim() !== "" || picker.images.length > 0);
 
   const handleSubmit = async () => {
     if (!canSend) return;
@@ -191,7 +198,7 @@ export function ChatInput({
           <textarea
             ref={textareaRef}
             className="chat-input"
-            placeholder="Send a message..."
+            placeholder={placeholder}
             value={draft}
             onChange={handleInput}
             onKeyDown={handleKeyDown}

@@ -29,6 +29,15 @@ export class ContractMismatchError extends Error {
   }
 }
 
+/** The server is up to date, but shows no conversations with Antigravity. */
+export class AntigravityOffError extends Error {
+  constructor() {
+    super(
+      "Antigravity is off on your Porta server. To use it, add antigravity to PORTA_AGENTS in the .env file of Porta there, and restart it.",
+    );
+  }
+}
+
 export function webSocketUrl(path: string): string {
   const origin = API_BASE || window.location.origin;
   return `${origin.replace(/^http/, "ws")}${path}`;
@@ -107,7 +116,10 @@ export const api = {
   conversations: () =>
     request<import("../types").ConversationsResponse>("/api/conversations"),
 
-  /** Rejects with a `ContractMismatchError` when the versions do not match. */
+  /**
+   * Rejects with a `ContractMismatchError` when the versions do not match, and
+   * with an `AntigravityOffError` when only the other agents are on.
+   */
   getItems: async (
     cascadeId: string,
     offset?: number,
@@ -119,9 +131,19 @@ export const api = {
     if (limit !== undefined) params.set("limit", String(limit));
     if (tail !== undefined) params.set("tail", String(tail));
 
-    const page = await request<TranscriptPage>(
-      `/api/conversations/${cascadeId}/items?${params}`,
-    );
+    let page: TranscriptPage;
+    try {
+      page = await request<TranscriptPage>(
+        `/api/conversations/${cascadeId}/items?${params}`,
+      );
+    } catch (err) {
+      if (!(err instanceof ContractMismatchError)) throw err;
+      // A server that leaves out Antigravity does not know the path either.
+      const { contractVersion } = await api.health();
+      throw contractVersion === CONTRACT_VERSION
+        ? new AntigravityOffError()
+        : new ContractMismatchError(contractVersion);
+    }
     if (page.contractVersion !== CONTRACT_VERSION) {
       throw new ContractMismatchError(page.contractVersion);
     }

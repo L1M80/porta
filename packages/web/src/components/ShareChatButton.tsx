@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { threadsApi } from "../api/threads";
-import type { ThreadSummary } from "../contract";
+import type { EnvironmentInfo, ThreadSummary } from "../contract";
 import { useAction } from "../hooks/useAction";
 import { useIsMounted } from "../hooks/useIsMounted";
 import { LOCAL_ANTIGRAVITY } from "../utils/agents";
 import { Dialog } from "./Dialog";
 import { IconPlus } from "./Icons";
+import { MoreAgentsHint } from "./MoreAgentsHint";
 
 interface Props {
   conversationId: string;
@@ -13,6 +14,7 @@ interface Props {
   model?: string;
   /** Antigravity works or waits for an answer. A thread cannot show that. */
   isRunning: boolean;
+  environments: EnvironmentInfo[];
   onShared: (thread: ThreadSummary) => void;
 }
 
@@ -37,6 +39,7 @@ function ShareDialog({
   conversationId,
   model,
   isRunning,
+  environments,
   onShared,
   onClose,
 }: Props & { onClose: () => void }) {
@@ -63,6 +66,7 @@ function ShareDialog({
         Plan mode is not available in a shared thread. If you delete the thread,
         this chat is still here.
       </p>
+      <MoreAgentsHint environments={environments} />
       {isRunning && (
         <p>
           Antigravity is still working in this chat. Wait until it is done, or

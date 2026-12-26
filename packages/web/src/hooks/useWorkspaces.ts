@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { api } from "../api/client";
 import {
   workspaceNameFromMetadata,
@@ -32,6 +32,8 @@ interface ConversationEntry {
 interface UseWorkspacesResult {
   workspaces: { uri: string; name: string }[];
   currentWorkspaceUri: string | undefined;
+  /** False until Porta was asked once. */
+  isLoaded: boolean;
 }
 
 /**
@@ -45,7 +47,7 @@ export function useWorkspaces(
   const [workspaces, setWorkspaces] = useState<{ uri: string; name: string }[]>(
     [],
   );
-  const wsInitialized = useRef(false);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     // Collect from conversations and track their last modified time
@@ -99,7 +101,7 @@ export function useWorkspaces(
         });
 
         setWorkspaces(list);
-        wsInitialized.current = true;
+        setIsLoaded(true);
       })
       .catch(() => {
         const list = Array.from(fromConvs, ([uri, name]) => ({ uri, name }));
@@ -109,7 +111,7 @@ export function useWorkspaces(
           return timeB - timeA;
         });
         setWorkspaces(list);
-        wsInitialized.current = true;
+        setIsLoaded(true);
       });
   }, [conversations]);
 
@@ -118,7 +120,7 @@ export function useWorkspaces(
     [projectSlug, workspaces],
   );
 
-  return { workspaces, currentWorkspaceUri };
+  return { workspaces, currentWorkspaceUri, isLoaded };
 }
 
 export { slugFromUri, uriFromSlug };

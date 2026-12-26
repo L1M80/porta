@@ -2030,6 +2030,59 @@ describe("listing conversations", () => {
     expect(attempts()).toBe(2);
   });
 
+  describe("that are too old or too slow to load", () => {
+    const search = (text: string) =>
+      porta.adapter.listSessions({ limit: 20, text });
+    const putOnDisk = (title: string, day = 1) =>
+      porta.putOnDisk({
+        title,
+        steps: [user("Hello")],
+        lastModifiedTime: new Date(Date.UTC(2026, 0, day)).toISOString(),
+      });
+
+    it("says that it did not search the oldest ones", async () => {
+      for (let day = 2; day <= 101; day++) putOnDisk(`Day ${day}.`, day);
+      expect(await search("day 2.")).toMatchObject({
+        sessions: [{ title: "Day 2." }],
+        truncated: false,
+      });
+      putOnDisk("Day 1.", 1);
+      expect(await search("day 1.")).toEqual({ sessions: [], truncated: true });
+      // Who reads a plain list would search for it, also in vain.
+      const all = await porta.adapter.listSessions({ limit: 200 });
+      expect([all.sessions.length, all.truncated]).toEqual([100, false]);
+    });
+
+    it("says so of one that is still being loaded", async () => {
+      putOnDisk("Slow");
+      let goOn = () => {};
+      const waiting = new Promise<void>((resolve) => (goOn = resolve));
+      porta.server.intercept = async (method) => {
+        if (method === "GetCascadeTrajectorySteps") await waiting;
+        return undefined;
+      };
+      const first = search("slow");
+      await vi.waitFor(() =>
+        expect(porta.server.bodiesOf("GetCascadeTrajectorySteps")).toHaveLength(
+          1,
+        ),
+      );
+      expect(await search("slow")).toEqual({ sessions: [], truncated: true });
+      goOn();
+      const found = { sessions: [{ title: "Slow" }], truncated: false };
+      expect(await first).toMatchObject(found);
+      expect(await search("slow")).toMatchObject(found);
+    });
+
+    it("says nothing of one that nobody can load", async () => {
+      porta.server.conversations.delete(putOnDisk("Damaged").id);
+      expect(await search("damaged")).toEqual({
+        sessions: [],
+        truncated: false,
+      });
+    });
+  });
+
   it("takes the longest version when two windows know a conversation", async () => {
     const other = await porta.addServer("/work/app");
     const id = randomUUID();

@@ -57,15 +57,21 @@ export function sessionRoutes(agents: AgentDirectory, hub: ThreadHub): Hono {
       .flatMap(({ id: environmentId, name, connected, agents: known }) =>
         known
           .filter(({ adapterId }) => !agent || adapterId === agent)
-          .map(async ({ adapterId, state }) => {
-            const ref = { environmentId, adapterId };
+          .map(async (info) => {
+            const ref = { environmentId, adapterId: info.adapterId };
             if (!connected) {
               problems.push({ ...ref, message: `${name} is not connected.` });
               return [];
             }
+            if (info.state === "ready") return listOf(ref);
             // An agent that is not installed or not running has no sessions to
-            // offer. The list of environments says why.
-            return state === "ready" ? listOf(ref) : [];
+            // offer. The list of environments says why, but whoever searches
+            // has to know that something can be missing.
+            if (query.text) {
+              const message = info.detail ?? `${info.name} is not available.`;
+              problems.push({ ...ref, message });
+            }
+            return [];
           }),
       );
     const sessions = (await Promise.all(lists))

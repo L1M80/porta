@@ -74,6 +74,10 @@ export class TestDirectory implements AgentDirectory {
       ?.find((adapter) => adapter.id === ref.adapterId);
   }
 
+  environmentName(environmentId: string): string | undefined {
+    return this.machines.has(environmentId) ? environmentId : undefined;
+  }
+
   onConnected(listener: (environmentId: string) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

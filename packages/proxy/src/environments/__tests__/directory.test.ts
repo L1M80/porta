@@ -56,5 +56,7 @@ describe("EnvironmentDirectory", () => {
     expect(find("local", "scripted")).toBe(local);
     expect(find("local", "codex")).toBeUndefined();
     expect(find("env_0000000000000000", "scripted")).toBeUndefined();
+    expect(directory.environmentName("local")).toBe("Desktop");
+    expect(directory.environmentName("env_0000000000000000")).toBeUndefined();
   });
 });

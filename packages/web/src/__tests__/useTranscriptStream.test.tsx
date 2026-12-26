@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ContractMismatchError } from "../api/client";
+import { AntigravityOffError, api, ContractMismatchError } from "../api/client";
 import { CONTRACT_VERSION } from "../contract";
 import { useTranscriptStream } from "../hooks/useTranscriptStream";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
@@ -655,6 +655,14 @@ describe("useTranscriptStream", () => {
       await waitFor(() => expect(result.current.versionProblem).toBeNull());
       expect(texts(result.current.items)).toEqual(["0", "1"]);
       expect(MockWebSocket.instances).toHaveLength(1);
+    });
+
+    it("says when the server leaves out Antigravity", async () => {
+      vi.spyOn(api, "getItems").mockRejectedValue(new AntigravityOffError());
+      const { result } = stream();
+      await waitFor(() => {
+        expect(result.current.versionProblem).toContain("Antigravity is off");
+      });
     });
 
     it("stops when it reconnects to a newer server", async () => {
