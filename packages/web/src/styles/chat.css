@@ -107,6 +107,14 @@
   font-weight: 500;
 }
 
+/* Sentences to read, not a short label */
+.chat-problem-text {
+  max-width: 340px;
+  padding: 0 20px;
+  color: var(--text-primary);
+  text-align: center;
+}
+
 /* ── Chat content shared base ── */
 
 .chat-block {

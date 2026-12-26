@@ -1,4 +1,10 @@
-import { useState, useCallback } from "react";
+import {
+  startTransition,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { draftStore } from "./useDraftText";
@@ -8,6 +14,7 @@ import type { PlannerType } from "../components/ChatInput";
 import { DEFAULT_MODEL } from "../constants";
 
 interface UseChatActionsArgs {
+  /** Null while the page for a new chat is open. */
   activeId: string | null;
   currentWorkspaceUri: string | undefined;
   projectSlug: string | undefined;
@@ -22,11 +29,23 @@ interface UseChatActionsArgs {
   optimisticRemove?: (id: string) => void;
 }
 
+/** Stands for the chat of a first message that no page shows at the moment. */
+const ASIDE = "aside";
+
+/** A message that Antigravity may not have yet, or why it did not get it. */
+interface LocalMessage extends ChatMessage {
+  /** The chat it was written in. Null while the chat is still to be created. */
+  chatId: string | null;
+  /** Antigravity has it. The chat shows it as soon as it is loaded again. */
+  isAccepted?: boolean;
+}
+
 interface UseChatActionsResult {
+  /** Only those of the open chat. */
   optimisticMessages: ChatMessage[];
-  setOptimisticMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   confirmOptimisticMessages: (ids: string[]) => void;
-  clearOptimisticMessages: () => void;
+  /** Call it when the reader picks a chat, which can be the open one. */
+  leaveChat: () => void;
   stepsRefreshKey: number;
   hardRefreshKey: number;
   handleSend: (
@@ -41,7 +60,7 @@ interface UseChatActionsResult {
   handleRevert: (stepIndex: number, draftContent?: string) => Promise<void>;
   handleDelete: (id: string) => Promise<void>;
   chatUrl: (convId: string) => string;
-  /** Trigger a non-destructive step re-fetch (e.g. after permission approval). */
+  /** Trigger a non-destructive re-fetch (e.g. after an approval). */
   triggerSoftRefresh: () => void;
 }
 
@@ -59,29 +78,66 @@ export function useChatActions({
 }: UseChatActionsArgs): UseChatActionsResult {
   const navigate = useNavigate();
 
-  const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>(
-    [],
+  const [localMessages, setLocalMessages] = useState<LocalMessage[]>([]);
+  const optimisticMessages = useMemo(
+    () => localMessages.filter(({ chatId }) => chatId === activeId),
+    [localMessages, activeId],
   );
   const [stepsRefreshKey, setStepsRefreshKey] = useState(0);
   const [hardRefreshKey, setHardRefreshKey] = useState(0);
 
-  const clearOptimisticMessages = useCallback(() => {
-    setOptimisticMessages([]);
-  }, []);
+  /**
+   * Keeps what is on its way, and the failures that nobody has seen yet. A
+   * message that still waits for its chat makes room for the next new one.
+   */
+  const leaveChat = useCallback(() => {
+    setLocalMessages((prev) =>
+      prev
+        .filter(
+          ({ chatId, isAccepted, optimisticState }) =>
+            !isAccepted &&
+            (chatId !== activeId || optimisticState === "unconfirmed"),
+        )
+        .map((msg) => (msg.chatId === null ? { ...msg, chatId: ASIDE } : msg)),
+    );
+  }, [activeId]);
+
+  // There are more ways out, such as the Back button. The chat shows what has
+  // arrived once it is loaded again. What still waits for its chat, or has
+  // failed, is shown at the next visit to the page for a new chat.
+  useLayoutEffect(() => {
+    if (activeId === null) {
+      setLocalMessages((prev) =>
+        prev.map((msg) =>
+          msg.chatId === ASIDE ? { ...msg, chatId: null } : msg,
+        ),
+      );
+    }
+    return () =>
+      setLocalMessages((prev) =>
+        prev
+          .filter(({ isAccepted }) => !isAccepted)
+          .map((msg) =>
+            msg.chatId === null ? { ...msg, chatId: ASIDE } : msg,
+          ),
+      );
+  }, [activeId]);
 
   const confirmOptimisticMessages = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     const confirmedIds = new Set(ids);
-    setOptimisticMessages((prev) =>
-      prev.filter(
+    setLocalMessages((prev) => {
+      const next = prev.filter(
         (msg) =>
           !(
             msg.role === "user" &&
             msg.optimisticId &&
             confirmedIds.has(msg.optimisticId)
           ),
-      ),
-    );
+      );
+      // The IDs come with every render. A new list would lead to the next one.
+      return next.length === prev.length ? prev : next;
+    });
   }, []);
 
   // Build a chat URL for the given conversation ID
@@ -110,30 +166,41 @@ export function useChatActions({
       const optimisticId =
         globalThis.crypto?.randomUUID?.() ??
         `optimistic-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      const optimistic: ChatMessage = {
+      const optimistic: LocalMessage = {
+        chatId: activeId,
         role: "user",
         content: trimmed,
         stepIndex: -1,
-        type: "CORTEX_STEP_TYPE_USER_INPUT",
         optimisticId,
         optimisticState: "unconfirmed",
-        media: media?.map((m) => ({
-          mimeType: m.mimeType,
-          inlineData: m.inlineData,
+        attachments: media?.map(({ mimeType, inlineData }) => ({
+          mimeType,
+          data: inlineData,
         })),
       };
-      setOptimisticMessages((prev) => [...prev, optimistic]);
+      const update = (change: Partial<LocalMessage>) =>
+        setLocalMessages((prev) =>
+          prev.map((msg) =>
+            msg.optimisticId === optimisticId ? { ...msg, ...change } : msg,
+          ),
+        );
+      setLocalMessages((prev) => [...prev, optimistic]);
 
+      let cascadeId = activeId;
       try {
-        let cascadeId = activeId;
-
         // Lazy session creation: create on first message
         if (!cascadeId) {
           const result = await api.startConversation(
             currentWorkspaceUri || undefined,
             granted,
           );
-          cascadeId = result.cascadeId;
+          const chatId = result.cascadeId;
+          cascadeId = chatId;
+          // The router navigates in a transition too, so both show up together.
+          startTransition(() => {
+            leaveChat();
+            update({ chatId });
+          });
           navigate(`/${projectSlug}/${cascadeId}`, { replace: true });
         }
 
@@ -146,29 +213,27 @@ export function useChatActions({
           plannerType,
           granted,
         );
+        update({ isAccepted: true });
         draftStore.delete(cascadeId);
         setStepsRefreshKey((k) => k + 1);
         refresh();
       } catch (err) {
         console.error("Failed to send message:", err);
-        setOptimisticMessages((prev) =>
-          prev.map((msg) =>
-            msg.optimisticId === optimisticId
-              ? { ...msg, optimisticState: "failed" }
-              : msg,
-          ),
-        );
-        const errorMsg: ChatMessage = {
-          role: "system",
-          content: `Failed to send: ${err instanceof Error ? err.message : "Unknown error"}`,
-          stepIndex: -2,
-          type: "error",
-          icon: "alert",
-        };
-        setOptimisticMessages((prev) => [...prev, errorMsg]);
+        update({ optimisticState: "failed" });
+        setLocalMessages((prev) => {
+          const sent = prev.find((msg) => msg.optimisticId === optimisticId);
+          const errorMsg: LocalMessage = {
+            chatId: sent?.chatId === ASIDE ? ASIDE : cascadeId,
+            role: "system",
+            content: `Failed to send: ${err instanceof Error ? err.message : "Unknown error"}`,
+            stepIndex: -2,
+            icon: "alert",
+          };
+          return [...prev, errorMsg];
+        });
       }
     },
-    [activeId, refresh, currentWorkspaceUri, projectSlug, navigate],
+    [activeId, refresh, currentWorkspaceUri, projectSlug, navigate, leaveChat],
   );
 
   const handleStop = useCallback(async () => {
@@ -223,9 +288,8 @@ export function useChatActions({
 
   return {
     optimisticMessages,
-    setOptimisticMessages,
     confirmOptimisticMessages,
-    clearOptimisticMessages,
+    leaveChat,
     stepsRefreshKey,
     hardRefreshKey,
     handleSend,

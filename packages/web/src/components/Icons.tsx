@@ -67,7 +67,7 @@ export const IconMenu = ({ size = 16, className }: IconProps) =>
   m(size, className, ["M4 6h16", "M4 12h16", "M4 18h16"]);
 
 export const IconX = ({ size = 16, className }: IconProps) =>
-  m(size, className, ["M18 6 6 18", "m6-12 12 12"]);
+  m(size, className, ["M18 6 6 18", "m6 6 12 12"]);
 
 export const IconChevron = ({ size = 16, className }: IconProps) =>
   d(size, className, "m6 9 6 6 6-6");

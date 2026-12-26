@@ -2,7 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { useChatNotifications } from "../hooks/useChatNotifications";
 import { showBrowserNotification } from "../utils/browserNotifications";
-import type { TrajectoryStep } from "../types";
+import type { ApprovalRequest, TranscriptItem } from "../contract";
 
 vi.mock("../utils/browserNotifications", () => ({
   showBrowserNotification: vi.fn(),
@@ -10,46 +10,31 @@ vi.mock("../utils/browserNotifications", () => ({
 
 const showBrowserNotificationMock = vi.mocked(showBrowserNotification);
 
-function waitingCommandStep(command = "npm install"): TrajectoryStep {
+function waitingCommand(command = "npm install"): TranscriptItem {
   return {
-    type: "CORTEX_STEP_TYPE_RUN_COMMAND",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-1",
-        stepIndex: 7,
-      },
-    },
-    runCommand: {
-      proposedCommandLine: command,
+    kind: "command",
+    status: "waiting",
+    command,
+    approval: {
+      id: "command-1",
+      kind: "command",
+      title: "Run this command?",
+      subject: command,
+      options: [],
     },
   };
 }
 
-function waitingFilePermissionStep(path = "file:///app/src/App.tsx"): TrajectoryStep {
+function waitingApproval(request: Partial<ApprovalRequest>): TranscriptItem {
   return {
-    type: "CORTEX_STEP_TYPE_VIEW_FILE",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-1",
-        stepIndex: 8,
-      },
-    },
-    viewFile: {
-      absolutePathUri: path,
-      filePermissionRequest: {
-        absolutePathUri: path,
-      },
-    },
-  };
-}
-
-function assistantResponseStep(text: string): TrajectoryStep {
-  return {
-    type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-    plannerResponse: {
-      modifiedResponse: text,
+    kind: "approval",
+    status: "waiting",
+    request: {
+      id: "approval-1",
+      kind: "tool",
+      title: "Allow tool access:",
+      options: [],
+      ...request,
     },
   };
 }
@@ -63,7 +48,7 @@ describe("useChatNotifications", () => {
     renderHook(() =>
       useChatNotifications({
         cascadeId: "cascade-1",
-        steps: [waitingCommandStep()],
+        items: [waitingCommand()],
         loading: false,
         wsRunning: false,
         isConversationRunning: false,
@@ -77,79 +62,129 @@ describe("useChatNotifications", () => {
 
   it("notifies once for new command approval requests", () => {
     const { rerender } = renderHook(
-      ({ steps }) =>
+      ({ items }) =>
         useChatNotifications({
           cascadeId: "cascade-1",
-          steps,
+          items,
           loading: false,
           wsRunning: false,
           isConversationRunning: false,
           enabled: true,
           conversationTitle: "Session",
         }),
-      { initialProps: { steps: [] as TrajectoryStep[] } },
+      { initialProps: { items: [] as TranscriptItem[] } },
     );
 
-    rerender({ steps: [waitingCommandStep("pnpm test")] });
-    rerender({ steps: [waitingCommandStep("pnpm test")] });
+    rerender({ items: [waitingCommand("pnpm test")] });
+    rerender({ items: [waitingCommand("pnpm test")] });
 
     expect(showBrowserNotificationMock).toHaveBeenCalledTimes(1);
     expect(showBrowserNotificationMock).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Porta needs approval",
         body: "pnpm test",
-        tag: expect.stringContaining("command:traj-1:7:pnpm test"),
+        tag: "porta:cascade-1:command-1",
       }),
     );
   });
 
-  it("notifies once for new web and tool permissions", () => {
-    const { rerender } = renderHook(
-      ({ steps }) => useChatNotifications({
-        cascadeId: "cascade-1", steps, loading: false, wsRunning: true,
-        isConversationRunning: true, enabled: true,
-      }),
-      { initialProps: { steps: [] as TrajectoryStep[] } },
-    );
-    const step: TrajectoryStep = {
-      type: "CORTEX_STEP_TYPE_READ_URL",
-      status: "CORTEX_STEP_STATUS_WAITING",
-      metadata: { sourceTrajectoryStepInfo: { trajectoryId: "traj-1", stepIndex: 9 } },
-      requestedInteraction: {
-        permission: { resource: { action: "read_url", target: "example.com" } },
+  it.each([
+    [
+      { kind: "tool", subject: "example.com" },
+      { title: "Porta needs approval", body: "example.com" },
+    ],
+    [
+      { kind: "file_access", subject: "file:///app/src/App.tsx" },
+      { title: "Porta needs file access", body: "/app/src/App.tsx" },
+    ],
+    [
+      { kind: "file_change", title: "Apply this change?" },
+      { title: "Porta needs approval", body: "Apply this change?" },
+    ],
+    [
+      {
+        kind: "question",
+        title: "Input requested",
+        questions: [
+          {
+            id: "0",
+            text: "Which store?",
+            options: [],
+            multiSelect: false,
+            allowsText: true,
+          },
+        ],
       },
-    };
-    rerender({ steps: [step] });
-    rerender({ steps: [step] });
-    expect(showBrowserNotificationMock).toHaveBeenCalledTimes(1);
-    expect(showBrowserNotificationMock).toHaveBeenCalledWith(expect.objectContaining({
-      title: "Porta needs approval", body: "example.com",
-      tag: expect.stringContaining("permission:traj-1:9:read_url:example.com"),
-    }));
-  });
+      { title: "Porta needs an answer", body: "Which store?" },
+    ],
+  ] satisfies [Partial<ApprovalRequest>, object][])(
+    "notifies once for a new request of the kind $0.kind",
+    (request, notification) => {
+      const { rerender } = renderHook(
+        ({ items }) =>
+          useChatNotifications({
+            cascadeId: "cascade-1",
+            items,
+            loading: false,
+            wsRunning: true,
+            isConversationRunning: true,
+            enabled: true,
+          }),
+        { initialProps: { items: [] as TranscriptItem[] } },
+      );
 
-  it("notifies for new file permission requests", () => {
+      rerender({ items: [waitingApproval(request)] });
+      rerender({ items: [waitingApproval(request)] });
+
+      expect(showBrowserNotificationMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining(notification),
+      );
+    },
+  );
+
+  it("notifies again when the same item makes another request", () => {
     const { rerender } = renderHook(
-      ({ steps }) =>
+      ({ items }) =>
         useChatNotifications({
           cascadeId: "cascade-1",
-          steps,
+          items,
           loading: false,
-          wsRunning: false,
-          isConversationRunning: false,
+          wsRunning: true,
+          isConversationRunning: true,
           enabled: true,
         }),
-      { initialProps: { steps: [] as TrajectoryStep[] } },
+      { initialProps: { items: [] as TranscriptItem[] } },
     );
 
-    rerender({ steps: [waitingFilePermissionStep()] });
+    rerender({ items: [waitingApproval({ id: "approval-1" })] });
+    rerender({ items: [waitingApproval({ id: "approval-2" })] });
 
-    expect(showBrowserNotificationMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Porta needs file access",
-        body: "/app/src/App.tsx",
-      }),
+    expect(showBrowserNotificationMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays quiet about requests that are settled", () => {
+    const { rerender } = renderHook(
+      ({ items }) =>
+        useChatNotifications({
+          cascadeId: "cascade-1",
+          items,
+          loading: false,
+          wsRunning: true,
+          isConversationRunning: true,
+          enabled: true,
+        }),
+      { initialProps: { items: [] as TranscriptItem[] } },
     );
+
+    rerender({
+      items: [
+        { ...waitingApproval({}), status: "done" },
+        { ...waitingCommand(), status: "running" },
+        { kind: "subagent", status: "waiting", action: "invoke", title: "", agents: [] },
+      ],
+    });
+
+    expect(showBrowserNotificationMock).not.toHaveBeenCalled();
   });
 
   it("notifies once when websocket running transitions to idle", () => {
@@ -157,10 +192,12 @@ describe("useChatNotifications", () => {
       ({ wsRunning }) =>
         useChatNotifications({
           cascadeId: "cascade-1",
-          steps: [
-            assistantResponseStep(
-              "Build completed successfully. I updated the notification tests.",
-            ),
+          items: [
+            {
+              kind: "agent_message",
+              text: "Build completed successfully.\n\nI updated the notification tests.",
+            },
+            { kind: "agent_message", text: "", reasoning: "Done." },
           ],
           loading: false,
           wsRunning,
@@ -185,10 +222,10 @@ describe("useChatNotifications", () => {
 
   it("tracks events while disabled without replaying them after enabling", () => {
     const { rerender } = renderHook(
-      ({ enabled, steps }) =>
+      ({ enabled, items }) =>
         useChatNotifications({
           cascadeId: "cascade-1",
-          steps,
+          items,
           loading: false,
           wsRunning: false,
           isConversationRunning: false,
@@ -197,13 +234,13 @@ describe("useChatNotifications", () => {
       {
         initialProps: {
           enabled: false,
-          steps: [] as TrajectoryStep[],
+          items: [] as TranscriptItem[],
         },
       },
     );
 
-    rerender({ enabled: false, steps: [waitingCommandStep()] });
-    rerender({ enabled: true, steps: [waitingCommandStep()] });
+    rerender({ enabled: false, items: [waitingCommand()] });
+    rerender({ enabled: true, items: [waitingCommand()] });
 
     expect(showBrowserNotificationMock).not.toHaveBeenCalled();
   });

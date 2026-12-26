@@ -11,7 +11,6 @@ function makeMessage(
     role,
     content,
     stepIndex: rest.stepIndex ?? 0,
-    type: rest.type ?? "CORTEX_STEP_TYPE_USER_INPUT",
   };
 }
 
@@ -23,7 +22,6 @@ describe("mergeOptimisticMessages", () => {
         role: "assistant",
         content: "still streaming",
         stepIndex: 1,
-        type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
       }),
       makeMessage({
         role: "user",
@@ -85,6 +83,11 @@ describe("mergeOptimisticMessages", () => {
         optimisticId: "opt-confirmed",
         optimisticState: "unconfirmed",
       }),
+      makeMessage({
+        role: "system",
+        content: "Failed to send: offline",
+        stepIndex: -2,
+      }),
     ];
 
     const result = mergeOptimisticMessages(serverMessages, optimisticMessages);
@@ -93,6 +96,7 @@ describe("mergeOptimisticMessages", () => {
     expect(result.messages.map((msg) => msg.content)).toEqual([
       "confirmed",
       "failed",
+      "Failed to send: offline",
     ]);
     expect(result.hasUnconfirmedOptimistic).toBe(false);
   });

@@ -1,13 +1,10 @@
 import { useEffect, useRef } from "react";
-import { getFilePermissionRequest, getPermissionRequest } from "../utils/stepCards";
 import { showBrowserNotification } from "../utils/browserNotifications";
-import type { TrajectoryStep } from "../types";
-
-const WAITING_STATUS = "CORTEX_STEP_STATUS_WAITING";
+import type { ApprovalRequest, TranscriptItem } from "../contract";
 
 interface UseChatNotificationsOptions {
   cascadeId: string;
-  steps: TrajectoryStep[];
+  items: TranscriptItem[];
   loading: boolean;
   wsRunning: boolean;
   isConversationRunning: boolean;
@@ -21,6 +18,14 @@ interface PendingApprovalNotification {
   body: string;
 }
 
+const NOTIFICATION_TITLES: Record<ApprovalRequest["kind"], string> = {
+  command: "Porta needs approval",
+  file_access: "Porta needs file access",
+  file_change: "Porta needs approval",
+  tool: "Porta needs approval",
+  question: "Porta needs an answer",
+};
+
 function truncate(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
   return `${value.slice(0, maxLength - 1)}...`;
@@ -30,91 +35,44 @@ function cleanNotificationText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function latestAssistantReplyPreview(steps: TrajectoryStep[]): string | null {
-  for (let index = steps.length - 1; index >= 0; index--) {
-    const step = steps[index];
-    if (step.type !== "CORTEX_STEP_TYPE_PLANNER_RESPONSE") continue;
+function latestAssistantReplyPreview(items: TranscriptItem[]): string | null {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind !== "agent_message") continue;
 
-    const response =
-      step.plannerResponse?.modifiedResponse ??
-      step.plannerResponse?.items
-        ?.map((item) => item.text)
-        .filter((text): text is string => Boolean(text?.trim()))
-        .join("\n\n") ??
-      "";
-    const cleaned = cleanNotificationText(response);
+    const cleaned = cleanNotificationText(item.text);
     if (cleaned) return truncate(cleaned, 180);
   }
 
   return null;
 }
 
-function stepIdentity(step: TrajectoryStep, index: number): string {
-  const info = step.metadata?.sourceTrajectoryStepInfo;
-  const trajectoryId =
-    info?.trajectoryId ?? step.metadata?.toolCall?.id ?? "local";
-  const stepIndex = info?.stepIndex ?? index;
-  return `${trajectoryId}:${stepIndex}`;
+function pendingRequest(item: TranscriptItem): ApprovalRequest | undefined {
+  if (item.status !== "waiting") return undefined;
+  if (item.kind === "approval") return item.request;
+  return item.kind === "command" ? item.approval : undefined;
 }
 
 function pendingApprovalNotifications(
-  steps: TrajectoryStep[],
+  items: TranscriptItem[],
 ): PendingApprovalNotification[] {
-  const notifications: PendingApprovalNotification[] = [];
+  return items.flatMap((item) => {
+    const request = pendingRequest(item);
+    if (!request) return [];
 
-  steps.forEach((step, index) => {
-    if (step.status !== WAITING_STATUS) return;
-
-    const identity = stepIdentity(step, index);
-    const filePermissionRequest = getFilePermissionRequest(step);
-    if (filePermissionRequest) {
-      const path = filePermissionRequest.absolutePathUri.replace(
-        /^file:\/\//,
-        "",
-      );
-      notifications.push({
-        key: `file:${identity}:${filePermissionRequest.absolutePathUri}`,
-        title: "Porta needs file access",
-        body: truncate(path, 120),
-      });
-      return;
-    }
-
-    const permission = getPermissionRequest(step);
-    if (permission && !(step.type === "CORTEX_STEP_TYPE_RUN_COMMAND" && step.runCommand)) {
-      const action = permission.resource?.action ?? "";
-      const target = permission.resource?.target ?? step.metadata?.toolCall?.name ?? "";
-      notifications.push({
-        key: `permission:${identity}:${action}:${target}`,
-        title: "Porta needs approval",
-        body: truncate(target || "Allow or deny tool access.", 120),
-      });
-      return;
-    }
-
-    if (step.type !== "CORTEX_STEP_TYPE_RUN_COMMAND" || !step.runCommand) {
-      return;
-    }
-
-    const command =
-      step.runCommand.proposedCommandLine ??
-      step.runCommand.commandLine ??
-      step.runCommand.command ??
-      "";
-
-    notifications.push({
-      key: `command:${identity}:${command}`,
-      title: "Porta needs approval",
-      body: command ? truncate(command, 120) : "Approve or reject a command.",
-    });
+    const { id, kind, title, subject, questions } = request;
+    const text = questions?.[0]?.text || subject || title;
+    return {
+      key: id,
+      title: NOTIFICATION_TITLES[kind],
+      body: truncate(text.replace(/^file:\/\//, ""), 120),
+    };
   });
-
-  return notifications;
 }
 
 export function useChatNotifications({
   cascadeId,
-  steps,
+  items,
   loading,
   wsRunning,
   isConversationRunning,
@@ -142,7 +100,7 @@ export function useChatNotifications({
   useEffect(() => {
     if (loading) return;
 
-    const pendingApprovals = pendingApprovalNotifications(steps);
+    const pendingApprovals = pendingApprovalNotifications(items);
     const currentPendingKeys = pendingApprovals.map(({ key }) => key);
 
     if (!initializedRef.current) {
@@ -168,7 +126,7 @@ export function useChatNotifications({
 
     if (finishedRunning && !runFinishedNotifiedRef.current) {
       if (enabled) {
-        const latestReply = latestAssistantReplyPreview(steps);
+        const latestReply = latestAssistantReplyPreview(items);
         showBrowserNotification({
           title: "Porta job finished",
           body:
@@ -202,8 +160,8 @@ export function useChatNotifications({
     conversationTitle,
     enabled,
     isConversationRunning,
+    items,
     loading,
-    steps,
     wsRunning,
   ]);
 }

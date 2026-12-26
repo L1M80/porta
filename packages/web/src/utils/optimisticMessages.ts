@@ -11,8 +11,8 @@ export function isUnconfirmedOptimisticMessage(msg: ChatMessage): boolean {
 }
 
 /**
- * Reconcile optimistic user messages against server-confirmed client IDs that
- * the proxy annotates onto confirmed user-input steps.
+ * Reconcile optimistic user messages against the client IDs that the server
+ * puts on confirmed user messages.
  */
 export function mergeOptimisticMessages(
   serverMessages: ChatMessage[],
@@ -39,13 +39,12 @@ export function mergeOptimisticMessages(
         confirmedIdSet.has(msg.optimisticId)
       ),
   );
-  const activeOptimisticMessages = remainingOptimisticMessages.filter(
-    (msg) => msg.optimisticState !== "failed",
-  );
 
   return {
     messages: [...serverMessages, ...remainingOptimisticMessages],
     confirmedOptimisticIds,
-    hasUnconfirmedOptimistic: activeOptimisticMessages.length > 0,
+    hasUnconfirmedOptimistic: remainingOptimisticMessages.some(
+      isUnconfirmedOptimisticMessage,
+    ),
   };
 }

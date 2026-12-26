@@ -114,10 +114,23 @@
   background: transparent;
 }
 
+/* Requests wrap and keep their lines, so that nobody approves what they cannot see. */
 .permission-card .step-card-desc,
-.permission-card .step-card-cwd {
-  white-space: normal;
+.permission-card .step-card-file,
+.permission-card .step-card-cwd,
+.ask-question-header .step-card-desc,
+.command-card.cmd-wait .step-card-command {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.permission-card .step-card-output {
+  max-height: none;
+}
+
+/* The error line */
+.permission-card .step-card-output + .step-card-cwd {
+  padding-top: 8px;
 }
 
 .file-permission-actions {
@@ -275,6 +288,11 @@
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.ask-question-option-description {
+  display: block;
+  font-size: 11.5px;
 }
 
 .ask-question-write-in {

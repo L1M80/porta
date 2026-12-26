@@ -22,7 +22,8 @@ import { useChatActions } from "./hooks/useChatActions";
 import { useClientSettings } from "./hooks/useClientSettings";
 import { api } from "./api/client";
 import { isUnconfirmedOptimisticMessage } from "./utils/optimisticMessages";
-import type { AskQuestionEntry, HealthResponse, MediaAttachment } from "./types";
+import type { ApprovalResponse } from "./contract";
+import type { HealthResponse, MediaAttachment } from "./types";
 import type { PlannerType } from "./components/ChatInput";
 
 export default function App() {
@@ -104,8 +105,8 @@ function ChatView() {
 
   const {
     optimisticMessages,
-    setOptimisticMessages,
     confirmOptimisticMessages,
+    leaveChat,
     stepsRefreshKey,
     hardRefreshKey,
     handleSend: doSend,
@@ -116,7 +117,8 @@ function ChatView() {
     chatUrl,
     triggerSoftRefresh,
   } = useChatActions({
-    activeId,
+    // Null would mean that the page for a new chat is open, with its messages.
+    activeId: isSettingsPage ? "settings" : activeId,
     currentWorkspaceUri,
     projectSlug,
     refresh,
@@ -148,83 +150,20 @@ function ChatView() {
     [doSend],
   );
 
-  // ── Per-file permission response ──
-  const handleFilePermission = useCallback(
-    async (
-      trajectoryId: string,
-      stepIndex: number,
-      allow: boolean,
-      scope: number,
-      absolutePathUri: string,
-    ) => {
+  // ── Answer to a request of the agent ──
+  const handleRespond = useCallback(
+    async (approvalId: string, response: ApprovalResponse) => {
       if (!activeId) return;
       try {
-        await api.filePermission(
-          activeId,
-          trajectoryId,
-          stepIndex,
-          allow,
-          scope,
-          absolutePathUri,
-        );
+        await api.respondToApproval(activeId, { approvalId, response });
         // WS activate signal (emitted by proxy) handles real-time push.
         // Soft refresh as insurance — non-destructive merge, no screen blank.
         triggerSoftRefresh();
         refresh();
       } catch (err) {
-        console.error("Failed to respond to file permission:", err);
-      }
-    },
-    [activeId, refresh, triggerSoftRefresh],
-  );
-
-  // ── Command action (approve/reject proposed command) ──
-  const handleCommandAction = useCallback(
-    async (
-      trajectoryId: string,
-      stepIndex: number,
-      approved: boolean,
-    ) => {
-      if (!activeId) return;
-      try {
-        await api.commandAction(
-          activeId,
-          trajectoryId,
-          stepIndex,
-          approved,
-        );
-        triggerSoftRefresh();
-        refresh();
-      } catch (err) {
-        console.error("Failed to respond to command action:", err);
-        throw err; // Propagate so CommandCard can restore buttons
-      }
-    },
-    [activeId, refresh, triggerSoftRefresh],
-  );
-
-  // ── Ask question response (Antigravity choice prompts) ──
-  const handleAskQuestion = useCallback(
-    async (
-      trajectoryId: string,
-      stepIndex: number,
-      responses: AskQuestionEntry[],
-      cancelled = false,
-    ) => {
-      if (!activeId) return;
-      try {
-        await api.askQuestion(
-          activeId,
-          trajectoryId,
-          stepIndex,
-          responses,
-          cancelled,
-        );
-        triggerSoftRefresh();
-        refresh();
-      } catch (err) {
-        console.error("Failed to respond to question:", err);
-        throw err;
+        console.error("Failed to answer the request:", err);
+        triggerSoftRefresh(); // Somebody else can have closed the request.
+        throw err; // Propagate so the card can restore its buttons
       }
     },
     [activeId, refresh, triggerSoftRefresh],
@@ -232,10 +171,10 @@ function ChatView() {
 
   // ── Navigate helpers ──
   const handleNew = useCallback(() => {
+    leaveChat();
     navigate(`/${projectSlug ?? "unknown"}`);
-    setOptimisticMessages([]);
     if (isMobile()) setSidebarOpen(false);
-  }, [navigate, projectSlug, setOptimisticMessages]);
+  }, [leaveChat, navigate, projectSlug]);
 
   // Header info
   const headerTitle = activeId
@@ -284,7 +223,7 @@ function ChatView() {
         conversations={conversations}
         activeId={activeId}
         onSelect={(id) => {
-          setOptimisticMessages([]);
+          leaveChat();
           navigate(chatUrl(id));
           if (isMobile()) setSidebarOpen(false);
         }}
@@ -327,9 +266,7 @@ function ChatView() {
             cascadeId={activeId}
             targetApp={settings.targetApp}
             onRevert={handleRevert}
-            onFilePermission={handleFilePermission}
-            onCommandAction={handleCommandAction}
-            onAskQuestion={handleAskQuestion}
+            onRespond={handleRespond}
             onConfirmOptimistic={confirmOptimisticMessages}
             optimisticMessages={optimisticMessages}
             refreshKey={stepsRefreshKey}

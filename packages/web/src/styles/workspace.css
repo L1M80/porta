@@ -123,5 +123,6 @@
 .loading-older {
   display: flex;
   justify-content: center;
+  height: 40px;
   padding: 12px 0 8px;
 }

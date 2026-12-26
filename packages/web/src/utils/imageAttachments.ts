@@ -1,3 +1,4 @@
+import type { Attachment } from "../contract";
 import type { MediaAttachment } from "../types";
 
 const RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -163,6 +164,9 @@ export async function prepareAttachments(
 
   return prepared;
 }
+
+export const dataUrl = ({ mimeType, data }: Attachment): string =>
+  `data:${mimeType};base64,${data}`;
 
 export const attachmentLimits = {
   maxAttachmentBytes: MAX_ATTACHMENT_BYTES,

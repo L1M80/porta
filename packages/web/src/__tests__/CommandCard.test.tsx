@@ -1,188 +1,117 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, it, expect, vi } from "vitest";
-import { AskQuestionCard, CommandCard } from "../components/StepCards";
-import type { AskQuestionRequest, TrajectoryStep } from "../types";
+import { describe, expect, it, vi } from "vitest";
+import { CommandCard } from "../components/ItemCards";
+import type { CommandItem } from "../contract";
 
-/** Helper: build a WAITING run-command step */
-function waitingStep(overrides: Partial<TrajectoryStep> = {}): TrajectoryStep {
-  return {
-    type: "CORTEX_STEP_TYPE_RUN_COMMAND",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-1",
-        stepIndex: 7,
-      },
-    },
-    runCommand: {
-      proposedCommandLine: "npm install",
-      cwd: "/app",
-    },
-    ...overrides,
-  };
-}
+const waitingCommand: CommandItem = {
+  kind: "command",
+  status: "waiting",
+  command: "npm install",
+  cwd: "/app",
+  approval: {
+    id: "command-1",
+    kind: "command",
+    title: "Run this command?",
+    subject: "npm install",
+    options: [
+      { id: "deny", intent: "deny", label: "Reject" },
+      { id: "allow", intent: "allow", label: "Approve" },
+    ],
+  },
+};
 
 describe("CommandCard", () => {
-  it("shows approve/reject buttons when step is WAITING", () => {
-    const onAction = vi.fn().mockResolvedValue(undefined);
-    render(
-      <CommandCard step={waitingStep()} onCommandAction={onAction} />,
-    );
+  it("offers the server's options while the command waits", () => {
+    render(<CommandCard item={waitingCommand} onRespond={vi.fn()} />);
 
-    expect(screen.getByText("Approve")).toBeInTheDocument();
-    expect(screen.getByText("Reject")).toBeInTheDocument();
+    expect(screen.getByText("npm install")).toBeInTheDocument();
+    expect(screen.getByText("/app")).toBeInTheDocument();
     expect(screen.getByText("Waiting for approval")).toBeInTheDocument();
+    expect(screen.getByText("Reject")).toHaveClass("reject");
+    expect(screen.getByText("Approve")).toHaveClass("approve");
   });
 
-  it("does not show buttons when step is not WAITING", () => {
-    const onAction = vi.fn().mockResolvedValue(undefined);
-    const step: TrajectoryStep = {
-      type: "CORTEX_STEP_TYPE_RUN_COMMAND",
-      status: "CORTEX_STEP_STATUS_DONE",
-      runCommand: { commandLine: "ls", exitCode: 0 },
-    };
-    render(<CommandCard step={step} onCommandAction={onAction} />);
+  it("offers nothing once the command runs", () => {
+    render(
+      <CommandCard
+        item={{ ...waitingCommand, status: "running" }}
+        onRespond={vi.fn()}
+      />,
+    );
 
+    expect(screen.queryByText("Approve")).not.toBeInTheDocument();
+    expect(screen.queryByText("Waiting for approval")).not.toBeInTheDocument();
+  });
+
+  it("offers nothing without a handler", () => {
+    render(<CommandCard item={waitingCommand} />);
+
+    expect(screen.queryByText("Approve")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Approve", "allow"],
+    ["Reject", "deny"],
+  ])("sends %s once and hides the buttons", async (label, optionId) => {
+    const onRespond = vi.fn().mockResolvedValue(undefined);
+    render(<CommandCard item={waitingCommand} onRespond={onRespond} />);
+
+    await userEvent.dblClick(screen.getByText(label));
+
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith({ optionId });
     expect(screen.queryByText("Approve")).not.toBeInTheDocument();
     expect(screen.queryByText("Reject")).not.toBeInTheDocument();
   });
 
-  it("does not show buttons without onCommandAction callback", () => {
-    render(<CommandCard step={waitingStep()} />);
+  it.each(["Approve", "Reject"])(
+    "lets the reader try again after %s failed",
+    async (label) => {
+      const onRespond = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue(undefined);
+      render(<CommandCard item={waitingCommand} onRespond={onRespond} />);
 
-    expect(screen.queryByText("Approve")).not.toBeInTheDocument();
-  });
+      await userEvent.click(screen.getByText(label));
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Could not send your answer. offline",
+      );
 
-  it("hides buttons after successful approval", async () => {
-    const onAction = vi.fn().mockResolvedValue(undefined);
-    render(
-      <CommandCard step={waitingStep()} onCommandAction={onAction} />,
-    );
-
-    await userEvent.click(screen.getByText("Approve"));
-
-    expect(onAction).toHaveBeenCalledWith("traj-1", 7, true);
-    expect(screen.queryByText("Approve")).not.toBeInTheDocument();
-  });
-
-  it("restores buttons after failed approval (retry path)", async () => {
-    const onAction = vi.fn().mockRejectedValue(new Error("network error"));
-    render(
-      <CommandCard step={waitingStep()} onCommandAction={onAction} />,
-    );
-
-    await userEvent.click(screen.getByText("Approve"));
-
-    // Buttons must reappear so the user can retry
-    expect(screen.getByText("Approve")).toBeInTheDocument();
-    expect(screen.getByText("Reject")).toBeInTheDocument();
-  });
-
-  it("restores buttons after failed rejection (retry path)", async () => {
-    const onAction = vi.fn().mockRejectedValue(new Error("timeout"));
-    render(
-      <CommandCard step={waitingStep()} onCommandAction={onAction} />,
-    );
-
-    await userEvent.click(screen.getByText("Reject"));
-
-    expect(onAction).toHaveBeenCalledWith("traj-1", 7, false);
-    expect(screen.getByText("Approve")).toBeInTheDocument();
-    expect(screen.getByText("Reject")).toBeInTheDocument();
-  });
-
-  it("shows proposedCommandLine when waiting", () => {
-    render(<CommandCard step={waitingStep()} />);
-
-    expect(screen.getByText("npm install")).toBeInTheDocument();
-  });
-
-  it("shows commandLine (not proposedCommandLine) when not waiting", () => {
-    const step: TrajectoryStep = {
-      type: "CORTEX_STEP_TYPE_RUN_COMMAND",
-      status: "CORTEX_STEP_STATUS_DONE",
-      runCommand: {
-        commandLine: "npm test",
-        proposedCommandLine: "npm install",
-        exitCode: 0,
-      },
-    };
-    render(<CommandCard step={step} />);
-
-    expect(screen.getByText("npm test")).toBeInTheDocument();
-  });
-});
-
-function askQuestionStep(): TrajectoryStep {
-  return {
-    type: "CORTEX_STEP_TYPE_ASK_QUESTION",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-1",
-        stepIndex: 9,
-      },
+      await userEvent.click(screen.getByText(label));
+      expect(onRespond).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     },
-  };
-}
+  );
 
-function askQuestionRequest(): AskQuestionRequest {
-  return {
-    questions: [
-      {
-        question: "Pick one",
-        options: [
-          { id: "a", text: "Alpha" },
-          { id: "b", text: "Beta" },
-        ],
-      },
-    ],
-  };
-}
-
-describe("AskQuestionCard", () => {
-  it("submits the selected option", async () => {
-    const onAskQuestion = vi.fn().mockResolvedValue(undefined);
-    render(
-      <AskQuestionCard
-        step={askQuestionStep()}
-        askQuestionRequest={askQuestionRequest()}
-        fallbackStepIndex={3}
-        onAskQuestion={onAskQuestion}
-      />,
+  it.each([
+    [undefined, []],
+    [0, ["cmd-ok"]],
+    [1, ["cmd-fail"]],
+  ])("marks the exit code %s", (exitCode, classNames) => {
+    const { container } = render(
+      <CommandCard item={{ kind: "command", command: "npm test", exitCode }} />,
     );
 
-    await userEvent.click(screen.getByText("Beta"));
-    await userEvent.click(screen.getByText("Submit"));
-
-    expect(onAskQuestion).toHaveBeenCalledWith("traj-1", 9, [
-      expect.objectContaining({
-        question: "Pick one",
-        selectedOptionIds: ["b"],
-      }),
-    ]);
+    const { classList } = container.firstElementChild!;
+    expect(
+      [...classList].filter((className) => className.startsWith("cmd-")),
+    ).toEqual(classNames);
   });
 
-  it("marks questions skipped when skipping", async () => {
-    const onAskQuestion = vi.fn().mockResolvedValue(undefined);
+  it("shows the output on request and copies it with the command", async () => {
+    const user = userEvent.setup();
     render(
-      <AskQuestionCard
-        step={askQuestionStep()}
-        askQuestionRequest={askQuestionRequest()}
-        fallbackStepIndex={3}
-        onAskQuestion={onAskQuestion}
+      <CommandCard
+        item={{ kind: "command", command: "ls", output: "file1.txt" }}
       />,
     );
+    expect(screen.queryByText("file1.txt")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("Skip"));
+    await user.click(screen.getByTitle("Toggle output"));
+    expect(screen.getByText("file1.txt")).toBeInTheDocument();
 
-    expect(onAskQuestion).toHaveBeenCalledWith("traj-1", 9, [
-      expect.objectContaining({
-        question: "Pick one",
-        selectedOptionIds: [],
-        skipped: true,
-      }),
-    ]);
+    await user.click(screen.getByTitle("Copy"));
+    expect(await navigator.clipboard.readText()).toBe("$ ls\nfile1.txt");
   });
 });

@@ -1,0 +1,172 @@
+/** Groups the steps of a conversation into turns: a message and what came of it. */
+
+import { createHash } from "node:crypto";
+import type { UserMessageItem } from "../../contract/index.js";
+import type { StoredImage } from "../turn-images.js";
+import { RUN_STATUS } from "./conversations.js";
+import { stepsToItems } from "./items.js";
+import {
+  CANCELED,
+  DONE,
+  FAILED,
+  WAITING,
+  isPlannerResponse,
+  isUserMessage,
+  type NativeStep,
+} from "./steps.js";
+
+export interface NativeTurn {
+  /** The same on every read. */
+  id: string;
+  /** Position of the first step, which is the user's message. */
+  index: number;
+  steps: NativeStep[];
+}
+
+export type TurnOutcome =
+  | { status: "running" | "completed" | "canceled" | "interrupted" }
+  | { status: "failed"; message: string };
+
+/**
+ * Steps before the first message belong to a turn that started before `offset`.
+ *
+ * @param knownId A turn that is there even when its message cannot be read.
+ */
+export function splitTurns(
+  offset: number,
+  steps: NativeStep[],
+  knownId?: string,
+): NativeTurn[] {
+  const turns: NativeTurn[] = [];
+  steps.forEach((step, position) => {
+    const index = offset + position;
+    if (isUserMessage(step)) {
+      turns.push({ id: turnId(index, step), index, steps: [] });
+    } else if (knownId && step._corrupted && index === positionOf(knownId)) {
+      turns.push({ id: knownId, index, steps: [] });
+    }
+    turns.at(-1)?.steps.push(step);
+  });
+  return turns;
+}
+
+/**
+ * The position alone is not enough, because another message can take it after
+ * an undo. The time of the message tells the two apart.
+ */
+function turnId(index: number, message: NativeStep): string {
+  const { createdAt } = message.metadata ?? {};
+  const hash = () =>
+    createHash("sha256").update(textOf(message)).digest("hex").slice(0, 16);
+  return turnIdAt(index, createdAt) ?? `${index}-${hash()}`;
+}
+
+/** The ID of a turn whose message is at this place and from this time. */
+export function turnIdAt(
+  index: number,
+  createdAt: string | undefined,
+): string | undefined {
+  const time = isoTime(createdAt);
+  return time && `${index}-${time}`;
+}
+
+export const positionOf = (turnId: string): number =>
+  Number.parseInt(turnId, 10);
+
+/** The ID says it as well, for a message that cannot be read. */
+export function startOf({ id, steps: [message] }: NativeTurn) {
+  return isoTime(
+    message._corrupted
+      ? id.slice(id.indexOf("-") + 1)
+      : message.metadata?.createdAt,
+  );
+}
+
+export function promptOf({ steps: [message] }: NativeTurn): string {
+  return textOf(message);
+}
+
+const textOf = (message: NativeStep): string => itemOf(message)?.text ?? "";
+
+function itemOf(message: NativeStep): UserMessageItem | undefined {
+  const [item] = stepsToItems([message]);
+  return item.kind === "user_message" ? item : undefined;
+}
+
+export function imagesOf({ steps: [message] }: NativeTurn): StoredImage[] {
+  const { attachments = [] } = itemOf(message) ?? {};
+  const others = (message.userInput?.media?.length ?? 0) - attachments.length;
+  return [...attachments, ...Array<undefined>(others).fill(undefined)];
+}
+
+/** The last text of the agent. In a finished turn, that is its answer. */
+export function answerOf({ steps }: NativeTurn): string {
+  const texts = stepsToItems(steps).flatMap((item) =>
+    item.kind === "agent_message" && item.text ? [item.text] : [],
+  );
+  return texts.at(-1) ?? "";
+}
+
+/**
+ * How a turn went, or that it still goes on.
+ *
+ * @param runStatus What the agent does now. It always works on the newest turn,
+ *   so leave this out for an older one.
+ */
+export function outcomeOf(
+  { steps }: NativeTurn,
+  runStatus?: string,
+): TurnOutcome {
+  // The agent can rest while it waits for the human.
+  const isWaiting =
+    runStatus === RUN_STATUS.IDLE &&
+    steps.some(({ status }) => status === WAITING);
+  if (isWaiting || runStatus === RUN_STATUS.RUNNING)
+    return { status: "running" };
+
+  const lastResponse = steps.map(isPlannerResponse).lastIndexOf(true);
+  const ending = steps.slice(Math.max(lastResponse, 1));
+  const problem = ending
+    .map(problemOf)
+    .find((message) => message !== undefined);
+  if (problem !== undefined || runStatus === RUN_STATUS.ERROR) {
+    return {
+      status: "failed",
+      message:
+        problem ||
+        "Antigravity reported an error. Open the conversation there to see it.",
+    };
+  }
+  if (ending.some(({ status }) => status === CANCELED))
+    return { status: "canceled" };
+
+  // The agent answers when it has called its last tool.
+  const response = steps.at(lastResponse);
+  const isAnswer =
+    lastResponse > 0 &&
+    response?.status === DONE &&
+    !response.plannerResponse?.toolCalls?.length &&
+    !ending.some(
+      ({ metadata, _corrupted }) => metadata?.toolCall || _corrupted,
+    );
+  return { status: isAnswer ? "completed" : "interrupted" };
+}
+
+/**
+ * Set when this step is an error of the agent, and empty when it gives no
+ * reason. A tool that fails is none, because the agent goes on after it.
+ */
+function problemOf(step: NativeStep): string | undefined {
+  const isError =
+    step.type === "CORTEX_STEP_TYPE_ERROR_MESSAGE" ||
+    (isPlannerResponse(step) && step.status === FAILED);
+  if (!isError) return undefined;
+  const { userErrorMessage, shortError } =
+    step.errorMessage?.error ?? step.error ?? {};
+  return userErrorMessage || shortError || "";
+}
+
+export function isoTime(time: string | undefined): string | undefined {
+  const date = new Date(time ?? NaN);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}

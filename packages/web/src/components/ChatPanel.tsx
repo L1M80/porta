@@ -1,39 +1,24 @@
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useMemo,
-} from "react";
-import { createPortal } from "react-dom";
+import { Fragment, memo, useEffect, useRef, useState, useMemo } from "react";
 
 import { useChatNotifications } from "../hooks/useChatNotifications";
-import { useStepsStream } from "../hooks/useStepsStream";
-import { stepsToMessages } from "../transforms/stepsToMessages";
+import { useTranscriptStream } from "../hooks/useTranscriptStream";
+import { itemsToMessages } from "../transforms/itemsToMessages";
 import {
   isUnconfirmedOptimisticMessage,
   mergeOptimisticMessages,
 } from "../utils/optimisticMessages";
+import { dataUrl } from "../utils/imageAttachments";
 import { renderMarkdown } from "../utils/markdown";
 import { MarkdownContent } from "./MarkdownContent";
-import {
-  AskQuestionCard,
-  CommandCard,
-  CodeActionCard,
-  FilePermissionCard,
-  PermissionCard,
-  SubagentCard,
-} from "./StepCards";
-import { getAskQuestionRequest, getFilePermissionRequest, getPermissionRequest } from "../utils/stepCards";
+import { ApprovalCard } from "./ApprovalCard";
+import { ChatArea } from "./ChatArea";
+import { CommandCard, FileChangeCard, SubagentCard } from "./ItemCards";
+import { Thumbnails } from "./Thumbnails";
 import {
   IconCopy,
   IconCheck,
   IconUndo,
   IconSearch,
-  IconFile,
   IconFileSearch,
   IconFolder,
   IconList,
@@ -42,30 +27,23 @@ import {
   IconAlertTriangle,
   IconChevron,
 } from "./Icons";
-import type { AskQuestionEntry, ChatMessage, TargetApp } from "../types";
+import type {
+  ApprovalRequest,
+  ApprovalResponse,
+  TranscriptItem,
+} from "../contract";
+import type { CardItem, ChatMessage, TargetApp } from "../types";
+
+type RespondToApproval = (
+  approvalId: string,
+  response: ApprovalResponse,
+) => Promise<void>;
 
 interface Props {
   cascadeId: string;
   targetApp?: TargetApp;
   onRevert: (stepIndex: number, editText?: string) => void;
-  onFilePermission: (
-    trajectoryId: string,
-    stepIndex: number,
-    allow: boolean,
-    scope: number,
-    absolutePathUri: string,
-  ) => void;
-  onCommandAction?: (
-    trajectoryId: string,
-    stepIndex: number,
-    approved: boolean,
-  ) => Promise<void>;
-  onAskQuestion?: (
-    trajectoryId: string,
-    stepIndex: number,
-    responses: AskQuestionEntry[],
-    cancelled?: boolean,
-  ) => Promise<void>;
+  onRespond: RespondToApproval;
   onConfirmOptimistic?: (ids: string[]) => void;
   optimisticMessages?: ChatMessage[];
   refreshKey?: number;
@@ -146,27 +124,6 @@ function ImplementationPlanBlock({
   );
 }
 
-function textFromStepItems(items?: { text?: string }[]): string {
-  if (!items) return "";
-  return items
-    .filter((item) => item.text?.trim())
-    .map((item) => item.text!.trim())
-    .join("\n\n");
-}
-
-function implementationPlanFromStep(step: ChatMessage["step"]): string {
-  const plannerResponse = step?.plannerResponse;
-  if (!plannerResponse) return "";
-
-  const thinking = plannerResponse.thinking?.trim();
-  if (thinking) return plannerResponse.thinking ?? "";
-
-  const itemText = textFromStepItems(plannerResponse.items);
-  if (!plannerResponse.modifiedResponse?.trim() && itemText) return itemText;
-
-  return "";
-}
-
 interface LiveImplementationPlan {
   plan: string;
   duration?: string;
@@ -174,16 +131,16 @@ interface LiveImplementationPlan {
 }
 
 function latestImplementationPlan(
-  steps: ChatMessage["step"][],
+  items: TranscriptItem[],
+  offset: number,
 ): LiveImplementationPlan | null {
-  for (let index = steps.length - 1; index >= 0; index--) {
-    const step = steps[index];
-    const plan = implementationPlanFromStep(step);
-    if (plan.trim()) {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind === "agent_message" && item.plan?.trim()) {
       return {
-        plan,
-        duration: step?.plannerResponse?.thinkingDuration,
-        stepIndex: index,
+        plan: item.plan,
+        duration: item.reasoningDuration,
+        stepIndex: offset + index,
       };
     }
   }
@@ -191,29 +148,17 @@ function latestImplementationPlan(
   return null;
 }
 
-/** Map icon key → Lucide component */
-function MsgIcon({ name }: { name?: string }) {
-  if (!name) return null;
-  const s = 12;
-  switch (name) {
-    case "search":
-      return <IconSearch size={s} />;
-    case "eye":
-      return <IconEye size={s} />;
-    case "file":
-      return <IconFile size={s} />;
-    case "file-search":
-      return <IconFileSearch size={s} />;
-    case "folder":
-      return <IconFolder size={s} />;
-    case "list":
-      return <IconList size={s} />;
-    case "alert":
-      return <IconAlertTriangle size={s} />;
-    default:
-      return null;
-  }
-}
+/** A message whose icon is not listed shows only its text. */
+const MESSAGE_ICONS: Partial<
+  Record<NonNullable<ChatMessage["icon"]>, typeof IconSearch>
+> = {
+  search: IconSearch,
+  read: IconEye,
+  outline: IconList,
+  inspect: IconFileSearch,
+  list: IconFolder,
+  alert: IconAlertTriangle,
+};
 
 function PinnedImplementationPlanMessage({
   implementationPlan,
@@ -239,115 +184,69 @@ function PinnedImplementationPlanMessage({
   );
 }
 
+function ItemCard({
+  item,
+  onRespond,
+}: {
+  item: CardItem;
+  onRespond: RespondToApproval;
+}) {
+  const respondTo =
+    ({ id }: ApprovalRequest) =>
+    (response: ApprovalResponse) =>
+      onRespond(id, response);
+
+  switch (item.kind) {
+    case "approval":
+      return (
+        <ApprovalCard
+          request={item.request}
+          waiting={item.status === "waiting"}
+          onRespond={respondTo(item.request)}
+        />
+      );
+    case "command":
+      return (
+        <CommandCard
+          item={item}
+          onRespond={item.approval && respondTo(item.approval)}
+        />
+      );
+    case "file_change":
+      return <FileChangeCard item={item} />;
+    case "subagent":
+      return <SubagentCard item={item} />;
+  }
+}
+
 function SystemMessage({
   msg,
-  onFilePermission,
-  onCommandAction,
-  onAskQuestion,
+  onRespond,
 }: {
   msg: ChatMessage;
-  onFilePermission: (
-    trajectoryId: string,
-    stepIndex: number,
-    allow: boolean,
-    scope: number,
-    absolutePathUri: string,
-  ) => void;
-  onCommandAction?: (
-    trajectoryId: string,
-    stepIndex: number,
-    approved: boolean,
-  ) => Promise<void>;
-  onAskQuestion?: (
-    trajectoryId: string,
-    stepIndex: number,
-    responses: AskQuestionEntry[],
-    cancelled?: boolean,
-  ) => Promise<void>;
+  onRespond: RespondToApproval;
 }) {
   const renderedContent = useMemo(
-    () => renderMarkdown(msg.content ?? ""),
+    () => renderMarkdown(msg.content),
     [msg.content],
   );
 
-  if (msg.step) {
-    // File permission request — render dedicated card
-    if (msg.type === "CORTEX_STEP_TYPE_FILE_PERMISSION") {
-      const fpr = getFilePermissionRequest(msg.step);
-      if (fpr) {
-        return (
-          <div className="message system">
-            <FilePermissionCard
-              step={msg.step}
-              permissionRequest={fpr}
-              onFilePermission={onFilePermission}
-              onGenericPermission={onCommandAction}
-            />
-          </div>
-        );
-      }
-    }
-    if (msg.type === "CORTEX_STEP_TYPE_PERMISSION") {
-      const permission = getPermissionRequest(msg.step);
-      if (permission) {
-        return (
-          <div className="message system">
-            <PermissionCard
-              key={JSON.stringify(permission)}
-              step={msg.step}
-              permissionRequest={permission}
-              fallbackStepIndex={msg.stepIndex}
-              onPermission={onCommandAction}
-            />
-          </div>
-        );
-      }
-    }
-    if (msg.type === "CORTEX_STEP_TYPE_ASK_QUESTION") {
-      const askQuestion = getAskQuestionRequest(msg.step);
-      if (askQuestion) {
-        return (
-          <div className="message system">
-            <AskQuestionCard
-              step={msg.step}
-              askQuestionRequest={askQuestion}
-              fallbackStepIndex={msg.stepIndex}
-              onAskQuestion={onAskQuestion}
-            />
-          </div>
-        );
-      }
-    }
-    if (msg.type === "CORTEX_STEP_TYPE_RUN_COMMAND") {
-      return (
-        <div className="message system">
-          <CommandCard step={msg.step} onCommandAction={onCommandAction} />
-        </div>
-      );
-    }
-    if (msg.type === "CORTEX_STEP_TYPE_CODE_ACTION") {
-      return (
-        <div className="message system">
-          <CodeActionCard step={msg.step} />
-        </div>
-      );
-    }
-    if (msg.type === "CORTEX_STEP_TYPE_SUBAGENT") {
-      return (
-        <div className="message system">
-          <SubagentCard step={msg.step} data={msg.subagent} />
-        </div>
-      );
-    }
+  if (msg.item) {
+    return (
+      <div className="message system">
+        <ItemCard item={msg.item} onRespond={onRespond} />
+      </div>
+    );
   }
 
+  const Icon = msg.icon && MESSAGE_ICONS[msg.icon];
   return (
     <div className="message system">
       <div className="chat-block step-card info-card">
         <div className="step-card-header">
-          {msg.icon && (
+          {Icon && (
             <span className="step-card-icon">
-              <MsgIcon name={msg.icon} />
+              <Icon size={12} />
             </span>
           )}
           <span
@@ -356,46 +255,6 @@ function SystemMessage({
           />
         </div>
       </div>
-    </div>
-  );
-}
-
-interface MediaItem {
-  mimeType?: string;
-  inlineData?: string;
-  payload?: { case?: string; value?: string };
-}
-
-/** Render media thumbnails from a user message */
-function MediaThumbs({
-  media,
-  onImageClick,
-}: {
-  media: unknown[];
-  onImageClick?: (src: string) => void;
-}) {
-  return (
-    <div className="message-media">
-      {media.map((m, i) => {
-        const item = m as MediaItem;
-        const mimeType = item.mimeType ?? "image/png";
-        const inlineData =
-          item.inlineData ??
-          (item.payload?.case === "inlineData"
-            ? item.payload.value
-            : undefined);
-        if (!inlineData) return null;
-        const src = `data:${mimeType};base64,${inlineData}`;
-        return (
-          <img
-            key={i}
-            src={src}
-            alt="attachment"
-            className="message-media-thumb"
-            onClick={() => onImageClick?.(src)}
-          />
-        );
-      })}
     </div>
   );
 }
@@ -426,7 +285,6 @@ interface MessageBubbleProps {
   isUnconfirmed: boolean;
   suppressImplementationPlan?: boolean;
   onRevert: (stepIndex: number, editText?: string) => void;
-  onImageClick: (src: string) => void;
 }
 
 const MessageBubble = memo(
@@ -436,7 +294,6 @@ const MessageBubble = memo(
     isUnconfirmed,
     suppressImplementationPlan = false,
     onRevert,
-    onImageClick,
   }: MessageBubbleProps) {
     const renderedContent = useMemo(
       () => (msg.content ? renderMarkdown(msg.content) : ""),
@@ -448,7 +305,7 @@ const MessageBubble = memo(
     if (
       !showImplementationPlan &&
       !msg.content &&
-      (!msg.media || msg.media.length === 0)
+      (!msg.attachments || msg.attachments.length === 0)
     ) {
       return null;
     }
@@ -464,8 +321,8 @@ const MessageBubble = memo(
               duration={msg.thinkingDuration}
             />
           )}
-          {msg.media && msg.media.length > 0 && (
-            <MediaThumbs media={msg.media} onImageClick={onImageClick} />
+          {msg.attachments && msg.attachments.length > 0 && (
+            <Thumbnails urls={msg.attachments.map(dataUrl)} />
           )}
           {msg.content && <MarkdownContent html={renderedContent} />}
           {msg.content && (
@@ -500,72 +357,17 @@ const MessageBubble = memo(
     prev.msg.thinkingDuration === next.msg.thinkingDuration &&
     prev.msg.stepIndex === next.msg.stepIndex &&
     prev.msg.role === next.msg.role &&
-    prev.msg.media === next.msg.media &&
+    prev.msg.attachments === next.msg.attachments &&
     prev.isLocked === next.isLocked &&
     prev.isUnconfirmed === next.isUnconfirmed &&
     prev.suppressImplementationPlan === next.suppressImplementationPlan,
 );
 
-/** Fullscreen image lightbox with swipe-down-to-dismiss */
-function Lightbox({ src, onClose }: { src: string; onClose: () => void }) {
-  const [dragY, setDragY] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const startY = useRef(0);
-  const DISMISS_THRESHOLD = 120;
-
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    startY.current = e.touches[0].clientY;
-    setDragging(true);
-  }, []);
-
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    const dy = e.touches[0].clientY - startY.current;
-    // Only allow downward drag
-    setDragY(Math.max(0, dy));
-  }, []);
-
-  const handleTouchEnd = useCallback(() => {
-    setDragging(false);
-    if (dragY > DISMISS_THRESHOLD) {
-      onClose();
-    } else {
-      setDragY(0);
-    }
-  }, [dragY, onClose]);
-
-  const progress = Math.min(dragY / DISMISS_THRESHOLD, 1);
-  const overlayOpacity = 0.9 - progress * 0.5;
-
-  return (
-    <div
-      className="lightbox-overlay"
-      style={{ backgroundColor: `rgba(0, 0, 0, ${overlayOpacity})` }}
-      onClick={onClose}
-    >
-      <img
-        src={src}
-        className="lightbox-img"
-        alt="Expanded"
-        style={{
-          transform: `translateY(${dragY}px) scale(${1 - progress * 0.1})`,
-          transition: dragging ? "none" : "transform 0.25s ease-out",
-        }}
-        onClick={(e) => e.stopPropagation()}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-      />
-    </div>
-  );
-}
-
 export function ChatPanel({
   cascadeId,
   targetApp = "all",
   onRevert,
-  onFilePermission,
-  onCommandAction,
-  onAskQuestion,
+  onRespond,
   onConfirmOptimistic,
   optimisticMessages = [],
   refreshKey = 0,
@@ -577,26 +379,27 @@ export function ChatPanel({
   onSidebarRefresh,
 }: Props) {
   const {
-    steps: rawSteps,
+    items,
+    offset,
     loading,
+    loadFailed,
+    versionProblem,
     refresh,
     hardRefresh,
     hasMore,
-    loadingOlder,
     loadOlder,
     wsRunning,
-  } = useStepsStream(
+  } = useTranscriptStream(
     cascadeId,
     totalStepCount,
     onSidebarRefresh,
-    isConversationRunning,
     browserNotificationsEnabled,
     targetApp,
   );
 
   useChatNotifications({
     cascadeId,
-    steps: rawSteps,
+    items,
     loading,
     wsRunning,
     isConversationRunning,
@@ -627,20 +430,13 @@ export function ChatPanel({
     }
   }, [hardRefreshKey, hardRefresh]);
 
-  // Reset scroll state when switching chats
-  const prevCascadeRef = useRef(cascadeId);
-  useEffect(() => {
-    if (cascadeId !== prevCascadeRef.current) {
-      prevCascadeRef.current = cascadeId;
-      didInitialScroll.current = false;
-      setPinnedImplementationPlanStepIndex(null);
-    }
-  }, [cascadeId]);
-
-  const serverMessages = useMemo(() => stepsToMessages(rawSteps), [rawSteps]);
+  const serverMessages = useMemo(
+    () => itemsToMessages(items, offset),
+    [items, offset],
+  );
   const liveImplementationPlan = useMemo(
-    () => latestImplementationPlan(rawSteps),
-    [rawSteps],
+    () => latestImplementationPlan(items, offset),
+    [items, offset],
   );
   const {
     messages,
@@ -676,155 +472,31 @@ export function ChatPanel({
     );
   }, [messages, pinnedImplementationPlan]);
 
-  useEffect(() => {
-    if (liveImplementationPlanActive && liveImplementationPlan) {
-      setPinnedImplementationPlanStepIndex(liveImplementationPlan.stepIndex);
-    }
-  }, [liveImplementationPlanActive, liveImplementationPlan]);
+  // A plan that was live stays pinned after the run.
+  if (
+    liveImplementationPlanActive &&
+    pinnedImplementationPlanStepIndex !== liveImplementationPlan.stepIndex
+  ) {
+    setPinnedImplementationPlanStepIndex(liveImplementationPlan.stepIndex);
+  }
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const innerRef = useRef<HTMLDivElement>(null);
-  const didInitialScroll = useRef(false);
-  const isNearBottom = useRef(true);
-  const showScrollBtnRef = useRef(false);
-  const [showScrollBtn, setShowScrollBtn] = useState(false);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-  const prevMsgCount = useRef(messages.length);
-  const suppressScroll = useRef(false);
-
-  // Auto-scroll: on first render (instant) and when new messages arrive while near bottom
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-
-    if (!didInitialScroll.current && messages.length > 0) {
-      // eslint-disable-next-line react-hooks/immutability
-      didInitialScroll.current = true;
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
-
-    // New messages arrived and user was near the bottom → follow
-    if (messages.length > prevMsgCount.current && isNearBottom.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-    prevMsgCount.current = messages.length;
-  }, [messages.length]);
-
-  // Keep scroll at bottom if content resizes (e.g., images loading, markdown expanding)
-  useLayoutEffect(() => {
-    const innerEl = innerRef.current;
-    const scrollEl = scrollRef.current;
-    if (!innerEl || !scrollEl || typeof ResizeObserver === "undefined") return;
-
-    const observer = new ResizeObserver(() => {
-      if (didInitialScroll.current && isNearBottom.current && !suppressScroll.current) {
-        scrollEl.scrollTop = scrollEl.scrollHeight;
-      }
-    });
-
-    observer.observe(innerEl);
-    return () => observer.disconnect();
-  }, []);
-
-  // Lazy load older steps when user scrolls to top
-  const loadOlderLock = useRef(false);
-  const handleScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el || suppressScroll.current) return;
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-
-    // Only trigger re-render when the button visibility actually changes
-    const shouldShow = distFromBottom > 200;
-    if (shouldShow !== showScrollBtnRef.current) {
-      showScrollBtnRef.current = shouldShow;
-      setShowScrollBtn(shouldShow);
-    }
-    isNearBottom.current = distFromBottom < 100;
-
-    // Trigger lazy load when near the top (only after initial scroll-to-bottom)
-    if (
-      didInitialScroll.current &&
-      el.scrollTop < 200 &&
-      hasMore &&
-      !loadingOlder &&
-      !loadOlderLock.current
-    ) {
-      loadOlderLock.current = true;
-      const prevHeight = el.scrollHeight;
-      suppressScroll.current = true;
-      loadOlder().then((count) => {
-        if (count > 0 && scrollRef.current) {
-          // Preserve scroll position: offset by the height of prepended content
-          requestAnimationFrame(() => {
-            if (scrollRef.current) {
-              const newHeight = scrollRef.current.scrollHeight;
-              scrollRef.current.scrollTop += newHeight - prevHeight;
-            }
-            // Allow one more frame for the browser to settle before re-enabling
-            requestAnimationFrame(() => {
-              suppressScroll.current = false;
-              loadOlderLock.current = false;
-            });
-          });
-        } else {
-          suppressScroll.current = false;
-          loadOlderLock.current = false;
-        }
-      });
-    }
-  }, [hasMore, loadingOlder, loadOlder]);
-
-  const scrollToBottom = useCallback(() => {
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      behavior: "smooth",
-    });
-  }, []);
-
-  // Prevent infinite retry of broken images rendered from markdown.
-  // When an <img> 404s, mark it so subsequent re-renders don't re-request it.
-  const failedImages = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const el = innerRef.current;
-    if (!el) return;
-    const imgs = el.querySelectorAll<HTMLImageElement>(
-      ".message-body img:not([data-failed])",
+  const problem =
+    versionProblem ??
+    (loadFailed && messages.length === 0
+      ? "Could not load this chat. Trying again…"
+      : null);
+  if (problem) {
+    return (
+      <div className="chat-area">
+        <div className="chat-empty" role="alert">
+          <div className="chat-empty-icon">
+            <IconAlertTriangle size={48} />
+          </div>
+          <div className="chat-empty-text chat-problem-text">{problem}</div>
+        </div>
+      </div>
     );
-    imgs.forEach((img) => {
-      // If this src already failed, kill it immediately
-      if (failedImages.current.has(img.src)) {
-        img.dataset.failed = "1";
-        img.removeAttribute("src");
-        img.alt = "⚠ Image not found";
-        return;
-      }
-      img.addEventListener(
-        "error",
-        () => {
-          failedImages.current.add(img.src);
-          img.dataset.failed = "1";
-          img.removeAttribute("src");
-          img.alt = "⚠ Image not found";
-        },
-        { once: true },
-      );
-    });
-  });
-
-  // Open lightbox when clicking markdown-rendered <img> in message bodies.
-  // Uses React onClick (synthetic event delegation) so it survives dangerouslySetInnerHTML DOM replacement.
-  const handleImgClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (
-      target.tagName === "IMG" &&
-      target.closest(".message-body") &&
-      !target.hasAttribute("data-failed")
-    ) {
-      e.preventDefault();
-      setLightboxSrc((target as HTMLImageElement).src);
-    }
-  }, []);
+  }
 
   if (loading && messages.length === 0) {
     return (
@@ -836,7 +508,8 @@ export function ChatPanel({
     );
   }
 
-  if (messages.length === 0) {
+  // The last items can all be without anything to show.
+  if (messages.length === 0 && !hasMore) {
     return (
       <div className="chat-area">
         <div className="chat-empty">
@@ -850,101 +523,66 @@ export function ChatPanel({
   }
 
   return (
-    <div
-      className="chat-area"
-      ref={scrollRef}
-      onScroll={handleScroll}
-      onTouchMove={() => {
-        // Dismiss iOS keyboard when scrolling chat area
-        const el = document.activeElement;
-        if (
-          el instanceof HTMLTextAreaElement ||
-          el instanceof HTMLInputElement
-        ) {
-          el.blur();
-        }
-      }}
+    <ChatArea
+      count={messages.length}
+      hasMore={hasMore}
+      loadOlder={loadOlder}
     >
-      <div className="chat-area-inner" ref={innerRef} onClick={handleImgClick}>
-        {loadingOlder && (
-          <div className="loading-older">
-            <div className="loading-spinner" />
-          </div>
-        )}
+      {messages.map((msg, i) => {
+        // Without `i`, cards keep their state when older items load above.
+        const messageKey =
+          msg.optimisticId ??
+          (msg.stepIndex >= 0 ? msg.stepIndex : `local-${i}`);
+        const pinnedPlanNode =
+          pinnedImplementationPlan &&
+          i === pinnedPlanInsertBeforeMessageIndex ? (
+            <PinnedImplementationPlanMessage
+              implementationPlan={pinnedImplementationPlan}
+              live={liveImplementationPlanActive}
+            />
+          ) : null;
 
-        {messages.map((msg, i) => {
-          const messageKey = msg.optimisticId ?? `${msg.stepIndex}-${i}`;
-          const pinnedPlanNode =
-            pinnedImplementationPlan &&
-            i === pinnedPlanInsertBeforeMessageIndex ? (
-              <PinnedImplementationPlanMessage
-                implementationPlan={pinnedImplementationPlan}
-                live={liveImplementationPlanActive}
-              />
-            ) : null;
-
-          if (msg.role === "system") {
-            return (
-              <Fragment key={messageKey}>
-                {pinnedPlanNode}
-                <SystemMessage
-                  msg={msg}
-                  onFilePermission={onFilePermission}
-                  onCommandAction={onCommandAction}
-                  onAskQuestion={onAskQuestion}
-                />
-              </Fragment>
-            );
-          }
-
+        if (msg.role === "system") {
           return (
             <Fragment key={messageKey}>
               {pinnedPlanNode}
-              <MessageBubble
-                msg={msg}
-                isLocked={isLocked}
-                isUnconfirmed={isUnconfirmedOptimisticMessage(msg)}
-                suppressImplementationPlan={
-                  pinnedImplementationPlan?.stepIndex === msg.stepIndex
-                }
-                onRevert={onRevert}
-                onImageClick={setLightboxSrc}
-              />
+              <SystemMessage msg={msg} onRespond={onRespond} />
             </Fragment>
           );
-        })}
-        {pinnedImplementationPlan && pinnedPlanInsertBeforeMessageIndex < 0 && (
-          <PinnedImplementationPlanMessage
-            implementationPlan={pinnedImplementationPlan}
-            live={liveImplementationPlanActive}
-          />
-        )}
-        {showTyping && (
-          <div className="message assistant">
-            <div className="message-body">
-              <div className="typing-indicator">
-                <span />
-                <span />
-                <span />
-              </div>
+        }
+
+        return (
+          <Fragment key={messageKey}>
+            {pinnedPlanNode}
+            <MessageBubble
+              msg={msg}
+              isLocked={isLocked}
+              isUnconfirmed={isUnconfirmedOptimisticMessage(msg)}
+              suppressImplementationPlan={
+                pinnedImplementationPlan?.stepIndex === msg.stepIndex
+              }
+              onRevert={onRevert}
+            />
+          </Fragment>
+        );
+      })}
+      {pinnedImplementationPlan && pinnedPlanInsertBeforeMessageIndex < 0 && (
+        <PinnedImplementationPlanMessage
+          implementationPlan={pinnedImplementationPlan}
+          live={liveImplementationPlanActive}
+        />
+      )}
+      {showTyping && (
+        <div className="message assistant">
+          <div className="message-body">
+            <div className="typing-indicator">
+              <span />
+              <span />
+              <span />
             </div>
           </div>
-        )}
-      </div>
-      {showScrollBtn && (
-        <button
-          className="scroll-to-bottom-btn"
-          onClick={scrollToBottom}
-          aria-label="Scroll to bottom"
-        >
-          ↓
-        </button>
+        </div>
       )}
-      {lightboxSrc &&
-        createPortal(
-          <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />,
-          document.body,
-        )}
-    </div>
+    </ChatArea>
   );
 }

@@ -1,4 +1,38 @@
+import { CONTRACT_VERSION } from "../contract";
+import type { RespondToConversationApproval, TranscriptPage } from "../contract";
+
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
+
+const apiUrl = (path: string): string => `${API_BASE}${path}`;
+
+export class HttpError extends Error {
+  readonly status: number;
+  /** The explanation the server sent. */
+  readonly detail: string;
+
+  constructor(status: number, detail: string) {
+    super(`API ${status}: ${detail}`);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+/** This app cannot read what the server sends. The message says what to do. */
+export class ContractMismatchError extends Error {
+  /** Servers from before the contract do not report a version. */
+  constructor(serverVersion = 0) {
+    super(
+      serverVersion < CONTRACT_VERSION
+        ? "Your Porta server is older than this app. Update the server, then reload this page."
+        : "This app is older than your Porta server. Update the app, then reload this page.",
+    );
+  }
+}
+
+export function webSocketUrl(path: string): string {
+  const origin = API_BASE || window.location.origin;
+  return `${origin.replace(/^http/, "ws")}${path}`;
+}
 
 function previewBody(text: string): string {
   const singleLine = text.replace(/\s+/g, " ").trim();
@@ -28,7 +62,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...((options.headers as Record<string, string>) ?? {}),
   };
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(apiUrl(path), {
     cache: "no-store",
     ...options,
     headers,
@@ -46,7 +80,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         : body;
     }
     // The server of the web app says nothing more when Porta does not answer it.
-    throw new Error(`API ${res.status}: ${msg || "Porta cannot be reached."}`);
+    throw new HttpError(res.status, msg || "Porta cannot be reached.");
   }
 
   const contentType = res.headers.get("content-type") ?? "";
@@ -66,20 +100,34 @@ export const api = {
   conversations: () =>
     request<import("../types").ConversationsResponse>("/api/conversations"),
 
-  getConversation: (cascadeId: string) =>
-    request<import("../types").ConversationDetail>(
-      `/api/conversations/${cascadeId}`,
-    ),
-
-  /** Fetch steps with optional limit or tail. Returns { steps, offset, stepCount? }. */
-  getSteps: (cascadeId: string, offset?: number, limit?: number, tail?: number) => {
+  /** Rejects with a `ContractMismatchError` when the versions do not match. */
+  getItems: async (
+    cascadeId: string,
+    offset?: number,
+    limit?: number,
+    tail?: number,
+  ): Promise<TranscriptPage> => {
     const params = new URLSearchParams();
     if (offset !== undefined) params.set("offset", String(offset));
     if (limit !== undefined) params.set("limit", String(limit));
     if (tail !== undefined) params.set("tail", String(tail));
-    return request<import("../types").StepsPageResponse>(
-      `/api/conversations/${cascadeId}/steps?${params}`,
-    );
+
+    let page: TranscriptPage;
+    try {
+      page = await request<TranscriptPage>(
+        `/api/conversations/${cascadeId}/items?${params}`,
+      );
+    } catch (err) {
+      // Servers from before the contract do not have this endpoint.
+      if (err instanceof HttpError && err.status === 404) {
+        throw new ContractMismatchError();
+      }
+      throw err;
+    }
+    if (page.contractVersion !== CONTRACT_VERSION) {
+      throw new ContractMismatchError(page.contractVersion);
+    }
+    return page;
   },
 
   getWorkspaces: () =>
@@ -120,55 +168,10 @@ export const api = {
   stop: (cascadeId: string) =>
     request(`/api/conversations/${cascadeId}/stop`, { method: "POST" }),
 
-  filePermission: (
-    cascadeId: string,
-    trajectoryId: string,
-    stepIndex: number,
-    allow: boolean,
-    scope: number,
-    absolutePathUri: string,
-  ) =>
-    request(`/api/conversations/${cascadeId}/file-permission`, {
+  respondToApproval: (cascadeId: string, body: RespondToConversationApproval) =>
+    request(`/api/conversations/${cascadeId}/approvals`, {
       method: "POST",
-      body: JSON.stringify({
-        trajectoryId,
-        stepIndex,
-        allow,
-        scope,
-        absolutePathUri,
-      }),
-    }),
-
-  commandAction: (
-    cascadeId: string,
-    trajectoryId: string,
-    stepIndex: number,
-    approved: boolean,
-  ) =>
-    request(`/api/conversations/${cascadeId}/command-action`, {
-      method: "POST",
-      body: JSON.stringify({
-        trajectoryId,
-        stepIndex,
-        approved,
-      }),
-    }),
-
-  askQuestion: (
-    cascadeId: string,
-    trajectoryId: string,
-    stepIndex: number,
-    responses: import("../types").AskQuestionEntry[],
-    cancelled = false,
-  ) =>
-    request(`/api/conversations/${cascadeId}/ask-question`, {
-      method: "POST",
-      body: JSON.stringify({
-        trajectoryId,
-        stepIndex,
-        responses,
-        cancelled,
-      }),
+      body: JSON.stringify(body),
     }),
 
   revert: (cascadeId: string, stepIndex: number, model?: string) =>

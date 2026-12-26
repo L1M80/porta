@@ -7,12 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A question from Antigravity now also triggers the optional browser
+  notification. (#156)
+
 ### Changed
 
+- The proxy translates what Antigravity sends into a versioned contract, and the
+  web app renders only that. Update the proxy together with the web app: the new
+  web app asks for it when it meets an older proxy. An older web app keeps
+  working with the new proxy. (#156)
 - Requests that change something need the content type `application/json`. This
   matters only if you use the API with your own scripts.
 - Warnings and errors of the proxy also appear in the terminal, not only in
   `logs/proxy.log`.
+- A permission request shows the whole path. (#156)
+- Pictures from other websites appear as links. Files on your machine still
+  appear as pictures. (#156)
 
 ### Fixed
 
@@ -20,12 +32,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its conversations of every project.
 - On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
   the name of its program (`agy`).
+- Revert works in conversations with more than 100 steps. (#156)
+- When you come back to a chat while the agent works, no messages are missing any
+  more, and Revert goes back to the message that you chose. (#156)
+- After Stop, Revert, a lost connection or a message that could not be sent, the
+  chat shows the rest of the answer and no longer looks as if the agent still
+  worked. (#156)
+- A chat no longer keeps messages that were taken back on another device or in
+  Antigravity itself. (#156)
+- Answers keep up on a phone line when there is a picture in the chat. Porta sent
+  the picture again and again while the agent worked. (#156)
+- A message no longer appears twice when you lock your phone right after sending
+  it. One that is on its way, or could not be sent, stays in its own chat. (#156)
+- A message that could not be sent no longer drains the battery. (#156)
+- On a slow line, older text no longer replaces newer text. (#156)
+- A chat that could not be loaded says so and tries again. (#156)
+- A chat whose latest steps have nothing to show loads the messages before them
+  by itself. (#156)
+- A card at the end of a chat stays in its place when you open it. (#156)
+- New steps and permission requests keep appearing after large steps, such as
+  pictures, and after steps that cannot be read. (#156)
+- An answer to a permission request that could not be sent says so and can be
+  sent again. A request that is not open any more closes. (#156)
+- Your answer only counts for the permission request that you saw. After an undo
+  in Antigravity itself, it could apply to another one, or the same request
+  could not be answered again. (#156)
 - A malformed WebSocket request, or a client that disconnects while its request
   is refused, no longer stops the proxy.
 - Live updates work at every address where you open the web app. You need
   `PORTA_CORS_ORIGINS` only if a server in front of Porta hides that address, or
   for a name of your own over plain HTTP, such as `http://porta.lan`.
 - When the conversations cannot be loaded, the empty sidebar says why.
+- A chat goes on after Antigravity was restarted in the middle of an answer.
+  (#156)
+- The text stays in place while older messages load. (#156)
+- The close icon shows both of its strokes. (#156)
 
 ### Security
 
