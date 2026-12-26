@@ -350,13 +350,17 @@ describe("inviting an agent again with the session it had", () => {
     },
   );
 
-  it("gets everything that belongs to a question it is asked again", async () => {
+  it("knows what it is asked again, whoever had asked it", async () => {
+    hub.discuss(thread.id, { action: "start", maxTurns: 10 });
     codex.onStart = () => {
       throw new AdapterError("session_busy", "Codex has it open.");
     };
-    claude.script = () => "Look at the keys.";
+    claude.script = () => "Look at the keys, @codex.";
     await thread.ask("@claude begin.");
-    await thread.ask("@codex can you do that?");
+    await thread.waitFor(() =>
+      expect(thread.runs.at(-1)!.error?.code).toBe("session_busy"),
+    );
+    hub.discuss(thread.id, { action: "stop" });
     codex.onStart = () => {};
     const failed = thread.runs.at(-1)!;
     await leave();

@@ -1,6 +1,7 @@
 /** A thread in memory: what its events add up to. */
 
 import type {
+  Discussion,
   Message,
   Participant,
   Run,
@@ -24,7 +25,10 @@ const UNFINISHED: ReadonlySet<RunStatus> = new Set([
 export const isUnfinished = (run: Run): boolean => UNFINISHED.has(run.status);
 
 /** Porta could not find out how the run ended, and can ask again. */
-export const isLost = ({ status, error }: Run): boolean =>
+export const isLost = ({
+  status,
+  error,
+}: Pick<Run, "status" | "error">): boolean =>
   status === "interrupted" &&
   (error?.code === "connection_lost" ||
     error?.code === "environment_offline" ||
@@ -42,6 +46,7 @@ type ThreadHead = Extract<ThreadEventBody, { type: "thread.saved" }>["thread"];
 export class ThreadState {
   seq = 0;
   head: ThreadHead | undefined;
+  discussion: Discussion | undefined;
   readonly participants = new Map<string, Participant>();
   /** In the shared order. */
   readonly messages: Message[] = [];
@@ -97,6 +102,9 @@ export class ThreadState {
       case "approval.saved":
         this.approvals.set(event.approval.id, event.approval);
         return;
+      case "discussion.saved":
+        this.discussion = event.discussion;
+        return;
     }
   }
 
@@ -138,6 +146,13 @@ export class ThreadState {
     return [...this.runs.values()].filter(
       (run) => run.participantId === participantId,
     );
+  }
+
+  /** Whether Porta asks the agent of a lost run how it ended, once it can. */
+  canLookUp(run: Run): boolean {
+    const { leftAt } = this.participants.get(run.participantId)!;
+    // An agent that has left may only hear that it has to stop.
+    return isLost(run) && (!leftAt || !!run.stopRequestedAt);
   }
 
   /** One request has one approval, however often the agent repeats it. */
@@ -215,6 +230,7 @@ export class ThreadState {
       ...this.head,
       updatedAt: this.updatedAt,
       participants: [...this.participants.values()],
+      ...(this.discussion ? { discussion: this.discussion } : {}),
     };
   }
 
@@ -266,7 +282,10 @@ const isQuestionTo = (message: Message, participantId: string): boolean =>
   message.authorId === HUMAN_ID && message.to.includes(participantId);
 
 /** Whether an agent wrote a message, or has it in its own session. */
-const isOwnMessage = (message: Message, participantId: string): boolean =>
+export const isOwnMessage = (
+  message: Message,
+  participantId: string,
+): boolean =>
   message.authorId === participantId ||
   message.native?.participantId === participantId;
 

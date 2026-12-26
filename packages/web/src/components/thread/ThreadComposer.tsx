@@ -20,6 +20,8 @@ interface Props {
   agents?: Participant[];
   recipients?: string[];
   onRecipientsChange?: (ids: string[]) => void;
+  /** Agents join in by themselves. */
+  isOpen?: boolean;
   reply?: { author: string; preview: string };
   onCancelReply?: () => void;
   /** Present while an agent works. */
@@ -39,6 +41,7 @@ export function ThreadComposer({
   agents = [],
   recipients = [],
   onRecipientsChange,
+  isOpen = false,
   reply,
   onCancelReply,
   onStop,
@@ -129,7 +132,9 @@ export function ThreadComposer({
                   </button>
                 ))}
                 {recipients.length === 0 && (
-                  <span className="thread-hint">Nobody will answer.</span>
+                  <span className="thread-hint">
+                    {isOpen ? "Any agent can answer." : "Nobody will answer."}
+                  </span>
                 )}
               </div>
             )}

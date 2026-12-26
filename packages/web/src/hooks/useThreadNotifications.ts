@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { goesOn } from "../transforms/discussion";
 import type { ThreadState } from "../transforms/threadState";
 import { lastEnded, liveRuns, outcomeOf } from "../transforms/threadTimeline";
 import { showBrowserNotification } from "../utils/browserNotifications";
@@ -30,8 +31,8 @@ export function useThreadNotifications(
     const pending = Object.values(approvals).filter(
       ({ status }) => status === "pending",
     );
-    const working = liveRuns(runs).length > 0;
-    const run = lastEnded(runs);
+    const working = goesOn(state) || liveRuns(runs).length > 0;
+    const run = lastEnded(state);
     const last = before.current;
     before.current = {
       working,

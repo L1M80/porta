@@ -157,6 +157,12 @@ export interface FileChange {
   diff: string;
 }
 
+export interface TokenCount {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
 // ── What the server sends ──
 
 export type Notification =
@@ -171,6 +177,15 @@ export type Notification =
         turnId: string;
         itemId: string;
         delta: string;
+      };
+    }
+  | {
+      method: "thread/tokenUsage/updated";
+      params: {
+        threadId: string;
+        turnId: string;
+        /** `total` is for the whole session, `last` for one request to the model. */
+        tokenUsage: { total: TokenCount; last: TokenCount };
       };
     }
   | { method: "turn/completed"; params: { threadId: string; turn: Turn } }

@@ -223,17 +223,15 @@ describe("the REST API", () => {
       }),
     ).toEqual([400, "model must be a valid ID or name."]);
     expect(
-      await wrong("POST", `/api/threads/${id}/participants`, {
-        environmentId: "local",
-        adapterId: "codex",
-        share: { mode: "some" },
-      }),
-    ).toEqual([400, "share.mode must be one of: none, all, selected."]);
+      await wrong("POST", `/api/threads/${id}/discussion`, { action: "go" }),
+    ).toEqual([400, "action must be one of: start, pause, resume, stop."]);
     expect(
-      await wrong("POST", `/api/threads/${id}/runs/run_1/retry`, {
-        copy: "yes",
+      await wrong("POST", `/api/threads/${id}/discussion`, {
+        action: "start",
+        open: "yes",
+        maxTurns: 3,
       }),
-    ).toEqual([400, "copy must be true or false."]);
+    ).toEqual([400, "open must be true or false."]);
     expect(await wrong("GET", "/api/threads/th_unknown0000")).toEqual([
       404,
       "Porta could not find this thread.",
@@ -337,7 +335,22 @@ describe("the REST API", () => {
     expect((await read(id)).messages).toEqual([]);
   });
 
-  it("answers an approval and stops a run", async () => {
+  it("lets agents join in by themselves", async () => {
+    const id = await createThread();
+    const started = await call("POST", `/api/threads/${id}/discussion`, {
+      action: "start",
+      open: true,
+      maxTurns: 3,
+    });
+    expect(started.status).toBe(200);
+    expect((await read(id)).thread.discussion).toMatchObject({
+      open: true,
+      status: "active",
+      maxTurns: 3,
+    });
+  });
+
+  it("answers an approval, stops a run and controls a discussion", async () => {
     const id = await createThread();
     codex.script = async ({ ask, signal }) => {
       await ask({
@@ -351,6 +364,10 @@ describe("the REST API", () => {
       );
       return "";
     };
+    await call("POST", `/api/threads/${id}/discussion`, {
+      action: "start",
+      maxTurns: 3,
+    });
     await post(id, "@codex go");
     const approval = await vi.waitFor(async () => {
       const [found] = (await read(id)).approvals;
@@ -374,8 +391,10 @@ describe("the REST API", () => {
     await vi.waitFor(async () => {
       expect((await read(id)).runs).toMatchObject([{ status: "canceled" }]);
     });
+    await call("POST", `/api/threads/${id}/discussion`, { action: "stop" });
     const after = await read(id);
     expect(after.approvals).toMatchObject([{ status: "allowed" }]);
+    expect(after.thread.discussion).toMatchObject({ status: "ended" });
   });
 });
 

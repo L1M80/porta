@@ -30,6 +30,7 @@ import type {
   ApprovalRequest,
   ApprovalResponse,
   Attachment,
+  TokenUsage,
 } from "../contract/index.js";
 
 export interface ScriptTools {
@@ -39,6 +40,7 @@ export interface ScriptTools {
   /** Replaces the text the agent is writing. */
   write(text: string): void;
   activity(id: string, item: ActivityItem): void;
+  usage(usage: TokenUsage): void;
   /** Resolves with the human's answer. Rejects when the run is canceled. */
   ask(request: ApprovalRequest): Promise<ApprovalResponse>;
   /**
@@ -299,6 +301,8 @@ export class ScriptedAdapter implements AgentAdapter {
             broadcast(`activity:${id}`, (e) =>
               e.emit({ type: "activity", id, item }),
             ),
+          usage: (usage) =>
+            broadcast("usage", (e) => e.emit({ type: "usage", usage })),
           closeApproval: (approvalId, response) => {
             waiting.delete(approvalId);
             current.delete(`approval:${approvalId}`);

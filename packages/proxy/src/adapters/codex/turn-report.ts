@@ -4,7 +4,7 @@ import type { ActivityItem } from "../../contract/index.js";
 import type { RunEmitter } from "../run-emitter.js";
 import { toActivity, type Activity } from "./items.js";
 import { answerOf } from "./messages.js";
-import type { ThreadItem } from "./protocol.js";
+import type { ThreadItem, TokenCount } from "./protocol.js";
 
 type AgentMessage = Extract<ThreadItem, { type: "agentMessage" }>;
 
@@ -14,8 +14,17 @@ export class TurnReport {
   private readonly running = new Map<string, ActivityItem>();
   /** The newest message. It is the answer, unless another one follows. */
   private newest: { message: AgentMessage; done: boolean } | undefined;
+  /** By session, because a subagent has one of its own. */
+  private readonly usage = new Map<
+    string,
+    { before: TokenCount; used: TokenCount }
+  >();
 
-  constructor(private readonly emitter: RunEmitter) {}
+  constructor(
+    private readonly emitter: RunEmitter,
+    /** The start of the turn was missed, and with it some of its usage. */
+    private readonly joinedLate = false,
+  ) {}
 
   /** An item was started, or is `done`. */
   update(item: ThreadItem, done: boolean): void {
@@ -42,6 +51,20 @@ export class TurnReport {
     if (message?.type !== "agentMessage") return;
     message.text += text;
     this.emitter.appendDraft(text);
+  }
+
+  /** Codex counts all that a session ever used, also before this turn. */
+  use(threadId: string, total: TokenCount, lastRequest: TokenCount): void {
+    const before =
+      this.usage.get(threadId)?.before ?? subtract(total, lastRequest);
+    this.usage.set(threadId, { before, used: subtract(total, before) });
+    this.emitter.emit({
+      type: "usage",
+      usage: {
+        ...sum([...this.usage.values()].map(({ used }) => used)),
+        ...(this.joinedLate ? { estimated: true } : {}),
+      },
+    });
   }
 
   answer(complete: boolean): string {
@@ -79,4 +102,23 @@ export class TurnReport {
       this.emitter.emit({ type: "activity", id, item: activity });
     }
   }
+}
+
+function sum(counts: TokenCount[]): TokenCount {
+  const all = (key: keyof TokenCount) =>
+    counts.reduce((total, count) => total + count[key], 0);
+  return {
+    inputTokens: all("inputTokens"),
+    outputTokens: all("outputTokens"),
+    totalTokens: all("totalTokens"),
+  };
+}
+
+function subtract(a: TokenCount, b: TokenCount): TokenCount {
+  const rest = (key: keyof TokenCount) => Math.max(0, a[key] - b[key]);
+  return {
+    inputTokens: rest("inputTokens"),
+    outputTokens: rest("outputTokens"),
+    totalTokens: rest("totalTokens"),
+  };
 }

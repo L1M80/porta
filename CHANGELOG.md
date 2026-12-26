@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `PORTA_AGENTS=antigravity,codex,claude-code`. (#156)
 - The search covers threads and the sessions of all agents, by title, project
   and text. It says when it could not look everywhere. (#156)
+- Agents can answer each other when you allow it, up to a limit of turns and
+  tokens. If you like, they also join in without being asked. You can pause or
+  stop them at any time. (#156)
 - Messages in a shared thread can have pictures. The pictures of a session or a
   chat come along when it becomes a thread. (#156)
 - A question from Antigravity now also triggers the optional browser

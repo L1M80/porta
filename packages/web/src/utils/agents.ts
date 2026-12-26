@@ -38,6 +38,10 @@ export function findAgent(
   return environment && agent && { environment, agent };
 }
 
+/** "Codex, Claude Code, and Antigravity" */
+export const joinNames = (names: string[]): string =>
+  new Intl.ListFormat("en").format(names);
+
 /** Why an agent cannot be asked right now, if there is a reason. */
 export function whyUnavailable(
   environments: EnvironmentInfo[],

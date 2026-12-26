@@ -106,6 +106,44 @@ describe("a shared thread", () => {
     await expectTranscript(transcript);
   });
 
+  it("lets one agent answer the other once the human allows it", async () => {
+    await phone.clickText(".discussion-bar button", "Let them discuss");
+    await phone.clickText(".discussion-bar button", "Start");
+    transcript.push(
+      "Codex: Who invalidates it? Each entry stores a version, so a stale one is never used.",
+      "Claude Code: That settles it.",
+    );
+    await expectTranscript(transcript);
+    await desktop.waitForText("2 of 6 turns");
+    await desktop.clickText(".discussion-bar button", "Stop");
+    await phone.waitForText("The discussion ended after 2 turns.");
+  });
+
+  it("lets agents join in by themselves, and hides who has nothing to add", async () => {
+    await phone.clickText(".discussion-bar button", "Let them discuss");
+    await phone.clickText(
+      ".discussion-bar label",
+      "also join in by themselves",
+    );
+    await phone.clickText(".discussion-bar button", "Start");
+    await desktop.waitForText("No agent has anything to add.");
+    await expectTranscript(transcript);
+
+    await send(desktop, "@codex Is the cache tested?");
+    transcript.push(
+      "You: @codex Is the cache tested?",
+      "Codex: Yes, there are two tests.",
+      "Claude Code: Neither of them covers a full cache.",
+    );
+    await expectTranscript(transcript);
+    for (const page of [desktop, phone]) {
+      await page.waitForText("No agent has anything to add.");
+      await page.waitForText("1 of 6 turns");
+    }
+    await phone.clickText(".discussion-bar button", "Stop");
+    await desktop.waitForText("The discussion ended after 1 turn.");
+  });
+
   it("asks for a permission on every client and takes one answer", async () => {
     await send(desktop, "@codex Run the tests");
     for (const page of [desktop, phone]) {

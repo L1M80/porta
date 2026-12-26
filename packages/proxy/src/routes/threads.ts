@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type {
   AgentInvite,
   CreateThreadRequest,
+  DiscussionRequest,
   InviteRequest,
   MessageReply,
   PostMessageRequest,
@@ -24,6 +25,7 @@ import {
 } from "../contract-parsers.js";
 import type { ThreadHub } from "../hub/thread-hub.js";
 import {
+  count,
   flag,
   limitedText,
   list,
@@ -82,6 +84,17 @@ const invite = object<InviteRequest>({
     all: object({}),
     selected: object({ messageIds }),
   }),
+});
+
+const discussion = variant<"action", DiscussionRequest>("action", {
+  start: object({
+    open: optional(flag),
+    maxTurns: count,
+    tokenBudget: optional(count),
+  }),
+  pause: object({}),
+  resume: object({}),
+  stop: object({}),
 });
 
 export function threadRoutes(hub: ThreadHub): Hono {
@@ -217,6 +230,11 @@ export function threadRoutes(hub: ThreadHub): Hono {
     );
     const { id, approvalId } = c.req.param();
     await hub.respond(id, approvalId, response);
+    return c.json({ ok: true });
+  });
+
+  app.post("/:id/discussion", async (c) => {
+    hub.discuss(c.req.param("id"), await readBody(c, discussion));
     return c.json({ ok: true });
   });
 

@@ -19,6 +19,8 @@ interface Props {
   askedAgents?: string;
   /** Agents that have not been shown this message. */
   hiddenFrom: Participant[];
+  /** Porta started the turn in a discussion, not a question of the human. */
+  automatic: boolean;
   /** `quote` is the text the reader has selected in the message. */
   onReply: (message: Message, quote?: string) => void;
   onShare: (participant: Participant, message: Message) => void;
@@ -59,6 +61,7 @@ export function ThreadMessage({
   answers,
   askedAgents,
   hiddenFrom,
+  automatic,
   onReply,
   onShare,
   children,
@@ -83,6 +86,7 @@ export function ThreadMessage({
         {!isHuman && <AuthorLabel participant={author} />}
         {askedAgents && <span>{askedAgents}</span>}
         <time dateTime={message.createdAt}>{timeOf(message.createdAt)}</time>
+        {automatic && <span>automatic turn</span>}
         {message.status === "interrupted" && <span>not finished</span>}
       </header>
       <div className="chat-block message-body">

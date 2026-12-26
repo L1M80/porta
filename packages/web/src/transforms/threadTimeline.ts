@@ -1,7 +1,7 @@
 /** Puts messages and the turns without an answer into one order for reading. */
 
 import type { Message, Participant, Run } from "../contract";
-import { isUnfinished } from "./threadState";
+import { isUnfinished, type ThreadState } from "./threadState";
 
 export type TimelineEntry =
   | {
@@ -18,18 +18,38 @@ export type TimelineEntry =
 export const activeAgents = (participants: Participant[]): Participant[] =>
   participants.filter(({ kind, leftAt }) => kind === "agent" && !leftAt);
 
-const byStart = (a: Run, b: Run) => a.createdAt.localeCompare(b.createdAt);
+export const byStart = (a: Run, b: Run) =>
+  a.createdAt.localeCompare(b.createdAt);
 
 /** Agents at work. They stand below everything else. */
 export const liveRuns = (runs: Record<string, Run>): Run[] =>
   Object.values(runs).filter(isUnfinished).sort(byStart);
 
-/** The turn that ended last. */
-export const lastEnded = (runs: Record<string, Run>): Run | undefined =>
-  Object.values(runs)
-    .filter(({ finishedAt }) => finishedAt)
+/** Nobody asked the agent, and nobody has repeated the turn since. */
+export const isOffer = ({ automatic, optional }: Run): boolean =>
+  automatic && !!optional;
+
+/** An agent that did not have to answer had nothing to say. */
+export const hasPassed = ({ automatic, optional, status, replyId }: Run) =>
+  (automatic || !!optional) && status === "completed" && !replyId;
+
+/** The turn that ended last, apart from those that nobody waited for. */
+export function lastEnded({ messages, runs }: ThreadState): Run | undefined {
+  const newest = messages.at(-1);
+  // The human has asked whoever has something to say, and nobody has answered.
+  const isOpen = newest?.authorId === "human" && newest.to.length === 0;
+  const isAwaited = (run: Run) =>
+    !isOffer(run) || (isOpen && run.triggerId === newest.id);
+  return Object.values(runs)
+    .filter(
+      (run) =>
+        run.finishedAt &&
+        !hasPassed(run) &&
+        (run.replyId || run.status === "canceled" || isAwaited(run)),
+    )
     .sort((a, b) => a.finishedAt!.localeCompare(b.finishedAt!))
     .at(-1);
+}
 
 /** Says how a turn ended, unless it simply ended with an answer. */
 export function outcomeOf(run: Run, name: string): string | undefined {
@@ -39,6 +59,7 @@ export function outcomeOf(run: Run, name: string): string | undefined {
   if (run.error) return run.error.message;
   if (run.status === "canceled") return `You stopped ${name}.`;
   if (run.status !== "completed") return `${name} did not finish.`;
+  if (hasPassed(run)) return `${name} had nothing to add.`;
   return run.replyId ? undefined : `${name} finished without a message.`;
 }
 

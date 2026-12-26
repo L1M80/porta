@@ -7,6 +7,7 @@ import type {
   Thread,
   ThreadApproval,
 } from "../../contract";
+import { cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
 import { findAgent } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
@@ -39,7 +40,10 @@ export const History = memo(function History({
   onShare,
 }: Props) {
   const { id: threadId, participants } = thread;
-  const timeline = toTimeline(messages, Object.values(runs), participants);
+  const shown = Object.values(runs).filter(
+    (run) => !cameToNothing(run, approvals),
+  );
+  const timeline = toTimeline(messages, shown, participants);
   const people = new Map(participants.map((person) => [person.id, person]));
   const messagesById = new Map(
     messages.map((message) => [message.id, message]),
@@ -77,6 +81,7 @@ export const History = memo(function History({
         <section key={run.id} className="message assistant thread-message">
           <header className="thread-message-header">
             <AuthorLabel participant={people.get(run.participantId)!} />
+            {run.automatic && <span>automatic turn</span>}
           </header>
           {ending(run)}
         </section>
@@ -107,6 +112,7 @@ export const History = memo(function History({
             : undefined
         }
         hiddenFrom={hiddenFrom}
+        automatic={run?.automatic ?? false}
         onReply={onReply}
         onShare={onShare}
       >

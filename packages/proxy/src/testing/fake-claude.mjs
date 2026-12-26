@@ -308,8 +308,11 @@ const init = () =>
   });
 
 let messages = 0;
+/** Messages that no result has counted yet. */
+let uncounted = 0;
 
 function newMessage() {
+  uncounted++;
   return {
     id: `msg_fake${++messages}`,
     type: "message",
@@ -604,11 +607,19 @@ function giveResultOfTurn(fields) {
   const { is_error = false } = fields;
   needsResult = false;
   exitCode = is_error ? 1 : 0;
+  const used = {
+    inputTokens: 100 * uncounted,
+    outputTokens: 7 * uncounted,
+    cacheReadInputTokens: 30 * uncounted,
+    cacheCreationInputTokens: 20 * uncounted,
+  };
+  uncounted = 0;
   tell({
     type: "result",
     subtype: "success",
     is_error,
     stop_reason: null,
+    model_usage_since_last_result: { [args.model ?? "claude-fake"]: used },
     ...fields,
   });
 }

@@ -10,6 +10,10 @@ import { discovery } from "../routing.js";
 import { createPortaServer } from "../server.js";
 import { ScriptedAdapter, type AgentScript } from "./scripted-adapter.js";
 
+/** Porta offers the turn, and nobody waits for an answer. */
+const isOffer = (prompt: string) => prompt.includes("Nobody asked you");
+const PASS = "[pass]";
+
 const codexScript: AgentScript = async ({
   request: { images = [] },
   prompt,
@@ -20,8 +24,12 @@ const codexScript: AgentScript = async ({
 }) => {
   const says = (text: string) => prompt.includes(text);
 
+  if (isOffer(prompt)) return PASS;
   if (images.length > 0) {
     return `I see: ${images.map(({ mimeType }) => mimeType).join(", ")}`;
+  }
+  if (says("Who invalidates it?")) {
+    return "> Who invalidates it?\n\nEach entry stores a version, so a stale one is never used.";
   }
   if (says("Run the tests")) {
     const command = "pnpm test";
@@ -45,6 +53,9 @@ const codexScript: AgentScript = async ({
     });
     return "All 12 tests pass.";
   }
+  if (says("Is the cache tested?")) {
+    return "Yes, there are two tests.";
+  }
   if (says("Refactor everything")) {
     write("Working on it");
     await once(signal, "abort");
@@ -52,8 +63,16 @@ const codexScript: AgentScript = async ({
   return "Put a small cache in front of the store.";
 };
 
-const claudeScript: AgentScript = () =>
-  "> a small cache\n\nWho invalidates it?\n\n@codex Please answer.";
+const claudeScript: AgentScript = ({ prompt }) => {
+  if (isOffer(prompt)) {
+    return prompt.includes("two tests")
+      ? "Neither of them covers a full cache."
+      : PASS;
+  }
+  return prompt.includes("stores a version")
+    ? "That settles it."
+    : "> a small cache\n\nWho invalidates it?\n\n@codex Please answer.";
+};
 
 const [port, dataFolder] = process.argv.slice(2);
 const project = { cwd: "/work/porta", turns: [] };

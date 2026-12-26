@@ -93,9 +93,9 @@ so you get:
 ## Shared threads
 
 One topic can stay in one thread, even when the participants change. Discuss a
-design with Codex, invite Claude Code to challenge it, and choose which earlier
-messages it gets to read. You see the same thread on all your devices, also after a
-restart.
+design with Codex, invite Claude Code to challenge it, choose which earlier
+messages it gets to read, and let the two answer each other within a limit that
+you set. You see the same thread on all your devices, also after a restart.
 
 [Shared threads](docs/threads.md) explains how this works and what the agents are
 allowed to do.

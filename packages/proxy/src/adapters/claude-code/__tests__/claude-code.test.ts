@@ -339,7 +339,7 @@ describe("the answer", () => {
     ]);
   });
 
-  it("does not contain what a subagent writes", async () => {
+  it("does not contain what a subagent writes, but counts its tokens", async () => {
     const input = { description: "Look", prompt: "Look around" };
     const { recorder, result } = await play([
       { use: "Agent", input, subagent: "Note to self", output: "Report" },
@@ -367,6 +367,12 @@ describe("the answer", () => {
         ],
       },
     ]);
+    // Three messages with 150 and 7 tokens each, one of them by the subagent.
+    expect(recorder.of("usage").at(-1)?.usage).toEqual({
+      inputTokens: 450,
+      outputTokens: 21,
+      totalTokens: 471,
+    });
   });
 
   it("explains that the person has to sign in", async () => {

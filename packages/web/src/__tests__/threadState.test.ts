@@ -108,7 +108,7 @@ describe("applyFrame", () => {
     expect(state.messages[0].audience).toEqual(["codex", "claude"]);
   });
 
-  it("updates participants and the title", () => {
+  it("updates participants, the title and the discussion", () => {
     const state = play(
       fromSnapshot(snapshot()),
       event(11, {
@@ -119,8 +119,23 @@ describe("applyFrame", () => {
         type: "participant.saved",
         participant: { ...agent("claude"), leftAt: at(12) },
       }),
+      event(13, {
+        type: "discussion.saved",
+        discussion: {
+          id: "d1",
+          status: "active",
+          startedAt: at(13),
+          maxTurns: 6,
+          turnsUsed: 0,
+          tokensUsed: 0,
+          waiting: [],
+        },
+      }),
     );
-    expect(state.thread.title).toBe("New title");
+    expect(state.thread).toMatchObject({
+      title: "New title",
+      discussion: { status: "active" },
+    });
     expect(state.thread.participants).toHaveLength(3);
     expect(state.thread.participants[2].leftAt).toBe(at(12));
   });

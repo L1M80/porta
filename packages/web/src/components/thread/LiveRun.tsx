@@ -64,6 +64,7 @@ export function LiveRun({
       <header className="thread-message-header">
         <AuthorLabel participant={participant} />
         <span>{isStopping ? "is stopping" : STATUS[run.status]}</span>
+        {run.automatic && <span>automatic turn</span>}
         {!isStopping && (
           <button
             type="button"

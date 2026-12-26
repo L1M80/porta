@@ -343,4 +343,23 @@ describe("the access level", () => {
     expect(accessOf(codex)).toEqual(["edit", "ask", "edit", "ask"]);
     expect(thread.runs.map(({ access }) => access)).toEqual(accessOf(codex));
   });
+
+  it("never extends to a question from another agent, not even in a retry", async () => {
+    const thread = await create([
+      { ...CODEX, access: "edit" },
+      { ...CLAUDE, access: "edit" },
+    ]);
+    codex.script = () => "@claude your turn.";
+    claude.script = () => {
+      throw new Error("Overloaded");
+    };
+    hub.discuss(thread.id, { action: "start", maxTurns: 1 });
+    await thread.ask("@codex begin.");
+    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+    await thread.settled();
+    hub.retryRun(thread.id, thread.runs.at(-1)!.id, false);
+    await thread.settled();
+    expect(accessOf(codex)).toEqual(["edit"]);
+    expect(accessOf(claude)).toEqual(["ask", "ask"]);
+  });
 });

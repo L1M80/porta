@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { threadsApi } from "../api/threads";
 import { ThreadView } from "../components/thread/ThreadView";
-import type { PostMessageResponse, ThreadSnapshot } from "../contract";
+import type { PostMessageResponse, Run, ThreadSnapshot } from "../contract";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { useThread } from "../hooks/useThread";
 import { image, pick, previews, uploaded } from "../test/images";
@@ -68,6 +68,40 @@ const question: ThreadSnapshot["approvals"][number] = {
   },
 };
 
+/** Agents may join in by themselves, and Claude has just been offered a turn. */
+const joining: ThreadSnapshot["thread"] = {
+  ...snapshot().thread,
+  discussion: {
+    id: "d1",
+    open: true,
+    status: "active",
+    startedAt: at(1),
+    maxTurns: 6,
+    turnsUsed: 0,
+    tokensUsed: 0,
+    waiting: [],
+  },
+};
+/** Codex answered the human, and Claude may read it. */
+const ANSWER: Partial<ThreadSnapshot> = {
+  thread: joining,
+  messages: [ANSWERED[0], { ...ANSWERED[1], audience: ["claude"] }],
+};
+const answered = run("r1", {
+  status: "completed",
+  finishedAt: at(6),
+  messageIds: ["m1"],
+  replyId: "m2",
+});
+const offer = run("r2", {
+  participantId: "claude",
+  automatic: true,
+  optional: true,
+  triggerId: "m2",
+  messageIds: ["m2"],
+  createdAt: at(7),
+});
+
 /** Shows a thread. The returned function changes what the server says. */
 function openThread(
   first: Partial<ThreadSnapshot> = {},
@@ -105,6 +139,7 @@ function openThread(
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
 const write = (text: string) => userEvent.type(composer(), text);
+const discussion = () => screen.getByRole("region", { name: "Discussion" });
 const click = (name: string | RegExp) =>
   userEvent.click(screen.getByRole("button", { name }));
 const recipient = (name: string) =>
@@ -266,6 +301,89 @@ describe("ThreadView", () => {
     await write("Go on");
     await click("Send");
     expect(post.mock.calls[1][1].to).toEqual(["codex"]);
+  });
+
+  it("mentions an agent that reads along only next to the discussion", () => {
+    const runs = [answered, offer];
+    const change = openThread({ ...ANSWER, runs });
+    expect(discussion()).toHaveTextContent("claude is reading along.");
+    expect(
+      screen.queryByRole("region", { name: "claude is working" }),
+    ).toBeNull();
+
+    const drafts = [{ runId: "r2", text: "It can be stale." }];
+    act(() => change({ ...ANSWER, runs, drafts }));
+    expect(discussion()).toHaveTextContent("The agents talk to each other.");
+    expect(screen.getByText("It can be stale.")).toBeVisible();
+  });
+
+  it("shows who had nothing to add only if something happened", () => {
+    const passed: Run = {
+      ...offer,
+      status: "completed",
+      finishedAt: at(8),
+    };
+    const change = openThread({ ...ANSWER, runs: [answered, passed] });
+    expect(discussion()).toHaveTextContent("No agent has anything to add.");
+    expect(document.querySelectorAll(".message")).toHaveLength(2);
+
+    act(() => change({ ...ANSWER, runs: [answered, { ...passed, steps: 2 }] }));
+    expect(screen.getByText("claude had nothing to add.")).toBeVisible();
+    expect(screen.getByRole("button", { name: /2 steps/ })).toBeVisible();
+  });
+
+  it("does not say that the agents rest while one is about to be offered a turn", () => {
+    openThread({ ...ANSWER, runs: [answered] });
+    expect(discussion()).toHaveTextContent("The agents talk to each other.");
+  });
+
+  it("says on whose tokens a budget cannot rely", async () => {
+    const change = openThread({ thread: participants("codex", "claude") });
+    await click("Let them discuss");
+    const guess = "Antigravity does not report its tokens.";
+    expect(discussion()).not.toHaveTextContent(guess);
+    act(() => change({ thread: participants("codex", "antigravity") }));
+    expect(discussion()).toHaveTextContent(guess);
+  });
+
+  it("suggests a discussion when an agent has spoken to another one", () => {
+    const [asked, said] = ANSWER.messages!;
+    const messages = [asked, { ...said, to: ["claude"] }];
+    const change = openThread({ messages, runs: [answered] });
+    expect(discussion()).toHaveTextContent("codex spoke to claude.");
+    const reading = { ...offer, optional: undefined };
+    act(() => change({ messages, runs: [answered, reading] }));
+    expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
+    // It had nothing to say to that.
+    const passed = {
+      ...reading,
+      status: "completed",
+      finishedAt: at(8),
+    } as const;
+    act(() => change({ messages, runs: [answered, passed] }));
+    expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
+  });
+
+  it("says that any agent can answer when they join in by themselves", async () => {
+    const change = openThread({ thread: joining });
+    await userEvent.click(recipient("codex"));
+    expect(screen.getByText("Any agent can answer.")).toBeVisible();
+    const paused = { ...joining.discussion!, status: "paused" as const };
+    act(() => change({ thread: { ...joining, discussion: paused } }));
+    expect(screen.getByText("Nobody will answer.")).toBeVisible();
+  });
+
+  it("warns of an agent that Porta cannot tell to ask", async () => {
+    const machine = environment();
+    const [codex, claude] = machine.agents;
+    const capabilities = { ...claude.capabilities, accessLevels: false };
+    openThread({}, [
+      { ...machine, agents: [codex, { ...claude, capabilities }] },
+    ]);
+    await click("Let them discuss");
+    expect(discussion()).toHaveTextContent(
+      "claude only goes by its own settings",
+    );
   });
 
   it("moves the focus for a reply, but not again while an agent works", async () => {

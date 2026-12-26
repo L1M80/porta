@@ -16,6 +16,7 @@ import type {
   NativeSession,
   RunError,
   RunErrorCode,
+  TokenUsage,
 } from "../contract/index.js";
 
 // ── Sessions ──
@@ -168,6 +169,11 @@ export type RunEvent =
       approvalId: string;
       response?: ApprovalResponse;
     }
+  /**
+   * Total for this run so far. An adapter that joined the run late only counts
+   * from there, and says so with `estimated`.
+   */
+  | { type: "usage"; usage: TokenUsage }
   | { type: "finished"; result: RunResult };
 
 export type RunListener = (event: RunEvent) => void;

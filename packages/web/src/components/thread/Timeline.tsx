@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { EnvironmentInfo, Message, Participant } from "../../contract";
+import { isReadingAlong } from "../../transforms/discussion";
 import type { ThreadState } from "../../transforms/threadState";
 import { liveRuns } from "../../transforms/threadTimeline";
 import { History } from "./History";
@@ -16,6 +17,7 @@ interface Props {
 export function Timeline({ state, environments, onReply, onShare }: Props) {
   const { thread, messages, runs, activity, drafts } = state;
   const { approvals: approvalsById } = state;
+  const shown = liveRuns(runs).filter((run) => !isReadingAlong(state, run));
   const { id: threadId, participants } = thread;
   const approvals = useMemo(
     () => Object.values(approvalsById),
@@ -33,7 +35,7 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
         onReply={onReply}
         onShare={onShare}
       />
-      {liveRuns(runs).map((run) => (
+      {shown.map((run) => (
         <LiveRun
           key={run.id}
           threadId={threadId}

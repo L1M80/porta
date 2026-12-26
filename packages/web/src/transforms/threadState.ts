@@ -146,6 +146,8 @@ function applyEvent(state: ThreadState, event: ThreadEvent): ThreadState {
       );
       return { ...state, thread: { ...thread, participants } };
     }
+    case "discussion.saved":
+      return { ...state, thread: { ...thread, discussion: event.discussion } };
     case "message.saved":
       return { ...state, messages: saveMessage(state, event.message) };
     case "messages.shared": {

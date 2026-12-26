@@ -37,6 +37,7 @@ const FAST: HubTiming = {
   importMs: 1_000,
   refreshMs: 0,
   retryMs: 20,
+  usageMs: 60_000,
 };
 
 /** The agents of several machines, without a real connection. */

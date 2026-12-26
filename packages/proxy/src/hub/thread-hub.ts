@@ -27,6 +27,7 @@ import type {
   Attachment,
   CreateThreadRequest,
   CreateThreadResponse,
+  DiscussionRequest,
   InviteRequest,
   Message,
   MessageImage,
@@ -44,6 +45,7 @@ import type {
   ThreadFrame,
   ThreadSnapshot,
   ThreadSummary,
+  TokenUsage,
   UpdateParticipantRequest,
 } from "../contract/index.js";
 import { CONTRACT_VERSION } from "../contract/version.js";
@@ -56,6 +58,16 @@ import { withTimeout } from "../with-timeout.js";
 import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
+import {
+  changeDiscussion,
+  discussionAfterQuestion,
+  discussionAfterRestart,
+  discussionAfterRun,
+  discussionAfterUsage,
+  discussionWithout,
+  nextTurn,
+  stopConcerns,
+} from "./discussion.js";
 import { conflict, HubError, invalid, notFound } from "./errors.js";
 import {
   checkImages,
@@ -71,7 +83,14 @@ import {
   lacksImages,
   oldestKnownTurn,
 } from "./native-turns.js";
-import { buildPrompt, questionIn, readableTitle } from "./prompt.js";
+import {
+  buildPrompt,
+  isPass,
+  questionIn,
+  readableTitle,
+  visibleDraft,
+} from "./prompt.js";
+import { RunUsage } from "./run-usage.js";
 import {
   HUMAN_ID,
   isGone,
@@ -86,6 +105,8 @@ import {
 import { ThreadStore } from "./thread-store.js";
 
 const MAX_MESSAGE_CHARS = 100_000;
+/** What a picture costs, for agents that do not report their usage. */
+const CHARS_PER_IMAGE = 4_000;
 /** Turns copied into a thread when it is made from a session. */
 const IMPORT_TURNS = 200;
 /** Turns read when looking for news in a session: more while all are new. */
@@ -106,6 +127,8 @@ export interface HubTiming {
   refreshMs: number;
   /** How soon to try again when the data folder cannot be used. */
   retryMs: number;
+  /** What a run uses is not saved more often than this while it works. */
+  usageMs: number;
 }
 
 const DEFAULT_TIMING: HubTiming = {
@@ -115,6 +138,7 @@ const DEFAULT_TIMING: HubTiming = {
   importMs: 30_000,
   refreshMs: 3_000,
   retryMs: 5_000,
+  usageMs: 60_000,
 };
 
 export interface ThreadHubOptions {
@@ -157,6 +181,11 @@ interface LiveRun {
   /** Requests that the agent has closed, by its own ID. */
   closed: Set<string>;
   activity: Map<string, RunActivity>;
+  usage: RunUsage;
+  /** When the run began and its usage was last saved, on the same clock. */
+  begunAt: number;
+  usageSavedAt: number;
+  promptChars: number;
 }
 
 interface LiveThread {
@@ -241,9 +270,16 @@ export class ThreadHub {
 
   /**
    * Leaves the runs as they are. The next start asks the agents how they ended,
-   * which is more reliable than what happens while everything shuts down.
+   * which is more reliable than what happens while everything shuts down. It
+   * cannot ask them what they have used by now.
    */
   stop(): void {
+    if (!this.problem) {
+      for (const thread of this.threads.values()) {
+        for (const [runId, live] of [...thread.live, ...thread.late])
+          this.saveUsage(thread, runId, live);
+      }
+    }
     this.stopped = true;
     // Another server may use the folder from now on.
     this.problem = "Porta is stopping.";
@@ -298,6 +334,9 @@ export class ThreadHub {
   /** After a restart, nothing that was waiting starts by itself. */
   private dropWaiting(thread: LiveThread): void {
     const { state } = thread;
+    const discussion = discussionAfterRestart(state);
+    if (discussion)
+      this.commit(thread, { type: "discussion.saved", discussion });
     for (const run of state.unfinishedRuns()) {
       if (run.status !== "queued") continue;
       this.closeRun(thread, run, {
@@ -582,6 +621,7 @@ export class ThreadHub {
     );
     this.updateBindings(thread);
     if (former) this.lookUpLostRunsOf(thread, participant);
+    this.advance(thread); // It may have something to say about them.
     return participant;
   }
 
@@ -613,11 +653,18 @@ export class ThreadHub {
   ): Promise<void> {
     const thread = this.require(threadId);
     const participant = requireAgent(thread, participantId);
+    const discussion = discussionWithout(thread.state, participantId);
     // It leaves first, so nothing that happens from now on can reach it.
-    this.commit(thread, {
-      type: "participant.saved",
-      participant: { ...participant, leftAt: now() },
-    });
+    this.commit(
+      thread,
+      {
+        type: "participant.saved",
+        participant: { ...participant, leftAt: now() },
+      },
+      ...(discussion
+        ? [{ type: "discussion.saved" as const, discussion }]
+        : []),
+    );
     this.updateBindings(thread);
     // The last one first. Else the end of one would start the next.
     const open = thread.state.runsOf(participantId).filter(isUnfinished);
@@ -629,6 +676,7 @@ export class ThreadHub {
         ),
       ),
     );
+    this.advance(thread);
   }
 
   share(threadId: string, participantId: string, messageIds: string[]): void {
@@ -640,6 +688,7 @@ export class ThreadHub {
     });
     if (selected.length === 0) throw invalid("Choose at least one message.");
     this.commit(thread, ...sharing(participantId, selected));
+    this.advance(thread);
   }
 
   // ── Messages and turns ──
@@ -670,10 +719,17 @@ export class ThreadHub {
     const runs = message.to.map((participantId) =>
       this.runForQuestion(thread, participantId, message.id),
     );
+    const discussion = discussionAfterQuestion(
+      state.discussion,
+      runs.some(({ id }) => state.runs.get(id)?.automatic),
+    );
     this.commit(
       thread,
       { type: "message.saved", message },
       ...runs.map((run): ThreadEventBody => ({ type: "run.saved", run })),
+      ...(discussion
+        ? [{ type: "discussion.saved" as const, discussion }]
+        : []),
     );
     this.advance(thread);
     return state.message(message.id)!;
@@ -691,11 +747,27 @@ export class ThreadHub {
     );
   }
 
-  /** Does nothing when the run has ended already. */
+  /** A run that has ended already stays as it is. */
   async cancelRun(threadId: string, runId: string): Promise<void> {
     const thread = this.require(threadId);
     const run = thread.state.runs.get(runId);
     if (!run) throw notFound("run");
+
+    // Whoever stops an agent wants to step in. No other agent may start then.
+    const { discussion } = thread.state;
+    if (discussion?.status === "active" && stopConcerns(discussion, run)) {
+      // A full disk must not keep the human from stopping an agent.
+      this.attempt("pause a discussion", () =>
+        this.commit(thread, {
+          type: "discussion.saved",
+          discussion: {
+            ...discussion,
+            status: "paused",
+            note: "You stopped a turn.",
+          },
+        }),
+      );
+    }
     if (isUnfinished(run)) await this.stopRun(thread, runId);
   }
 
@@ -704,6 +776,7 @@ export class ThreadHub {
     if (!live) {
       const run = thread.state.runs.get(runId)!;
       this.closeRun(thread, run, { status: "canceled", text: "" });
+      this.advance(thread);
       return;
     }
     live.cancelRequested = true;
@@ -768,6 +841,7 @@ export class ThreadHub {
     }
     const retry: Run = {
       ...newRun(run.participantId, run.triggerId),
+      ...(run.optional ? { optional: true } : {}),
       messageIds: run.messageIds,
       retryOf: run.id,
       ...(copy ? { copy } : {}),
@@ -814,6 +888,21 @@ export class ThreadHub {
       }
       throw fromAdapter(err);
     }
+  }
+
+  discuss(threadId: string, request: DiscussionRequest): void {
+    const thread = this.require(threadId);
+    const discussion = changeDiscussion(thread.state, request);
+    this.commit(thread, { type: "discussion.saved", discussion });
+    if (request.action === "stop") {
+      for (const run of thread.state.unfinishedRuns()) {
+        if (!run.automatic) continue;
+        this.stopRun(thread, run.id).catch((err) =>
+          console.warn(`[threads] could not stop a run: ${messageOf(err)}`),
+        );
+      }
+    }
+    this.advance(thread);
   }
 
   /** Looks for turns that were made in the agents' own clients. Never rejects. */
@@ -865,6 +954,28 @@ export class ThreadHub {
         this.advanceLater(thread);
       });
     }
+
+    // Automatic turns come one at a time, after everything the human asked for.
+    if (state.unfinishedRuns().length > 0) return;
+    const next = nextTurn(state);
+    if (!next) return;
+    const { participantId, messageId, optional, discussion } = next;
+    this.commit(
+      thread,
+      ...(discussion !== state.discussion
+        ? [{ type: "discussion.saved" as const, discussion }]
+        : []),
+      {
+        type: "run.saved",
+        run: {
+          ...newRun(participantId, messageId),
+          automatic: true,
+          discussionId: discussion.id,
+          ...(optional ? { optional } : {}),
+        },
+      },
+    );
+    this.startTurns(thread);
   }
 
   /** The agent's run that is not sent yet, or a new one. */
@@ -882,8 +993,13 @@ export class ThreadHub {
           !thread.live.get(run.id)?.cancelRequested,
       );
     if (!waiting) return newRun(participantId, triggerId);
+    const {
+      optional: _optional,
+      discussionId: _discussionId,
+      ...run
+    } = waiting;
     const messageIds = [...waiting.messageIds, triggerId];
-    return { ...waiting, triggerId, messageIds };
+    return { ...run, triggerId, messageIds, automatic: false };
   }
 
   private async begin(
@@ -930,6 +1046,7 @@ export class ThreadHub {
       participant,
       messages,
       undelivered: new Set(undelivered.map(({ id }) => id)),
+      optional: run.optional,
       triggerId: run.triggerId,
     });
     const images = this.loadImages(thread, prompt.images);
@@ -945,7 +1062,12 @@ export class ThreadHub {
         ? `Porta has lost ${counted(missing.size, "picture")}, so ${participant.name} did not get ${missing.size === 1 ? "it" : "them"}.`
         : undefined,
     );
-    const { nativeSessionId, access } = agent;
+    // What the human allows is for their own questions. When another agent asks,
+    // or nobody does, every action has to be approved.
+    const asksHuman =
+      state.message(run.triggerId)?.authorId === HUMAN_ID && !run.optional;
+    const access = asksHuman ? agent.access : "ask";
+    const { nativeSessionId } = agent;
     // An agent that came back can be asked again for what it did not see since.
     const unseen = handedOver.filter(
       ({ audience }) => !audience.includes(participant.id),
@@ -971,6 +1093,8 @@ export class ThreadHub {
         unseen.map(({ id }) => id),
       ),
     );
+    live.promptChars =
+      (context?.length ?? 0) + text.length + images.length * CHARS_PER_IMAGE;
     live.handle = adapter.startRun(
       {
         runId,
@@ -1060,6 +1184,7 @@ export class ThreadHub {
     switch (event.type) {
       case "session":
       case "accepted":
+      case "usage":
         this.attempt("record a run", () =>
           this.applyRunEvent(thread, run, live, event),
         );
@@ -1069,6 +1194,7 @@ export class ThreadHub {
         return;
       case "finished":
         thread.late.delete(runId);
+        this.saveUsage(thread, runId, live);
         // The answer can also have come in from the agent's session by now.
         if (run.status !== "interrupted") return;
         // This says no more than the thread does already.
@@ -1169,6 +1295,11 @@ export class ThreadHub {
         if (isNews) this.saveApproval(thread, end);
         return;
       }
+      case "usage":
+        live.usage.report(event.usage);
+        if (isUsageDue(live, this.timing.usageMs))
+          this.saveUsage(thread, run.id, live);
+        return;
       case "finished":
         this.finish(thread, run.id, event.result);
         return;
@@ -1177,7 +1308,11 @@ export class ThreadHub {
 
   private sendDraft(thread: LiveThread, runId: string, live: LiveRun): void {
     live.draftTimer = undefined;
-    const { draft, sentDraft } = live;
+    const { sentDraft } = live;
+    const run = thread.state.runs.get(runId)!;
+    const draft = canPass(run)
+      ? visibleDraft(live.draft, !!run.optional)
+      : live.draft;
     if (draft === sentDraft) return;
     const shorter = Math.min(draft.length, sentDraft.length);
     let offset = 0;
@@ -1209,6 +1344,26 @@ export class ThreadHub {
     );
   }
 
+  /** Saves what a run has used so far. It would be lost with this process. */
+  private saveUsage(thread: LiveThread, runId: string, live: LiveRun): void {
+    const { state } = thread;
+    const run = state.runs.get(runId)!;
+    const usage = live.usage.total(estimateUsage(live.promptChars, live.draft));
+    if (!usage || usage.totalTokens <= (run.usage?.totalTokens ?? 0)) return;
+    live.usageSavedAt = performance.now();
+    const counted: Run = { ...run, usage };
+    const discussion = discussionAfterUsage(state.discussion, run, counted);
+    this.attempt("save what a run has used", () =>
+      this.commit(
+        thread,
+        { type: "run.saved", run: counted },
+        ...(discussion
+          ? [{ type: "discussion.saved" as const, discussion }]
+          : []),
+      ),
+    );
+  }
+
   /**
    * Ends a run in progress. The first result counts, unless Porta had to give
    * up on the agent and the agent reports one after all.
@@ -1236,7 +1391,10 @@ export class ThreadHub {
         live.lookedUp
           ? afterLookUp(thread.state, run, result, !!live.session)
           : result,
-        live.activity.size,
+        {
+          usage: live.usage.total(estimateUsage(live.promptChars, result.text)),
+          steps: live.activity.size || run.steps,
+        },
       ),
     );
     if (!saved) {
@@ -1263,26 +1421,49 @@ export class ThreadHub {
     thread: LiveThread,
     run: Run,
     result: RunResult,
-    steps = 0,
+    facts: Pick<Run, "usage" | "steps"> = {},
   ): void {
     const { state } = thread;
     const live = thread.live.get(run.id);
-    const reply = result.text.trim() ? replyOf(state, run, result) : undefined;
+    const passed =
+      canPass(run) &&
+      isPass(result.text, !!run.optional, result.status === "completed");
+    const reply =
+      result.text.trim() && !passed ? replyOf(state, run, result) : undefined;
+    // What an agent only thought before it passed is of no use to anybody.
+    const isWorthReading =
+      !passed || (live && [...live.activity.values()].some(isAction));
     const { error: _error, ...rest } = run;
     const notice = joined(run.notice, result.notice);
+    // An agent that Porta has lost can go on, and nobody counts that.
+    const usage =
+      facts.usage && isLost(result)
+        ? { ...facts.usage, estimated: true }
+        : facts.usage;
     const ended: Run = {
       ...rest,
       status: result.status,
       finishedAt: now(),
-      ...(steps ? { steps } : {}),
+      ...(usage ? { usage } : {}),
+      ...(facts.steps && isWorthReading ? { steps: facts.steps } : {}),
       ...(reply ? { replyId: reply.id } : {}),
       ...(result.error ? { error: result.error } : {}),
       ...(notice ? { notice } : {}),
     };
+    const isOldNews = live !== undefined && wasOver(run, live);
     // Nothing has happened since Porta lost it, so the thread must not look
     // like it.
-    if (live && wasOver(run, live) && ended.status === "interrupted")
+    if (isOldNews && ended.status === "interrupted")
       ended.finishedAt = live.lostAt;
+    const wasStopped = live?.cancelRequested && ended.status === "canceled";
+    const discussion = discussionAfterRun(
+      state.discussion,
+      state.participants.get(run.participantId)!,
+      // The human may have resumed the discussion since.
+      isOldNews || wasStopped ? { ...run, status: "interrupted" } : run,
+      ended,
+      reply,
+    );
     this.commit(
       thread,
       ...state.pendingApprovals(run.id).map((approval): ThreadEventBody => ({
@@ -1293,6 +1474,9 @@ export class ThreadHub {
       })),
       ...(reply ? [{ type: "message.saved" as const, message: reply }] : []),
       { type: "run.saved", run: ended },
+      ...(discussion
+        ? [{ type: "discussion.saved" as const, discussion }]
+        : []),
     );
   }
 
@@ -1301,7 +1485,7 @@ export class ThreadHub {
   /** Asks how a run went, or joins it again. Never sends its prompt again. */
   private lookUp(thread: LiveThread, run: Run, lostAt?: string): void {
     const { state } = thread;
-    const live = newLiveRun();
+    const live = newLiveRun(run.usage);
     live.lookedUp = true;
     live.lostAt = lostAt;
     thread.live.set(run.id, live);
@@ -1350,10 +1534,11 @@ export class ThreadHub {
    */
   private lookUpLostRunsOf(
     thread: LiveThread,
-    { id, leftAt, agent }: Participant,
+    { id, agent }: Participant,
     asked?: Set<string>,
   ): void {
-    const runs = thread.state.runsOf(id);
+    const { state } = thread;
+    const runs = state.runsOf(id);
     if (!this.agents.find(agent!) || runs.some(isUnfinished)) return;
     for (const lost of runs) {
       // The agent was not ready for the session yet, or the wrong one was asked.
@@ -1362,9 +1547,8 @@ export class ThreadHub {
         isGone(lost) &&
         lost.nativeSessionId === agent?.nativeSessionId;
       // Its agent still has a way to report by itself.
-      if (!(isLost(lost) || isBack) || thread.late.has(lost.id)) continue;
-      // An agent that has left may only hear that it has to stop.
-      if (leftAt && !lost.stopRequestedAt) continue;
+      if (!(state.canLookUp(lost) || isBack) || thread.late.has(lost.id))
+        continue;
       if (asked?.has(lost.id)) continue;
       if (this.lookUpAgain(thread, lost)) asked?.add(lost.id);
     }
@@ -1462,10 +1646,16 @@ export class ThreadHub {
         participantId,
         history.turns,
       )) {
-        this.closeRun(thread, run, { status: "completed", text: turn.answer });
+        this.closeRun(
+          thread,
+          run,
+          { status: "completed", text: turn.answer },
+          run,
+        );
       }
       thread.revisions.set(key, history.revision);
     });
+    this.advance(thread);
     return true;
   }
 
@@ -1880,22 +2070,36 @@ function newRun(participantId: string, triggerId: string): Run {
     participantId,
     status: "queued",
     triggerId,
+    automatic: false,
     access: "ask",
     messageIds: [triggerId],
     createdAt: now(),
   };
 }
 
-function newLiveRun(): LiveRun {
+/** Only the human always gets an answer. */
+const canPass = ({ automatic, optional }: Run): boolean =>
+  automatic || !!optional;
+
+const isAction = ({ item }: RunActivity): boolean =>
+  item.kind !== "agent_message";
+
+/** `usage` is what an earlier process, or an earlier attempt, knew of. */
+function newLiveRun(usage?: TokenUsage): LiveRun {
+  const begunAt = performance.now();
   return {
     cancelRequested: false,
     lookedUp: false,
+    begunAt,
     gaveUp: false,
     draft: "",
     sentDraft: "",
     unconfirmed: new Map(),
     closed: new Set(),
     activity: new Map(),
+    usage: new RunUsage(usage),
+    usageSavedAt: begunAt,
+    promptChars: 0,
   };
 }
 
@@ -2050,6 +2254,26 @@ function unknownOutcome(state: ThreadState, run: Run): RunError {
         code: "server_stopped",
         message: `Porta lost track of this turn while ${name} was starting. ${name} may have received the message.`,
       };
+}
+
+/** The longer a run takes, the less often: each time adds to the file. */
+const isUsageDue = (
+  { begunAt, usageSavedAt }: LiveRun,
+  usageMs: number,
+): boolean =>
+  performance.now() - usageSavedAt >=
+  Math.max(usageMs, (usageSavedAt - begunAt) / 4);
+
+/** About four characters per token, for agents that report nothing. */
+function estimateUsage(
+  promptChars: number,
+  answer: string,
+): TokenUsage | undefined {
+  const inputTokens = Math.ceil(promptChars / 4);
+  const outputTokens = Math.ceil(answer.length / 4);
+  const totalTokens = inputTokens + outputTokens;
+  if (totalTokens === 0) return undefined;
+  return { inputTokens, outputTokens, totalTokens, estimated: true };
 }
 
 function leftOutNotice(messages: number, images: number): string | undefined {

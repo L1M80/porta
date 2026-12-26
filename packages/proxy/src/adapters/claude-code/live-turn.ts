@@ -19,6 +19,7 @@ import {
   toolItem,
   withResult,
 } from "./tool-items.js";
+import { UsageCount } from "./usage.js";
 
 interface LiveTurnOptions {
   launch: { sessionId: string; cwd: string };
@@ -55,6 +56,8 @@ export class LiveTurn {
   private readonly inBackground = new Set<string>();
   /** Open permission requests by their ID. */
   private readonly requests = new Map<string, Json>();
+  private readonly usage = new UsageCount();
+  private messageId = "";
 
   constructor(private readonly options: LiveTurnOptions) {
     this.sessionId = options.launch.sessionId;
@@ -82,6 +85,8 @@ export class LiveTurn {
         return this.onRequestWithdrawn(asText(line.request_id));
       case "result":
         this.result = line;
+        this.usage.settle(asRecord(line.model_usage_since_last_result));
+        this.reportUsage();
         return this.endWhenIdle();
     }
   }
@@ -176,11 +181,15 @@ export class LiveTurn {
   private onStream(event: Json): void {
     const { emitter } = this.options;
     switch (event.type) {
-      case "message_start":
+      case "message_start": {
+        const { id, usage } = asRecord(event.message);
         this.goOn();
+        this.messageId = asText(id);
+        this.countUsage(this.messageId, asRecord(usage));
         // A request that failed halfway is repeated from its beginning.
         emitter.setDraft(this.texts.join("\n\n"));
         return;
+      }
       case "content_block_start":
         if (asRecord(event.content_block).type !== "text") return;
         emitter.setDraft(this.texts.map((text) => `${text}\n\n`).join(""));
@@ -188,11 +197,15 @@ export class LiveTurn {
       case "content_block_delta":
         emitter.appendDraft(asText(asRecord(event.delta).text));
         return;
+      case "message_delta":
+        this.countUsage(this.messageId, asRecord(event.usage));
+        return;
     }
   }
 
   /** Called with each block of a message as soon as it is complete. */
   private onMessage(message: Json, isFromSubagent: boolean): void {
+    this.countUsage(asText(message.id), asRecord(message.usage));
     // Claude Code writes its own errors as messages. They are in the result.
     if (isFromSubagent || message.model === "<synthetic>") return;
     this.goOn();
@@ -299,6 +312,17 @@ export class LiveTurn {
     this.requests.delete(id);
     this.setStatus(asText(request.tool_use_id), "running");
     this.options.emitter.emit({ type: "approval_closed", approvalId: id });
+  }
+
+  // ── Usage ──
+
+  private countUsage(messageId: string, usage: Json): void {
+    this.usage.add(messageId, usage);
+    this.reportUsage();
+  }
+
+  private reportUsage(): void {
+    this.options.emitter.emit({ type: "usage", usage: this.usage.total });
   }
 }
 

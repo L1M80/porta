@@ -37,6 +37,12 @@ export const matching =
 export const flag: Parser<boolean> = (value, path) =>
   typeof value === "boolean" ? value : reject(path, "true or false");
 
+export const count: Parser<number> = (value, path) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : reject(path, "a whole number");
+
+/** Takes a record, so the compiler asks for every value of the type. */
 export const oneOf =
   <T extends string>(values: Record<T, true>): Parser<T> =>
   (value, path) =>

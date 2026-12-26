@@ -424,6 +424,43 @@ describe("a turn", () => {
     expect(history?.turns[0].answer).toBe("All is well.");
   });
 
+  it("counts the tokens of all its requests, and of no earlier turn", async () => {
+    const adapter = codex.adapter();
+    const { sessionId } = await complete(adapter, reply("One."));
+    const { recorder } = await complete(
+      adapter,
+      script({ item: command("ls") }, { say: "Two." }),
+      { nativeSessionId: sessionId },
+    );
+    expect(recorder.of("usage").map(({ usage }) => usage)).toEqual([
+      { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+      { inputTokens: 200, outputTokens: 20, totalTokens: 220 },
+    ]);
+  });
+
+  it.each([
+    ["a new session", undefined],
+    [
+      "a copy of the session",
+      { inputTokens: 7_000, outputTokens: 700, totalTokens: 7_700 },
+    ],
+  ])(
+    "counts the tokens of a subagent as well, in %s",
+    async (_, usedBefore) => {
+      const steps = [{ item: command("ls") }, { say: "Two files." }];
+      const { recorder } = await complete(
+        codex.adapter(),
+        script({ spawn: steps, usage: usedBefore }, { say: "Two." }),
+      );
+      // The subagent made two of these requests.
+      expect(recorder.of("usage").map(({ usage }) => usage)).toEqual([
+        { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+        { inputTokens: 200, outputTokens: 20, totalTokens: 220 },
+        { inputTokens: 300, outputTokens: 30, totalTokens: 330 },
+      ]);
+    },
+  );
+
   it("says which command cannot go on after the answer", async () => {
     const { result, recorder } = await complete(
       codex.adapter(),
@@ -900,6 +937,8 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       status: "completed",
       text: "I changed them.",
     });
+    // What the turn used before is not known any more.
+    expect(recorder.of("usage").at(-1)?.usage.estimated).toBe(true);
     expect(codex.prompts()).toHaveLength(1);
   });
 
@@ -1079,6 +1118,38 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     expect((await recorder.result()).text).toBe("Our child is done.");
     expect(recorder.of("approval")).toHaveLength(1);
     expect(answers()).toEqual([{ id: 0, result: { decision: "accept" } }]);
+  });
+
+  it("counts the tokens of its own subagents, not of those of others", async () => {
+    await codex.serve();
+    codex.next(script({ spawn: [askTo("touch ours")] }, { say: "Done." }));
+    const { run, recorder } = start(codex.adapter(), codex);
+    const { id } = await recorder.approval();
+
+    const desktop = await desktopSession();
+    const more = [{ item: command("pwd") }, { item: command("id") }];
+    const work = [{ item: command("ls") }, { spawn: more }];
+    codex.next(script({ spawn: work }, { say: "Theirs is done." }));
+    const lookedUp = codex.sent("thread/read").length;
+    await desktop.prompt("Something else");
+    await until(() =>
+      expect(desktop.received).toContainEqual(
+        expect.objectContaining({
+          method: "turn/completed",
+          params: expect.objectContaining({ threadId: desktop.sessionId }),
+        }),
+      ),
+    );
+    // Porta got the usage of those subagents too, before its own answer.
+    await run.respond(id, { optionId: "allow" });
+    await recorder.result();
+    expect(recorder.of("usage").at(-1)?.usage).toEqual({
+      inputTokens: 300,
+      outputTokens: 30,
+      totalTokens: 330,
+    });
+    // Two subagents and their session, however often they work.
+    expect(codex.sent("thread/read")).toHaveLength(lookedUp + 3);
   });
 
   it("closes a request that the desktop client answered", async () => {

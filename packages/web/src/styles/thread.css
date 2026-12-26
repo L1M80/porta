@@ -293,14 +293,67 @@ button.thread-reply-link {
   gap: 6px;
 }
 
-/* ── Notices above the composer ── */
+/* ── Discussion and notices above the composer ── */
 
+.discussion-bar,
 .thread-notice {
   width: calc(100% - 40px);
   max-width: 860px;
   margin: 0 auto 6px;
   flex-shrink: 0;
   font-size: 12.5px;
+}
+
+.thread-notice {
+  color: rgb(var(--c-error));
+}
+
+.discussion-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.discussion-text {
+  flex: 1;
+  min-width: 180px;
+}
+
+.discussion-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.discussion-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.discussion-form fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  width: 100%;
+  min-width: 0;
+  border: none;
+}
+
+.discussion-form legend {
+  float: left; /* It stands on the same line as the choices. */
+}
+
+.discussion-form .text-field {
+  width: 96px;
+  padding: 4px 8px;
+}
+
+.discussion-problem {
+  width: 100%;
   color: rgb(var(--c-error));
 }
 
@@ -549,6 +602,7 @@ button.thread-reply-link {
 }
 
 @media (max-width: 480px) {
+  .discussion-bar,
   .thread-notice {
     width: calc(100% - 24px);
   }

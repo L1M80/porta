@@ -54,6 +54,7 @@ const USER_SETTINGS = {
   activePermissionProfile: null,
   model: "the-users-model",
 };
+const ONE_REQUEST = { inputTokens: 100, outputTokens: 10, totalTokens: 110 };
 /** How long a turn takes to begin after its prompt was accepted. */
 const STARTING_MS = 20;
 /** How long the shared server needs to close a session. */
@@ -165,6 +166,7 @@ function newSession(fields) {
     updatedAt: now(),
     parentThreadId: null,
     settings: { ...USER_SETTINGS },
+    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
     turns: [],
     goal: null,
     queue: [],
@@ -305,6 +307,8 @@ const methods = {
     const data = readSaved(threadId);
     if (!data) throw new Refusal(`no rollout found for thread id ${threadId}`);
     session = openSession(data);
+    const turnId = data.turns.at(-1)?.id;
+    setImmediate(() => reportUsage(session, turnId));
     return enter(client, session, params, initialTurnsPage);
   },
 
@@ -312,8 +316,10 @@ const methods = {
     const source = open.get(threadId)?.data ?? readSaved(threadId);
     if (!source)
       throw new Refusal(`no rollout found for thread id ${threadId}`);
-    const { cwd, preview, settings, turns } = structuredClone(source);
-    const session = openSession(newSession({ cwd, preview, settings, turns }));
+    const { cwd, preview, settings, usage, turns } = structuredClone(source);
+    const session = openSession(
+      newSession({ cwd, preview, settings, usage, turns }),
+    );
     save(session);
     return enter(client, session, params);
   },
@@ -544,6 +550,7 @@ async function playTurn(session, turn, steps, prepareUntil) {
     if (prepareUntil)
       await Promise.race([clientSends(prepareUntil), session.stopped]);
     await play(session, turn, steps);
+    useTokens(session, turn.id);
     turn.status = "completed";
   } catch (err) {
     failure = err;
@@ -613,9 +620,11 @@ async function play(session, turn, steps = []) {
       );
       report("item/completed", { item });
       if (item.type === "userMessage") recordAdded(session);
+      else useTokens(session, turn.id);
       if (answer) await play(session, turn, isYes(answer) ? step.yes : step.no);
     } else if (step.ask) {
       const answer = await orStopped(ask(session, turn, step.ask));
+      useTokens(session, turn.id);
       await play(
         session,
         turn,
@@ -627,6 +636,8 @@ async function play(session, turn, steps = []) {
           cwd: session.data.cwd,
           parentThreadId: session.data.id,
           settings: session.rules,
+          // A subagent can begin with a copy of the session.
+          ...(step.usage && { usage: step.usage }),
         }),
       );
       await orStopped(playTurn(child, startTurn(child), step.spawn));
@@ -657,6 +668,18 @@ function recordAdded(session) {
 
 function clientSends(method) {
   return new Promise((resolve) => waitingFor.add({ method, resolve }));
+}
+
+function useTokens(session, turnId) {
+  const { usage } = session.data;
+  for (const key of Object.keys(ONE_REQUEST)) usage[key] += ONE_REQUEST[key];
+  reportUsage(session, turnId);
+}
+
+function reportUsage(session, turnId) {
+  const tokenUsage = { total: session.data.usage, last: ONE_REQUEST };
+  if (turnId)
+    tell(session, "thread/tokenUsage/updated", { turnId, tokenUsage });
 }
 
 function tell(session, method, params) {

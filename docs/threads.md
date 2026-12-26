@@ -9,6 +9,7 @@ not stop an agent.
 - [Talk to one agent](#talk-to-one-agent)
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
+- [Let agents answer each other](#let-agents-answer-each-other)
 - [Attach pictures](#attach-pictures)
 - [Permissions](#permissions)
 - [When something stops](#when-something-stops)
@@ -87,9 +88,35 @@ With more than one agent, you choose below the message field who answers. You ca
 also mention an agent, such as `@codex`, or reply to one of its messages. Right
 after an invitation, Porta suggests the new agent.
 
-An agent answers only when you ask it, even if another agent mentions it. If you
-choose nobody, your message stays in the thread as a note. The agents read it before
-their next answer.
+If you choose nobody, your message stays in the thread as a note. The agents read
+it before their next answer.
+
+## Let agents answer each other
+
+At first, agents answer only when you ask them. Choose **Let them discuss** to
+change that in a thread. There are two ways:
+
+- **They answer when another agent speaks to them.** An agent does that by
+  mentioning or quoting the other one. The discussion ends at the limit you set.
+- **They also join in by themselves.** Each agent reads what is new, and says
+  something when it can add to it. Otherwise it stays silent, and the thread shows
+  at most what it did, such as a command. This goes on until you stop it. An agent
+  that stays silent uses some of its quota as well, because it has to read along.
+
+You also set the limits:
+
+- **Turns**: how many answers the agents may give without you, from 1 to 50.
+- **Token budget**: no further turn starts after this many tokens. This is
+  optional. Antigravity does not report its tokens, so Porta only guesses them
+  from the length of question and answer. Rely on the limit of turns there.
+
+When agents join in by themselves, both count again from each of your messages.
+
+One agent answers at a time. You can pause, resume or stop the discussion, and you
+can write at any time. If you stop an agent while it works, the discussion pauses
+as well. It also pauses when an agent fails to answer another one. When agents join
+in by themselves, the others go on without it until you write again. If you remove
+all agents but one, the discussion ends.
 
 ## Attach pictures
 
@@ -129,7 +156,9 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 [Cloudflare Access](../README.md#remote-access-with-cloudflare).
 
 A request appears on all your devices, apart from the messages. Only you can
-answer it. Nothing that an agent writes counts as permission.
+answer it. Nothing that an agent writes counts as permission. When Codex or Claude
+Code answers another agent, or joins in by itself, it always has the level **Ask
+before changing anything**, whatever you have chosen.
 
 An agent should not go on where you cannot see or stop it. Claude Code therefore
 works without some of its tools in Porta: background commands, reminders, separate
@@ -147,12 +176,14 @@ your browser send something to that website.
   no room for its pictures, you have to attach them again after you close the page.
 - **An agent does not confirm that it stopped.** Porta says so. The agent may still
   be working, so look at what it did before you ask again.
-- **An agent drops out.** Porta says so, and the others go on. Look at what the agent
-  did before you ask it again. When it is back and you open the thread, Porta asks how
-  its turn ended and adds the answer.
+- **An agent drops out.** Porta says so, and the others can go on. A discussion
+  pauses until you resume it, unless the agents join in by themselves. Look at what
+  the agent did before you ask it again. When it is back and you open the thread,
+  Porta asks how its turn ended and adds the answer.
 - **Porta restarts.** All threads are still there. Porta looks up every turn that
   was running in the agent's own session, and adds the answer or says that there
-  is none. If the agent cannot be asked yet, Porta says so and asks it later.
+  is none. If the agent cannot be asked yet, Porta says so and asks it later. A
+  discussion that was going on stays paused until you resume it.
 
 Porta never sends a message to an agent a second time by itself. Choose **Ask
 again** if you want that.

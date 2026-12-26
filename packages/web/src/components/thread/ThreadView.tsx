@@ -14,8 +14,14 @@ import type { ImagePicker } from "../../hooks/useImagePicker";
 import { useOutbox } from "../../hooks/useOutbox";
 import { useThread } from "../../hooks/useThread";
 import { useThreadNotifications } from "../../hooks/useThreadNotifications";
+import {
+  goesOn,
+  isReadingAlong,
+  openQuestion,
+} from "../../transforms/discussion";
 import { mentionedIn, suggestRecipients } from "../../transforms/recipients";
 import { activeAgents, liveRuns } from "../../transforms/threadTimeline";
+import { findAgent, LOCAL_ANTIGRAVITY } from "../../utils/agents";
 import { toFile } from "../../utils/imageAttachments";
 import { messagePreview } from "../../utils/messagePreview";
 import { newId } from "../../utils/newId";
@@ -23,6 +29,7 @@ import { ChatArea } from "../ChatArea";
 import { ChatHeader } from "../ChatHeader";
 import { IconAlertTriangle, IconPlus, IconUsers } from "../Icons";
 import { AuthorLabel } from "./AuthorLabel";
+import { DiscussionBar } from "./DiscussionBar";
 import { InviteDialog } from "./InviteDialog";
 import { OutgoingBubble } from "./OutgoingBubble";
 import { ThreadComposer } from "./ThreadComposer";
@@ -142,6 +149,14 @@ export function ThreadView({
           // It can be missing from the participants here.
           invited: invited && !hasLeft(invited) ? invited : undefined,
         });
+  const { discussion } = state.thread;
+  const isReading =
+    working.length > 0 && working.every((run) => isReadingAlong(state, run));
+  const withoutLevels = agents.filter(({ agent }) => {
+    const found = findAgent(directory.environments, agent!);
+    return found?.agent.capabilities.accessLevels === false;
+  });
+  const question = working.length === 0 ? openQuestion(state) : undefined;
 
   const write = (text: string) => {
     if (chosen) {
@@ -243,6 +258,24 @@ export function ThreadView({
           {warning}
         </div>
       )}
+      {agents.length > 1 && (
+        <DiscussionBar
+          threadId={threadId}
+          discussion={discussion}
+          openQuestion={
+            question && {
+              from: nameOf(question.from),
+              to: nameOf(question.to),
+            }
+          }
+          isWorking={working.length > 0 || goesOn(state)}
+          listener={isReading ? nameOf(working[0].participantId) : undefined}
+          withoutLevels={withoutLevels.map(({ name }) => name)}
+          hasAntigravity={agents.some(
+            ({ agent }) => agent!.adapterId === LOCAL_ANTIGRAVITY.adapterId,
+          )}
+        />
+      )}
       <ThreadComposer
         inputRef={input}
         text={draftText}
@@ -253,6 +286,7 @@ export function ThreadView({
         agents={agents}
         recipients={recipients}
         onRecipientsChange={setChosen}
+        isOpen={discussion?.open && discussion.status === "active"}
         reply={
           // A quote goes out even if its message is not on the page.
           reply && {

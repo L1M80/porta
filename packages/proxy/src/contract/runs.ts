@@ -21,3 +21,15 @@ export interface RunError {
   /** Written for the person reading the thread. */
   message: string;
 }
+
+export interface TokenUsage {
+  /** Includes cached input. */
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  /**
+   * True when part of it is an estimate or missing: the agent reports nothing,
+   * or Porta lost track of the run for a while.
+   */
+  estimated?: boolean;
+}

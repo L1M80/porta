@@ -4,6 +4,7 @@ import type {
   ApprovalResponse,
   CreateThreadRequest,
   CreateThreadResponse,
+  DiscussionRequest,
   EnvironmentsResponse,
   InviteRequest,
   MessagesPage,
@@ -68,6 +69,8 @@ export const threadsApi = {
     send<RetryRunResponse>("POST", path(id, `/runs/${runId}/retry`), { copy }),
   respond: (id: string, approvalId: string, response: ApprovalResponse) =>
     send("POST", path(id, `/approvals/${approvalId}`), { response }),
+  discuss: (id: string, body: DiscussionRequest) =>
+    send("POST", path(id, "/discussion"), body),
 };
 
 export const agentsApi = {

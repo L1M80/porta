@@ -53,6 +53,7 @@ export const run = (id: string, more: Partial<Run> = {}): Run => ({
   participantId: "codex",
   status: "running",
   triggerId: "m1",
+  automatic: false,
   access: "ask",
   messageIds: [],
   createdAt: at(1),

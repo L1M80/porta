@@ -65,6 +65,8 @@ export class CodexRun implements AdapterRun {
   private isSent: boolean;
   /** The sessions of this run: its own and those of its subagents. */
   private readonly threads = new Set<string>();
+  /** Sessions on the shared server that have nothing to do with this run. */
+  private readonly otherThreads = new Set<string>();
   private readonly approvals = new Map<
     string,
     { requestId: RequestId; approval: PendingApproval }
@@ -83,7 +85,7 @@ export class CodexRun implements AdapterRun {
     private readonly timing: { graceMs: number; answerMs: number },
   ) {
     this.emitter = new RunEmitter(listener);
-    this.report = new TurnReport(this.emitter);
+    this.report = new TurnReport(this.emitter, "lookUp" in task);
     this.catchingUp = this.isSent = "lookUp" in task;
     this.next(() =>
       "send" in task ? this.send(task.send) : this.lookUp(task.lookUp),
@@ -362,6 +364,17 @@ export class CodexRun implements AdapterRun {
           this.report.write(params.itemId, params.delta);
         return;
       }
+      case "thread/tokenUsage/updated": {
+        const { params } = message;
+        const { threadId, tokenUsage } = params;
+        const counts =
+          threadId === this.threadId
+            ? this.isOurTurn(params)
+            : await this.isOurs(threadId);
+        if (counts)
+          this.report.use(threadId, tokenUsage.total, tokenUsage.last);
+        return;
+      }
       case "serverRequest/resolved": {
         const approvalId = this.approvalIdOf(message.params.requestId);
         if (this.approvals.delete(approvalId)) {
@@ -390,8 +403,7 @@ export class CodexRun implements AdapterRun {
 
   private async ask(request: ServerRequest): Promise<void> {
     const codex = this.connection!;
-    // The shared server tells every client what any subagent asks.
-    if (codex.shared && !(await this.isOurs(request.params?.threadId))) return;
+    if (!(await this.isOurs(request.params?.threadId))) return;
     const approval = this.approvalFor(request);
     if (!approval) {
       // The desktop client may know what to do with it.
@@ -424,18 +436,24 @@ export class CodexRun implements AdapterRun {
     return `${this.turnId}:${requestId}`;
   }
 
+  /** The shared server tells every client about any subagent. */
   private async isOurs(threadId: string | undefined): Promise<boolean> {
+    const codex = this.connection!;
+    if (!codex.shared) return true;
     let ancestor: string | null | undefined = threadId;
     while (ancestor && !this.threads.has(ancestor)) {
-      ancestor = await this.connection!.request<{ thread: Thread }>(
-        "thread/read",
-        { threadId: ancestor },
-      ).then(
-        ({ thread }) => thread.parentThreadId,
-        () => null,
-      );
+      ancestor = this.otherThreads.has(ancestor)
+        ? null
+        : await codex
+            .request<{ thread: Thread }>("thread/read", { threadId: ancestor })
+            .then(
+              ({ thread }) => thread.parentThreadId,
+              () => undefined,
+            );
     }
     if (ancestor) this.threads.add(threadId!);
+    // `null` is a session without a parent. Otherwise Codex did not answer.
+    else if (ancestor === null) this.otherThreads.add(threadId!);
     return !!ancestor;
   }
 

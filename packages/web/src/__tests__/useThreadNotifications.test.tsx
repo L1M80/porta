@@ -141,10 +141,153 @@ describe("useThreadNotifications", () => {
     ]);
   });
 
-  it("is quiet about what the human stopped", () => {
+  it("is quiet about what the human stopped, and between automatic turns", () => {
     const change = watch({ runs: [run("r1")] });
     change({ runs: [ended("r1", { status: "canceled" })] });
     expect(notify).not.toHaveBeenCalled();
+
+    change({ runs: [run("r2")] });
+    change({
+      thread: {
+        ...thread,
+        discussion: {
+          id: "d1",
+          status: "active",
+          startedAt: at(1),
+          maxTurns: 6,
+          turnsUsed: 1,
+          tokensUsed: 0,
+          waiting: [{ participantId: "claude", messageId: "m2" }],
+        },
+      },
+      runs: [ended("r2", { replyId: "m2" })],
+    });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  describe("while agents may join in by themselves", () => {
+    const open: ThreadSnapshot["thread"] = {
+      ...thread,
+      discussion: {
+        id: "d1",
+        open: true,
+        status: "active",
+        startedAt: at(1),
+        maxTurns: 6,
+        turnsUsed: 0,
+        tokensUsed: 0,
+        waiting: [],
+      },
+    };
+    const question = message("m1", 1);
+    const answer = message("m2", 6, {
+      authorId: "codex",
+      text: "Use a cache.",
+      audience: ["claude"],
+    });
+    const answered = ended("r1", { messageIds: ["m1"], replyId: "m2" });
+    const offer = (messageId: string, more: Partial<Run> = {}) =>
+      run(`offer-${messageId}`, {
+        participantId: "claude",
+        automatic: true,
+        optional: true,
+        messageIds: ["m1", messageId],
+        ...more,
+      });
+    const passed = { status: "completed", finishedAt: at(7) } as const;
+
+    it("shows an answer once nobody has anything to add", () => {
+      const change = watch({ thread: open, runs: [run("r1")] });
+      const messages = [question, answer];
+      change({ thread: open, messages, runs: [answered] });
+      change({ thread: open, messages, runs: [answered, offer("m2")] });
+      expect(notify).not.toHaveBeenCalled();
+      change({ thread: open, messages, runs: [answered, offer("m2", passed)] });
+      expect(notify.mock.calls).toEqual([
+        [
+          {
+            title: "Cache: Codex",
+            body: "Use a cache.",
+            tag: "porta:th_1:finished",
+          },
+        ],
+      ]);
+    });
+
+    it("shows the answer, and not that another agent could not join in", () => {
+      const change = watch({ thread: open, runs: [run("r1")] });
+      const failed = { ...passed, status: "failed" } as const;
+      const runs = [answered, offer("m2", failed)];
+      change({ thread: open, messages: [question, answer], runs });
+      expect(notify.mock.lastCall![0].body).toBe("Use a cache.");
+    });
+
+    it("says so when no agent can answer a question for everybody", () => {
+      const failed = (participantId: string, minute: number) =>
+        offer("m3", {
+          id: `offer-${participantId}`,
+          participantId,
+          triggerId: "m3",
+          status: "failed",
+          finishedAt: at(minute),
+          error: { code: "agent_error", message: "The usage limit is hit." },
+        });
+      const runs = [failed("codex", 9), failed("claude", 10)];
+      const messages = [question, answer, message("m3", 8)];
+      const working = [answered, run("r3", { triggerId: "m3" })];
+      const change = watch({ thread: open, messages, runs: working });
+      change({ thread: open, messages, runs: [answered, ...runs] });
+      expect(notify.mock.calls).toEqual([
+        [
+          {
+            title: "Cache: Claude Code",
+            body: "The usage limit is hit.",
+            tag: "porta:th_1:finished",
+          },
+        ],
+      ]);
+    });
+
+    it("does not go back to an older answer after such a question", () => {
+      const note = (id: string, minute: number) =>
+        message(id, minute, { audience: ["claude"] });
+      const failed = offer("m3", {
+        triggerId: "m3",
+        status: "failed",
+        finishedAt: at(9),
+        error: { code: "agent_error", message: "There is no network." },
+      });
+      const messages = [question, answer, note("m3", 8)];
+      const working = [answered, run("offer-m3", { triggerId: "m3" })];
+      const change = watch({ thread: open, messages, runs: working });
+      const runs = [answered, failed];
+      change({ thread: open, messages, runs });
+      expect(notify.mock.lastCall![0].body).toBe("There is no network.");
+
+      notify.mockClear();
+      const more = { thread: open, messages: [...messages, note("m4", 10)] };
+      change({ ...more, runs: [...runs, offer("m4")] });
+      change({ ...more, runs: [...runs, offer("m4", passed)] });
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("is quiet when the human stopped the agent that joined in", () => {
+      const change = watch({ thread: open, runs: [run("r1")] });
+      const stopped = { ...passed, status: "canceled" } as const;
+      const runs = [answered, offer("m2", stopped)];
+      change({ thread: open, messages: [question, answer], runs });
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("does not repeat an answer when a note leads to nothing", () => {
+      const note = message("m3", 8, { audience: ["claude"] });
+      const messages = [question, answer, note];
+      const runs = [answered, offer("m2", passed)];
+      const change = watch({ thread: open, messages, runs });
+      change({ thread: open, messages, runs: [...runs, offer("m3")] });
+      change({ thread: open, messages, runs: [...runs, offer("m3", passed)] });
+      expect(notify).not.toHaveBeenCalled();
+    });
   });
 
   it("is quiet when the human does not want it", () => {

@@ -438,6 +438,33 @@ describe("restarting Porta", () => {
     expect(codex.started).toHaveLength(1);
   });
 
+  it("pauses a discussion instead of going on by itself", async () => {
+    const before = await startThread();
+    const slow = gate();
+    codex.script = async () => {
+      await slow.opened;
+      return "@claude your turn.";
+    };
+    before.hub.discuss(before.id, { action: "start", maxTurns: 5 });
+    before.post("@codex begin.");
+    await before.waitFor(() =>
+      expect(before.runs[0].nativeTurnId).toBeDefined(),
+    );
+    const after = await restart(before);
+    slow.open();
+    await after.settled();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(after.snapshot.thread.discussion).toMatchObject({
+      status: "paused",
+      note: "Porta was restarted.",
+      waiting: [{ participantId: after.participant("claude") }],
+    });
+    expect(claude.started).toEqual([]);
+    after.hub.discuss(after.id, { action: "resume" });
+    await after.waitFor(() => expect(claude.started).not.toEqual([]));
+  });
+
   it("finds a run whose confirmation was lost", async () => {
     const before = await startThread();
     codex.addSession({ id: "s-1", title: "s-1" });

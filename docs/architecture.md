@@ -44,6 +44,8 @@ the Antigravity adapter's translation, but not the hub.
   received is not sent to it again. Only the user can ask again.
 - **A message names its readers** (`audience`). An agent gets no message that does
   not name it.
+- **An agent may be offered a turn that nobody asked for** (`Run.optional`). When it
+  has nothing to add, it answers `[pass]`, and the thread gets no message.
 - **A thread stores a picture once**, under a name made from its content. Messages
   hold only this name. `hub/images.ts` decides which pictures go along with a prompt.
 - **An adapter never guesses.** If it cannot tell whether a message arrived or how a
@@ -51,13 +53,15 @@ the Antigravity adapter's translation, but not the hub.
   asks again as soon as it can read the agent's session.
 - **An approval is not a message.** It has its own endpoint, which only the user's
   client calls. Text in a thread cannot answer one.
-- **Without the capability `accessLevels`, an agent decides by its own settings** what
-  it asks the user, and the web app says so.
+- **A turn that the user did not ask for runs with the access level `ask`**, whatever
+  the user has chosen. An agent without the capability `accessLevels` decides by
+  its own settings instead, and the web app says so.
 - **A native session ID is only unique together with its machine and agent.** Use a
   `SessionRef`.
 
-`hub/addressing.ts` also runs in the browser, because the web app tells the user
-beforehand whom a message will ask. Keep Node out of it and of what it imports.
+`hub/addressing.ts` and `hub/listeners.ts` also run in the browser, because the web app
+tells the user beforehand what the hub is going to do. Keep Node out of them and of
+what they import.
 
 ## Contract version
 

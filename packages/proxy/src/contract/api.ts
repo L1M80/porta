@@ -184,3 +184,16 @@ export interface RetryRunResponse {
 export interface RespondToApprovalRequest {
   response: ApprovalResponse;
 }
+
+/** POST /api/threads/:id/discussion */
+export type DiscussionRequest =
+  | {
+      action: "start";
+      /** Agents also join in when nobody asked them. */
+      open?: boolean;
+      maxTurns: number;
+      tokenBudget?: number;
+    }
+  | { action: "pause" }
+  | { action: "resume" }
+  | { action: "stop" };
