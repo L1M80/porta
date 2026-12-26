@@ -35,6 +35,8 @@ export interface AdapterContractHarness {
 }
 
 export interface AdapterContractOptions {
+  /** How a run ends when the agent disappears. Default "failed". */
+  crashStatus?: RunResult["status"];
   /** How long to wait for each step. A real agent needs longer than a fake. */
   timeoutMs?: number;
 }
@@ -100,7 +102,7 @@ const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 export function describeAdapterContract(
   name: string,
   setup: () => Promise<AdapterContractHarness>,
-  { timeoutMs = 5_000 }: AdapterContractOptions = {},
+  { crashStatus = "failed", timeoutMs = 5_000 }: AdapterContractOptions = {},
 ): void {
   describe(`${name} adapter contract`, { timeout: timeoutMs * 4 }, () => {
     let harness: AdapterContractHarness;
@@ -546,7 +548,7 @@ export function describeAdapterContract(
       const { recorder } = start();
       const result = await recorder.result(timeoutMs);
 
-      expect(result.status).toBe("failed");
+      expect(result.status).toBe(crashStatus);
       expect(result.text).toBe("Half an ans");
       expect(result.error?.message).toBeTruthy();
       await expectOneEnding(recorder);

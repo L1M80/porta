@@ -1,0 +1,44 @@
+import { useState } from "react";
+import { threadsApi } from "../../api/threads";
+import type { Run, RunActivity, ThreadApproval } from "../../contract";
+import { useAction } from "../../hooks/useAction";
+import { ActivityList } from "./ActivityList";
+
+interface Props {
+  threadId: string;
+  run: Run;
+  approvals: ThreadApproval[];
+}
+
+/** The steps of a finished run, loaded when the reader wants to see them. */
+export function RunDetails({ threadId, run, approvals }: Props) {
+  const [open, setOpen] = useState(false);
+  const [activity, setActivity] = useState<RunActivity[]>();
+  const { problem, run: act } = useAction();
+  const { steps = 0 } = run;
+  if (steps === 0 && approvals.length === 0) return null;
+
+  const toggle = () => {
+    setOpen(!open);
+    if (open || activity || steps === 0) return;
+    void act(async () =>
+      setActivity((await threadsApi.runActivity(threadId, run.id)).activity),
+    );
+  };
+
+  return (
+    <div className="run-details">
+      <button
+        type="button"
+        className="run-details-toggle"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        {steps === 0 ? "Requests" : steps === 1 ? "1 step" : `${steps} steps`}
+        <span className={`step-card-chevron ${open ? "open" : ""}`}>▾</span>
+      </button>
+      {open && problem && <div role="alert">{problem}</div>}
+      {open && <ActivityList activity={activity ?? []} approvals={approvals} />}
+    </div>
+  );
+}

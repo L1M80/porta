@@ -113,6 +113,7 @@
   padding: 0 20px;
   color: var(--text-primary);
   text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* ── Chat content shared base ── */

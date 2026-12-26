@@ -74,6 +74,36 @@ describe("api client", () => {
     await expect(api.conversations()).rejects.toThrow(reason);
   });
 
+  it("asks to update a server that does not know a path", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("404 Not Found", { status: 404 })),
+    );
+
+    const { request, ContractMismatchError } = await loadClient();
+    const failure = request("/api/something/new");
+    await expect(failure).rejects.toBeInstanceOf(ContractMismatchError);
+    await expect(failure).rejects.toThrow(
+      /^Your Porta server is older than this app\. Update the server, then reload this page\.$/,
+    );
+  });
+
+  it.each([
+    ["what it looked for", '{"error":"File not found"}', "File not found"],
+    ["a server that is not Porta", "<h1>404 Not Found</h1>", "404"],
+  ])("does not mistake it for an old server: %s", async (_what, body, detail) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(body, { status: 404 })),
+    );
+
+    const { request } = await loadClient();
+    await expect(request("/api/files")).rejects.toMatchObject({
+      status: 404,
+      detail,
+    });
+  });
+
   it("keeps same-origin API calls rooted at /api when PORTA_BASE_PATH is set", async () => {
     const fetchStub = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ status: "ok" }), {

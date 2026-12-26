@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Shared threads: one conversation can have several agents in it. Invite an
+  agent into a running thread, choose which earlier messages it gets to read,
+  and see on every device who wrote what. Threads stay available after a
+  restart, and a turn that could not be finished says so instead of being
+  repeated. See [Shared threads](docs/threads.md). (#156)
+- Messages in a shared thread can have pictures. The pictures of a chat come along
+  when it becomes a thread. (#156)
+- The search covers shared threads, too. (#156)
 - A question from Antigravity now also triggers the optional browser
   notification. (#156)
 
@@ -18,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   web app renders only that. Update the proxy together with the web app: the new
   web app asks for it when it meets an older proxy. An older web app keeps
   working with the new proxy. (#156)
+- Porta stores shared threads in `~/.porta`, or in `PORTA_DATA_DIR`. (#156)
 - Requests that change something need the content type `application/json`. This
   matters only if you use the API with your own scripts.
 - Warnings and errors of the proxy also appear in the terminal, not only in
@@ -57,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Your answer only counts for the permission request that you saw. After an undo
   in Antigravity itself, it could apply to another one, or the same request
   could not be answered again. (#156)
+- Pictures that you attach stay with their chat when you open another one, and
+  Porta says so when there are more than five. (#156)
 - A malformed WebSocket request, or a client that disconnects while its request
   is refused, no longer stops the proxy.
 - Live updates work at every address where you open the web app. You need

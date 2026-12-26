@@ -28,7 +28,10 @@ export interface AdapterStatus {
 }
 
 /** A session as the adapter sees it. The machine is added by the caller. */
-export type AdapterSession = Omit<NativeSession, "environmentId" | "adapterId">;
+export type AdapterSession = Omit<
+  NativeSession,
+  "environmentId" | "adapterId" | "threadId"
+>;
 
 export interface SessionQuery {
   /**

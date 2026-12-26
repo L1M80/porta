@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { describeError } from "../utils/describeError";
 import { useAppResume } from "./useAppResume";
 
 /**
@@ -38,7 +39,7 @@ export function usePolling<T>(
       }
     } catch (err) {
       if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(describeError(err));
       }
     } finally {
       if (mountedRef.current) {

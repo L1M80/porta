@@ -1,0 +1,62 @@
+/** Names and looks up an agent on a machine, or a session of it. */
+
+import type {
+  AgentInfo,
+  AgentRef,
+  EnvironmentInfo,
+  SessionRef,
+} from "../contract";
+
+/** Chats with it keep their own page, for example with plan mode. */
+export const LOCAL_ANTIGRAVITY: AgentRef = {
+  environmentId: "local",
+  adapterId: "antigravity",
+};
+
+export const agentKey = ({ environmentId, adapterId }: AgentRef): string =>
+  `${environmentId}/${adapterId}`;
+
+export const sessionKey = (session: SessionRef): string =>
+  `${agentKey(session)}/${session.nativeSessionId}`;
+
+export const isSameAgent = (a: AgentRef, b: AgentRef): boolean =>
+  agentKey(a) === agentKey(b);
+
+interface FoundAgent {
+  environment: EnvironmentInfo;
+  agent: AgentInfo;
+}
+
+export function findAgent(
+  environments: EnvironmentInfo[],
+  ref: AgentRef,
+): FoundAgent | undefined {
+  const environment = environments.find(({ id }) => id === ref.environmentId);
+  const agent = environment?.agents.find(
+    ({ adapterId }) => adapterId === ref.adapterId,
+  );
+  return environment && agent && { environment, agent };
+}
+
+/** Why an agent cannot be asked right now, if there is a reason. */
+export function whyUnavailable({
+  environment,
+  agent,
+}: FoundAgent): string | undefined {
+  if (!environment.connected) return `${environment.name} is not connected.`;
+  if (agent.state === "ready") return undefined;
+  return agent.detail ?? `${agent.name} is not available.`;
+}
+
+/** The agent's name, with its machine unless it runs next to the server. */
+export function agentLabel(
+  environments: EnvironmentInfo[],
+  ref: AgentRef,
+): string {
+  const found = findAgent(environments, ref);
+  if (!found) return ref.adapterId;
+  const { environment, agent } = found;
+  return environment.kind === "local"
+    ? agent.name
+    : `${agent.name} on ${environment.name}`;
+}

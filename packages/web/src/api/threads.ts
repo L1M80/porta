@@ -1,0 +1,77 @@
+/** REST calls for shared threads and agents. */
+
+import type {
+  ApprovalResponse,
+  CreateThreadRequest,
+  CreateThreadResponse,
+  EnvironmentsResponse,
+  InviteRequest,
+  MessagesPage,
+  ParticipantResponse,
+  PostMessageRequest,
+  PostMessageResponse,
+  RetryRunResponse,
+  RunActivityResponse,
+  SessionsResponse,
+  ThreadResponse,
+  ThreadsResponse,
+  UpdateParticipantRequest,
+} from "../contract";
+import { apiUrl, request } from "./client";
+
+const send = <T = unknown>(method: string, path: string, body: unknown = {}) =>
+  request<T>(path, { method, body: JSON.stringify(body) });
+
+const path = (threadId: string, rest = "") =>
+  `/api/threads/${encodeURIComponent(threadId)}${rest}`;
+
+export const threadsApi = {
+  list: () => request<ThreadsResponse>("/api/threads"),
+  search: (text: string) =>
+    request<ThreadsResponse>(`/api/threads?q=${encodeURIComponent(text)}`),
+  create: (body: CreateThreadRequest) =>
+    send<CreateThreadResponse>("POST", "/api/threads", body),
+  get: (id: string) => request<ThreadResponse>(path(id)),
+  olderMessages: (id: string, before: number) =>
+    request<MessagesPage>(path(id, `/messages?before=${before}`)),
+  imageUrl: (id: string, imageId: string) =>
+    apiUrl(path(id, `/images/${imageId}`)),
+  rename: (id: string, title: string) => send("PATCH", path(id), { title }),
+  remove: (id: string) => request(path(id), { method: "DELETE" }),
+
+  post: (id: string, body: PostMessageRequest) =>
+    send<PostMessageResponse>("POST", path(id, "/messages"), body),
+  invite: (id: string, body: InviteRequest) =>
+    send<ParticipantResponse>("POST", path(id, "/participants"), body),
+  updateParticipant: (
+    id: string,
+    participantId: string,
+    body: UpdateParticipantRequest,
+  ) =>
+    send<ParticipantResponse>(
+      "PATCH",
+      path(id, `/participants/${participantId}`),
+      body,
+    ),
+  removeParticipant: (id: string, participantId: string) =>
+    request(path(id, `/participants/${participantId}`), { method: "DELETE" }),
+  share: (id: string, participantId: string, messageIds: string[]) =>
+    send("POST", path(id, `/participants/${participantId}/share`), {
+      messageIds,
+    }),
+
+  runActivity: (id: string, runId: string) =>
+    request<RunActivityResponse>(path(id, `/runs/${runId}/activity`)),
+  cancelRun: (id: string, runId: string) =>
+    send("POST", path(id, `/runs/${runId}/cancel`)),
+  retryRun: (id: string, runId: string, copy: boolean) =>
+    send<RetryRunResponse>("POST", path(id, `/runs/${runId}/retry`), { copy }),
+  respond: (id: string, approvalId: string, response: ApprovalResponse) =>
+    send("POST", path(id, `/approvals/${approvalId}`), { response }),
+};
+
+export const agentsApi = {
+  environments: () => request<EnvironmentsResponse>("/api/environments"),
+  sessions: (query: Record<string, string> = {}) =>
+    request<SessionsResponse>(`/api/sessions?${new URLSearchParams(query)}`),
+};

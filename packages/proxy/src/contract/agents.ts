@@ -24,6 +24,27 @@ export interface AgentCapabilities {
   accessLevels: boolean;
 }
 
+export interface AgentInfo {
+  adapterId: string;
+  name: string;
+  /** Default mention handle, without "@". */
+  handle: string;
+  state: "ready" | "unavailable";
+  /** Why it is unavailable, written for the person who has to fix it. */
+  detail?: string;
+  version?: string;
+  capabilities: AgentCapabilities;
+}
+
+export interface EnvironmentInfo {
+  /** "local" for the machine that runs the server. */
+  id: string;
+  name: string;
+  kind: "local" | "remote";
+  connected: boolean;
+  agents: AgentInfo[];
+}
+
 /** Which agent on which machine. */
 export interface AgentRef {
   environmentId: string;
@@ -53,6 +74,8 @@ export interface NativeSession extends SessionRef {
   activity: "idle" | "running" | "unknown";
   /** Another client on that machine has the session open. */
   openElsewhere?: boolean;
+  /** The Porta thread that continues this session, if there is one. */
+  threadId?: string;
   /** Text around a search match. */
   snippet?: string;
 }

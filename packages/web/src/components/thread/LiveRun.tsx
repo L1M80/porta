@@ -1,0 +1,116 @@
+import { useMemo, useState } from "react";
+import { threadsApi } from "../../api/threads";
+import type {
+  Participant,
+  Run,
+  RunActivity,
+  ThreadApproval,
+} from "../../contract";
+import { useAction } from "../../hooks/useAction";
+import { renderMarkdown } from "../../utils/markdown";
+import { ApprovalCard } from "../ApprovalCard";
+import { MarkdownContent } from "../MarkdownContent";
+import { ActivityList } from "./ActivityList";
+import { AuthorLabel } from "./AuthorLabel";
+
+/** Steps to show before the reader asks for all of them. */
+const PREVIEW_STEPS = 3;
+
+const STATUS: Partial<Record<Run["status"], string>> = {
+  queued: "is about to start",
+  running: "is working",
+  waiting: "needs your answer",
+};
+
+interface Props {
+  threadId: string;
+  run: Run;
+  participant: Participant;
+  activity?: RunActivity[];
+  approvals: ThreadApproval[];
+  /** What the agent has written so far. */
+  draft?: string;
+}
+
+/** An agent at work: what it does, what it writes and what it asks. */
+export function LiveRun({
+  threadId,
+  run,
+  participant,
+  activity = [],
+  approvals,
+  draft = "",
+}: Props) {
+  const [showAll, setShowAll] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const { problem, run: act } = useAction();
+  const html = useMemo(() => (draft ? renderMarkdown(draft) : ""), [draft]);
+  const pending = approvals.filter(({ status }) => status === "pending");
+  const hidden = showAll ? 0 : Math.max(0, activity.length - PREVIEW_STEPS);
+
+  // It can have been stopped on another device.
+  const isStopping = stopping || (!!run.stopRequestedAt && !problem);
+
+  const stop = async () => {
+    setStopping(true);
+    setStopping(await act(() => threadsApi.cancelRun(threadId, run.id)));
+  };
+
+  return (
+    <section
+      className="message assistant thread-message"
+      aria-label={`${participant.name} ${STATUS[run.status]}`}
+    >
+      <header className="thread-message-header">
+        <AuthorLabel participant={participant} />
+        <span>{isStopping ? "is stopping" : STATUS[run.status]}</span>
+        {!isStopping && (
+          <button
+            type="button"
+            className="thread-btn thread-stop-btn"
+            onClick={() => void stop()}
+          >
+            Stop
+          </button>
+        )}
+      </header>
+      {problem && <div role="alert">{problem}</div>}
+      {hidden > 0 && (
+        <button
+          type="button"
+          className="run-details-toggle"
+          onClick={() => setShowAll(true)}
+        >
+          Show {hidden} earlier {hidden === 1 ? "step" : "steps"}
+        </button>
+      )}
+      {activity.length > 0 && (
+        <ActivityList activity={activity.slice(hidden)} approvals={[]} />
+      )}
+      {draft && (
+        <div className="chat-block message-body">
+          <MarkdownContent html={html} />
+        </div>
+      )}
+      {pending.map(({ id, request }) => (
+        <ApprovalCard
+          key={id}
+          request={request}
+          waiting
+          onRespond={async (response) => {
+            await threadsApi.respond(threadId, id, response);
+          }}
+        />
+      ))}
+      {!draft && pending.length === 0 && (
+        <div className="message-body thread-typing">
+          <div className="typing-indicator">
+            <span />
+            <span />
+            <span />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

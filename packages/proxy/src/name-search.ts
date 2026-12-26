@@ -5,7 +5,7 @@ interface Named {
   project?: ProjectRef;
 }
 
-/** Whether a session has this text in its title or project name. */
+/** Whether a thread or session has this text in its title or project name. */
 export function hasInName({ title, project }: Named, text: string): boolean {
   const wanted = text.toLowerCase();
   return [title, project?.name ?? ""].some((name) =>

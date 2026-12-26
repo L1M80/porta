@@ -13,9 +13,15 @@ interface ModelConfig {
 interface Props {
   selectedModel: string | null;
   onSelect: (model: string) => void;
+  /** Gets what the active model is called, if Antigravity has it. */
+  onNameChange?: (name: string | undefined) => void;
 }
 
-export function ModelSelector({ selectedModel, onSelect }: Props) {
+export function ModelSelector({
+  selectedModel,
+  onSelect,
+  onNameChange,
+}: Props) {
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -58,8 +64,15 @@ export function ModelSelector({ selectedModel, onSelect }: Props) {
   }, [open]);
 
   const active = selectedModel ?? defaultModel;
-  const activeLabel =
-    models.find((m) => m.modelOrAlias.model === active)?.label ?? "Model";
+  const activeLabel = models.find(
+    (m) => m.modelOrAlias.model === active,
+  )?.label;
+
+  // Without the list of models, the ID has to do.
+  const name = models.length > 0 ? activeLabel : (active ?? undefined);
+  useEffect(() => {
+    onNameChange?.(name);
+  }, [name, onNameChange]);
 
   return (
     <div className="model-selector" ref={ref}>
@@ -71,7 +84,7 @@ export function ModelSelector({ selectedModel, onSelect }: Props) {
         }}
         title="Select model"
       >
-        <span className="model-selector-label">{activeLabel}</span>
+        <span className="model-selector-label">{activeLabel ?? "Model"}</span>
         <span className="model-selector-caret">▾</span>
       </button>
       {open && (

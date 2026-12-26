@@ -1,0 +1,2100 @@
+/**
+ * Owns the shared threads: their order, who takes part, what each agent gets to
+ * see, and whose turn it is. It does not know how any agent works.
+ *
+ * Every change goes through `commit`, which writes it to disk before anybody
+ * hears about it. JavaScript runs one thing at a time, so changes never overlap.
+ * Code that waited for an agent must look at the state again afterwards.
+ */
+
+import { randomUUID } from "node:crypto";
+import { basename, join } from "node:path";
+import {
+  AdapterError,
+  stopUnconfirmed,
+  toRunError,
+  type AdapterRun,
+  type AgentAdapter,
+  type RunEvent,
+  type RunListener,
+  type RunResult,
+  type SessionHistory,
+  type SessionTurn,
+} from "../adapters/types.js";
+import type {
+  AgentInvite,
+  ApprovalResponse,
+  Attachment,
+  CreateThreadRequest,
+  CreateThreadResponse,
+  InviteRequest,
+  Message,
+  MessageImage,
+  MessagesPage,
+  Participant,
+  PostMessageRequest,
+  Run,
+  RunActivity,
+  RunError,
+  SessionRef,
+  ShareSelection,
+  ThreadApproval,
+  ThreadEvent,
+  ThreadEventBody,
+  ThreadFrame,
+  ThreadSnapshot,
+  ThreadSummary,
+  UpdateParticipantRequest,
+} from "../contract/index.js";
+import { CONTRACT_VERSION } from "../contract/version.js";
+import {
+  LOCAL_ENVIRONMENT_ID,
+  type AgentDirectory,
+} from "../environments/types.js";
+import { hasInName } from "../name-search.js";
+import { withTimeout } from "../with-timeout.js";
+import { findMentions, findQuotedMessage } from "./addressing.js";
+import { readResponse } from "./approval-response.js";
+import { DataLock } from "./data-lock.js";
+import { conflict, HubError, invalid, notFound } from "./errors.js";
+import {
+  checkImages,
+  imagesOf,
+  mimeTypeOf,
+  readImage,
+  withoutImages,
+  type CheckedImage,
+} from "./images.js";
+import {
+  finishedAfterAll,
+  importTurns,
+  lacksImages,
+  oldestKnownTurn,
+} from "./native-turns.js";
+import { buildPrompt, questionIn, readableTitle } from "./prompt.js";
+import {
+  HUMAN_ID,
+  isGone,
+  isLost,
+  isUnfinished,
+  mayRead,
+  promptIdOf,
+  sessionKey,
+  sessionOf,
+  ThreadState,
+} from "./thread-state.js";
+import { ThreadStore } from "./thread-store.js";
+
+const MAX_MESSAGE_CHARS = 100_000;
+/** Turns copied into a thread when it is made from a session. */
+const IMPORT_TURNS = 200;
+/** Turns read when looking for news in a session: more while all are new. */
+const REFRESH_TURNS = [20, 200, 2_000];
+/** Events kept in memory for clients that reconnect. */
+const RECENT_EVENTS = 500;
+
+export interface HubTiming {
+  /** Drafts are sent to clients at most this often. */
+  draftMs: number;
+  /** How long a canceled agent may take to stop. */
+  cancelMs: number;
+  /** How long to wait for a session's history. */
+  readMs: number;
+  /** The same for a session that joins a thread, which is read only once. */
+  importMs: number;
+  /** A session is not checked for news more often than this. */
+  refreshMs: number;
+  /** How soon to try again when the data folder cannot be used. */
+  retryMs: number;
+}
+
+const DEFAULT_TIMING: HubTiming = {
+  draftMs: 50,
+  cancelMs: 15_000,
+  readMs: 10_000,
+  importMs: 30_000,
+  refreshMs: 3_000,
+  retryMs: 5_000,
+};
+
+export interface ThreadHubOptions {
+  dataFolder: string;
+  agents: AgentDirectory;
+  timing?: Partial<HubTiming>;
+}
+
+/**
+ * An agent that is done with a run says so this soon after it was found again.
+ * One that takes longer is still at work.
+ */
+const LOOK_UP_MS = 10_000;
+
+/** A run in progress, with the parts that are not worth an event each. */
+interface LiveRun {
+  handle?: AdapterRun;
+  cancelRequested: boolean;
+  /** Porta lost track of the run and is finding out how it went. */
+  lookedUp: boolean;
+  /** Since when Porta does not know, if it has asked before. */
+  lostAt?: string;
+  /** When the agent first said something about it, on a steady clock. */
+  foundAt?: number;
+  session?: { nativeSessionId: string; cwd?: string };
+  draft: string;
+  /** The part of the draft that clients already have. */
+  sentDraft: string;
+  draftTimer?: ReturnType<typeof setTimeout>;
+  cancelTimer?: ReturnType<typeof setTimeout>;
+  /** How it ended, until that is on disk. */
+  result?: RunResult;
+  /** The result is Porta's own. The agent can still report a better one. */
+  gaveUp: boolean;
+  saveTimer?: ReturnType<typeof setTimeout>;
+  /** What the reader should know once it has ended. */
+  notice?: string;
+  /** Answers that may not have reached the agent, by approval. */
+  unconfirmed: Map<string, ThreadApproval[]>;
+  /** Requests that the agent has closed, by its own ID. */
+  closed: Set<string>;
+  activity: Map<string, RunActivity>;
+}
+
+interface LiveThread {
+  id: string;
+  state: ThreadState;
+  recent: ThreadEvent[];
+  subscribers: Set<(frame: ThreadFrame) => void>;
+  live: Map<string, LiveRun>;
+  /** Runs that Porta gave up on, while their agents may still report. */
+  late: Map<string, LiveRun>;
+  /** Per native session: the last revision that was read. */
+  revisions: Map<string, string>;
+  /** Per participant: when its session was last checked, on a steady clock. */
+  checkedAt: Map<string, number>;
+  /** Runs that were looked up again since their agents were last away. */
+  askedAgain: Set<string>;
+  /** Set while a turn waits because it could not be saved. */
+  retryTimer?: ReturnType<typeof setTimeout>;
+}
+
+const shortId = (prefix: string) =>
+  `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+const now = () => new Date().toISOString();
+
+export class ThreadHub {
+  private readonly dataFolder: string;
+  private readonly store: ThreadStore;
+  private readonly lock: DataLock;
+  private readonly agents: AgentDirectory;
+  private readonly timing: HubTiming;
+  private readonly threads = new Map<string, LiveThread>();
+  private readonly damaged = new Map<string, string>();
+  /** Which thread continues which native session. */
+  private readonly bindings = new Map<string, string>();
+  private problem: string | undefined = "Porta is still loading its threads.";
+  private stopped = false;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private stopListening: (() => void) | undefined;
+
+  constructor(options: ThreadHubOptions) {
+    this.dataFolder = options.dataFolder;
+    this.store = new ThreadStore(join(options.dataFolder, "threads"));
+    this.lock = new DataLock(join(options.dataFolder, "server.lock"));
+    this.agents = options.agents;
+    this.timing = { ...DEFAULT_TIMING, ...options.timing };
+  }
+
+  // ── Lifecycle ──
+
+  /**
+   * Loads the threads and finds out how interrupted runs ended. Never rejects:
+   * the rest of Porta works without threads, and this tries again by itself.
+   */
+  async start(): Promise<void> {
+    if (this.stopped) return;
+    try {
+      if (!this.lock.acquire(() => this.onLockLost())) {
+        this.tryAgain(
+          `Another Porta server is using ${this.dataFolder}. Stop it, or set PORTA_DATA_DIR to another folder.`,
+        );
+        return;
+      }
+      await this.loadAll();
+      if (this.stopped) return;
+      this.problem = undefined;
+      for (const thread of this.threads.values()) this.dropWaiting(thread);
+    } catch (err) {
+      this.lock.release();
+      this.tryAgain(`Porta cannot use ${this.dataFolder}: ${messageOf(err)}`);
+      return;
+    }
+    this.stopListening = this.agents.onConnected((id) =>
+      this.lookUpLostRuns(id),
+    );
+    // Not before nothing is waiting any more: a run that ends starts the next.
+    for (const thread of this.threads.values()) {
+      for (const run of thread.state.unfinishedRuns()) this.lookUp(thread, run);
+    }
+    // The other machines follow as soon as they connect.
+    this.lookUpLostRuns(LOCAL_ENVIRONMENT_ID);
+  }
+
+  /**
+   * Leaves the runs as they are. The next start asks the agents how they ended,
+   * which is more reliable than what happens while everything shuts down.
+   */
+  stop(): void {
+    this.stopped = true;
+    // Another server may use the folder from now on.
+    this.problem = "Porta is stopping.";
+    clearTimeout(this.retryTimer);
+    this.stopListening?.();
+    for (const thread of this.threads.values()) {
+      for (const live of thread.live.values()) clearTimers(live);
+      thread.live.clear();
+      thread.late.clear();
+      thread.subscribers.clear();
+    }
+    this.lock.release();
+  }
+
+  private tryAgain(problem: string): void {
+    if (problem !== this.problem) console.error(`[threads] ${problem}`);
+    this.problem = problem;
+    this.retryTimer = setTimeout(() => void this.start(), this.timing.retryMs);
+    this.retryTimer.unref();
+  }
+
+  private onLockLost(): void {
+    this.problem = `Another Porta server took over ${this.dataFolder}. Restart this one to use its threads.`;
+    console.error(`[threads] ${this.problem}`);
+  }
+
+  private async loadAll(): Promise<void> {
+    for (const id of this.store.list()) {
+      this.load(id);
+      // Reading many threads must not block the rest of the server.
+      await new Promise((resolve) => setImmediate(resolve));
+      if (this.stopped) return;
+    }
+  }
+
+  private load(id: string): void {
+    try {
+      const events = this.store.read(id);
+      if (events.length === 0) return;
+      const thread = newLiveThread(id);
+      for (const event of events) thread.state.apply(event);
+      thread.recent = events.slice(-RECENT_EVENTS);
+      this.threads.set(id, thread);
+      this.updateBindings(thread);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      console.error(`[threads] ${messageOf(err)}`);
+      this.damaged.set(id, messageOf(err));
+    }
+  }
+
+  /** After a restart, nothing that was waiting starts by itself. */
+  private dropWaiting(thread: LiveThread): void {
+    const { state } = thread;
+    for (const run of state.unfinishedRuns()) {
+      if (run.status !== "queued") continue;
+      this.closeRun(thread, run, {
+        status: "interrupted",
+        text: "",
+        error: {
+          code: "server_stopped",
+          message: `Porta stopped before it asked ${nameOf(state, run)}. Nothing was sent.`,
+        },
+      });
+    }
+  }
+
+  // ── Reading ──
+
+  /** Throws while another Porta server holds the data folder. */
+  assertAvailable(): void {
+    if (this.problem)
+      throw new HubError(503, "threads_unavailable", this.problem);
+  }
+
+  /** Throws the reason when the thread cannot be read right now. */
+  assertReadable(threadId: string): void {
+    this.require(threadId);
+  }
+
+  list(): ThreadSummary[] {
+    this.assertAvailable();
+    const damaged = [...this.damaged].map(([id, reason]): ThreadSummary => ({
+      id,
+      title: "Unreadable thread",
+      createdAt: "",
+      updatedAt: "",
+      participants: [],
+      status: "idle",
+      sessions: [],
+      damaged: reason,
+    }));
+    return [...this.threads.values()]
+      .map(({ state }) => state.summary())
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .concat(damaged);
+  }
+
+  /** Threads with this text in the name or a message, newest first. */
+  search(text: string): ThreadSummary[] {
+    const wanted = text.toLowerCase();
+    return this.list().flatMap((summary) => {
+      const state = this.threads.get(summary.id)?.state;
+      const match = [...(state?.messages ?? [])]
+        .reverse()
+        .find((message) => message.text.toLowerCase().includes(wanted));
+      if (match) return [{ ...summary, snippet: around(match.text, wanted) }];
+      return hasInName(summary, wanted) ? [summary] : [];
+    });
+  }
+
+  /** The thread that continues a native session. */
+  threadFor(ref: SessionRef): string | undefined {
+    return this.bindings.get(sessionKey(ref));
+  }
+
+  snapshot(threadId: string, limit: number): ThreadSnapshot {
+    const thread = this.require(threadId);
+    const { state } = thread;
+    return {
+      thread: state.thread(),
+      seq: state.seq,
+      ...pageOf(state, state.messages.slice(-limit), state.unfinishedRuns()),
+      hasMoreMessages: state.messages.length > limit,
+      activity: [...thread.live.values()].flatMap((live) => [
+        ...live.activity.values(),
+      ]),
+      drafts: [...thread.live].flatMap(([runId, { sentDraft }]) =>
+        sentDraft ? [{ runId, text: sentDraft }] : [],
+      ),
+    };
+  }
+
+  messagesBefore(
+    threadId: string,
+    before: number,
+    limit: number,
+  ): MessagesPage {
+    const { state } = this.require(threadId);
+    const older = state.messages.filter((message) => message.seq < before);
+    return {
+      ...pageOf(state, older.slice(-limit)),
+      hasMoreMessages: older.length > limit,
+    };
+  }
+
+  activity(threadId: string, runId: string): RunActivity[] {
+    const thread = this.require(threadId);
+    if (!thread.state.runs.has(runId)) throw notFound("run");
+    const live = thread.live.get(runId);
+    return live
+      ? [...live.activity.values()]
+      : this.store.readActivity(threadId, runId);
+  }
+
+  /** A picture of one of the thread's messages. */
+  image(threadId: string, imageId: string): { mimeType: string; data: Buffer } {
+    this.require(threadId);
+    const data = this.store.readImage(threadId, imageId);
+    if (!data) throw notFound("picture");
+    return { mimeType: mimeTypeOf(imageId), data };
+  }
+
+  /**
+   * Sends everything after `after`, and from then on every change. Nothing can
+   * happen in between, so no change is missed or sent twice.
+   */
+  subscribe(
+    threadId: string,
+    after: number,
+    send: (frame: ThreadFrame) => void,
+  ): () => void {
+    const thread = this.require(threadId);
+    const { state, recent } = thread;
+    const oldest = recent[0]?.seq ?? 1;
+    if (after > state.seq || after < oldest - 1) {
+      send({ type: "reset" });
+      return () => {};
+    }
+    send({ type: "ready", contractVersion: CONTRACT_VERSION, seq: state.seq });
+    for (const event of recent)
+      if (event.seq > after) send({ type: "event", event });
+    for (const [runId, live] of thread.live) {
+      for (const activity of live.activity.values())
+        send({ type: "activity", activity });
+      send({ type: "draft", runId, offset: 0, text: live.sentDraft });
+    }
+    thread.subscribers.add(send);
+    return () => thread.subscribers.delete(send);
+  }
+
+  // ── Threads ──
+
+  async create(request: CreateThreadRequest): Promise<CreateThreadResponse> {
+    this.assertAvailable();
+    if (request.agents.length === 0)
+      throw invalid("Choose at least one agent.");
+    assertDistinct(request.agents);
+    if (request.message) checkMessage(request.message);
+    const existing = this.existingThread(request);
+    if (existing) return existing;
+
+    const prepared = await Promise.all(
+      request.agents.map(async (invite) =>
+        this.prepareImages(await this.prepare(invite)),
+      ),
+    );
+    // The same request may have come in twice while the history was read.
+    const meanwhile = this.existingThread(request);
+    if (meanwhile) return meanwhile;
+    for (const { invite } of prepared) this.assertUnbound(invite);
+
+    const thread = newLiveThread(shortId("th"));
+    const [first] = prepared;
+    const participants: Participant[] = [
+      {
+        id: HUMAN_ID,
+        kind: "human",
+        name: "You",
+        handle: "you",
+        joinedAt: now(),
+      },
+    ];
+    for (const entry of prepared)
+      participants.push(newParticipant(entry, participants));
+    const cwd = participants[1].agent?.cwd;
+    const project =
+      request.project ?? (cwd ? { name: basename(cwd), path: cwd } : undefined);
+    const title =
+      request.title?.trim() ||
+      readableTitle(first.history?.session.title ?? "") ||
+      firstLine(request.message?.text ?? "") ||
+      "New thread";
+
+    try {
+      this.commit(
+        thread,
+        {
+          type: "thread.saved",
+          thread: {
+            id: thread.id,
+            title,
+            createdAt: now(),
+            ...(project ? { project } : {}),
+          },
+        },
+        ...participants.map((participant): ThreadEventBody => ({
+          type: "participant.saved",
+          participant,
+        })),
+        ...prepared.flatMap(({ history }, index) =>
+          history
+            ? this.newMessages(thread, participants[index + 1], history.turns)
+            : [],
+        ),
+      );
+    } catch (err) {
+      // Its pictures are saved first, and nobody would ever find them.
+      this.attempt("clean up", () => this.store.delete(thread.id));
+      throw err;
+    }
+    this.threads.set(thread.id, thread);
+    this.updateBindings(thread);
+    try {
+      if (request.message) this.post(thread.id, request.message);
+    } catch (err) {
+      // The client will send all of it again, so nothing may stay behind.
+      this.attempt("remove a thread", () => this.delete(thread.id));
+      throw err;
+    }
+    return { thread: thread.state.summary(), created: true };
+  }
+
+  rename(threadId: string, title: string): void {
+    const thread = this.require(threadId);
+    const trimmed = title.trim().slice(0, 200);
+    if (!trimmed) throw invalid("A thread needs a title.");
+    this.commit(thread, {
+      type: "thread.saved",
+      thread: { ...thread.state.head!, title: trimmed },
+    });
+  }
+
+  /** Deletes the shared thread. The agents keep their own sessions. */
+  delete(threadId: string): void {
+    const thread = this.require(threadId);
+    this.store.delete(threadId);
+    this.threads.delete(threadId);
+    this.releaseBindings(thread);
+    for (const run of thread.live.values()) abandon(run);
+    thread.live.clear();
+    this.broadcast(thread, { type: "deleted" });
+    thread.subscribers.clear();
+  }
+
+  // ── Participants ──
+
+  async invite(threadId: string, request: InviteRequest): Promise<Participant> {
+    const thread = this.require(threadId);
+    this.assertUnbound(request);
+    const prepared = await this.prepare(request);
+    this.assertCurrent(thread);
+    this.assertUnbound(request);
+
+    const { state } = thread;
+    // With its old session, an agent is the one that has left. It still knows
+    // what it has read there.
+    const former = formerOwner(state, request);
+    const participant = newParticipant(
+      prepared,
+      [...state.participants.values()],
+      former,
+    );
+    // What the session contains so far stays there.
+    const joinedAfterTurn = prepared.history?.turns.at(-1)?.id;
+    if (joinedAfterTurn) participant.agent!.joinedAfterTurn = joinedAfterTurn;
+    const messageIds = selectMessages(state, request.share);
+    // What it never got to read before is up to the human once more, unless
+    // they had asked it that.
+    const unshared = (former ? state.unreadBy(former.id) : []).filter(
+      ({ id, authorId, to }) =>
+        !messageIds.includes(id) &&
+        !(authorId === HUMAN_ID && to.includes(participant.id)),
+    );
+    this.commit(
+      thread,
+      { type: "participant.saved", participant },
+      ...unshared.map((message): ThreadEventBody => ({
+        type: "message.saved",
+        message: {
+          ...message,
+          audience: message.audience.filter((id) => id !== participant.id),
+        },
+      })),
+      ...sharing(participant.id, messageIds),
+    );
+    this.updateBindings(thread);
+    if (former) this.lookUpLostRunsOf(thread, participant);
+    return participant;
+  }
+
+  updateParticipant(
+    threadId: string,
+    participantId: string,
+    request: UpdateParticipantRequest,
+  ): Participant {
+    const thread = this.require(threadId);
+    const participant = requireAgent(thread, participantId);
+    const { model, ...agent } = participant.agent!;
+    const nextModel = request.model === undefined ? model : request.model;
+    const updated: Participant = {
+      ...participant,
+      agent: {
+        ...agent,
+        access: request.access ?? agent.access,
+        ...(nextModel ? { model: nextModel } : {}),
+      },
+    };
+    this.commit(thread, { type: "participant.saved", participant: updated });
+    return updated;
+  }
+
+  /** The agent leaves with its session. What it wrote stays. */
+  async removeParticipant(
+    threadId: string,
+    participantId: string,
+  ): Promise<void> {
+    const thread = this.require(threadId);
+    const participant = requireAgent(thread, participantId);
+    // It leaves first, so nothing that happens from now on can reach it.
+    this.commit(thread, {
+      type: "participant.saved",
+      participant: { ...participant, leftAt: now() },
+    });
+    this.updateBindings(thread);
+    // The last one first. Else the end of one would start the next.
+    const open = thread.state.runsOf(participantId).filter(isUnfinished);
+    await Promise.all(
+      open.reverse().map(({ id }) =>
+        this.stopRun(thread, id).catch((err) =>
+          // The thread shows whether the agent has stopped.
+          console.warn(`[threads] could not stop a run: ${messageOf(err)}`),
+        ),
+      ),
+    );
+  }
+
+  share(threadId: string, participantId: string, messageIds: string[]): void {
+    const thread = this.require(threadId);
+    requireAgent(thread, participantId);
+    const selected = selectMessages(thread.state, {
+      mode: "selected",
+      messageIds,
+    });
+    if (selected.length === 0) throw invalid("Choose at least one message.");
+    this.commit(thread, ...sharing(participantId, selected));
+  }
+
+  // ── Messages and turns ──
+
+  post(threadId: string, request: PostMessageRequest): Message {
+    const thread = this.require(threadId);
+    const { state } = thread;
+    const known = state.messageFor(request.clientMessageId);
+    if (known) return known;
+
+    const images = checkMessage(request);
+    if (request.replyTo && !state.message(request.replyTo.messageId)) {
+      throw notFound("message you reply to");
+    }
+    const message: Message = {
+      id: shortId("m"),
+      seq: 0,
+      authorId: HUMAN_ID,
+      text: request.text.trim() ? request.text : "",
+      ...(images.length > 0 ? { images: this.saveImages(thread, images) } : {}),
+      createdAt: now(),
+      to: recipientsOf(state, request),
+      audience: state.agents().map((agent) => agent.id),
+      ...(request.replyTo ? { replyTo: request.replyTo } : {}),
+      clientMessageId: request.clientMessageId,
+      status: "complete",
+    };
+    const runs = message.to.map((participantId) =>
+      this.runForQuestion(thread, participantId, message.id),
+    );
+    this.commit(
+      thread,
+      { type: "message.saved", message },
+      ...runs.map((run): ThreadEventBody => ({ type: "run.saved", run })),
+    );
+    this.advance(thread);
+    return state.message(message.id)!;
+  }
+
+  private saveImages(
+    thread: LiveThread,
+    images: CheckedImage[],
+  ): MessageImage[] {
+    return saved(() =>
+      images.map(({ extension, data }) => {
+        const id = this.store.saveImage(thread.id, data, extension);
+        return { id, mimeType: mimeTypeOf(id), bytes: data.length };
+      }),
+    );
+  }
+
+  /** Does nothing when the run has ended already. */
+  async cancelRun(threadId: string, runId: string): Promise<void> {
+    const thread = this.require(threadId);
+    const run = thread.state.runs.get(runId);
+    if (!run) throw notFound("run");
+    if (isUnfinished(run)) await this.stopRun(thread, runId);
+  }
+
+  private async stopRun(thread: LiveThread, runId: string): Promise<void> {
+    const live = thread.live.get(runId);
+    if (!live) {
+      const run = thread.state.runs.get(runId)!;
+      this.closeRun(thread, run, { status: "canceled", text: "" });
+      return;
+    }
+    live.cancelRequested = true;
+    try {
+      await this.stopAgent(thread, runId, live);
+    } catch (err) {
+      throw fromAdapter(err);
+    }
+  }
+
+  private async stopAgent(
+    thread: LiveThread,
+    runId: string,
+    live: LiveRun,
+  ): Promise<void> {
+    // Not sent yet, then `begin` looks at the flag. Or it has just ended.
+    if (!live.handle || live.result) return;
+    const run = thread.state.runs.get(runId)!;
+    if (!run.stopRequestedAt) {
+      // The agent can be out of reach for longer than this process lives.
+      this.attempt("save that an agent has to stop", () =>
+        this.commit(thread, {
+          type: "run.saved",
+          run: { ...run, stopRequestedAt: now() },
+        }),
+      );
+    }
+    live.cancelTimer ??= setTimeout(() => {
+      const error = stopUnconfirmed(nameOf(thread.state, run));
+      const guess = { status: "interrupted", text: live.draft, error } as const;
+      this.finish(thread, runId, guess, true);
+    }, this.timing.cancelMs);
+    await live.handle.cancel();
+  }
+
+  /** Asks again. Only ever because the human wants to. */
+  retryRun(threadId: string, runId: string, copy: boolean): Run {
+    const thread = this.require(threadId);
+    const { state } = thread;
+    const run = state.runs.get(runId);
+    if (!run) throw notFound("run");
+    // The client did not hear that it has asked already, or another one has.
+    const known = [...state.runs.values()].find((r) => r.retryOf === runId);
+    if (known) return known;
+    if (isUnfinished(run) || run.status === "completed") {
+      throw conflict(
+        "not_retryable",
+        "Only a run that did not finish can be repeated.",
+      );
+    }
+    const participant = requireAgent(thread, run.participantId);
+    if (state.runsOf(participant.id).some(isUnfinished)) {
+      throw conflict("agent_busy", `${participant.name} is already working.`);
+    }
+    if (
+      copy &&
+      !this.agents.find(participant.agent!)?.capabilities.copySessions
+    ) {
+      throw invalid(
+        `${participant.name} cannot continue in a copy of its session.`,
+      );
+    }
+    const retry: Run = {
+      ...newRun(run.participantId, run.triggerId),
+      messageIds: run.messageIds,
+      retryOf: run.id,
+      ...(copy ? { copy } : {}),
+    };
+    this.commit(thread, { type: "run.saved", run: retry });
+    this.advance(thread);
+    return retry;
+  }
+
+  /**
+   * The only way to answer an approval. It takes the human's choice from the
+   * API, so nothing that is written in a thread can approve an action.
+   */
+  async respond(
+    threadId: string,
+    approvalId: string,
+    response: ApprovalResponse,
+  ): Promise<void> {
+    const thread = this.require(threadId);
+    const approval = thread.state.approvals.get(approvalId);
+    if (!approval) throw notFound("request");
+    const live = thread.live.get(approval.runId);
+    if (approval.status !== "pending" || !live?.handle) {
+      throw conflict("approval_closed", "This request is no longer open.");
+    }
+    const answered = resolved(approval, response);
+
+    // Saved first. The thread must never miss what a person allowed, and a
+    // second answer from another device must not get through.
+    this.saveApproval(thread, answered);
+    try {
+      await live.handle.respond(approval.request.id, response);
+    } catch (err) {
+      // Open again, so the human can repeat an answer that was lost. If it did
+      // arrive, the agent closes the request and says so.
+      const isLive = thread.live.get(approval.runId) === live;
+      if (isLive && !live.closed.has(approval.request.id)) {
+        const { code } = toRunError(err);
+        if (code === "connection_lost" || code === "agent_unavailable") {
+          const earlier = live.unconfirmed.get(approval.id) ?? [];
+          live.unconfirmed.set(approval.id, [...earlier, answered]);
+        }
+        this.saveApproval(thread, approval);
+      }
+      throw fromAdapter(err);
+    }
+  }
+
+  /** Looks for turns that were made in the agents' own clients. Never rejects. */
+  async refresh(threadId: string): Promise<void> {
+    const thread = this.threads.get(threadId);
+    if (!thread || this.problem) return;
+    const due = thread.state.agents().filter(({ id }) => {
+      const checkedAt = thread.checkedAt.get(id) ?? -Infinity;
+      return (
+        performance.now() - checkedAt >= this.timing.refreshMs &&
+        !thread.state.runsOf(id).some(isUnfinished)
+      );
+    });
+    await Promise.all(due.map(({ id }) => this.importNews(thread, id)));
+  }
+
+  // ── Scheduling ──
+
+  /** Starts everything that may start now. Never throws. */
+  private advance(thread: LiveThread): void {
+    const isCurrent = this.threads.get(thread.id) === thread;
+    if (this.stopped || this.problem || !isCurrent) return;
+    if (!this.attempt("start a turn", () => this.startTurns(thread)))
+      this.advanceLater(thread);
+  }
+
+  /** For turns that could not be saved, most likely because the disk is full. */
+  private advanceLater(thread: LiveThread): void {
+    thread.retryTimer ??= setTimeout(() => {
+      thread.retryTimer = undefined;
+      this.advance(thread);
+    }, this.timing.retryMs);
+    thread.retryTimer.unref();
+  }
+
+  private startTurns(thread: LiveThread): void {
+    const { state } = thread;
+    for (const run of state.unfinishedRuns()) {
+      if (run.status !== "queued" || thread.live.has(run.id)) continue;
+      const busy = state
+        .runsOf(run.participantId)
+        .some(({ id }) => thread.live.has(id));
+      if (busy) continue;
+      const live = newLiveRun();
+      thread.live.set(run.id, live);
+      this.begin(thread, run.id, live).catch((err) => {
+        console.error(`[threads] could not start a run: ${messageOf(err)}`);
+        if (thread.live.get(run.id) === live) thread.live.delete(run.id);
+        this.advanceLater(thread);
+      });
+    }
+  }
+
+  /** The agent's run that is not sent yet, or a new one. */
+  private runForQuestion(
+    thread: LiveThread,
+    participantId: string,
+    triggerId: string,
+  ): Run {
+    const waiting = thread.state
+      .runsOf(participantId)
+      .find(
+        (run) =>
+          run.status === "queued" &&
+          !run.retryOf &&
+          !thread.live.get(run.id)?.cancelRequested,
+      );
+    if (!waiting) return newRun(participantId, triggerId);
+    const messageIds = [...waiting.messageIds, triggerId];
+    return { ...waiting, triggerId, messageIds };
+  }
+
+  private async begin(
+    thread: LiveThread,
+    runId: string,
+    live: LiveRun,
+  ): Promise<void> {
+    const { state } = thread;
+    // Turns made in the agent's own client belong before the new one.
+    await this.importNews(thread, state.runs.get(runId)!.participantId);
+    if (thread.live.get(runId) !== live) return; // Deleted, or shutting down.
+    const run = state.runs.get(runId)!;
+    const participant = state.participants.get(run.participantId)!;
+    if (live.cancelRequested || participant.leftAt) {
+      this.finish(thread, runId, { status: "canceled", text: "" });
+      return;
+    }
+
+    const agent = participant.agent!;
+    const adapter = this.agents.find(agent);
+    if (!adapter) {
+      const message = `${participant.name} is not connected to Porta any more.`;
+      this.finish(thread, runId, {
+        status: "failed",
+        text: "",
+        error: { code: "agent_unavailable", message },
+      });
+      return;
+    }
+
+    const wanted = new Set([
+      ...run.messageIds,
+      ...state.unreadBy(participant.id).map((message) => message.id),
+    ]);
+    const unread = state.messages.filter(({ id }) => wanted.has(id));
+    const lost = this.lostImages(thread, unread);
+    const messages = unread.map((message) => withoutImages(message, lost));
+    const undelivered = messages.filter((message) =>
+      state.isAskedElsewhere(run, message),
+    );
+    const { context, text, messageIds, ...prompt } = buildPrompt({
+      state,
+      participant,
+      messages,
+      undelivered: new Set(undelivered.map(({ id }) => id)),
+      triggerId: run.triggerId,
+    });
+    const images = this.loadImages(thread, prompt.images);
+    const handedOver = unread.filter(({ id }) => messageIds.includes(id));
+    const missing = new Set(
+      handedOver
+        .flatMap(imagesOf)
+        .flatMap(({ id }) => (lost.has(id) ? id : [])),
+    );
+    const notice = joined(
+      leftOutNotice(prompt.leftOut, prompt.imagesLeftOut),
+      missing.size > 0
+        ? `Porta has lost ${counted(missing.size, "picture")}, so ${participant.name} did not get ${missing.size === 1 ? "it" : "them"}.`
+        : undefined,
+    );
+    const { nativeSessionId, access } = agent;
+    // An agent that came back can be asked again for what it did not see since.
+    const unseen = handedOver.filter(
+      ({ audience }) => !audience.includes(participant.id),
+    );
+    this.commit(
+      thread,
+      {
+        type: "run.saved",
+        run: {
+          ...run,
+          status: "running",
+          startedAt: now(),
+          startedSeq: state.seq + 1,
+          access,
+          messageIds,
+          // A copy gets a session of its own.
+          ...(nativeSessionId && !run.copy ? { nativeSessionId } : {}),
+          ...(notice ? { notice } : {}),
+        },
+      },
+      ...sharing(
+        participant.id,
+        unseen.map(({ id }) => id),
+      ),
+    );
+    live.handle = adapter.startRun(
+      {
+        runId,
+        nativeSessionId,
+        copy: run.copy,
+        cwd: agent.cwd,
+        context,
+        prompt: text,
+        ...(images.length > 0 ? { images } : {}),
+        promptId: promptIdOf(run),
+        access,
+        model: agent.model,
+      },
+      this.listenerFor(thread.id, runId),
+    );
+  }
+
+  /** IDs of the pictures that cannot be read. The thread goes on without them. */
+  private lostImages({ id }: LiveThread, messages: Message[]): Set<string> {
+    const lost = messages
+      .flatMap(imagesOf)
+      .filter((image) => !this.store.hasImage(id, image.id));
+    if (lost.length > 0) {
+      console.warn(
+        `[threads] ${counted(lost.length, "picture")} of ${id} cannot be read`,
+      );
+    }
+    return new Set(lost.map((image) => image.id));
+  }
+
+  private loadImages(thread: LiveThread, images: MessageImage[]): Attachment[] {
+    return images.flatMap(({ id, mimeType }) => {
+      const data = this.store.readImage(thread.id, id);
+      return data ? [{ mimeType, data: data.toString("base64") }] : [];
+    });
+  }
+
+  // ── Run events ──
+
+  /**
+   * An adapter can keep this for as long as a machine is away. So it only knows
+   * the IDs, and a deleted thread does not stay in memory because of it.
+   */
+  private listenerFor(threadId: string, runId: string): RunListener {
+    return (event) => this.onRunEvent(threadId, runId, event);
+  }
+
+  private onRunEvent(threadId: string, runId: string, event: RunEvent): void {
+    const thread = this.threads.get(threadId);
+    if (this.stopped || !thread) return;
+    const live = thread.live.get(runId);
+    if (!live) {
+      this.onLateEvent(thread, runId, event);
+      return;
+    }
+    const recorded = this.attempt("record a run", () =>
+      this.applyRunEvent(thread, thread.state.runs.get(runId)!, live, event),
+    );
+    if (recorded) return;
+    // An agent must not go on working when nobody can see what it does.
+    live.notice =
+      "Porta stopped the agent, because it could not save its work.";
+    this.stopAgent(thread, runId, live).catch(() => {});
+  }
+
+  /** What an agent reports after all, once Porta has given up on its run. */
+  private onLateEvent(
+    thread: LiveThread,
+    runId: string,
+    event: RunEvent,
+  ): void {
+    const live = thread.late.get(runId);
+    if (!live) return;
+    const run = thread.state.runs.get(runId)!;
+    switch (event.type) {
+      case "session":
+      case "accepted":
+        this.attempt("record a run", () =>
+          this.applyRunEvent(thread, run, live, event),
+        );
+        return;
+      case "activity":
+        live.activity.set(event.id, { id: event.id, runId, item: event.item });
+        return;
+      case "finished":
+        thread.late.delete(runId);
+        // The answer can also have come in from the agent's session by now.
+        if (run.status !== "interrupted") return;
+        // This says no more than the thread does already.
+        if (event.result.status === "interrupted") return;
+        thread.live.set(runId, live);
+        this.finish(thread, runId, event.result);
+        return;
+      // Nobody watches it any more, and it should not go on in any case.
+      case "draft":
+      case "approval":
+      case "approval_closed":
+        return;
+    }
+  }
+
+  private applyRunEvent(
+    thread: LiveThread,
+    run: Run,
+    live: LiveRun,
+    event: RunEvent,
+  ): void {
+    const { state } = thread;
+    live.foundAt ??= performance.now();
+    switch (event.type) {
+      case "session": {
+        const { nativeSessionId, provisional } = event;
+        live.session = event;
+        // A copy only counts once the agent has the prompt. Until then a retry
+        // has to start from the original. The same goes for a new session that
+        // the agent could still forget.
+        const counts = !run.copy && !provisional;
+        const isNews = run.nativeSessionId !== nativeSessionId;
+        this.commit(
+          thread,
+          ...(isNews
+            ? [{ type: "run.saved" as const, run: { ...run, nativeSessionId } }]
+            : []),
+          ...(counts ? sessionChange(state, run, live) : []),
+        );
+        this.updateBindings(thread);
+        return;
+      }
+      case "accepted":
+        if (run.nativeTurnId === event.nativeTurnId) return;
+        this.commit(thread, ...sessionChange(state, run, live), {
+          type: "run.saved",
+          run: { ...run, nativeTurnId: event.nativeTurnId },
+        });
+        this.updateBindings(thread);
+        return;
+      case "draft":
+        live.draft = live.draft.slice(0, event.offset) + event.text;
+        live.draftTimer ??= setTimeout(
+          () => this.sendDraft(thread, run.id, live),
+          this.timing.draftMs,
+        );
+        return;
+      case "activity": {
+        const { id, item } = event;
+        const activity = { id, runId: run.id, item };
+        live.activity.set(id, activity);
+        this.broadcast(thread, { type: "activity", activity });
+        return;
+      }
+      case "approval": {
+        const { request } = event;
+        // An agent repeats a request when Porta joins it again, or when an
+        // answer had no effect.
+        const known = state.approvalFor(run.id, request.id);
+        if (known) live.unconfirmed.delete(known.id);
+        live.closed.delete(request.id);
+        this.saveApproval(thread, {
+          id: known?.id ?? shortId("ap"),
+          runId: run.id,
+          participantId: run.participantId,
+          request,
+          status: "pending",
+          requestedAt: known?.requestedAt ?? now(),
+        });
+        return;
+      }
+      case "approval_closed": {
+        live.closed.add(event.approvalId);
+        const approval = state.approvalFor(run.id, event.approvalId);
+        if (!approval) return;
+        // The agent knows better than Porta which answer counted, if any.
+        const { response } = event;
+        const answers = [
+          approval,
+          ...(live.unconfirmed.get(approval.id) ?? []),
+        ];
+        const end = response
+          ? reported(approval, response, answers)
+          : expired(approval);
+        const isNews =
+          end.status !== approval.status ||
+          end.resolution !== approval.resolution;
+        if (isNews) this.saveApproval(thread, end);
+        return;
+      }
+      case "finished":
+        this.finish(thread, run.id, event.result);
+        return;
+    }
+  }
+
+  private sendDraft(thread: LiveThread, runId: string, live: LiveRun): void {
+    live.draftTimer = undefined;
+    const { draft, sentDraft } = live;
+    if (draft === sentDraft) return;
+    const shorter = Math.min(draft.length, sentDraft.length);
+    let offset = 0;
+    while (offset < shorter && draft[offset] === sentDraft[offset]) offset++;
+    live.sentDraft = draft;
+    this.broadcast(thread, {
+      type: "draft",
+      runId,
+      offset,
+      text: draft.slice(offset),
+    });
+  }
+
+  /** Saves the approval and whether its run still waits for the human. */
+  private saveApproval(thread: LiveThread, approval: ThreadApproval): void {
+    const run = thread.state.runs.get(approval.runId)!;
+    const waiting =
+      approval.status === "pending" ||
+      thread.state
+        .pendingApprovals(run.id)
+        .some(({ id }) => id !== approval.id);
+    this.commit(
+      thread,
+      { type: "approval.saved", approval },
+      {
+        type: "run.saved",
+        run: { ...run, status: waiting ? "waiting" : "running" },
+      },
+    );
+  }
+
+  /**
+   * Ends a run in progress. The first result counts, unless Porta had to give
+   * up on the agent and the agent reports one after all.
+   */
+  private finish(
+    thread: LiveThread,
+    runId: string,
+    latest: RunResult,
+    gaveUp = false,
+  ): void {
+    const live = thread.live.get(runId);
+    if (!live) return;
+    clearTimers(live);
+    const { notice } = live;
+    if (!live.result || live.gaveUp) {
+      live.result = notice ? { ...latest, notice } : latest;
+      live.gaveUp = gaveUp;
+    }
+    const { result } = live;
+    const run = thread.state.runs.get(runId)!;
+    const saved = this.attempt("save how a run ended", () =>
+      this.closeRun(
+        thread,
+        run,
+        live.lookedUp
+          ? afterLookUp(thread.state, run, result, !!live.session)
+          : result,
+        live.activity.size,
+      ),
+    );
+    if (!saved) {
+      // Only this process knows the answer, so it must not let go of it.
+      live.saveTimer = setTimeout(
+        () => this.finish(thread, runId, result, live.gaveUp),
+        this.timing.retryMs,
+      );
+      return;
+    }
+    thread.live.delete(runId);
+    if (live.gaveUp) thread.late.set(runId, live);
+    this.attempt("save what an agent did", () =>
+      this.store.appendActivity(thread.id, runId, [...live.activity.values()]),
+    );
+    this.advance(thread);
+    // Lost once more. This finds out whether the agent is away again.
+    if (thread.askedAgain.has(runId) && isLost(thread.state.runs.get(runId)!))
+      void this.importNews(thread, run.participantId);
+  }
+
+  /** Posts the answer, if there is one, and records how the run ended. */
+  private closeRun(
+    thread: LiveThread,
+    run: Run,
+    result: RunResult,
+    steps = 0,
+  ): void {
+    const { state } = thread;
+    const live = thread.live.get(run.id);
+    const reply = result.text.trim() ? replyOf(state, run, result) : undefined;
+    const { error: _error, ...rest } = run;
+    const notice = joined(run.notice, result.notice);
+    const ended: Run = {
+      ...rest,
+      status: result.status,
+      finishedAt: now(),
+      ...(steps ? { steps } : {}),
+      ...(reply ? { replyId: reply.id } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(notice ? { notice } : {}),
+    };
+    // Nothing has happened since Porta lost it, so the thread must not look
+    // like it.
+    if (live && wasOver(run, live) && ended.status === "interrupted")
+      ended.finishedAt = live.lostAt;
+    this.commit(
+      thread,
+      ...state.pendingApprovals(run.id).map((approval): ThreadEventBody => ({
+        type: "approval.saved",
+        // A lost answer counts as long as nobody can tell.
+        approval:
+          live?.unconfirmed.get(approval.id)?.at(-1) ?? expired(approval),
+      })),
+      ...(reply ? [{ type: "message.saved" as const, message: reply }] : []),
+      { type: "run.saved", run: ended },
+    );
+  }
+
+  // ── Runs that Porta lost track of ──
+
+  /** Asks how a run went, or joins it again. Never sends its prompt again. */
+  private lookUp(thread: LiveThread, run: Run, lostAt?: string): void {
+    const { state } = thread;
+    const live = newLiveRun();
+    live.lookedUp = true;
+    live.lostAt = lostAt;
+    thread.live.set(run.id, live);
+    const participant = state.participants.get(run.participantId)!;
+    const agent = participant.agent!;
+    const adapter = this.agents.find(agent);
+    if (!adapter) {
+      // Asked again as soon as Porta knows the agent again.
+      const error = notReached(state, run, "environment_offline");
+      this.finish(thread, run.id, { status: "interrupted", text: "", error });
+      return;
+    }
+    // A request that is still open comes in again.
+    this.attempt("close a request", () => {
+      for (const approval of state.pendingApprovals(run.id))
+        this.saveApproval(thread, expired(approval));
+    });
+    live.handle = adapter.recoverRun(
+      {
+        runId: run.id,
+        nativeSessionId: run.nativeSessionId,
+        nativeTurnId: run.nativeTurnId,
+        promptId: promptIdOf(run),
+      },
+      this.listenerFor(thread.id, run.id),
+    );
+    if (!run.stopRequestedAt && !participant.leftAt) return;
+    // Whether the agent has heard of that is as unclear as the rest.
+    live.cancelRequested = true;
+    this.stopAgent(thread, run.id, live).catch(() => {});
+  }
+
+  /** A machine is back. Its agents may have gone on without Porta. */
+  private lookUpLostRuns(environmentId: string): void {
+    for (const thread of this.threads.values()) {
+      for (const participant of thread.state.participants.values()) {
+        if (participant.agent?.environmentId === environmentId)
+          this.lookUpLostRunsOf(thread, participant);
+      }
+    }
+  }
+
+  /**
+   * @param asked Given when the agent's session was just read. Leaves out the
+   *   runs in it, and adds those that are looked up.
+   */
+  private lookUpLostRunsOf(
+    thread: LiveThread,
+    { id, leftAt, agent }: Participant,
+    asked?: Set<string>,
+  ): void {
+    const runs = thread.state.runsOf(id);
+    if (!this.agents.find(agent!) || runs.some(isUnfinished)) return;
+    for (const lost of runs) {
+      // The agent was not ready for the session yet, or the wrong one was asked.
+      const isBack =
+        asked !== undefined &&
+        isGone(lost) &&
+        lost.nativeSessionId === agent?.nativeSessionId;
+      // Its agent still has a way to report by itself.
+      if (!(isLost(lost) || isBack) || thread.late.has(lost.id)) continue;
+      // An agent that has left may only hear that it has to stop.
+      if (leftAt && !lost.stopRequestedAt) continue;
+      if (asked?.has(lost.id)) continue;
+      if (this.lookUpAgain(thread, lost)) asked?.add(lost.id);
+    }
+  }
+
+  private lookUpAgain(thread: LiveThread, lost: Run): boolean {
+    return this.attempt("look up a run", () => {
+      const { error: _error, finishedAt: lostAt, ...run } = lost;
+      this.commit(thread, {
+        type: "run.saved",
+        run: { ...run, status: "running" },
+      });
+      this.lookUp(thread, thread.state.runs.get(lost.id)!, lostAt);
+    });
+  }
+
+  // ── Native sessions ──
+
+  /**
+   * Brings the thread up to date with an agent's own session. Never rejects:
+   * the thread works without news from an agent that cannot be reached.
+   */
+  private async importNews(
+    thread: LiveThread,
+    participantId: string,
+  ): Promise<void> {
+    const { state, askedAgain } = thread;
+    let isReachable = false;
+    try {
+      isReachable = await this.copyNews(thread, participantId);
+    } catch (err) {
+      // Nobody waits for this, so nobody else would catch it.
+      console.error(`[threads] could not read a session: ${messageOf(err)}`);
+    }
+    if (this.stopped || this.threads.get(thread.id) !== thread) return;
+    if (isReachable) {
+      // Only once. As long as the agent is there, its answer stays the same.
+      const participant = state.participants.get(participantId)!;
+      this.lookUpLostRunsOf(thread, participant, askedAgain);
+    } else {
+      for (const { id } of state.runsOf(participantId)) askedAgain.delete(id);
+    }
+  }
+
+  /** Returns false when the agent's session cannot be read. */
+  private async copyNews(
+    thread: LiveThread,
+    participantId: string,
+  ): Promise<boolean> {
+    const { state } = thread;
+    const participant = state.participants.get(participantId)!;
+    const adapter = this.agents.find(participant.agent!);
+    const [session] = sessionOf(participant);
+    if (!adapter || !session || participant.leftAt) return false;
+    thread.checkedAt.set(participantId, performance.now());
+
+    let history: SessionHistory | null = null;
+    let limit = 0;
+    for (limit of REFRESH_TURNS) {
+      try {
+        history = await withTimeout(
+          adapter.readSession(session.nativeSessionId, {
+            limit,
+            unlessRevision: thread.revisions.get(sessionKey(session)),
+          }),
+          this.timing.readMs,
+        );
+      } catch {
+        if (!history) return false;
+        break; // What the last attempt returned is better than nothing.
+      }
+      if (
+        !history?.truncated ||
+        oldestKnownTurn(state, participant, history.turns) >= 0
+      )
+        break;
+    }
+    if (!history) return true;
+    const turns = lacksImages(state, participant, history.turns)
+      ? await this.addImages(adapter, session.nativeSessionId, limit, history)
+      : history.turns;
+    if (this.stopped || this.threads.get(thread.id) !== thread) return true;
+    // The agent can have left by now, or gone on in a copy of the session.
+    const current = state.participants.get(participantId)!;
+    const key = sessionKey(session);
+    if (
+      current.leftAt ||
+      !sessionOf(current).some((s) => sessionKey(s) === key)
+    )
+      return true;
+    this.attempt("copy turns from a session", () => {
+      this.commit(thread, ...this.newMessages(thread, current, turns));
+      for (const { run, turn } of finishedAfterAll(
+        state,
+        participantId,
+        history.turns,
+      )) {
+        this.closeRun(thread, run, { status: "completed", text: turn.answer });
+      }
+      thread.revisions.set(key, history.revision);
+    });
+    return true;
+  }
+
+  private newMessages(
+    thread: LiveThread,
+    participant: Participant,
+    turns: SessionTurn[],
+  ): ThreadEventBody[] {
+    return importTurns(thread.state, participant, turns, (images) =>
+      this.saveImages(
+        thread,
+        images.flatMap((image) => readImage(image) ?? []),
+      ),
+    );
+  }
+
+  /**
+   * Reads a history again, now with its pictures. They can be large, so nobody
+   * should do this without need. The thread can do without them.
+   */
+  private async addImages(
+    adapter: AgentAdapter,
+    nativeSessionId: string,
+    limit: number,
+    { turns }: SessionHistory,
+  ): Promise<SessionTurn[]> {
+    try {
+      const history = await withTimeout(
+        adapter.readSession(nativeSessionId, { limit, withImages: true }),
+        this.timing.readMs,
+      );
+      const found = new Map(history?.turns.map((turn) => [turn.id, turn]));
+      return turns.map((turn) => {
+        const { images, missingImages } = found.get(turn.id) ?? turn;
+        return { ...turn, images, missingImages };
+      });
+    } catch (err) {
+      console.warn(
+        `[threads] could not read the pictures of a session: ${messageOf(err)}`,
+      );
+      return turns;
+    }
+  }
+
+  private existingThread(
+    request: CreateThreadRequest,
+  ): CreateThreadResponse | undefined {
+    const { agents, message } = request;
+    const id =
+      (message && this.threadWithMessage(message.clientMessageId)) ??
+      (agents.length === 1 ? this.boundThread(agents[0]) : undefined);
+    if (!id) return undefined;
+    if (message) this.post(id, message);
+    return { thread: this.require(id).state.summary(), created: false };
+  }
+
+  private threadWithMessage(clientMessageId: string): string | undefined {
+    for (const { id, state } of this.threads.values()) {
+      if (state.messageFor(clientMessageId)) return id;
+    }
+    return undefined;
+  }
+
+  private boundThread(invite: AgentInvite): string | undefined {
+    const { nativeSessionId } = invite;
+    return nativeSessionId
+      ? this.threadFor({ ...invite, nativeSessionId })
+      : undefined;
+  }
+
+  /** Two threads that continue one session would mix up their questions. */
+  private assertUnbound(invite: AgentInvite): void {
+    if (this.boundThread(invite)) {
+      throw conflict(
+        "session_in_use",
+        "This session already continues in a thread.",
+      );
+    }
+  }
+
+  private updateBindings(thread: LiveThread): void {
+    this.releaseBindings(thread);
+    for (const ref of thread.state.agents().flatMap(sessionOf)) {
+      this.bindings.set(sessionKey(ref), thread.id);
+    }
+  }
+
+  private releaseBindings(thread: LiveThread): void {
+    for (const [key, id] of this.bindings) {
+      if (id === thread.id) this.bindings.delete(key);
+    }
+  }
+
+  private async prepare(invite: AgentInvite): Promise<PreparedInvite> {
+    const adapter = this.agents.find(invite);
+    if (!adapter) throw notFound("agent");
+    if (!invite.nativeSessionId) {
+      if (!adapter.capabilities.newSessions) {
+        throw invalid(`${adapter.name} cannot start a new session from Porta.`);
+      }
+      return { invite, adapter };
+    }
+    try {
+      const history = await withTimeout(
+        adapter.readSession(invite.nativeSessionId, { limit: IMPORT_TURNS }),
+        this.timing.importMs,
+        adapter.name,
+      );
+      return { invite, adapter, history: history ?? undefined };
+    } catch (err) {
+      throw fromAdapter(err);
+    }
+  }
+
+  private async prepareImages(
+    prepared: PreparedInvite,
+  ): Promise<PreparedInvite> {
+    const { invite, adapter, history } = prepared;
+    if (!history?.turns.some((turn) => questionIn(turn).missingImages > 0))
+      return prepared;
+    const turns = await this.addImages(
+      adapter,
+      invite.nativeSessionId!,
+      IMPORT_TURNS,
+      history,
+    );
+    return { ...prepared, history: { ...history, turns } };
+  }
+
+  // ── Helpers ──
+
+  private commit(thread: LiveThread, ...bodies: ThreadEventBody[]): void {
+    this.assertAvailable();
+    if (bodies.length === 0) return;
+    const at = now();
+    const events = bodies.map((body, index): ThreadEvent => {
+      const seq = thread.state.seq + index + 1;
+      // The event gives a new message its place in the shared order.
+      return body.type === "message.saved" && body.message.seq === 0
+        ? { ...body, message: { ...body.message, seq }, seq, at }
+        : { ...body, seq, at };
+    });
+    saved(() => this.store.append(thread.id, events));
+    for (const event of events) {
+      thread.state.apply(event);
+      thread.recent.push(event);
+      this.broadcast(thread, { type: "event", event });
+    }
+    if (thread.recent.length > RECENT_EVENTS * 2) {
+      thread.recent = thread.recent.slice(-RECENT_EVENTS);
+    }
+  }
+
+  private broadcast(thread: LiveThread, frame: ThreadFrame): void {
+    for (const send of thread.subscribers) send(frame);
+  }
+
+  /**
+   * For work that no request waits for. A failure there, most likely a full
+   * disk, must not take the whole server down.
+   */
+  private attempt(what: string, work: () => void): boolean {
+    try {
+      work();
+      return true;
+    } catch (err) {
+      console.error(`[threads] could not ${what}: ${messageOf(err)}`);
+      return false;
+    }
+  }
+
+  private require(threadId: string): LiveThread {
+    this.assertAvailable();
+    const thread = this.threads.get(threadId);
+    if (thread) return thread;
+    const damage = this.damaged.get(threadId);
+    if (damage) throw conflict("thread_damaged", damage);
+    throw notFound("thread");
+  }
+
+  /** The thread may have been deleted while the caller waited. */
+  private assertCurrent(thread: LiveThread): void {
+    if (this.require(thread.id) !== thread) throw notFound("thread");
+  }
+}
+
+// ── Threads and participants ──
+
+interface PreparedInvite {
+  invite: AgentInvite;
+  adapter: AgentAdapter;
+  /** What the invited session contains so far. */
+  history?: SessionHistory;
+}
+
+function newLiveThread(id: string): LiveThread {
+  return {
+    id,
+    state: new ThreadState(),
+    recent: [],
+    subscribers: new Set(),
+    live: new Map(),
+    late: new Map(),
+    revisions: new Map(),
+    checkedAt: new Map(),
+    askedAgain: new Set(),
+  };
+}
+
+/** Two agents in one session would answer over each other. */
+function assertDistinct(invites: AgentInvite[]): void {
+  const keys = invites.flatMap(({ nativeSessionId, ...agent }) =>
+    nativeSessionId ? [sessionKey({ ...agent, nativeSessionId })] : [],
+  );
+  if (new Set(keys).size < keys.length)
+    throw invalid("Choose each session only once.");
+}
+
+/** The agent that last had this session in the thread, and has left with it. */
+function formerOwner(
+  { participants }: ThreadState,
+  { nativeSessionId, ...agent }: AgentInvite,
+): Participant | undefined {
+  if (!nativeSessionId) return undefined;
+  const key = sessionKey({ ...agent, nativeSessionId });
+  return [...participants.values()]
+    .filter(
+      (one) =>
+        one.leftAt &&
+        sessionOf(one).some((session) => sessionKey(session) === key),
+    )
+    .at(-1);
+}
+
+function newParticipant(
+  prepared: PreparedInvite,
+  existing: Participant[],
+  former?: Participant,
+): Participant {
+  const { invite, adapter, history } = prepared;
+  const taken = new Set(existing.map((participant) => participant.handle));
+  let number = 1;
+  let handle = adapter.handle;
+  while (taken.has(handle)) handle = `${adapter.handle}-${++number}`;
+
+  // A new agent works in the same folder as the others on its machine.
+  const neighbor = existing.find(
+    ({ agent }) => agent?.environmentId === invite.environmentId && agent.cwd,
+  );
+  const cwd =
+    history?.session.project?.path ?? invite.cwd ?? neighbor?.agent?.cwd;
+  const { id, name } = former ?? {
+    id: shortId("p"),
+    name: number === 1 ? adapter.name : `${adapter.name} ${number}`,
+  };
+  return {
+    id,
+    kind: "agent",
+    name,
+    handle: former?.handle ?? handle,
+    joinedAt: now(),
+    agent: {
+      environmentId: invite.environmentId,
+      adapterId: invite.adapterId,
+      ...(invite.nativeSessionId
+        ? { nativeSessionId: invite.nativeSessionId }
+        : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(invite.model ? { model: invite.model } : {}),
+      access: invite.access ?? "ask",
+    },
+  };
+}
+
+function requireAgent(
+  { state }: LiveThread,
+  participantId: string,
+): Participant {
+  const participant = state.participants.get(participantId);
+  if (participant?.kind !== "agent" || participant.leftAt)
+    throw notFound("participant");
+  return participant;
+}
+
+const nameOf = (state: ThreadState, run: Run) =>
+  state.participants.get(run.participantId)!.name;
+
+// ── Messages ──
+
+/** Returns the pictures of a message that Porta can take as it is. */
+function checkMessage({ text, images }: PostMessageRequest): CheckedImage[] {
+  if (!text.trim() && !images?.length) throw invalid("Write a message first.");
+  if (text.length > MAX_MESSAGE_CHARS) {
+    throw invalid(
+      `A message can have at most ${MAX_MESSAGE_CHARS} characters.`,
+    );
+  }
+  return checkImages(images ?? []);
+}
+
+/** Who should answer: the chosen agents, or else whom the text speaks to. */
+function recipientsOf(
+  state: ThreadState,
+  request: PostMessageRequest,
+): string[] {
+  const agents = state.agents();
+  if (request.to) {
+    const active = new Set(agents.map((agent) => agent.id));
+    if (request.to.some((id) => !active.has(id))) {
+      throw invalid("One of the chosen agents is not in this thread any more.");
+    }
+    return [...new Set(request.to)];
+  }
+  const mentioned = findMentions(request.text, agents);
+  if (mentioned.length > 0) return mentioned.map((agent) => agent.id);
+  const repliedTo =
+    request.replyTo && state.message(request.replyTo.messageId)?.authorId;
+  if (agents.some((agent) => agent.id === repliedTo)) return [repliedTo!];
+  return agents.length === 1 ? [agents[0].id] : [];
+}
+
+function selectMessages(state: ThreadState, share: ShareSelection): string[] {
+  if (share.mode === "none") return [];
+  if (share.mode === "all") return state.messages.map((message) => message.id);
+  const wanted = new Set(share.messageIds);
+  const found = state.messages.filter((message) => wanted.has(message.id));
+  if (found.length !== wanted.size) throw notFound("message");
+  return found.map((message) => message.id);
+}
+
+function sharing(
+  participantId: string,
+  messageIds: string[],
+): ThreadEventBody[] {
+  return messageIds.length > 0
+    ? [{ type: "messages.shared", participantId, messageIds }]
+    : [];
+}
+
+function pageOf(
+  state: ThreadState,
+  messages: Message[],
+  extraRuns: Run[] = [],
+) {
+  const ids = new Set(messages.map((message) => message.id));
+  const runs = [...state.runs.values()].filter(
+    (run) =>
+      [run.triggerId, run.replyId, ...run.messageIds].some(
+        (id) => id && ids.has(id),
+      ) || extraRuns.includes(run),
+  );
+  const runIds = new Set(runs.map((run) => run.id));
+  return {
+    messages,
+    runs,
+    approvals: [...state.approvals.values()].filter(({ runId }) =>
+      runIds.has(runId),
+    ),
+  };
+}
+
+/** An agent's answer as a message in the thread. */
+function replyOf(
+  state: ThreadState,
+  run: Run,
+  { text, status }: RunResult,
+): Message {
+  const authorId = run.participantId;
+  // The first part of the answer may be in the thread already. An agent that
+  // came later sees neither part, unless the human shares it.
+  const earlier = run.replyId ? state.message(run.replyId) : undefined;
+  const others = state
+    .agents()
+    .filter(
+      ({ id }) =>
+        id !== authorId && (!earlier || earlier.audience.includes(id)),
+    );
+  // Only messages the agent has seen, or a quote would reveal the others.
+  const quoted = findQuotedMessage(
+    text,
+    state.messages.filter(
+      (message) => message.authorId !== authorId && mayRead(message, authorId),
+    ),
+  );
+  const mentioned = findMentions(text, others).map((agent) => agent.id);
+  const quotedAuthor = quoted && state.message(quoted.messageId)?.authorId;
+  const to =
+    mentioned.length > 0
+      ? mentioned
+      : others
+          .filter((agent) => agent.id === quotedAuthor)
+          .map((agent) => agent.id);
+  return {
+    id: earlier?.id ?? shortId("m"),
+    seq: earlier?.seq ?? 0,
+    authorId,
+    text,
+    createdAt: earlier?.createdAt ?? now(),
+    to,
+    audience: others.map((agent) => agent.id),
+    replyTo: quoted ?? { messageId: run.triggerId },
+    runId: run.id,
+    status: status === "completed" ? "complete" : "interrupted",
+  };
+}
+
+// ── Runs ──
+
+function newRun(participantId: string, triggerId: string): Run {
+  return {
+    id: `run_${randomUUID()}`,
+    participantId,
+    status: "queued",
+    triggerId,
+    access: "ask",
+    messageIds: [triggerId],
+    createdAt: now(),
+  };
+}
+
+function newLiveRun(): LiveRun {
+  return {
+    cancelRequested: false,
+    lookedUp: false,
+    gaveUp: false,
+    draft: "",
+    sentDraft: "",
+    unconfirmed: new Map(),
+    closed: new Set(),
+    activity: new Map(),
+  };
+}
+
+/** Whatever the agent still reports about a run has no place to go. */
+function abandon(run: LiveRun): void {
+  clearTimers(run);
+  run.handle?.cancel().catch(() => {});
+}
+
+function clearTimers(live: LiveRun): void {
+  clearTimeout(live.draftTimer);
+  clearTimeout(live.cancelTimer);
+  clearTimeout(live.saveTimer);
+}
+
+/** Saves the session an agent reported, if it is not the known one. */
+function sessionChange(
+  state: ThreadState,
+  run: Run,
+  live: LiveRun,
+): ThreadEventBody[] {
+  const participant = state.participants.get(run.participantId)!;
+  const agent = participant.agent!;
+  if (!live.session || live.session.nativeSessionId === agent.nativeSessionId)
+    return [];
+  // A run can report so late that the agent has gone on in another session.
+  const started = state.runsOf(run.participantId).filter((r) => r.startedAt);
+  if (started.at(-1)?.id !== run.id) return [];
+  const { nativeSessionId, cwd = agent.cwd } = live.session;
+  return [
+    {
+      type: "participant.saved",
+      participant: {
+        ...participant,
+        agent: { ...agent, nativeSessionId, ...(cwd ? { cwd } : {}) },
+      },
+    },
+  ];
+}
+
+const resolved = (
+  approval: ThreadApproval,
+  response: ApprovalResponse,
+): ThreadApproval => ({
+  ...approval,
+  ...readResponse(approval, response),
+  resolvedAt: now(),
+  resolvedBy: HUMAN_ID,
+});
+
+/**
+ * An answer as the agent's side reports it. Porta alone knows what the human
+ * chose here. So nobody else can put an answer down to them.
+ */
+function reported(
+  approval: ThreadApproval,
+  response: ApprovalResponse,
+  given: ThreadApproval[],
+): ThreadApproval {
+  const { resolvedBy, ...answer } = resolved(approval, response);
+  const isTheirs = given.some(
+    (known) =>
+      known.resolvedBy === resolvedBy &&
+      known.status === answer.status &&
+      known.resolution === answer.resolution,
+  );
+  return isTheirs ? { ...answer, resolvedBy } : answer;
+}
+
+const expired = ({
+  resolution: _resolution,
+  resolvedBy: _resolvedBy,
+  ...approval
+}: ThreadApproval): ThreadApproval => ({
+  ...approval,
+  status: "expired",
+  resolvedAt: now(),
+});
+
+/**
+ * Whether a run was over for the human since Porta lost it: they had stopped
+ * it, or the agent has not gone on with it.
+ */
+function wasOver(run: Run, { lostAt, foundAt }: LiveRun): boolean {
+  if (!lostAt) return false;
+  // Whoever has stopped it since then waits to hear how that went.
+  if (run.stopRequestedAt) return run.stopRequestedAt <= lostAt;
+  return foundAt === undefined || performance.now() - foundAt < LOOK_UP_MS;
+}
+
+/**
+ * How a run ended according to a look-up. When the look-up itself fails, that
+ * says nothing about the run, so it does not count as failed.
+ *
+ * @param isFound The agent knows the turn, so an error of the agent is about it.
+ */
+function afterLookUp(
+  state: ThreadState,
+  run: Run,
+  result: RunResult,
+  isFound: boolean,
+): RunResult {
+  const { error } = result;
+  if (error) {
+    if (error.code === "agent_error" && isFound) return result;
+    const failure = failedLookUp(state, run, error);
+    return { ...result, status: "interrupted", error: failure };
+  }
+  if (result.status !== "interrupted") return result;
+  if (run.stopRequestedAt) return { ...result, status: "canceled" };
+  return { ...result, error: unknownOutcome(state, run) };
+}
+
+function failedLookUp(state: ThreadState, run: Run, error: RunError): RunError {
+  const { code } = error;
+  switch (code) {
+    case "server_stopped":
+    case "unfinished":
+    case "stop_unconfirmed":
+      return error;
+    case "session_not_found": {
+      const message = `Porta cannot find out how this turn ended, because the conversation does not exist any more. Check what ${nameOf(state, run)} did before you try again.`;
+      return { code, message };
+    }
+    case "environment_offline":
+      return notReached(state, run, code);
+    default:
+      return notReached(state, run, "connection_lost");
+  }
+}
+
+/** Whether it goes on or has ended is open then, and also whether it stopped. */
+function notReached(
+  state: ThreadState,
+  run: Run,
+  code: "environment_offline" | "connection_lost",
+): RunError {
+  const name = nameOf(state, run);
+  if (run.stopRequestedAt) return stopUnconfirmed(name);
+  const message = `Porta could not ask ${name} how this turn ended. Check what it did before you try again.`;
+  return { code, message };
+}
+
+function unknownOutcome(state: ThreadState, run: Run): RunError {
+  const name = nameOf(state, run);
+  return run.nativeTurnId
+    ? {
+        code: "unfinished",
+        message: `${name} did not finish this turn. Check what it did before you try again.`,
+      }
+    : {
+        code: "server_stopped",
+        message: `Porta lost track of this turn while ${name} was starting. ${name} may have received the message.`,
+      };
+}
+
+function leftOutNotice(messages: number, images: number): string | undefined {
+  const leftOut = [
+    ...(messages > 0 ? [counted(messages, "older message")] : []),
+    ...(images > 0 ? [counted(images, "older picture")] : []),
+  ];
+  return leftOut.length > 0
+    ? `${leftOut.join(" and ")} did not fit into the request.`
+    : undefined;
+}
+
+/** The same notice can come in twice, when a run was looked up. */
+const joined = (...notices: (string | undefined)[]): string =>
+  notices.reduce<string>(
+    (all, next = "") => (all.includes(next) ? all : `${all} ${next}`.trim()),
+    "",
+  );
+
+// ── Small things ──
+
+const messageOf = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+const counted = (count: number, what: string) =>
+  `${count} ${what}${count === 1 ? "" : "s"}`;
+
+/** Whoever asked for a change has to know when it is not on disk. */
+function saved<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (err) {
+    const reason = `Porta could not save this change. ${messageOf(err)}`;
+    throw new HubError(503, "not_saved", reason);
+  }
+}
+
+const firstLine = (text: string) => text.trim().split("\n")[0].slice(0, 80);
+
+/** One line around the first match, which has to exist. */
+function around(text: string, lowerCaseMatch: string): string {
+  const at = text.toLowerCase().indexOf(lowerCaseMatch);
+  const start = Math.max(0, at - 60);
+  const end = at + lowerCaseMatch.length + 100;
+  const line = text.slice(start, end).replace(/\s+/g, " ").trim();
+  return `${start > 0 ? "…" : ""}${line}${end < text.length ? "…" : ""}`;
+}
+
+function fromAdapter(err: unknown): HubError {
+  if (err instanceof HubError) return err;
+  const { code, message } = toRunError(err);
+  const unreachable =
+    code === "environment_offline" ||
+    code === "connection_lost" ||
+    code === "agent_unavailable";
+  const status = code === "session_not_found" ? 404 : unreachable ? 503 : 409;
+  return new HubError(
+    status,
+    err instanceof AdapterError ? code : "agent_error",
+    message,
+  );
+}

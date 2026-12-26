@@ -248,7 +248,13 @@ export class MockApiServer {
       }
 
       const itemsMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/items$/);
-      if (method === "GET" && itemsMatch && this.servesItems) {
+      if (method === "GET" && itemsMatch && !this.servesItems) {
+        // A server that does not know the path answers in plain text.
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("404 Not Found");
+        return;
+      }
+      if (method === "GET" && itemsMatch) {
         const conversation = this.conversations.get(itemsMatch[1]);
         if (!conversation) {
           sendJson(res, 404, { error: "Conversation not found" });

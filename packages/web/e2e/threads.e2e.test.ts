@@ -1,0 +1,197 @@
+/** Shared threads: two clients, a real server and two scripted agents. */
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { CreateThreadResponse } from "../src/contract";
+import { threadUrl } from "../src/utils/threadUrl";
+import { API_PORT, AppHarness } from "./fixtures/appHarness";
+import { shiftWhileOlderLoad } from "./fixtures/readingPlace";
+import { ScriptedServer } from "./fixtures/scriptedServer";
+
+type Page = Awaited<ReturnType<AppHarness["newPage"]>>;
+
+let harness: AppHarness<ScriptedServer>;
+let desktop: Page;
+let phone: Page;
+
+beforeAll(async () => {
+  harness = await AppHarness.startWith(new ScriptedServer());
+  desktop = await harness.newPage();
+  phone = await harness.newPage();
+});
+
+afterAll(async () => {
+  await harness?.stop();
+});
+
+/** Who said what, as the page shows it. */
+const transcriptOn = (page: Page) =>
+  page.evaluate<string[]>(
+    `[...document.querySelectorAll(".thread-message > .message-body")].map(
+      (element) => {
+        const author = element.parentElement.querySelector(".thread-author");
+        const body = element.cloneNode(true);
+        body
+          .querySelectorAll(".msg-actions, .thread-reply-link")
+          .forEach((control) => control.remove());
+        const text = body.textContent.trim().split(/\\s+/).join(" ");
+        return (author?.innerText ?? "You") + ": " + text;
+      },
+    )`,
+  );
+
+async function expectTranscript(lines: string[]) {
+  for (const page of [desktop, phone]) {
+    await expect
+      .poll(() => transcriptOn(page), { timeout: 10_000 })
+      .toEqual(lines);
+  }
+}
+
+async function send(page: Page, text: string) {
+  await page.waitFor(
+    `document.querySelector(".chat-input")?.disabled === false`,
+  );
+  await page.fill(".chat-input", text);
+  await page.waitFor(`!document.querySelector(".chat-send-btn").disabled`);
+  await page.click(".chat-send-btn");
+}
+
+async function post<T>(path: string, body: object): Promise<T> {
+  const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(response.ok).toBe(true);
+  return (await response.json()) as T;
+}
+
+describe("a shared thread", () => {
+  const transcript = [
+    "You: How should we speed up the thread list?",
+    "Codex: Put a small cache in front of the store.",
+  ];
+
+  it("shows on every client what one agent has answered", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: [
+        { environmentId: "local", adapterId: "codex", cwd: "/work/porta" },
+      ],
+      message: {
+        text: "How should we speed up the thread list?",
+        clientMessageId: "first",
+      },
+    });
+    for (const page of [desktop, phone]) {
+      await page.navigate(harness.url(threadUrl(thread)));
+    }
+    await expectTranscript(transcript);
+  });
+
+  it("takes in a second agent, which reads only what was selected", async () => {
+    await desktop.clickText(".main-header button", "Invite");
+    await desktop.select("dialog select", "Claude Code");
+    await desktop.clickText("dialog label", "Selected");
+    await desktop.waitFor(
+      `document.querySelectorAll(".share-item").length === 2`,
+    );
+    await desktop.evaluate(
+      `document.querySelectorAll(".share-item input")[1].click()`,
+    );
+    await desktop.clickText("dialog button", "Invite");
+    await desktop.waitFor(`!document.querySelector("dialog")`);
+
+    await phone.waitForText("Share with Claude Code");
+    expect(await phone.count(".thread-share-btn")).toBe(1);
+
+    await send(desktop, "Challenge this design.");
+    transcript.push(
+      "You: Challenge this design.",
+      "Claude Code: a small cache Who invalidates it? @codex Please answer.",
+    );
+    await expectTranscript(transcript);
+  });
+
+  it("asks for a permission on every client and takes one answer", async () => {
+    await send(desktop, "@codex Run the tests");
+    for (const page of [desktop, phone]) {
+      await page.waitForText("Run this command?");
+    }
+    await phone.clickText("button", "Allow");
+    transcript.push("You: @codex Run the tests", "Codex: All 12 tests pass.");
+    await expectTranscript(transcript);
+    expect(await desktop.exists(".permission-card")).toBe(false);
+  });
+
+  it("hands a picture to an agent and shows it on every client", async () => {
+    const drawing =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>';
+    await desktop.evaluate(`(() => {
+      const picked = new DataTransfer();
+      picked.items.add(
+        new File([${JSON.stringify(drawing)}], "plan.svg", { type: "image/svg+xml" }),
+      );
+      const input = document.querySelector('input[type="file"]');
+      input.files = picked.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await desktop.waitFor(
+      `document.querySelector(".attachment-thumb img")?.naturalWidth === 40`,
+    );
+    await desktop.click(".chat-send-btn");
+
+    // Agents do not take drawings, so it became a sharp photo of one.
+    transcript.push("You: ", "Codex: I see: image/webp");
+    await expectTranscript(transcript);
+    expect(await desktop.exists(".attachment-thumb")).toBe(false);
+    expect(await desktop.count(".thread-message .message-media-thumb")).toBe(1);
+    // The page on top. The browser loads no pictures for one that is covered.
+    await phone.waitFor(
+      `document.querySelector(".thread-message .message-media-thumb")?.naturalWidth === 1024`,
+    );
+    await phone.click(".thread-message .message-media-thumb");
+    await phone.waitFor(
+      `document.querySelector(".lightbox-img")?.naturalHeight === 512`,
+    );
+    await phone.click(".lightbox-overlay");
+    await phone.waitFor(`!document.querySelector(".lightbox-img")`);
+  });
+
+  it("comes back after a restart and does not repeat what was going on", async () => {
+    await send(desktop, "@codex Refactor everything");
+    await phone.waitForText("Working on it");
+
+    await harness.api.restart();
+    transcript.push("You: @codex Refactor everything");
+    for (const page of [desktop, phone]) {
+      await page.waitForText("Codex did not finish this turn.");
+      expect(await page.exists(".chat-stop-btn")).toBe(false);
+    }
+    await expectTranscript(transcript);
+
+    await phone.navigate(harness.url(await desktop.path()));
+    await expectTranscript(transcript);
+
+    await phone.clickText("button", "Ask again");
+    await phone.waitForText("Codex has no session");
+  });
+
+  it("keeps the reader's place while older messages load", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: [
+        { environmentId: "local", adapterId: "codex", cwd: "/work/porta" },
+      ],
+    });
+    for (let note = 1; note <= 120; note++) {
+      await post(`/api/threads/${thread.id}/messages`, {
+        clientMessageId: `note-${note}`,
+        text: `Note ${note}\n\n${"More text. ".repeat(note % 7)}`,
+        to: [],
+      });
+    }
+
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Note 120");
+    expect(await shiftWhileOlderLoad(phone)).toBeLessThan(2);
+  });
+});

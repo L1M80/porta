@@ -1712,10 +1712,30 @@ describe("a Language Server that goes away", () => {
     const { recorder } = start();
     await recorder.until(() => recorder.of("activity")[0]);
     await porta.server.stop();
-    expect((await recorder.result()).status).toBe("failed");
+    expect((await recorder.result()).status).toBe("interrupted");
     expect(recorder.of("activity").at(-1)?.item).toMatchObject({
       command: "make",
       status: "interrupted",
+    });
+  });
+
+  it.each([
+    ["no other one", false],
+    ["another one, which does not know the conversation", true],
+  ])("leaves open how the turn ended (%s)", async (_case, hasOther) => {
+    if (hasOther) await porta.addServer("/work/app");
+    porta.next(hang("Half an ans"));
+    const { recorder } = start();
+    await writing(recorder, "Half an ans");
+    await porta.server.stop();
+    expect(await recorder.result()).toEqual({
+      status: "interrupted",
+      text: "Half an ans",
+      error: {
+        code: "connection_lost",
+        message:
+          "Porta lost the connection to Antigravity while it was working. Check what it did before you try again.",
+      },
     });
   });
 

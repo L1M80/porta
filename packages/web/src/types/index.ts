@@ -41,6 +41,8 @@ export interface ConversationsResponse {
 
 export interface HealthResponse {
   status: string;
+  /** Missing on a server from before shared threads. */
+  contractVersion?: number;
   proxy: { port: number; uptime: number };
   languageServers: {
     pid: number;

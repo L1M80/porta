@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MockApiServer } from "./mockApiServer";
 
-const API_PORT = 4170;
+export const API_PORT = 4170;
 const WEB_PORT = 4173;
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
 const WEB_ROOT = resolve(import.meta.dirname, "../..");
@@ -17,7 +17,13 @@ interface CdpResponse<T> {
   exceptionDetails?: unknown;
 }
 
-async function waitForHttp(url: string, timeoutMs: number) {
+/** What the web app talks to. */
+interface ApiServer {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export async function waitForHttp(url: string, timeoutMs: number) {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
 
@@ -41,7 +47,7 @@ async function waitForHttp(url: string, timeoutMs: number) {
   );
 }
 
-async function stopProcess(process: ChildProcess | null) {
+export async function stopProcess(process: ChildProcess | null) {
   if (!process || process.killed) {
     return;
   }
@@ -281,6 +287,29 @@ class CdpPage {
     }
   }
 
+  /** Clicks the first match that shows exactly this text. */
+  async clickText(selector: string, text: string) {
+    const find = `[...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find((element) => element.innerText.trim() === ${JSON.stringify(text)})`;
+    await this.waitFor(`Boolean(${find})`, {
+      description: `${selector} with the text ${text}`,
+    });
+    await this.evaluate(`${find}.click()`);
+  }
+
+  async select(selector: string, label: string) {
+    await this.evaluate(
+      `(() => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        const option = [...element.options].find(
+          ({ label }) => label === ${JSON.stringify(label)},
+        );
+        element.value = option.value;
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`,
+    );
+  }
+
   async exists(selector: string) {
     return this.evaluate<boolean>(
       `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
@@ -446,13 +475,13 @@ class ViteHarness {
   }
 }
 
-export class AppHarness {
-  readonly api: MockApiServer;
+export class AppHarness<Api extends ApiServer = MockApiServer> {
+  readonly api: Api;
   private readonly chrome: ChromeHarness;
   private readonly vite: ViteHarness;
 
   private constructor(
-    api: MockApiServer,
+    api: Api,
     chrome: ChromeHarness,
     vite: ViteHarness,
   ) {
@@ -461,8 +490,12 @@ export class AppHarness {
     this.vite = vite;
   }
 
-  static async start() {
-    const api = new MockApiServer(API_PORT);
+  static start() {
+    return AppHarness.startWith(new MockApiServer(API_PORT));
+  }
+
+  /** `api` has to listen on `API_PORT`. */
+  static async startWith<Api extends ApiServer>(api: Api) {
     await api.start();
 
     let vite: ViteHarness | null = null;

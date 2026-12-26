@@ -175,6 +175,7 @@ export function SettingsPanel({ settings, onUpdate, onBack }: Props) {
               <span className="settings-row-label">Language Server Target</span>
               <span className="settings-row-desc">
                 Choose whether to connect to Antigravity 2, Antigravity IDE, or both.
+                In shared threads, new agents start in any Antigravity that runs.
               </span>
             </div>
             <select

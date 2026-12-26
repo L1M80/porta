@@ -307,6 +307,18 @@
   line-height: 1.4;
 }
 
+/* What a list leaves out, or why it is empty */
+.list-note {
+  padding: 8px 12px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.list-note[role="alert"] {
+  color: rgb(var(--c-error));
+}
+
 .search-result-meta {
   font-size: 11px;
   color: var(--text-tertiary);
@@ -429,6 +441,14 @@
   height: 6px;
   border-radius: 50%;
   background: var(--text-tertiary);
+}
+
+.item-dot.waiting {
+  background: var(--accent);
+}
+
+.sidebar-item-meta.waiting {
+  color: var(--text-accent);
 }
 
 .sidebar-item-menu-btn {

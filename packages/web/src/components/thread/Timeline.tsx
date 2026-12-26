@@ -1,0 +1,49 @@
+import { useMemo } from "react";
+import type { EnvironmentInfo, Message, Participant } from "../../contract";
+import type { ThreadState } from "../../transforms/threadState";
+import { liveRuns } from "../../transforms/threadTimeline";
+import { History } from "./History";
+import { LiveRun } from "./LiveRun";
+
+interface Props {
+  state: ThreadState;
+  environments: EnvironmentInfo[];
+  onReply: (message: Message, quote?: string) => void;
+  onShare: (participant: Participant, message: Message) => void;
+}
+
+/** Everything that was said, and the agents at work below it. */
+export function Timeline({ state, environments, onReply, onShare }: Props) {
+  const { thread, messages, runs, activity, drafts } = state;
+  const { approvals: approvalsById } = state;
+  const { id: threadId, participants } = thread;
+  const approvals = useMemo(
+    () => Object.values(approvalsById),
+    [approvalsById],
+  );
+
+  return (
+    <>
+      <History
+        thread={thread}
+        messages={messages}
+        runs={runs}
+        approvals={approvals}
+        environments={environments}
+        onReply={onReply}
+        onShare={onShare}
+      />
+      {liveRuns(runs).map((run) => (
+        <LiveRun
+          key={run.id}
+          threadId={threadId}
+          run={run}
+          participant={participants.find(({ id }) => id === run.participantId)!}
+          activity={activity[run.id]}
+          approvals={approvals.filter(({ runId }) => runId === run.id)}
+          draft={drafts[run.id]}
+        />
+      ))}
+    </>
+  );
+}

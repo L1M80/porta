@@ -1,0 +1,298 @@
+/** A thread in memory: what its events add up to. */
+
+import type {
+  Message,
+  Participant,
+  Run,
+  RunStatus,
+  SessionRef,
+  Thread,
+  ThreadApproval,
+  ThreadEvent,
+  ThreadEventBody,
+  ThreadSummary,
+} from "../contract/index.js";
+
+export const HUMAN_ID = "human";
+
+const UNFINISHED: ReadonlySet<RunStatus> = new Set([
+  "queued",
+  "running",
+  "waiting",
+]);
+
+export const isUnfinished = (run: Run): boolean => UNFINISHED.has(run.status);
+
+/** Porta could not find out how the run ended, and can ask again. */
+export const isLost = ({ status, error }: Run): boolean =>
+  status === "interrupted" &&
+  (error?.code === "connection_lost" ||
+    error?.code === "environment_offline" ||
+    error?.code === "stop_unconfirmed");
+
+/** The agent did not have the session when Porta asked how the run ended. */
+export const isGone = ({ status, error }: Run): boolean =>
+  status === "interrupted" && error?.code === "session_not_found";
+
+/** The prompt carries the run's own UUID, so the run can be found again. */
+export const promptIdOf = (run: Run): string => run.id.slice("run_".length);
+
+type ThreadHead = Extract<ThreadEventBody, { type: "thread.saved" }>["thread"];
+
+export class ThreadState {
+  seq = 0;
+  head: ThreadHead | undefined;
+  readonly participants = new Map<string, Participant>();
+  /** In the shared order. */
+  readonly messages: Message[] = [];
+  readonly runs = new Map<string, Run>();
+  readonly approvals = new Map<string, ThreadApproval>();
+  private readonly messagePositions = new Map<string, number>();
+  private readonly clientMessages = new Map<string, string>();
+  /** Number of the event that last changed a message's text. */
+  private readonly textSavedAt = new Map<string, number>();
+  /** Agents that have left once and come back. */
+  private readonly returned = new Set<string>();
+  private lastActivityAt = "";
+
+  /** When something was last said or done. Opening a session does not count. */
+  get updatedAt(): string {
+    return this.lastActivityAt || (this.head?.createdAt ?? "");
+  }
+
+  apply(event: ThreadEvent): void {
+    this.seq = event.seq;
+    switch (event.type) {
+      case "thread.saved":
+        this.head = event.thread;
+        return;
+      case "participant.saved": {
+        const { id, leftAt } = event.participant;
+        if (this.participants.get(id)?.leftAt && !leftAt) this.returned.add(id);
+        this.participants.set(id, event.participant);
+        return;
+      }
+      case "message.saved":
+        if (this.message(event.message.id)?.text !== event.message.text) {
+          this.textSavedAt.set(event.message.id, event.seq);
+        }
+        this.saveMessage(event.message);
+        this.noteActivity(event.message.createdAt);
+        return;
+      case "messages.shared":
+        for (const id of event.messageIds) {
+          const message = this.message(id);
+          if (message && !message.audience.includes(event.participantId)) {
+            this.saveMessage({
+              ...message,
+              audience: [...message.audience, event.participantId],
+            });
+          }
+        }
+        return;
+      case "run.saved":
+        this.runs.set(event.run.id, event.run);
+        this.noteActivity(event.run.finishedAt ?? event.run.createdAt);
+        return;
+      case "approval.saved":
+        this.approvals.set(event.approval.id, event.approval);
+        return;
+    }
+  }
+
+  private noteActivity(at: string): void {
+    if (at > this.lastActivityAt) this.lastActivityAt = at;
+  }
+
+  message(id: string): Message | undefined {
+    const position = this.messagePositions.get(id);
+    return position === undefined ? undefined : this.messages[position];
+  }
+
+  /** The message that a client sent with this ID. */
+  messageFor(clientMessageId: string): Message | undefined {
+    return this.message(this.clientMessages.get(clientMessageId) ?? "");
+  }
+
+  hasReturned(participantId: string): boolean {
+    return this.returned.has(participantId);
+  }
+
+  /** Refers to a message in a prompt. Counts from 1 and never changes. */
+  messageNumber(id: string): number {
+    return (this.messagePositions.get(id) ?? -1) + 1;
+  }
+
+  /** Agents that take part now, in the order they joined. */
+  agents(): Participant[] {
+    return [...this.participants.values()].filter(
+      (participant) => participant.kind === "agent" && !participant.leftAt,
+    );
+  }
+
+  unfinishedRuns(): Run[] {
+    return [...this.runs.values()].filter(isUnfinished);
+  }
+
+  runsOf(participantId: string): Run[] {
+    return [...this.runs.values()].filter(
+      (run) => run.participantId === participantId,
+    );
+  }
+
+  /** One request has one approval, however often the agent repeats it. */
+  approvalFor(runId: string, requestId: string): ThreadApproval | undefined {
+    return [...this.approvals.values()].find(
+      (approval) =>
+        approval.runId === runId && approval.request.id === requestId,
+    );
+  }
+
+  pendingApprovals(runId?: string): ThreadApproval[] {
+    return [...this.approvals.values()].filter(
+      (approval) =>
+        approval.status === "pending" &&
+        (runId === undefined || approval.runId === runId),
+    );
+  }
+
+  /** Messages an agent may see and does not know yet. */
+  unreadBy(participantId: string): Message[] {
+    const settled = new Set(
+      this.runsOf(participantId).flatMap((run) =>
+        run.messageIds.filter((id) => this.isSettled(run, id)),
+      ),
+    );
+    return this.messages.filter(
+      (message) =>
+        !isOwnMessage(message, participantId) &&
+        message.audience.includes(participantId) &&
+        !settled.has(message.id),
+    );
+  }
+
+  /** Whether a run's agent must not get one of the run's messages again. */
+  private isSettled(run: Run, messageId: string): boolean {
+    if (run.nativeTurnId) {
+      // A message that changed since then, like an answer that was cut off and
+      // completed later, is new to the agent.
+      return this.textSavedAt.get(messageId)! <= run.startedSeq!;
+    }
+    // A question that still waits goes out with its own run. Otherwise the
+    // human stopped it, or the agent may have received it. Only the human
+    // decides whether it is asked again.
+    const message = this.message(messageId);
+    return (
+      message !== undefined &&
+      isQuestionTo(message, run.participantId) &&
+      (run.status === "queued" ||
+        run.status === "canceled" ||
+        (run.status === "interrupted" && !!run.startedAt))
+    );
+  }
+
+  /**
+   * Whether the human asked this in another run than the given one. Then it is
+   * no request any more, until the human repeats the run it belongs to.
+   */
+  isAskedElsewhere(run: Run, message: Message): boolean {
+    if (!isQuestionTo(message, run.participantId)) return false;
+    const owner = this.runsOf(run.participantId).find(({ messageIds }) =>
+      messageIds.includes(message.id),
+    );
+    return owner !== undefined && owner.id !== this.firstTry(run).id;
+  }
+
+  /** The run that a retry repeats in the end. */
+  private firstTry(run: Run): Run {
+    const earlier = run.retryOf && this.runs.get(run.retryOf);
+    return earlier ? this.firstTry(earlier) : run;
+  }
+
+  thread(): Thread {
+    if (!this.head) throw new Error("The thread has no first event.");
+    return {
+      ...this.head,
+      updatedAt: this.updatedAt,
+      participants: [...this.participants.values()],
+    };
+  }
+
+  summary(): ThreadSummary {
+    const last = this.messages.at(-1);
+    return {
+      ...this.thread(),
+      status:
+        this.pendingApprovals().length > 0
+          ? "waiting"
+          : this.unfinishedRuns().length > 0
+            ? "running"
+            : "idle",
+      sessions: this.agents().flatMap(sessionOf),
+      ...(last
+        ? {
+            lastMessage: {
+              authorId: last.authorId,
+              preview: previewOf(last),
+              createdAt: last.createdAt,
+            },
+          }
+        : {}),
+    };
+  }
+
+  private saveMessage(message: Message): void {
+    const position = this.messagePositions.get(message.id);
+    if (position === undefined) {
+      this.messagePositions.set(message.id, this.messages.length);
+      this.messages.push(message);
+      if (message.clientMessageId) {
+        this.clientMessages.set(message.clientMessageId, message.id);
+      }
+    } else {
+      this.messages[position] = message;
+    }
+  }
+}
+
+function previewOf({ text, images = [], missingImages = 0 }: Message): string {
+  const line = text.replace(/\s+/g, " ").trim().slice(0, 140);
+  const pictures = images.length + missingImages;
+  if (line || pictures === 0) return line;
+  return pictures > 1 ? `${pictures} pictures` : "Picture";
+}
+
+const isQuestionTo = (message: Message, participantId: string): boolean =>
+  message.authorId === HUMAN_ID && message.to.includes(participantId);
+
+/** Whether an agent wrote a message, or has it in its own session. */
+const isOwnMessage = (message: Message, participantId: string): boolean =>
+  message.authorId === participantId ||
+  message.native?.participantId === participantId;
+
+/** Whether an agent has a message in its session, or may be given it. */
+export const mayRead = (message: Message, participantId: string): boolean =>
+  isOwnMessage(message, participantId) ||
+  message.audience.includes(participantId);
+
+export function sessionOf(participant: Participant): SessionRef[] {
+  const agent = participant.agent;
+  return agent?.nativeSessionId
+    ? [
+        {
+          environmentId: agent.environmentId,
+          adapterId: agent.adapterId,
+          nativeSessionId: agent.nativeSessionId,
+        },
+      ]
+    : [];
+}
+
+/** Native IDs repeat across machines, so the key names the machine as well. */
+export function sessionKey(ref: SessionRef): string {
+  return JSON.stringify([
+    ref.environmentId,
+    ref.adapterId,
+    ref.nativeSessionId,
+  ]);
+}

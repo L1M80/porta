@@ -11,6 +11,8 @@ const NO_ANSWER =
 const RESTARTED = "Antigravity was just restarted. Try again.";
 const GONE =
   "Antigravity does not have this conversation any more. Start a new one.";
+const LOST =
+  "Porta lost the connection to Antigravity while it was working. Check what it did before you try again.";
 
 /** The request can have arrived all the same. */
 export const isUnreachable = (err: unknown): boolean =>
@@ -23,6 +25,8 @@ export const stillWorking = () =>
     "Antigravity is still working in this conversation, or waits for you there. Try again when it is done.",
   );
 export const sessionGone = () => new AdapterError("session_not_found", GONE);
+/** For a turn that had begun, because nobody can tell how it went on. */
+export const connectionLost = () => new AdapterError("connection_lost", LOST);
 
 export function explain(err: unknown): unknown {
   if (err instanceof InvalidApprovalError) {

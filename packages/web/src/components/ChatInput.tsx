@@ -1,16 +1,9 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
+import { AttachButton, InputArea } from "./InputArea";
 import { ModelSelector } from "./ModelSelector";
-import { IconPaperclip } from "./Icons";
+import type { ImagePicker } from "../hooks/useImagePicker";
 import type { MediaAttachment } from "../types";
-import { prepareAttachments } from "../utils/imageAttachments";
 import { DEFAULT_MODEL } from "../constants";
-const ALLOWED_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/svg+xml",
-  "image/webp",
-];
 
 export type PlannerType = "conversational" | "planning";
 
@@ -26,15 +19,13 @@ interface Props {
   disabled?: boolean;
   draft: string;
   onDraftChange: (text: string) => void;
+  picker: ImagePicker;
   /** Default model from client settings; used as initial selection. */
   defaultModel?: string | null;
+  /** Gets what the model of the next message is called. */
+  onModelNameChange?: (name: string | undefined) => void;
   /** Default planner type from client settings. */
   defaultPlannerType?: PlannerType;
-}
-
-interface AttachmentPreview {
-  file: File;
-  dataUrl: string;
 }
 
 const PLANNER_OPTIONS: { value: PlannerType; label: string; desc: string }[] = [
@@ -108,7 +99,9 @@ export function ChatInput({
   disabled,
   draft,
   onDraftChange,
+  picker,
   defaultModel,
+  onModelNameChange,
   defaultPlannerType,
 }: Props) {
   const effectiveDefault = defaultModel ?? DEFAULT_MODEL;
@@ -126,13 +119,7 @@ export function ChatInput({
   useEffect(() => {
     setPlannerType(effectivePlanner);
   }, [effectivePlanner]);
-  const [attachments, setAttachments] = useState<AttachmentPreview[]>([]);
-  const [dragOver, setDragOver] = useState(false);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [isPreparingAttachments, setIsPreparingAttachments] = useState(false);
-  const fileErrorTimer = useRef<ReturnType<typeof setTimeout>>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -141,91 +128,36 @@ export function ChatInput({
     el.style.height = Math.min(el.scrollHeight, 200) + "px";
   }, [draft]);
 
-  const showFileError = useCallback((msg: string) => {
-    setFileError(msg);
-    if (fileErrorTimer.current) clearTimeout(fileErrorTimer.current);
-    fileErrorTimer.current = setTimeout(() => setFileError(null), 4000);
-  }, []);
+  const inputDisabled = disabled || picker.isPreparing;
+  const canSend =
+    !inputDisabled && (draft.trim() !== "" || picker.images.length > 0);
 
-  const addFiles = useCallback(
-    (files: FileList | File[]) => {
-      const fileArray = Array.from(files);
-      for (const file of fileArray) {
-        if (!ALLOWED_TYPES.includes(file.type)) {
-          showFileError(`Unsupported file type: ${file.type || "unknown"}`);
-          continue;
-        }
-        const dataUrl = URL.createObjectURL(file);
-        setAttachments((prev) => {
-          if (prev.length >= 5) return prev; // max 5 attachments
-          return [...prev, { file, dataUrl }];
-        });
-      }
-    },
-    [showFileError],
-  );
-
-  const removeAttachment = useCallback((index: number) => {
-    setAttachments((prev) => {
-      URL.revokeObjectURL(prev[index].dataUrl);
-      return prev.filter((_, i) => i !== index);
-    });
-  }, []);
-
-  const handleSubmit = useCallback(async () => {
-    const trimmed = draft.trim();
-    if ((!trimmed && attachments.length === 0) || disabled || isPreparingAttachments) {
-      return;
+  const handleSubmit = async () => {
+    if (!canSend) return;
+    const { images } = picker;
+    let media: MediaAttachment[] | undefined;
+    if (images.length > 0) {
+      const prepared = await picker.prepare();
+      if (!prepared) return;
+      media = prepared.map(({ mimeType, data }) => ({
+        mimeType,
+        inlineData: data,
+      }));
     }
-
-    setIsPreparingAttachments(true);
-
-    try {
-      let media: MediaAttachment[] | undefined;
-      if (attachments.length > 0) {
-        const prepared = await prepareAttachments(attachments.map((a) => a.file));
-        media = prepared.map((attachment) => ({
-          mimeType: attachment.mimeType,
-          inlineData: attachment.inlineData,
-        }));
-      }
-
-      onSend(trimmed || " ", model, media, plannerType);
-      onDraftChange("");
-      attachments.forEach((attachment) => {
-        URL.revokeObjectURL(attachment.dataUrl);
-      });
-      setAttachments([]);
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
-    } catch (err) {
-      showFileError(
-        err instanceof Error ? err.message : "Failed to process attachments",
-      );
-    } finally {
-      setIsPreparingAttachments(false);
+    onSend(draft.trim() || " ", model, media, plannerType);
+    onDraftChange("");
+    picker.remove(images);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
     }
-  }, [
-    draft,
-    attachments,
-    disabled,
-    isPreparingAttachments,
-    onSend,
-    model,
-    plannerType,
-    onDraftChange,
-    showFileError,
-  ]);
-
-  const inputDisabled = disabled || isPreparingAttachments;
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       // On mobile, Enter inserts a newline — send via button only
       if (window.innerWidth <= 480 || inputDisabled) return;
       e.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     }
   };
 
@@ -236,87 +168,8 @@ export function ChatInput({
     el.style.height = Math.min(el.scrollHeight, 200) + "px";
   };
 
-  // Paste handler for images
-  const handlePaste = useCallback(
-    (e: React.ClipboardEvent) => {
-      const items = e.clipboardData.items;
-      const imageFiles: File[] = [];
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item.type.startsWith("image/")) {
-          const file = item.getAsFile();
-          if (file) imageFiles.push(file);
-        }
-      }
-      if (imageFiles.length > 0) {
-        e.preventDefault();
-        addFiles(imageFiles);
-      }
-    },
-    [addFiles],
-  );
-
-  // Drag & drop
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback(() => {
-    setDragOver(false);
-  }, []);
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      setDragOver(false);
-      if (e.dataTransfer.files.length > 0) {
-        addFiles(e.dataTransfer.files);
-      }
-    },
-    [addFiles],
-  );
-
-  const handleFileSelect = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (e.target.files) {
-        addFiles(e.target.files);
-        e.target.value = ""; // reset so same file can be selected again
-      }
-    },
-    [addFiles],
-  );
-
   return (
-    <div
-      className={`chat-input-area ${dragOver ? "drag-over" : ""}`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-    >
-      {/* File error toast */}
-      {fileError && (
-        <div className="file-error-toast" role="alert">
-          {fileError}
-        </div>
-      )}
-      {/* Attachment previews (top) */}
-      {attachments.length > 0 && (
-        <div className="attachment-previews">
-          {attachments.map((a, i) => (
-            <div key={a.dataUrl} className="attachment-thumb">
-              <img src={a.dataUrl} alt="attachment" />
-              <button
-                className="attachment-remove"
-                onClick={() => removeAttachment(i)}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
+    <InputArea picker={picker}>
       <div
         className="chat-input-wrap"
         onClick={(e) => {
@@ -342,7 +195,6 @@ export function ChatInput({
             value={draft}
             onChange={handleInput}
             onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
             rows={1}
             disabled={inputDisabled}
           />
@@ -350,36 +202,15 @@ export function ChatInput({
 
         <div className="chat-input-bottom">
           <div className="chat-input-bottom-left">
-            <button
-              className="chat-action-icon-btn"
-              onClick={() => fileInputRef.current?.click()}
-              title="Attach image"
-              disabled={inputDisabled}
-            >
-              <IconPaperclip size={18} />
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={ALLOWED_TYPES.join(",")}
-              multiple
-              tabIndex={-1}
-              aria-hidden="true"
-              style={{
-                position: "absolute",
-                width: 0,
-                height: 0,
-                overflow: "hidden",
-                opacity: 0,
-                pointerEvents: "none",
-              }}
-              onChange={handleFileSelect}
-              disabled={inputDisabled}
-            />
+            <AttachButton picker={picker} disabled={inputDisabled} />
           </div>
 
           <div className="chat-input-bottom-right">
-            <ModelSelector selectedModel={model} onSelect={setModel} />
+            <ModelSelector
+              selectedModel={model}
+              onSelect={setModel}
+              onNameChange={onModelNameChange}
+            />
             <PlannerTypeSelector
               plannerType={plannerType}
               onSelect={setPlannerType}
@@ -395,17 +226,17 @@ export function ChatInput({
             )}
             <button
               className="chat-send-btn"
-              onClick={handleSubmit}
-              disabled={
-                (!draft.trim() && attachments.length === 0) || inputDisabled
+              onClick={() => void handleSubmit()}
+              disabled={!canSend}
+              title={
+                picker.isPreparing ? "Processing images..." : "Send (Enter)"
               }
-              title={isPreparingAttachments ? "Processing images..." : "Send (Enter)"}
             >
               ↑
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </InputArea>
   );
 }

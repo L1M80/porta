@@ -180,6 +180,29 @@ describe("GET /api/conversations", () => {
     ]);
   });
 
+  it("replaces only a title that comes from a prompt of Porta", async () => {
+    mockGetInstances.mockResolvedValue([makeInstance()]);
+    mockRpcCall.mockResolvedValue({
+      trajectorySummaries: {
+        "c-agent": {
+          summary: "[porta 3eaee9] You are Antigravity 2 (@antigravity-2) in a shared thread with th",
+          stepCount: 9,
+        },
+        "c-chat": { summary: "[porta proxy] Fix the build", stepCount: 9 },
+        "c-untitled": { stepCount: 9 },
+      },
+    });
+
+    const res = await app().request("/api/conversations");
+    const { trajectorySummaries } = await res.json();
+
+    expect(trajectorySummaries).toEqual({
+      "c-agent": { summary: "Shared thread", stepCount: 9 },
+      "c-chat": { summary: "[porta proxy] Fix the build", stepCount: 9 },
+      "c-untitled": { stepCount: 9 },
+    });
+  });
+
   it("scans the conversation directory for the running Antigravity app data dir", async () => {
     const ideLS = makeInstance({ pid: 33, appDataDir: "antigravity-ide" });
     mockGetInstances.mockResolvedValue([ideLS]);

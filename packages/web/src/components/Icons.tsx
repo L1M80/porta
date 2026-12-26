@@ -255,3 +255,12 @@ export const IconUsers = ({ size = 16, className }: IconProps) =>
     "M22 21v-2a4 4 0 0 0-3-3.87",
     "M16 3.13a4 4 0 0 1 0 7.75",
   ]);
+
+export const IconReply = ({ size = 16, className }: IconProps) =>
+  m(size, className, ["m9 17-5-5 5-5", "M4 12h11a5 5 0 0 1 5 5v1"]);
+
+export const IconEyeOff = ({ size = 16, className }: IconProps) =>
+  m(size, className, [
+    "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z",
+    "M3 3l18 18",
+  ]);

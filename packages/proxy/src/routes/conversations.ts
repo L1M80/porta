@@ -47,6 +47,7 @@ import {
   getProjectNameMap,
 } from "../metadata.js";
 import { handleRPCError } from "../errors.js";
+import { readableTitle } from "../hub/prompt.js";
 import { runConversationMutation } from "../conversation-mutations.js";
 import { messageTracker } from "../message-tracker.js";
 
@@ -69,6 +70,16 @@ function compareConversationCandidates(
   b: ConversationCandidate,
 ): number {
   return b.modifiedAt - a.modifiedAt || a.id.localeCompare(b.id);
+}
+
+/** Antigravity may name a conversation after a prompt that Porta wrote. */
+function withReadableTitle(
+  summary: Record<string, unknown>,
+): Record<string, unknown> {
+  const { summary: title } = summary;
+  return typeof title === "string"
+    ? { ...summary, summary: readableTitle(title) }
+    : summary;
 }
 
 function requestedWorkspaceUris(body: Record<string, unknown>): string[] {
@@ -193,7 +204,7 @@ export function registerConversationRoutes(app: Hono): void {
         candidates.push({
           id,
           modifiedAt: parseConversationTime(summary.lastModifiedTime),
-          summary,
+          summary: withReadableTitle(summary),
         });
       }
 

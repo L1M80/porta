@@ -88,6 +88,15 @@ Server Protocol, so you get:
 - **Full privacy**: your code and conversations never leave your machine
 - **No vendor lock-in**: self-hosted, MIT-licensed, works with any Antigravity installation
 
+## Shared threads
+
+One topic can stay in one thread, even when the participants change. Discuss a
+design in a chat with Antigravity, invite a second session of it to challenge the
+first, and choose which earlier messages it gets to read. You see the same thread
+on all your devices, also after a restart.
+
+[Shared threads](docs/threads.md) explains how this works.
+
 ## Limitations
 
 Porta is a **chat interface**, not a full remote IDE. These

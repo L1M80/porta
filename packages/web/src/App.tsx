@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Routes,
   Route,
@@ -13,15 +13,27 @@ import { ChatPanel } from "./components/ChatPanel";
 import { ChatInput } from "./components/ChatInput";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { WorkspaceSelector } from "./components/WorkspaceSelector";
+import { ShareChatButton } from "./components/ShareChatButton";
+import { ThreadView } from "./components/thread/ThreadView";
 import { IconFolder } from "./components/Icons";
+import { useAgentDirectory } from "./hooks/useAgentDirectory";
+import type { SearchResult } from "./hooks/useSearch";
 import { useConversations } from "./hooks/useConversations";
 import { usePolling } from "./hooks/usePolling";
 import { useWorkspaces, slugFromUri } from "./hooks/useWorkspaces";
-import { useDraftText } from "./hooks/useDraftText";
+import { draftStore, useDraftText } from "./hooks/useDraftText";
+import { useImagePicker } from "./hooks/useImagePicker";
 import { useChatActions } from "./hooks/useChatActions";
 import { useClientSettings } from "./hooks/useClientSettings";
 import { api } from "./api/client";
+import { outbox } from "./api/outbox";
+import { threadsApi } from "./api/threads";
+import { CONTRACT_VERSION } from "./contract";
+import { toSidebarEntries, type SidebarEntry } from "./transforms/sidebarEntries";
+import { isSameAgent, LOCAL_ANTIGRAVITY } from "./utils/agents";
+import { describeError } from "./utils/describeError";
 import { isUnconfirmedOptimisticMessage } from "./utils/optimisticMessages";
+import { threadUrl } from "./utils/threadUrl";
 import type { ApprovalResponse } from "./contract";
 import type { HealthResponse, MediaAttachment } from "./types";
 import type { PlannerType } from "./components/ChatInput";
@@ -37,27 +49,35 @@ export default function App() {
   );
 }
 
-// ── Root redirect: go to the first workspace's new-chat page ──
+// ── Root redirect: go to the new-chat page of a project ──
+
+/** The first Antigravity workspace, else the project that was used last. */
+async function findProject(): Promise<string | undefined> {
+  const attempts = [
+    async () => {
+      const first = (await api.getWorkspaces()).workspaceInfos?.[0];
+      return first && slugFromUri(first.workspaceUri);
+    },
+    async () =>
+      (await threadsApi.list()).threads.find(({ project }) => project)?.project
+        ?.name,
+  ];
+  for (const attempt of attempts) {
+    // Without Antigravity or shared threads, one of them fails.
+    const project = await attempt().catch(() => undefined);
+    if (project) return project;
+  }
+  return undefined;
+}
 
 function RootRedirect() {
   const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .getWorkspaces()
-      .then((data) => {
-        const first = data.workspaceInfos?.[0];
-        if (first) {
-          setTarget(`/${slugFromUri(first.workspaceUri)}`);
-        } else {
-          setTarget("/unknown");
-        }
-      })
-      .catch(() => {
-        // If the API fails, stay put — ChatView will handle empty state
-        // We still need to bounce the user to ChatView, though.
-        setTarget("/unknown");
-      });
+    // ChatView handles the empty state, so always go there.
+    void findProject().then((project) =>
+      setTarget(`/${encodeURIComponent(project ?? "unknown")}`),
+    );
   }, []);
 
   if (target) return <Navigate to={target} replace />;
@@ -74,7 +94,9 @@ function ChatView() {
   const navigate = useNavigate();
   const location = useLocation();
   const isSettingsPage = location.pathname.endsWith("/settings");
-  const activeId = chatId ?? null;
+  const threadId = chatId?.startsWith("th_") ? chatId : null;
+  /** The open conversation with Antigravity. */
+  const activeId = threadId ? null : (chatId ?? null);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 480);
   const isMobile = () => window.innerWidth <= 480;
   const { conversations, error, loading, refresh, optimisticRemove } = useConversations(15_000);
@@ -89,7 +111,10 @@ function ChatView() {
     projectSlug,
   );
   const { draftText, handleDraftChange } = useDraftText(activeId);
+  const picker = useImagePicker(chatId ?? null);
   const { settings, updateSettings } = useClientSettings();
+  /** What the open chat would use for its next message. */
+  const [chatModel, setChatModel] = useState<string>();
 
   const previousTargetApp = useRef(settings.targetApp);
   useEffect(() => {
@@ -102,6 +127,23 @@ function ChatView() {
   const activeConv = conversations.find((c) => c.id === activeId);
   const isRunning = activeConv?.summary.status === "CASCADE_RUN_STATUS_RUNNING";
   const connected = !!health && health.languageServers.length > 0;
+
+  // ── Shared threads: only with a server that has them ──
+  const hasThreads = health?.contractVersion === CONTRACT_VERSION;
+  const directory = useAgentDirectory(hasThreads, workspaces);
+  const { threads, refresh: refreshThreads } = directory;
+  const entries = useMemo(
+    () => toSidebarEntries({ conversations, threads }),
+    [conversations, threads],
+  );
+  const threadOf = (conversationId: string) =>
+    threads.find((thread) =>
+      thread.sessions.some(
+        (session) =>
+          isSameAgent(session, LOCAL_ANTIGRAVITY) &&
+          session.nativeSessionId === conversationId,
+      ),
+    );
 
   const {
     optimisticMessages,
@@ -118,7 +160,7 @@ function ChatView() {
     triggerSoftRefresh,
   } = useChatActions({
     // Null would mean that the page for a new chat is open, with its messages.
-    activeId: isSettingsPage ? "settings" : activeId,
+    activeId: isSettingsPage ? "settings" : (chatId ?? null),
     currentWorkspaceUri,
     projectSlug,
     refresh,
@@ -170,16 +212,59 @@ function ChatView() {
   );
 
   // ── Navigate helpers ──
+  const projectUrl = `/${encodeURIComponent(projectSlug ?? "unknown")}`;
   const handleNew = useCallback(() => {
     leaveChat();
-    navigate(`/${projectSlug ?? "unknown"}`);
+    navigate(projectUrl);
     if (isMobile()) setSidebarOpen(false);
-  }, [leaveChat, navigate, projectSlug]);
+  }, [leaveChat, navigate, projectUrl]);
+
+  const urlOf = (target: SidebarEntry | SearchResult["target"]): string => {
+    const thread =
+      target.kind === "thread"
+        ? threads.find(({ id }) => id === target.id)
+        : threadOf(target.id);
+    if (thread) return threadUrl(thread);
+    return target.kind === "thread"
+      ? `${projectUrl}/${target.id}`
+      : chatUrl(target.id);
+  };
+  const handleOpen = (target: SidebarEntry | SearchResult["target"]) => {
+    leaveChat();
+    navigate(urlOf(target));
+    if (isMobile()) setSidebarOpen(false);
+  };
+
+  const handleDeletedThread = (id: string) => {
+    outbox.clear(id);
+    draftStore.delete(id);
+    refreshThreads();
+    if (id === threadId) navigate(projectUrl, { replace: true });
+  };
+
+  const handleDeleteEntry = async ({ kind, id, title }: SidebarEntry) => {
+    if (kind === "conversation") return handleDelete(id);
+    const question = `Delete the thread "${title}"? The agents keep their own sessions.`;
+    if (!window.confirm(question)) return;
+    try {
+      await threadsApi.remove(id);
+      handleDeletedThread(id);
+    } catch (err) {
+      window.alert(`The thread was not deleted. ${describeError(err)}`);
+    }
+  };
+
+  // The invitation opens once, not again after a reload or on the way back.
+  const startsWithInvite = location.state?.invite === true;
+  useEffect(() => {
+    if (startsWithInvite) navigate(location.pathname, { replace: true });
+  }, [startsWithInvite, navigate, location.pathname]);
 
   // Header info
   const headerTitle = activeId
     ? (activeConv?.summary.summary ?? "Session")
     : "New Chat";
+  const sharedThread = activeId ? threadOf(activeId) : undefined;
 
   // ── Mobile Swipe Gestures ──
   const touchStartX = useRef(0);
@@ -220,19 +305,16 @@ function ChatView() {
       onTouchEnd={handleTouchEnd}
     >
       <Sidebar
-        conversations={conversations}
-        activeId={activeId}
-        onSelect={(id) => {
-          leaveChat();
-          navigate(chatUrl(id));
-          if (isMobile()) setSidebarOpen(false);
-        }}
+        entries={entries}
+        activeId={chatId ?? null}
+        onOpen={handleOpen}
         onNew={handleNew}
-        onDelete={handleDelete}
+        onDelete={(entry) => void handleDeleteEntry(entry)}
         onSettings={() => {
-          navigate(`/${projectSlug ?? "unknown"}/settings`);
+          navigate(`${projectUrl}/settings`);
           if (isMobile()) setSidebarOpen(false);
         }}
+        problem={directory.problem}
         loading={loading}
         error={error}
         connected={connected}
@@ -247,18 +329,57 @@ function ChatView() {
         />
       )}
       <div className="main-panel">
-        <ChatHeader
-          title={headerTitle}
-          projectName={projectSlug ?? undefined}
-          targetApp={settings.targetApp}
-          onTargetAppChange={(app) => updateSettings({ targetApp: app })}
-          onMenuToggle={() => setSidebarOpen(true)}
-        />
-        {isSettingsPage ? (
+        {threadId ? (
+          <ThreadView
+            key={threadId}
+            threadId={threadId}
+            projectName={projectSlug}
+            directory={directory}
+            picker={picker}
+            notificationsEnabled={settings.browserNotificationsEnabled}
+            startsWithInvite={startsWithInvite}
+            onMenuToggle={() => setSidebarOpen(true)}
+            onChanged={refreshThreads}
+            onDeleted={() => handleDeletedThread(threadId)}
+          />
+        ) : (
+          <ChatHeader
+            title={headerTitle}
+            projectName={projectSlug ?? undefined}
+            targetApp={settings.targetApp}
+            onTargetAppChange={(app) => updateSettings({ targetApp: app })}
+            onMenuToggle={() => setSidebarOpen(true)}
+          >
+            {sharedThread ? (
+              <button
+                type="button"
+                className="thread-btn"
+                onClick={() => navigate(threadUrl(sharedThread))}
+              >
+                Open thread
+              </button>
+            ) : (
+              hasThreads &&
+              activeConv && (
+                <ShareChatButton
+                  key={activeConv.id}
+                  conversationId={activeConv.id}
+                  model={chatModel}
+                  isRunning={isRunning}
+                  onShared={(thread) => {
+                    refreshThreads();
+                    navigate(threadUrl(thread), { state: { invite: true } });
+                  }}
+                />
+              )
+            )}
+          </ChatHeader>
+        )}
+        {threadId ? null : isSettingsPage ? (
           <SettingsPanel
             settings={settings}
             onUpdate={updateSettings}
-            onBack={() => navigate(`/${projectSlug ?? "unknown"}`)}
+            onBack={() => navigate(projectUrl)}
           />
         ) : activeId ? (
           <ChatPanel
@@ -368,7 +489,7 @@ function ChatView() {
             )}
           </div>
         )}
-        {!isSettingsPage && (
+        {!isSettingsPage && !threadId && (
           <ChatInput
             onSend={handleSend}
             onStop={handleStop}
@@ -376,7 +497,9 @@ function ChatView() {
             disabled={!connected}
             draft={draftText}
             onDraftChange={handleDraftChange}
+            picker={picker}
             defaultModel={settings.defaultModel}
+            onModelNameChange={setChatModel}
             defaultPlannerType={settings.defaultPlannerType}
           />
         )}

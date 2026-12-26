@@ -8,8 +8,14 @@
  */
 
 import type { IncomingHttpHeaders } from "node:http";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { knowsToken } from "../access.js";
+import { HubError, invalid } from "../hub/errors.js";
+import { ParseError, type Parser } from "../parse.js";
+
+/** Five pictures and the longest text, as JSON. */
+const MAX_MESSAGE_BYTES = 5 * 1024 * 1024;
 
 /** `isAllowed` gets to know the `Host` header. */
 export function guardHost(
@@ -61,4 +67,47 @@ export function guardChanges(
     }
     return next();
   };
+}
+
+/** For requests that can carry a message. */
+export const limitMessage: MiddlewareHandler = bodyLimit({
+  maxSize: MAX_MESSAGE_BYTES,
+  onError: (c) =>
+    c.json({ error: "The request is too large.", code: "invalid" }, 413),
+});
+
+export async function readBody<T>(c: Context, parse: Parser<T>): Promise<T> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw invalid("The request body is not valid JSON.");
+  }
+  try {
+    return parse(body, "");
+  } catch (err) {
+    throw err instanceof ParseError ? invalid(`${err.message}.`) : err;
+  }
+}
+
+/** A whole number from the query, kept between `min` and `max`. */
+export function readNumber(
+  c: Context,
+  name: string,
+  { fallback, min, max }: { fallback: number; min: number; max: number },
+): number {
+  const value = c.req.query(name);
+  if (value === undefined) return fallback;
+  if (!/^\d{1,15}$/.test(value))
+    throw invalid(`${name} must be a whole number.`);
+  return Math.min(max, Math.max(min, Number(value)));
+}
+
+/** Answers a refused request, and hides what an unexpected error contains. */
+export function handleHubError(err: Error, c: Context): Response {
+  if (err instanceof HubError) {
+    return c.json({ error: err.message, code: err.code }, err.status);
+  }
+  console.error("[Porta Proxy Error]", err);
+  return c.json({ error: "Internal Server Error" }, 500);
 }
