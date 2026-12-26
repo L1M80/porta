@@ -26,6 +26,8 @@ interface Props {
   threadId: string;
   run: Run;
   participant: Participant;
+  /** Name of the agent's machine, unless it is the one of the server. */
+  machine?: string;
   activity?: RunActivity[];
   approvals: ThreadApproval[];
   /** What the agent has written so far. */
@@ -37,6 +39,7 @@ export function LiveRun({
   threadId,
   run,
   participant,
+  machine,
   activity = [],
   approvals,
   draft = "",
@@ -44,7 +47,10 @@ export function LiveRun({
   const [showAll, setShowAll] = useState(false);
   const [stopping, setStopping] = useState(false);
   const { problem, run: act } = useAction();
-  const html = useMemo(() => (draft ? renderMarkdown(draft) : ""), [draft]);
+  const html = useMemo(
+    () => (draft ? renderMarkdown(draft, machine) : ""),
+    [draft, machine],
+  );
   const pending = approvals.filter(({ status }) => status === "pending");
   const hidden = showAll ? 0 : Math.max(0, activity.length - PREVIEW_STEPS);
 
@@ -86,7 +92,11 @@ export function LiveRun({
         </button>
       )}
       {activity.length > 0 && (
-        <ActivityList activity={activity.slice(hidden)} approvals={[]} />
+        <ActivityList
+          activity={activity.slice(hidden)}
+          approvals={[]}
+          machine={machine}
+        />
       )}
       {draft && (
         <div className="chat-block message-body">

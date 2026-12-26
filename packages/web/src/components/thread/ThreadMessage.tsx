@@ -13,6 +13,8 @@ interface Props {
   threadId: string;
   message: Message;
   author: Participant;
+  /** Name of the machine it comes from, unless it is the one of the server. */
+  machine?: string;
   /** The message this one answers, unless it stands right above. */
   answers?: { message: Message; author: Participant };
   /** Names of the agents that were asked, where that is not obvious. */
@@ -58,6 +60,7 @@ export function ThreadMessage({
   threadId,
   message,
   author,
+  machine,
   answers,
   askedAgents,
   hiddenFrom,
@@ -66,7 +69,10 @@ export function ThreadMessage({
   onShare,
   children,
 }: Props) {
-  const html = useMemo(() => renderMarkdown(message.text), [message.text]);
+  const html = useMemo(
+    () => renderMarkdown(message.text, machine),
+    [message.text, machine],
+  );
   const [copied, setCopied] = useState(false);
   const isHuman = author.kind === "human";
   const quote = message.replyTo?.quote;

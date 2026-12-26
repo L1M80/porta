@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-/** Where Porta keeps its threads. */
+/** Where Porta keeps its threads and machines. */
 export function findDataFolder({ PORTA_DATA_DIR }: NodeJS.ProcessEnv): string {
   if (!PORTA_DATA_DIR) return join(homedir(), ".porta");
   // The setting comes from a file, where no shell replaces the "~".

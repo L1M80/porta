@@ -1,9 +1,9 @@
 /**
  * Puts the parts of a Porta server together.
  *
- * Everything runs in one process behind one port: the agents, the shared
- * threads, and the older endpoints for one-to-one conversations with
- * Antigravity.
+ * Everything runs in one process behind one port: the agents of this machine,
+ * the links to other machines, the shared threads, and the older endpoints for
+ * one-to-one conversations with Antigravity.
  */
 
 import type { IncomingHttpHeaders, Server } from "node:http";
@@ -14,7 +14,11 @@ import { cors } from "hono/cors";
 import type { AgentAdapter } from "./adapters/types.js";
 import type { EnvironmentInfo } from "./contract/index.js";
 import { CONTRACT_VERSION } from "./contract/version.js";
-import { EnvironmentDirectory } from "./environments/directory.js";
+import {
+  EnvironmentDirectory,
+  EnvironmentStore,
+  LinkServer,
+} from "./environments/index.js";
 import { isLoopbackHost } from "./exposure.js";
 import { ThreadHub } from "./hub/thread-hub.js";
 import { isAllowedHost, isAllowedPage } from "./origins.js";
@@ -41,7 +45,7 @@ export interface PortaServerOptions {
   host: string;
   /** 0 picks a free port. */
   port: number;
-  /** Where threads are stored. */
+  /** Where threads and known machines are stored. */
   dataFolder: string;
   /** What to call this machine. */
   name: string;
@@ -78,7 +82,15 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
     isAllowedPage(headers, allowedOrigins, allowedHosts);
   /** Without it, its one-to-one conversations are not for Porta either. */
   const hasAntigravity = adapters.some(({ id }) => id === "antigravity");
-  const agents = new EnvironmentDirectory({ name, adapters, agentsOff });
+  const environments = new EnvironmentStore(dataFolder);
+  const links = new LinkServer(environments);
+  const agents = new EnvironmentDirectory({
+    name,
+    adapters,
+    agentsOff,
+    store: environments,
+    links,
+  });
   const hub = new ThreadHub({ dataFolder, agents });
   const threadSocket = createThreadSocket(hub);
 
@@ -119,10 +131,11 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
   registerFileRoutes(app);
   app.route("/api/threads", threadRoutes(hub));
   app.route("/api/sessions", sessionRoutes(agents, hub));
-  app.route("/api/environments", environmentRoutes(agents));
+  app.route("/api/environments", environmentRoutes(agents, environments, hub));
 
   const server = createAdaptorServer({ fetch: app.fetch, port }) as Server;
   handleUpgrades(server, [
+    links.handleUpgrade, // Each machine has a token of its own.
     ...(accessToken === undefined ? [] : [refuseUnknown(accessToken)]),
     refuseOtherPages(isOwnPage),
     threadSocket.handleUpgrade,

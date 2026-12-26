@@ -125,7 +125,10 @@ export const wholePrompt = ({ context, prompt }: RunRequest): string =>
 /** Looks up a run whose events were lost, for example across a restart. */
 export interface RecoverRequest {
   runId: string;
-  /** Missing when Porta lost the run before the agent reported its session. */
+  /**
+   * Missing when Porta lost the run before the agent reported its session. Then
+   * only the program on another machine can still know the run, by its ID.
+   */
   nativeSessionId?: string;
   /** Missing when Porta stopped before the agent confirmed the prompt. */
   nativeTurnId?: string;

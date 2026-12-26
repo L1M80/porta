@@ -1,7 +1,7 @@
 # Shared threads
 
 A shared thread is one conversation with several participants: you, and any of
-the agents on your machine. All messages are in one place, with the name of who
+the agents on your machines. All messages are in one place, with the name of who
 wrote them. You can open the thread on every device, and closing the browser does
 not stop an agent.
 
@@ -13,6 +13,7 @@ not stop an agent.
 - [Attach pictures](#attach-pictures)
 - [Permissions](#permissions)
 - [When something stops](#when-something-stops)
+- [Agents on other machines](#agents-on-other-machines)
 - [Where Porta keeps threads](#where-porta-keeps-threads)
 
 ## What you need
@@ -176,10 +177,10 @@ your browser send something to that website.
   no room for its pictures, you have to attach them again after you close the page.
 - **An agent does not confirm that it stopped.** Porta says so. The agent may still
   be working, so look at what it did before you ask again.
-- **An agent drops out.** Porta says so, and the others can go on. A discussion
-  pauses until you resume it, unless the agents join in by themselves. Look at what
-  the agent did before you ask it again. When it is back and you open the thread,
-  Porta asks how its turn ended and adds the answer.
+- **An agent or its machine drops out.** Porta says so, and the others can go on. A
+  discussion pauses until you resume it, unless the agents join in by themselves.
+  Look at what the agent did before you ask it again. When it is back, Porta asks how
+  its turn ended and adds the answer, at the latest when you open the thread.
 - **Porta restarts.** All threads are still there. Porta looks up every turn that
   was running in the agent's own session, and adds the answer or says that there
   is none. If the agent cannot be asked yet, Porta says so and asks it later. A
@@ -187,6 +188,58 @@ your browser send something to that website.
 
 Porta never sends a message to an agent a second time by itself. Choose **Ask
 again** if you want that.
+
+## Agents on other machines
+
+One Porta server can use the agents on all your machines. Each machine connects to
+the server, so only the server has to be reachable: in your network, through
+Tailscale, or through Cloudflare.
+
+1. In Porta, open **Settings → Machines** and add the machine. Porta shows two
+   lines with an address and a token. The token is shown only once.
+2. On that machine, [install Porta](../README.md#quick-start) and add the two
+   lines to its `.env` file:
+
+   ```bash
+   PORTA_CONNECT_URL=https://porta.example.com
+   PORTA_CONNECT_TOKEN=<token>
+   ```
+
+3. To use Codex or Claude Code there, set `PORTA_AGENTS` in the same file, as
+   described under [What you need](#what-you-need).
+4. Run `pnpm connect` there and keep it running.
+
+Its agents and sessions then appear next to those of the server. Both machines
+need the same version of Porta. If one of its agents shows a picture from its own
+disk, Porta only says where the file is.
+
+The address has to begin with `https://`, so that nobody else in the network can read
+the token. Without encryption, Porta connects only to `localhost` and to the IP
+address of the server in Tailscale, such as `http://100.101.102.103:3170`, because
+Tailscale encrypts everything itself. If you trust every device between the two
+machines, you can allow any other address with `PORTA_CONNECT_INSECURE=1`.
+
+A machine can do what its agents can do. Treat the token like a password. To
+revoke it, remove the machine in the settings. Its agents can then no longer answer
+in their threads, even if you add the machine again. Invite them again to go on.
+
+### Through Cloudflare Access
+
+If [Cloudflare Access](../README.md#remote-access-with-cloudflare) protects the
+server, the machine needs a service token of its own:
+
+1. Under **Access > Service Auth**, create another service token for the machine.
+2. Under **Access > Applications**, add an application for
+   `<YOUR_API_SUBDOMAIN>` with the path `api/environments/connect`. Give it a
+   policy with the action **Service Auth** that includes only this token. The
+   machine can then reach nothing else on the server.
+3. In the machine's `.env`, use the API address and add the token:
+
+   ```bash
+   PORTA_CONNECT_URL=https://<YOUR_API_SUBDOMAIN>
+   CF_ACCESS_CLIENT_ID=<client ID>
+   CF_ACCESS_CLIENT_SECRET=<client secret>
+   ```
 
 ## Where Porta keeps threads
 

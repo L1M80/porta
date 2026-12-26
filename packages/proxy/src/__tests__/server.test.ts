@@ -1,6 +1,6 @@
-/** A whole Porta server, as clients and other websites meet it. */
+/** A whole Porta server, with another machine connected to it. */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,10 +8,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import type {
+  AddEnvironmentResponse,
   CreateThreadResponse,
+  EnvironmentsResponse,
+  SessionsResponse,
   ThreadFrame,
   ThreadResponse,
 } from "../contract/index.js";
+import { EnvironmentHost } from "../environments/index.js";
 import type { LSInstance } from "../discovery.js";
 import { discovery } from "../routing.js";
 import {
@@ -70,6 +74,38 @@ async function call<T>(
   return answer as T;
 }
 
+/** Starts Porta on another machine and waits until its agents are there. */
+async function connectMachine(
+  name: string,
+  adapter: ScriptedAdapter,
+): Promise<string> {
+  const { environment, token } = await call<AddEnvironmentResponse>(
+    "POST",
+    "/api/environments",
+    { name },
+  );
+  const machine = new EnvironmentHost({
+    url: `http://${base}`,
+    token,
+    adapters: [adapter],
+    onGiveUp: () => {},
+  });
+  closing.push(() => machine.close());
+  machine.start();
+  await vi.waitFor(async () => {
+    const { environments } = await call<EnvironmentsResponse>(
+      "GET",
+      "/api/environments",
+    );
+    expect(environments.find(({ id }) => id === environment.id)).toMatchObject({
+      name,
+      connected: true,
+      agents: [{ adapterId: adapter.id, state: "ready" }],
+    });
+  });
+  return environment.id;
+}
+
 const transcriptOf = ({ thread, messages }: ThreadResponse) =>
   messages.map(({ authorId, text }) => {
     const author = thread.participants.find(({ id }) => id === authorId);
@@ -102,7 +138,7 @@ describe("Porta server", () => {
     await expect(call("GET", "/api/threads")).resolves.toEqual({ threads: [] });
   });
 
-  it("brings two agents into one thread", async () => {
+  it("brings agents on two machines into one thread", async () => {
     const codex = new ScriptedAdapter({
       id: "codex",
       name: "Codex",
@@ -113,7 +149,8 @@ describe("Porta server", () => {
       name: "Claude Code",
       script: () => "> Use a cache.\n\nWho invalidates it?",
     });
-    server = await startServer([codex, claude]);
+    server = await startServer([codex]);
+    const laptop = await connectMachine("laptop", claude);
 
     const { thread } = await call<CreateThreadResponse>(
       "POST",
@@ -143,8 +180,9 @@ describe("Porta server", () => {
       "POST",
       `/api/threads/${thread.id}/participants`,
       {
-        environmentId: "local",
+        environmentId: laptop,
         adapterId: "claude-code",
+        cwd: "/home/me/porta",
         share: { mode: "all" },
       },
     );
@@ -161,7 +199,7 @@ describe("Porta server", () => {
         "Claude Code: > Use a cache.\n\nWho invalidates it?",
       ]),
     );
-    expect(claude.started[0]).toMatchObject({ cwd: PROJECT.path });
+    expect(claude.started[0]).toMatchObject({ cwd: "/home/me/porta" });
     expect(claude.prompts[0]).toContain("Use a cache.");
 
     // The client that was connected all the time has seen the same.
@@ -176,9 +214,53 @@ describe("Porta server", () => {
     });
   });
 
-  it("keeps threads across a restart", async () => {
+  it("lists sessions of every machine and keeps equal IDs apart", async () => {
+    const session = { id: "s-1", cwd: PROJECT.path, turns: [] };
+    const local = new ScriptedAdapter({ id: "codex", name: "Codex" });
+    local.addSession({ ...session, title: "On the desktop" });
+    const remote = new ScriptedAdapter({ id: "codex", name: "Codex" });
+    remote.addSession({ ...session, title: "On the laptop" });
+    server = await startServer([local]);
+    const laptop = await connectMachine("laptop", remote);
+
+    const { sessions, problems } = await call<SessionsResponse>(
+      "GET",
+      "/api/sessions?project=porta",
+    );
+    expect(problems).toEqual([]);
+    expect(
+      sessions.map(({ environmentId, title }) => [environmentId, title]).sort(),
+    ).toEqual(
+      [
+        ["local", "On the desktop"],
+        [laptop, "On the laptop"],
+      ].sort(),
+    );
+  });
+
+  it("locks out a machine that was removed", async () => {
+    server = await startServer();
+    const laptop = await connectMachine(
+      "laptop",
+      new ScriptedAdapter({ id: "codex", name: "Codex" }),
+    );
+    await call("DELETE", `/api/environments/${laptop}`);
+    const { environments } = await call<EnvironmentsResponse>(
+      "GET",
+      "/api/environments",
+    );
+    expect(environments.map(({ name }) => name)).toEqual(["desktop"]);
+    await expect(
+      call("DELETE", `/api/environments/${laptop}`),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it("keeps threads and machines across a restart", async () => {
     const newCodex = () => new ScriptedAdapter({ id: "codex", name: "Codex" });
     server = await startServer([newCodex()]);
+    await call("POST", "/api/environments", { name: "laptop" });
     const { thread } = await call<CreateThreadResponse>(
       "POST",
       "/api/threads",
@@ -203,9 +285,19 @@ describe("Porta server", () => {
       "You: Hello",
       "Codex: Echo: Hello",
     ]);
+    const { environments } = await call<EnvironmentsResponse>(
+      "GET",
+      "/api/environments",
+    );
+    expect(
+      environments.map(({ name, connected }) => [name, connected]),
+    ).toEqual([
+      ["desktop", true],
+      ["laptop", false],
+    ]);
   });
 
-  it("lets only one server change the threads of a folder", async () => {
+  it("lets only one server change the threads and machines of a folder", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     server = await startServer();
     const second = await startServer();
@@ -213,6 +305,9 @@ describe("Porta server", () => {
     await expect(call("GET", "/api/threads")).rejects.toMatchObject({
       status: 503,
     });
+    await expect(
+      call("POST", "/api/environments", { name: "laptop" }),
+    ).rejects.toMatchObject({ status: 503 });
     // One-to-one conversations do not need the folder.
     await expect(call("GET", "/api/health")).resolves.toMatchObject({
       status: "ok",
@@ -387,6 +482,13 @@ describe("a Porta that asks for its access token", () => {
     }
   });
 
+  it("lets another machine in with the token of that machine", async () => {
+    server = await startServer([], { accessToken: "a token/1" });
+    headers = COOKIE;
+    const codex = new ScriptedAdapter({ id: "codex", name: "Codex" });
+    await connectMachine("laptop", codex);
+  });
+
   it("answers nobody when it was not told which one", async () => {
     server = await startServer([], { accessToken: "" });
     headers = { cookie: "porta_access=" };
@@ -439,11 +541,69 @@ describe("the one-to-one conversations with Antigravity", () => {
   });
 });
 
+describe("a list of machines that cannot be read", () => {
+  const list = () => call<EnvironmentsResponse>("GET", "/api/environments");
+  const reason = expect.stringMatching(
+    /Porta cannot read .*environments\.json/,
+  );
+  let error: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    error = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("does not stop anything else", async () => {
+    const file = join(dataFolder, "environments.json");
+    writeFileSync(file, "{");
+    server = await startServer([antigravity()]);
+    expect(await call("GET", "/api/health")).toMatchObject({ status: "ok" });
+    expect(await call("GET", "/api/threads")).toEqual({ threads: [] });
+    expect(await upgrade("/api/conversations/c-1/ws")).toMatch(/ 101 /);
+
+    expect(await list()).toEqual({
+      environments: [expect.objectContaining({ name: "desktop" })],
+      problem: reason,
+    });
+    const refusal = { status: 503, message: reason };
+    await expect(
+      call("POST", "/api/environments", { name: "laptop" }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      call("DELETE", "/api/environments/env_0000000000000000"),
+    ).rejects.toMatchObject(refusal);
+    expect(readFileSync(file, "utf8")).toBe("{");
+    expect(error).toHaveBeenCalledOnce();
+
+    writeFileSync(file, '{"environments":[]}');
+    await call("POST", "/api/environments", { name: "laptop" });
+    const { environments, problem } = await list();
+    expect(environments.map(({ name }) => name)).toEqual(["desktop", "laptop"]);
+    expect(problem).toBeUndefined();
+  });
+
+  it("does not stop anything else when it is the whole folder", async () => {
+    rmSync(dataFolder, { recursive: true });
+    writeFileSync(dataFolder, "");
+    server = await startServer([antigravity()]);
+    expect(await call("GET", "/api/health")).toMatchObject({ status: "ok" });
+    expect(await upgrade("/api/conversations/c-1/ws")).toMatch(/ 101 /);
+    expect(await list()).toMatchObject({ environments: [{ name: "desktop" }] });
+    await expect(
+      call("POST", "/api/environments", { name: "laptop" }),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+});
+
 describe("a WebSocket request", () => {
   it.each([
     ["a path that nobody handles", "/api/nothing/ws", ""],
     ["a URL that cannot be parsed", "http://[", ""],
     ["an unknown thread", "/api/threads/th_none/ws", "HTTP/1.1 404 Not Found"],
+    [
+      "a machine without a token",
+      "/api/environments/connect",
+      "HTTP/1.1 401 Unauthorized",
+    ],
   ])("is refused for %s", async (_name, target, answer) => {
     server = await startServer();
     await expect(upgrade(target)).resolves.toBe(answer);

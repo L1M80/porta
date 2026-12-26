@@ -5,7 +5,7 @@
 ![Version](https://img.shields.io/badge/version-0.17.0-green)
 
 Remote web interface for [Antigravity](https://antigravity.google/), Codex, and Claude Code.  
-Continue the agent sessions on your own machine from your phone, tablet, or any remote browser, and bring several agents into [one shared thread](docs/threads.md).
+Continue the agent sessions on your own machines from your phone, tablet, or any remote browser, and bring several agents into [one shared thread](docs/threads.md).
 
 Porta is a two-part system: a **server** (the proxy) that runs next to your agents, and a **web UI** (installable PWA) that gives you a mobile-friendly chat interface.
 
@@ -87,7 +87,7 @@ so you get:
 - **Near-zero bandwidth**: JSON messages, not video frames
 - **Real-time streaming**: WebSocket push, no polling lag
 - **Native mobile experience**: [installable PWA](docs/pwa.md) with touch-optimized UI
-- **Full privacy**: Porta keeps your code and conversations on your own machine
+- **Full privacy**: Porta keeps your code and conversations on your own machines
 - **No vendor lock-in**: self-hosted, MIT-licensed, works with the agents you already have
 
 ## Shared threads
@@ -97,8 +97,8 @@ design with Codex, invite Claude Code to challenge it, choose which earlier
 messages it gets to read, and let the two answer each other within a limit that
 you set. You see the same thread on all your devices, also after a restart.
 
-[Shared threads](docs/threads.md) explains how this works and what the agents are
-allowed to do.
+[Shared threads](docs/threads.md) explains how this works, what the agents are
+allowed to do, and how to use the agents on your other machines.
 
 ## Limitations
 
@@ -127,7 +127,8 @@ constraints are inherent to its bridge architecture:
 > Antigravity runs on your Windows host, run Porta from PowerShell / cmd,
 > **not** from inside WSL2. Conversely, if Antigravity runs inside WSL2,
 > run Porta from WSL2, **not** from Windows. The two environments cannot
-> see each other's processes.
+> see each other's processes. For agents on both sides, run Porta on both and
+> [connect them](docs/threads.md#agents-on-other-machines).
 
 When running the proxy in a container that does not expose standard Docker,
 Podman, Kubernetes, or containerd markers, set `PORTA_CONTAINER=1` so the proxy

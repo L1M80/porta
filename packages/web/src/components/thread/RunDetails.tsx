@@ -8,10 +8,12 @@ interface Props {
   threadId: string;
   run: Run;
   approvals: ThreadApproval[];
+  /** Name of the agent's machine, unless it is the one of the server. */
+  machine?: string;
 }
 
 /** The steps of a finished run, loaded when the reader wants to see them. */
-export function RunDetails({ threadId, run, approvals }: Props) {
+export function RunDetails({ threadId, run, approvals, machine }: Props) {
   const [open, setOpen] = useState(false);
   const [activity, setActivity] = useState<RunActivity[]>();
   const { problem, run: act } = useAction();
@@ -38,7 +40,13 @@ export function RunDetails({ threadId, run, approvals }: Props) {
         <span className={`step-card-chevron ${open ? "open" : ""}`}>▾</span>
       </button>
       {open && problem && <div role="alert">{problem}</div>}
-      {open && <ActivityList activity={activity ?? []} approvals={approvals} />}
+      {open && (
+        <ActivityList
+          activity={activity ?? []}
+          approvals={approvals}
+          machine={machine}
+        />
+      )}
     </div>
   );
 }

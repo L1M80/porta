@@ -684,6 +684,33 @@ describe("a session that goes on outside Porta", () => {
     expect(thread.transcript).toContain("Codex: a31");
   });
 
+  it.each([
+    ["a very long answer", 1, 65 * 1024 * 1024],
+    ["very many turns", 12_000, 5_000],
+  ])("does not fill the memory with %s", async (_case, turns, chars) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    // A program that has gone wrong does not mind how much was asked for.
+    const read = codex.readSession.bind(codex);
+    vi.spyOn(codex, "readSession").mockImplementation((id, options) =>
+      read(id, { ...options, limit: Infinity }),
+    );
+    const thread = await open();
+    const answer = "x".repeat(chars);
+    for (let turn = 0; turn < turns; turn++)
+      codex.addTurn("s-1", "More, please.", answer);
+    await hub.refresh(thread.id);
+    expect(error).not.toHaveBeenCalled();
+
+    codex.addTurn("s-1", "Even more.", "Well.");
+    await hub.refresh(thread.id);
+    expect(thread.transcript.at(-2)).toBe("You: More, please.");
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("too large"));
+    // The agent can still be asked.
+    await thread.ask("From the phone.");
+    expect(thread.transcript.at(-1)).toBe("Codex: Echo: From the phone.");
+  });
+
   it("leaves other agents in the dark until the human shares the turns", async () => {
     const thread = await open();
     await hub.invite(thread.id, {

@@ -1,6 +1,8 @@
-/** REST calls for shared threads and agents. */
+/** REST calls for shared threads, agents and machines. */
 
 import type {
+  AddEnvironmentRequest,
+  AddEnvironmentResponse,
   ApprovalResponse,
   CreateThreadRequest,
   CreateThreadResponse,
@@ -75,6 +77,12 @@ export const threadsApi = {
 
 export const agentsApi = {
   environments: () => request<EnvironmentsResponse>("/api/environments"),
+  addEnvironment: (body: AddEnvironmentRequest) =>
+    send<AddEnvironmentResponse>("POST", "/api/environments", body),
+  removeEnvironment: (id: string) =>
+    request(`/api/environments/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   sessions: (query: Record<string, string> = {}) =>
     request<SessionsResponse>(`/api/sessions?${new URLSearchParams(query)}`),
 };

@@ -38,6 +38,16 @@ export function findAgent(
   return environment && agent && { environment, agent };
 }
 
+/** The name of an agent's machine, unless it is the one of the server. */
+export function otherMachine(
+  environments: EnvironmentInfo[],
+  { environmentId }: AgentRef,
+): string | undefined {
+  if (environmentId === "local") return undefined;
+  const environment = environments.find(({ id }) => id === environmentId);
+  return environment?.name ?? "another machine";
+}
+
 /** "Codex, Claude Code, and Antigravity" */
 export const joinNames = (names: string[]): string =>
   new Intl.ListFormat("en").format(names);

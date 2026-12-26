@@ -9,7 +9,7 @@ import type {
 } from "../../contract";
 import { cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
-import { findAgent } from "../../utils/agents";
+import { findAgent, otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
 import { AuthorLabel } from "./AuthorLabel";
 import { RunDetails } from "./RunDetails";
@@ -50,6 +50,8 @@ export const History = memo(function History({
   );
   const askedAgain = new Set(Object.values(runs).map(({ retryOf }) => retryOf));
   const agentCount = participants.filter(({ kind }) => kind === "agent").length;
+  const machineOf = ({ agent }: Participant) =>
+    agent && otherMachine(environments, agent);
 
   const ending = (run: Run) => {
     const participant = people.get(run.participantId)!;
@@ -61,6 +63,7 @@ export const History = memo(function History({
           threadId={threadId}
           run={run}
           approvals={approvals.filter(({ runId }) => runId === run.id)}
+          machine={machineOf(participant)}
         />
         <RunOutcome
           threadId={threadId}
@@ -89,8 +92,10 @@ export const History = memo(function History({
     }
 
     const { message, run, hiddenFrom } = entry;
-    const { replyTo } = message;
+    const { replyTo, native } = message;
     const author = people.get(message.authorId)!;
+    // The human can also have written it in the agent's own client.
+    const writtenAt = native ? people.get(native.participantId)! : author;
     const answered = replyTo && messagesById.get(replyTo.messageId);
     const above = timeline[index - 1];
     const isRightAbove =
@@ -101,6 +106,7 @@ export const History = memo(function History({
         threadId={threadId}
         message={message}
         author={author}
+        machine={machineOf(writtenAt)}
         answers={
           answered && (!isRightAbove || replyTo.quote)
             ? { message: answered, author: people.get(answered.authorId)! }

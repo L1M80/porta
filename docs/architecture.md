@@ -8,19 +8,27 @@ flowchart LR
   Web["Web app"] <-- "REST, WebSocket" --> Routes
 
   subgraph Server ["Porta Server (packages/proxy)"]
-    Routes --> Hub --> Directory["Environments"] --> Adapters
+    Routes --> Hub --> Directory["Environments"]
+    Directory --> Local["Adapters"]
   end
 
-  Adapters --> Agents["Antigravity, Codex, Claude Code"]
+  subgraph Host ["Another machine"]
+    Remote["Adapters"]
+  end
+
+  Remote -- "authenticated WebSocket" --> Directory
+  Local --> Agents["Antigravity, Codex, Claude Code"]
+  Remote --> More["Agents there"]
 ```
 
-These are parts of one program, not services.
+These are parts of one program, not services. `src/index.ts` starts either the
+server or, on another machine, only the adapters.
 
 | Part         | In `packages/proxy/src`       | Does                                                                                |
 | ------------ | ----------------------------- | ----------------------------------------------------------------------------------- |
 | Contract     | `contract/`                   | The types that all other parts and the web app share. Types only, with a version.   |
 | Adapters     | `adapters/<agent>/`           | Find and operate the sessions of one kind of agent. Translate its events.           |
-| Environments | `environments/`               | Say which agents there are, and on which machine.                                   |
+| Environments | `environments/`               | Make agents on other machines look like local ones.                                 |
 | Hub          | `hub/`                        | Owns the threads: order, participants, who gets to read what, and whose turn it is. |
 | Routes       | `routes/`, `thread-socket.ts` | Deliver threads to clients and take requests from them.                             |
 
@@ -65,9 +73,9 @@ what they import.
 
 ## Contract version
 
-The web app and the server are updated at different times. The web app compares
-`CONTRACT_VERSION` and refuses to work with a different one, instead of misreading
-data. Raise it when an older reader would misunderstand a change. A new
+The web app, the server and the other machines are updated at different times. They
+compare `CONTRACT_VERSION` and refuse to work with a different one, instead of
+misreading data. Raise it when an older reader would misunderstand a change. A new
 optional field does not need a new version.
 
 ## Adding an agent

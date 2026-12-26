@@ -111,6 +111,12 @@ const CHARS_PER_IMAGE = 4_000;
 const IMPORT_TURNS = 200;
 /** Turns read when looking for news in a session: more while all are new. */
 const REFRESH_TURNS = [20, 200, 2_000];
+/** What a thread takes from one session. Nobody could read that much. */
+const MAX_COPIED_CHARS = 64 * 1024 * 1024;
+/** In characters, what even the shortest message costs. */
+const MEMORY_PER_MESSAGE = 500;
+/** Pictures only take up the disk. Beyond this, they count as missing. */
+const MAX_COPIED_IMAGE_BYTES = 1024 * 1024 * 1024;
 /** Events kept in memory for clients that reconnect. */
 const RECENT_EVENTS = 500;
 
@@ -257,15 +263,15 @@ export class ThreadHub {
       this.tryAgain(`Porta cannot use ${this.dataFolder}: ${messageOf(err)}`);
       return;
     }
-    this.stopListening = this.agents.onConnected((id) =>
-      this.lookUpLostRuns(id),
-    );
     // Not before nothing is waiting any more: a run that ends starts the next.
     for (const thread of this.threads.values()) {
       for (const run of thread.state.unfinishedRuns()) this.lookUp(thread, run);
     }
-    // The other machines follow as soon as they connect.
     this.lookUpLostRuns(LOCAL_ENVIRONMENT_ID);
+    // The other machines are there already, or follow when they connect.
+    this.stopListening = this.agents.onConnected((id) =>
+      this.lookUpLostRuns(id),
+    );
   }
 
   /**
@@ -1116,7 +1122,10 @@ export class ThreadHub {
   private async whyMissing({ name, agent }: Participant): Promise<string> {
     const { environmentId, adapterId } = agent!;
     const machine = this.agents.environmentName(environmentId);
-    if (!machine) return `${name} is not connected to Porta any more.`;
+    if (!machine) {
+      const advice = `${name} is not connected to Porta any more. To go on, remove ${name} from this thread and invite it again.`;
+      return this.agents.problem ?? advice;
+    }
     const environments = await this.agents.list();
     const offered = environments.find(({ id }) => id === environmentId)?.agents;
     // Names the others too, because whoever the line leaves out is off.
@@ -1664,11 +1673,23 @@ export class ThreadHub {
     participant: Participant,
     turns: SessionTurn[],
   ): ThreadEventBody[] {
+    const copied = thread.state.messages.filter(
+      ({ native }) => native?.participantId === participant.id,
+    );
+    const chars = sum(
+      copied.map(({ text }) => MEMORY_PER_MESSAGE + text.length),
+    );
+    // Another machine could otherwise fill the memory, one look after another.
+    if (chars > MAX_COPIED_CHARS)
+      throw new Error(`The session of ${participant.name} is too large.`);
+    const imageBytes = sum(copied.flatMap(imagesOf).map(({ bytes }) => bytes));
     return importTurns(thread.state, participant, turns, (images) =>
-      this.saveImages(
-        thread,
-        images.flatMap((image) => readImage(image) ?? []),
-      ),
+      imageBytes > MAX_COPIED_IMAGE_BYTES
+        ? []
+        : this.saveImages(
+            thread,
+            images.flatMap((image) => readImage(image) ?? []),
+          ),
     );
   }
 
@@ -2297,11 +2318,13 @@ const joined = (...notices: (string | undefined)[]): string =>
 
 const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
+const sum = (values: number[]): number =>
+  values.reduce((total, value) => total + value, 0);
 const counted = (count: number, what: string) =>
   `${count} ${what}${count === 1 ? "" : "s"}`;
 
 /** Whoever asked for a change has to know when it is not on disk. */
-function saved<T>(write: () => T): T {
+export function saved<T>(write: () => T): T {
   try {
     return write();
   } catch (err) {

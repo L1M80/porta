@@ -31,15 +31,18 @@ const TOOL_ICONS = {
 export function ActivityList({
   activity,
   approvals,
+  machine,
 }: {
   activity: RunActivity[];
   approvals: ThreadApproval[];
+  /** Name of the agent's machine, unless it is the one of the server. */
+  machine?: string;
 }) {
   const decided = approvals.filter(({ status }) => status !== "pending");
   return (
     <div className="run-activity">
       {activity.map(({ id, item }) => (
-        <Step key={id} item={item} />
+        <Step key={id} item={item} machine={machine} />
       ))}
       {decided.map((approval) => (
         <Decision key={approval.id} approval={approval} />
@@ -55,17 +58,22 @@ const UNDONE: Partial<Record<ItemStatus, string>> = {
   interrupted: "Interrupted",
 };
 
-function Step({ item }: { item: ActivityItem }) {
+interface StepProps {
+  item: ActivityItem;
+  machine?: string;
+}
+
+function Step({ item, machine }: StepProps) {
   const undone = item.status && UNDONE[item.status];
   return (
     <>
-      <Activity item={item} />
+      <Activity item={item} machine={machine} />
       {undone && <div className="run-step-undone">{undone}</div>}
     </>
   );
 }
 
-function Activity({ item }: { item: ActivityItem }) {
+function Activity({ item, machine }: StepProps) {
   switch (item.kind) {
     case "command":
       return <CommandCard item={item} />;
@@ -74,7 +82,9 @@ function Activity({ item }: { item: ActivityItem }) {
     case "subagent":
       return <SubagentCard item={item} />;
     case "agent_message":
-      return <Note text={item.text || item.reasoning || ""} />;
+      return (
+        <Note text={item.text || item.reasoning || ""} machine={machine} />
+      );
     case "tool": {
       const Icon = TOOL_ICONS[item.category];
       return (
@@ -83,7 +93,7 @@ function Activity({ item }: { item: ActivityItem }) {
             <span className="step-card-icon">
               <Icon size={12} />
             </span>
-            <OneLine text={item.summary} />
+            <OneLine text={item.summary} machine={machine} />
           </div>
         </div>
       );
@@ -91,8 +101,13 @@ function Activity({ item }: { item: ActivityItem }) {
   }
 }
 
-function OneLine({ text }: { text: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+interface TextProps {
+  text: string;
+  machine?: string;
+}
+
+function OneLine({ text, machine }: TextProps) {
+  const html = useMemo(() => renderMarkdown(text, machine), [text, machine]);
   return (
     <span
       className="info-card-text"
@@ -101,8 +116,8 @@ function OneLine({ text }: { text: string }) {
   );
 }
 
-function Note({ text }: { text: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+function Note({ text, machine }: TextProps) {
+  const html = useMemo(() => renderMarkdown(text, machine), [text, machine]);
   if (!text.trim()) return null;
   return (
     <div className="run-note">

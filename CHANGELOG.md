@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stop them at any time. (#156)
 - Messages in a shared thread can have pictures. The pictures of a session or a
   chat come along when it becomes a thread. (#156)
+- Agents on other machines: `pnpm connect` offers the agents of one machine to
+  the Porta server on another one. (#156)
 - A question from Antigravity now also triggers the optional browser
   notification. (#156)
 

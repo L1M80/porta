@@ -570,6 +570,49 @@ button.thread-reply-link {
   padding: 0 20px;
 }
 
+/* ── Machines in the settings ── */
+
+.machine-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px solid rgb(var(--c-accent) / 0.4);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* Where the room is short, the field and its button get a line of their own. */
+form.settings-row {
+  flex-wrap: wrap;
+}
+
+form.settings-row > .settings-row-info {
+  flex: 1 1 220px;
+}
+
+form.settings-row > .field-row {
+  min-width: 0;
+}
+
+.machine-setup code,
+.machine-setup pre {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.machine-setup pre {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+
 @media (hover: hover) {
   .thread-participants:hover,
   .thread-share-btn:hover,

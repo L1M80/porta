@@ -1,0 +1,281 @@
+/**
+ * A thread whose agent works on another machine, over a real connection. The
+ * other tests of the hub use a much simpler one.
+ */
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { inspect } from "node:util";
+import { join } from "node:path";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import {
+  commandApproval,
+  DrivenAgent,
+  LinkLab,
+  type Machine,
+  type Turn,
+} from "../../environments/__tests__/link-lab.js";
+import { ThreadUnderTest } from "../../testing/hub-harness.js";
+import { ThreadHub } from "../thread-hub.js";
+
+/** A run waits for its machine this long, and for the end of a stop. */
+const TIMING = { graceMs: 60, cancelMs: 30 };
+
+let lab: LinkLab;
+let agent: DrivenAgent;
+let laptop: Machine;
+let hub: ThreadHub;
+let thread: ThreadUnderTest;
+
+beforeEach(async () => {
+  lab = await LinkLab.open({ graceMs: TIMING.graceMs });
+  agent = new DrivenAgent({ id: "codex", name: "Codex" });
+  laptop = await lab.connectMachine("Laptop", [agent]);
+  await startHub();
+  const { thread: created } = await hub.create({
+    agents: [{ environmentId: laptop.id, adapterId: "codex" }],
+  });
+  thread = new ThreadUnderTest(hub, created.id);
+});
+
+afterEach(async () => {
+  hub.stop();
+  await lab.close();
+});
+
+async function startHub(): Promise<void> {
+  hub = new ThreadHub({
+    dataFolder: join(lab.folder, "threads"),
+    agents: lab.directory,
+    timing: { cancelMs: TIMING.cancelMs, refreshMs: 0 },
+  });
+  await hub.start();
+}
+
+/** Stops Porta and starts it again. The other machine keeps running. */
+async function restartPorta(beforeThreads = async () => {}): Promise<void> {
+  hub.stop();
+  await lab.restartServer();
+  await beforeThreads();
+  await startHub();
+  thread = new ThreadUnderTest(hub, thread.id);
+}
+
+const run = () => thread.runs[0];
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The agent has the question, and then its machine is gone. */
+async function loseMachine(): Promise<Turn> {
+  thread.post("Clean up.");
+  const turn = await agent.turn();
+  await thread.waitFor(() => expect(run().nativeTurnId).toBeDefined());
+  laptop.network.cut();
+  await laptop.offline();
+  return turn;
+}
+
+async function comeBack(): Promise<void> {
+  laptop.network.restore();
+  await laptop.online();
+}
+
+/** The agent gets its work done, whether Porta hears of it or not. */
+async function finish(turn: Turn): Promise<void> {
+  turn.finish("Everything is clean.");
+  await thread.waitFor(() =>
+    expect([...agent.sessions.values()][0].turns[0].status).toBe("completed"),
+  );
+}
+
+const aborted = (turn: Turn) =>
+  thread.waitFor(() => expect(turn.signal.aborted).toBe(true));
+
+/** The human stops the agent, and nobody confirms it. */
+async function stopInVain(): Promise<void> {
+  await hub.cancelRun(thread.id, run().id);
+  await thread.waitFor(() =>
+    expect(run()).toMatchObject({
+      status: "interrupted",
+      error: { code: "stop_unconfirmed" },
+    }),
+  );
+}
+
+describe("a stop while the machine is away", () => {
+  it.each([
+    ["at once", 0],
+    ["long after the run was given up", TIMING.graceMs * 2],
+  ])("does not lose an answer that comes %s", async (_case, waitMs) => {
+    const turn = await loseMachine();
+    await stopInVain();
+    await finish(turn);
+    await pause(waitMs);
+    await comeBack();
+    await thread.waitFor(() => expect(run().status).toBe("completed"));
+    expect(run().error).toBeUndefined();
+    expect(thread.transcript).toEqual([
+      "You: Clean up.",
+      "Codex: Everything is clean.",
+    ]);
+    // Asking again would do the work twice.
+    expect(() => hub.retryRun(thread.id, run().id, false)).toThrow();
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("reaches the agent when it is back", async () => {
+    const turn = await loseMachine();
+    turn.write("Half");
+    await stopInVain();
+    expect(turn.signal.aborted).toBe(false);
+    await comeBack();
+    await aborted(turn);
+    await thread.waitFor(() => expect(run().status).toBe("canceled"));
+    expect(run().error).toBeUndefined();
+    expect(thread.transcript.at(-1)).toBe("Codex: Half");
+  });
+
+  it.each(["before", "after"])(
+    "is not forgotten when Porta restarts %s it gives up",
+    async (moment) => {
+      const turn = await loseMachine();
+      if (moment === "after") await stopInVain();
+      else await hub.cancelRun(thread.id, run().id);
+      await restartPorta();
+      expect(turn.signal.aborted).toBe(false);
+      await comeBack();
+      await aborted(turn);
+      await thread.waitFor(() => expect(run().status).toBe("canceled"));
+      expect(agent.started).toHaveLength(1);
+    },
+  );
+
+  // Porta can have to wait for its threads, and lets machines in before that.
+  it("reaches an agent whose machine is back before the threads", async () => {
+    const turn = await loseMachine();
+    await stopInVain();
+    await restartPorta(comeBack);
+    await aborted(turn);
+    await thread.waitFor(() => expect(run().status).toBe("canceled"));
+    expect(agent.started).toHaveLength(1);
+  });
+
+  it("does not lose the answer when Porta restarts either", async () => {
+    const turn = await loseMachine();
+    await stopInVain();
+    await finish(turn);
+    await restartPorta();
+    await comeBack();
+    await thread.waitFor(() => expect(run().status).toBe("completed"));
+    expect(thread.transcript.at(-1)).toBe("Codex: Everything is clean.");
+  });
+
+  it("does not lose it when the other machine restarts", async () => {
+    const turn = await loseMachine();
+    await stopInVain();
+    await finish(turn);
+    await laptop.host.close();
+    laptop.start([agent]);
+    await comeBack();
+    await thread.waitFor(() => expect(run().status).toBe("completed"));
+    expect(thread.transcript.at(-1)).toBe("Codex: Everything is clean.");
+  });
+
+  it("can be the reason why nobody hears of the agent again", async () => {
+    await loseMachine();
+    await stopInVain();
+    const { seq } = thread.snapshot;
+    await pause(TIMING.graceMs * 2);
+    expect(thread.snapshot.seq).toBe(seq);
+    // The next question fails at once instead of waiting for the machine.
+    await thread.ask("Are you there?");
+    expect(thread.runs[1].error?.code).toBe("environment_offline");
+  });
+
+  it("holds for an agent that was removed from the thread", async () => {
+    const turn = await loseMachine();
+    await hub.removeParticipant(thread.id, thread.participant("codex"));
+    await restartPorta();
+    await comeBack();
+    await aborted(turn);
+    await thread.waitFor(() => expect(run().status).toBe("canceled"));
+  });
+
+  it("holds for a thread that was deleted, without keeping its words", async () => {
+    const turn = await loseMachine();
+    hub.delete(thread.id);
+    await pause(TIMING.graceMs * 2);
+    const link = lab.links.link(laptop.id);
+    expect(inspect(link, { depth: 12 })).not.toContain("Clean up.");
+    await comeBack();
+    await aborted(turn);
+  });
+});
+
+describe("a machine that Porta does not know any more", () => {
+  const errorOf = async (question: string) => {
+    await thread.ask(question);
+    return thread.runs.at(-1)?.error?.message;
+  };
+
+  it("can be added again, and its agent invited again", async () => {
+    lab.store.remove(laptop.id);
+    expect(await errorOf("Are you there?")).toBe(
+      "Codex is not connected to Porta any more. To go on, remove Codex from this thread and invite it again.",
+    );
+    const again = await lab.connectMachine("Laptop", [agent]);
+    expect(await errorOf("And now?")).toContain("not connected");
+
+    await hub.removeParticipant(thread.id, thread.participant("codex"));
+    await hub.invite(thread.id, {
+      environmentId: again.id,
+      adapterId: "codex",
+      share: { mode: "all" },
+    });
+    thread.post("Clean up.");
+    (await agent.turn()).finish("Everything is clean.");
+    await thread.settled();
+    expect(thread.transcript.at(-1)).toMatch(/: Everything is clean\.$/);
+  });
+
+  it("is back once the list of machines is repaired", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const file = join(lab.folder, "environments.json");
+    const stored = readFileSync(file, "utf8");
+    writeFileSync(file, "{");
+    await restartPorta();
+    // Nobody should invite the agent again because of this.
+    expect(await errorOf("Are you there?")).toContain("Repair the file");
+    expect(laptop.connected).toBe(false);
+
+    writeFileSync(file, stored);
+    await laptop.online();
+    thread.post("Clean up.");
+    (await agent.turn()).finish("Everything is clean.");
+    await thread.settled();
+    expect(thread.transcript.at(-1)).toBe("Codex: Everything is clean.");
+  });
+});
+
+it("a machine cannot answer a request for the human", async () => {
+  thread.post("Clean up.");
+  const turn = await agent.turn();
+  void turn.ask(commandApproval("a1"));
+  await thread.waitFor(() =>
+    expect(thread.snapshot.approvals).toMatchObject([{ status: "pending" }]),
+  );
+  turn.closeApproval("a1", { optionId: "yes" });
+  await thread.waitFor(() =>
+    expect(thread.snapshot.approvals).toMatchObject([{ status: "allowed" }]),
+  );
+  expect(thread.snapshot.approvals[0].resolvedBy).toBeUndefined();
+  turn.finish("Done.");
+  await thread.settled();
+});

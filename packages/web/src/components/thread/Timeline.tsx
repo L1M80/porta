@@ -1,8 +1,14 @@
 import { useMemo } from "react";
-import type { EnvironmentInfo, Message, Participant } from "../../contract";
+import type {
+  EnvironmentInfo,
+  Message,
+  Participant,
+  Run,
+} from "../../contract";
 import { isReadingAlong } from "../../transforms/discussion";
 import type { ThreadState } from "../../transforms/threadState";
 import { liveRuns } from "../../transforms/threadTimeline";
+import { otherMachine } from "../../utils/agents";
 import { History } from "./History";
 import { LiveRun } from "./LiveRun";
 
@@ -19,6 +25,8 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
   const { approvals: approvalsById } = state;
   const shown = liveRuns(runs).filter((run) => !isReadingAlong(state, run));
   const { id: threadId, participants } = thread;
+  const agentOf = (run: Run) =>
+    participants.find(({ id }) => id === run.participantId)!;
   const approvals = useMemo(
     () => Object.values(approvalsById),
     [approvalsById],
@@ -40,7 +48,8 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
           key={run.id}
           threadId={threadId}
           run={run}
-          participant={participants.find(({ id }) => id === run.participantId)!}
+          participant={agentOf(run)}
+          machine={otherMachine(environments, agentOf(run).agent!)}
           activity={activity[run.id]}
           approvals={approvals.filter(({ runId }) => runId === run.id)}
           draft={drafts[run.id]}

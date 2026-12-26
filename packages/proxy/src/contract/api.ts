@@ -54,6 +54,19 @@ export interface RespondToConversationApproval {
 /** GET /api/environments */
 export interface EnvironmentsResponse {
   environments: EnvironmentInfo[];
+  /** Why machines are missing, when Porta cannot read the list of them. */
+  problem?: string;
+}
+
+/** POST /api/environments */
+export interface AddEnvironmentRequest {
+  name: string;
+}
+
+export interface AddEnvironmentResponse {
+  environment: EnvironmentInfo;
+  /** Shown once. The server keeps only a hash. */
+  token: string;
 }
 
 /** GET /api/sessions?project=&q=&environment=&agent=&limit= */

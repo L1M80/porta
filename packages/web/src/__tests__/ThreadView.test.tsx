@@ -4,7 +4,12 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { threadsApi } from "../api/threads";
 import { ThreadView } from "../components/thread/ThreadView";
-import type { PostMessageResponse, Run, ThreadSnapshot } from "../contract";
+import type {
+  PostMessageResponse,
+  Run,
+  RunActivity,
+  ThreadSnapshot,
+} from "../contract";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { useThread } from "../hooks/useThread";
 import { image, pick, previews, uploaded } from "../test/images";
@@ -744,6 +749,80 @@ describe("ThreadView", () => {
     ).toBeVisible();
     expect(bubble("m3").getByText("Picture")).toBeVisible();
     expect(bubble("m2").queryByText(/could not copy/)).toBeNull();
+  });
+
+  it.each([
+    ["laptop", [environment({ id: "env_1", name: "laptop", kind: "remote" })]],
+    ["another machine", []], // The list of machines is not here yet.
+  ])("only names the pictures on %s", async (machine, environments) => {
+    const picture = (name: string) => `![${name}](file:///home/me/${name}.png)`;
+    const steps = (runId: string, name: string): RunActivity[] => [
+      {
+        id: "1",
+        runId,
+        item: { kind: "agent_message", text: picture(`${name} note`) },
+      },
+      {
+        id: "2",
+        runId,
+        item: {
+          kind: "tool",
+          category: "read",
+          summary: picture(`${name} step`),
+        },
+      },
+    ];
+    vi.mocked(threadsApi.runActivity).mockResolvedValue({
+      activity: steps("r1", "earlier"),
+    });
+    const codex = agent("codex", {
+      agent: { environmentId: "env_1", adapterId: "codex", access: "ask" },
+    });
+    openThread(
+      {
+        thread: {
+          ...snapshot().thread,
+          participants: [human, codex, agent("claude")],
+        },
+        messages: [
+          message("m1", 5, {
+            text: picture("question"),
+            native: { participantId: "codex", turnId: "t1" },
+          }),
+          message("m2", 6, { authorId: "codex", text: picture("answer") }),
+          message("m3", 7, { authorId: "claude", text: picture("server") }),
+          message("m4", 8, { text: picture("human") }),
+        ],
+        runs: [
+          run("r1", {
+            status: "completed",
+            finishedAt: at(6),
+            replyId: "m2",
+            steps: 2,
+          }),
+          run("r2", { createdAt: at(9) }),
+        ],
+        activity: steps("r2", "live"),
+        drafts: [{ runId: "r2", text: picture("draft") }],
+      },
+      environments,
+    );
+    await click(/2 steps/);
+
+    for (const name of [
+      "question",
+      "answer",
+      "earlier note",
+      "earlier step",
+      "live note",
+      "live step",
+      "draft",
+    ]) {
+      const text = `${name} (/home/me/${name}.png on ${machine})`;
+      expect(await screen.findByText(text)).toBeVisible();
+    }
+    const loaded = screen.getAllByRole<HTMLImageElement>("img");
+    expect(loaded.map(({ alt }) => alt)).toEqual(["server", "human"]);
   });
 
   it("shows which agent has not seen a message, and shares it", async () => {
