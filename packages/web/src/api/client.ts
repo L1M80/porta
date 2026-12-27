@@ -49,29 +49,13 @@ function previewBody(text: string): string {
   return `${singleLine.slice(0, 117)}...`;
 }
 
-function getTargetAppHeader(): string | undefined {
-  try {
-    const raw = localStorage.getItem("porta:settings");
-    if (!raw) return undefined;
-    const settings = JSON.parse(raw);
-    if (settings.targetApp && settings.targetApp !== "all") {
-      return settings.targetApp;
-    }
-  } catch {
-    // Ignore error
-  }
-  return undefined;
-}
-
 /** What a server says that does not know the path. Its own errors are JSON. */
 const UNKNOWN_PATH = "404 Not Found";
 
 /** Rejects with a `ContractMismatchError` when the server is too old for it. */
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const targetApp = getTargetAppHeader();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(targetApp ? { "x-porta-target-app": targetApp } : {}),
     ...((options.headers as Record<string, string>) ?? {}),
   };
 

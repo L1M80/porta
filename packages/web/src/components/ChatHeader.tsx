@@ -1,13 +1,9 @@
 import type { ReactNode } from "react";
 import { IconMenu, IconFolder } from "./Icons";
-import { AppTargetSelector } from "./AppTargetSelector";
-import type { TargetApp } from "../types";
 
 interface Props {
   title: string;
   projectName?: string;
-  targetApp?: TargetApp;
-  onTargetAppChange?: (app: TargetApp) => void;
   onMenuToggle?: () => void;
   /** Buttons for what the header names. */
   children?: ReactNode;
@@ -16,8 +12,6 @@ interface Props {
 export function ChatHeader({
   title,
   projectName,
-  targetApp,
-  onTargetAppChange,
   onMenuToggle,
   children,
 }: Props) {
@@ -44,12 +38,6 @@ export function ChatHeader({
       </span>
       <div className="main-header-actions">
         {children}
-        {targetApp && onTargetAppChange && (
-          <AppTargetSelector
-            value={targetApp}
-            onChange={onTargetAppChange}
-          />
-        )}
         {projectName && (
           <span className="main-header-project">
             <IconFolder size={11} /> {projectName}

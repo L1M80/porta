@@ -548,12 +548,51 @@ describe("the window of the project", () => {
     ]);
   });
 
+  it("has to be open in the app that has the conversation", async () => {
+    // Antigravity IDE cannot read what the hub of Antigravity has.
+    const ide = await porta.addServer("/work/docs", {
+      appDataDir: "antigravity-ide",
+    });
+    const hub = await porta.addServer("/work/site", { isHub: true });
+    const { id } = ide.addConversation(inApp());
+    const { recorder } = start({ nativeSessionId: id });
+    expect((await recorder.result()).error).toMatchObject({
+      message: expect.stringContaining("Open the project in Antigravity"),
+    });
+    expect([...ide.prompts, ...hub.prompts]).toEqual([]);
+  });
+
+  it("cannot be found while the app that has the conversation is closed", async () => {
+    await porta.addServer("/work/site", { isHub: true });
+    const goOn = async (app: string) => {
+      const { id } = porta.putOnDisk(inApp(), app);
+      return (await start({ nativeSessionId: id }).recorder.result()).error;
+    };
+    expect(await goOn("antigravity-ide")).toMatchObject({
+      code: "agent_unavailable",
+      message: expect.stringContaining("is not running on this machine"),
+    });
+    // The hub is running, so this one is damaged.
+    expect(await goOn("antigravity")).toMatchObject({
+      code: "session_not_found",
+    });
+  });
+
   it("starts a conversation even if there are several hubs", async () => {
     await porta.addServer("/work/site", { isHub: true });
     const own = await porta.addServer("/work/app", { isHub: true });
     const { recorder } = start({ cwd: "/work/app" });
     expect((await recorder.result()).status).toBe("completed");
     expect(own.prompts).toHaveLength(1);
+  });
+
+  it("starts a conversation in the hub, not in a window without a project", async () => {
+    const window = await porta.addServer("/work/docs", { workspaceUris: [] });
+    const hub = await porta.addServer("/work/site", { isHub: true });
+    const { recorder } = start({ cwd: "/work/app" });
+    expect((await recorder.result()).status).toBe("completed");
+    expect(hub.prompts).toHaveLength(1);
+    expect(window.prompts).toEqual([]);
   });
 
   it("is the one that has the conversation when there are two", async () => {

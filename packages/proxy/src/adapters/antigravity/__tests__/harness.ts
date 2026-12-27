@@ -128,12 +128,15 @@ export class AntigravityHarness implements AdapterContractHarness {
   }
 
   /** Adds a conversation that no Language Server has loaded yet. */
-  putOnDisk(conversation: Partial<FakeConversation>): FakeConversation {
+  putOnDisk(
+    conversation: Partial<FakeConversation>,
+    app = "antigravity",
+  ): FakeConversation {
     const added = this.server.addConversation({
       ...conversation,
       isUnloaded: true,
     });
-    const folder = join(this.home, ".gemini", "antigravity", "conversations");
+    const folder = join(this.home, ".gemini", app, "conversations");
     mkdirSync(folder, { recursive: true });
     const file = join(folder, `${added.id}.pb`);
     writeFileSync(file, "");

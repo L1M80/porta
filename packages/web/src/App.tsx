@@ -133,10 +133,7 @@ function ChatView() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 480);
   const isMobile = () => window.innerWidth <= 480;
   const { conversations, error, loading, refresh, optimisticRemove } = useConversations(15_000);
-  const { data: health, refresh: refreshHealth } = usePolling<HealthResponse>(
-    api.health,
-    30_000,
-  );
+  const { data: health } = usePolling<HealthResponse>(api.health, 30_000);
 
   // ── Hooks ──
   useStartPage(projectSlug);
@@ -154,14 +151,6 @@ function ChatView() {
   const { settings, updateSettings } = useClientSettings();
   /** What the open chat would use for its next message. */
   const [chatModel, setChatModel] = useState<string>();
-
-  const previousTargetApp = useRef(settings.targetApp);
-  useEffect(() => {
-    if (previousTargetApp.current === settings.targetApp) return;
-    previousTargetApp.current = settings.targetApp;
-    refresh();
-    refreshHealth();
-  }, [refresh, refreshHealth, settings.targetApp]);
 
   const activeConv = conversations.find((c) => c.id === activeId);
   const isRunning = activeConv?.summary.status === "CASCADE_RUN_STATUS_RUNNING";
@@ -460,11 +449,6 @@ function ChatView() {
           <ChatHeader
             title={headerTitle}
             projectName={projectSlug ?? undefined}
-            targetApp={
-              // Only Antigravity comes as more than one app.
-              session || startsThread ? undefined : settings.targetApp
-            }
-            onTargetAppChange={(app) => updateSettings({ targetApp: app })}
             onMenuToggle={() => setSidebarOpen(true)}
           >
             {sharedThread ? (
@@ -515,9 +499,8 @@ function ChatView() {
           />
         ) : activeId ? (
           <ChatPanel
-            key={`${activeId}:${settings.targetApp}`}
+            key={activeId}
             cascadeId={activeId}
-            targetApp={settings.targetApp}
             onRevert={handleRevert}
             onRespond={handleRespond}
             onConfirmOptimistic={confirmOptimisticMessages}

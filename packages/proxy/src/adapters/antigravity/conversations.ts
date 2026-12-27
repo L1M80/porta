@@ -44,24 +44,19 @@ interface Trajectory {
   numTotalSteps?: number;
 }
 
-export function fetchTrajectory(
-  cascadeId: string,
-  targetApp?: string,
-): Promise<Trajectory> {
-  return readConversation("GetCascadeTrajectory", { cascadeId }, targetApp);
+export function fetchTrajectory(cascadeId: string): Promise<Trajectory> {
+  return readConversation("GetCascadeTrajectory", { cascadeId });
 }
 
 /** Returns the steps from an offset on, as many as fit in one response. */
 export async function fetchSteps(
   cascadeId: string,
   stepOffset: number,
-  targetApp?: string,
   instance?: LSInstance,
 ): Promise<unknown[]> {
   const { steps } = await readConversation<{ steps?: unknown[] }>(
     "GetCascadeTrajectorySteps",
     { cascadeId, stepOffset },
-    targetApp,
     instance,
   );
   return steps ?? [];
@@ -71,19 +66,9 @@ export async function fetchSteps(
 function readConversation<T>(
   method: string,
   body: ConversationBody,
-  targetApp?: string,
   instance?: LSInstance,
 ): Promise<T> {
-  return targetApp
-    ? rpcForConversation(
-        method,
-        body.cascadeId,
-        body,
-        instance,
-        true,
-        targetApp,
-      )
-    : rpcForConversation(method, body.cascadeId, body, instance, true);
+  return rpcForConversation(method, body.cascadeId, body, instance, true);
 }
 
 // ── Starting ──
@@ -115,18 +100,15 @@ export class WorkspaceNotOpenError extends AdapterError {
 
 export async function startConversation(
   request: NewConversation,
-  targetApp?: string,
 ): Promise<{ cascadeId?: string }> {
   const { fileAccessGranted, fields = {} } = request;
   let { workspaceUri, workspaceUris = [] } = request;
 
-  const instances = await discovery.getInstances(false, targetApp);
+  const instances = await discovery.getInstances();
   if (instances.length === 0) {
     throw new AdapterError(
       "agent_unavailable",
-      targetApp
-        ? `No running Language Server found for ${targetApp}.`
-        : "No running Language Server found.",
+      "No running Language Server found.",
     );
   }
 
@@ -183,7 +165,10 @@ export async function useOwnWindow(
   workspaceUri: string,
   holder?: LSInstance,
 ): Promise<boolean> {
-  const instances = await discovery.getInstances();
+  // Antigravity and Antigravity IDE keep their conversations apart.
+  const isSameApp = ({ appDataDir }: LSInstance) =>
+    !appDataDir || !holder?.appDataDir || appDataDir === holder.appDataDir;
+  const instances = (await discovery.getInstances()).filter(isSameApp);
   const suitable = instances.filter(
     (instance) =>
       servesAllProjects(instance) || hasOpen(instance, workspaceUri),
@@ -197,7 +182,7 @@ export async function useOwnWindow(
   return suitable.length > 0;
 }
 
-/** Falls back to a Language Server for all projects, if there is only one. */
+/** Falls back to a hub, or to the only window without a project. */
 function findWorkspaceOwner(
   instances: LSInstance[],
   workspaceUri: string,
@@ -205,7 +190,9 @@ function findWorkspaceOwner(
   const owner = instances.find((one) => hasOpen(one, workspaceUri));
   if (owner) return owner;
   const unscoped = instances.filter(servesAllProjects);
-  return unscoped.length === 1 ? unscoped[0] : undefined;
+  return unscoped.length === 1
+    ? unscoped[0]
+    : unscoped.find(({ isHub }) => isHub);
 }
 
 function hasOpen({ workspaceId }: LSInstance, workspaceUri: string): boolean {
@@ -339,9 +326,8 @@ interface OutgoingMessage {
 export async function sendMessage(
   cascadeId: string,
   message: OutgoingMessage,
-  targetApp?: string,
 ): Promise<unknown> {
-  const send = await prepareMessage(cascadeId, message, targetApp);
+  const send = await prepareMessage(cascadeId, message);
   return send();
 }
 
@@ -349,15 +335,9 @@ export async function sendMessage(
 export async function prepareMessage(
   cascadeId: string,
   message: OutgoingMessage,
-  targetApp?: string,
 ): Promise<() => Promise<unknown>> {
   const { items, media, model, plannerType, clientMessageId } = message;
-  const { count: stepCount, instance } = await getStepCount(
-    cascadeId,
-    undefined,
-    false,
-    targetApp,
-  );
+  const { count: stepCount, instance } = await getStepCount(cascadeId);
   // Without an instance, the count is unknown.
   if (instance) messageTracker.expectMessage(cascadeId, stepCount);
 
@@ -383,10 +363,12 @@ export async function prepareMessage(
     // Before the call, so the streams already poll when the first step appears.
     conversationSignals.emit("activate", cascadeId);
 
-    const method = "SendUserCascadeMessage";
-    const response = await (targetApp
-      ? rpcForConversation(method, cascadeId, body, instance, false, targetApp)
-      : rpcForConversation(method, cascadeId, body, instance));
+    const response = await rpcForConversation(
+      "SendUserCascadeMessage",
+      cascadeId,
+      body,
+      instance,
+    );
     if (clientMessageId) {
       messageTracker.trackPendingMessage(cascadeId, clientMessageId, stepCount);
     }
@@ -394,11 +376,8 @@ export async function prepareMessage(
   };
 }
 
-export function cancelConversation(
-  cascadeId: string,
-  targetApp?: string,
-): Promise<unknown> {
-  return askOwner("CancelCascadeInvocation", { cascadeId }, targetApp);
+export function cancelConversation(cascadeId: string): Promise<unknown> {
+  return askOwner("CancelCascadeInvocation", { cascadeId });
 }
 
 /**
@@ -408,14 +387,13 @@ export function cancelConversation(
 export async function revertTo(
   cascadeId: string,
   stepIndex: number,
-  targetApp?: string,
 ): Promise<unknown> {
   const metadata = await getMetadata(true);
-  const response = await askOwner(
-    "RevertToCascadeStep",
-    { cascadeId, stepIndex, metadata },
-    targetApp,
-  );
+  const response = await askOwner("RevertToCascadeStep", {
+    cascadeId,
+    stepIndex,
+    metadata,
+  });
   messageTracker.clearConversation(cascadeId);
   conversationSignals.emit("activate", cascadeId);
   return response;
@@ -425,15 +403,13 @@ export async function revertTo(
 export async function answerInteraction(
   cascadeId: string,
   interaction: Record<string, unknown>,
-  targetApp?: string,
 ): Promise<unknown> {
   // The field is "interaction", not "userInteraction". It needs trajectoryId
   // and stepIndex next to the answer.
-  const response = await askOwner(
-    "HandleCascadeUserInteraction",
-    { cascadeId, interaction },
-    targetApp,
-  );
+  const response = await askOwner("HandleCascadeUserInteraction", {
+    cascadeId,
+    interaction,
+  });
   // The agent goes on now, so the streams have to look again.
   conversationSignals.emit("activate", cascadeId);
   return response;
@@ -446,16 +422,6 @@ export async function answerInteraction(
 export function askOwner<T = unknown>(
   method: string,
   body: ConversationBody,
-  targetApp?: string,
 ): Promise<T> {
-  return targetApp
-    ? rpcForConversation(
-        method,
-        body.cascadeId,
-        body,
-        undefined,
-        false,
-        targetApp,
-      )
-    : rpcForConversation(method, body.cascadeId, body);
+  return rpcForConversation(method, body.cascadeId, body);
 }

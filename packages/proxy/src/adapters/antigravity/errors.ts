@@ -9,6 +9,8 @@ export const NOT_RUNNING =
 const NO_ANSWER =
   "Antigravity does not answer. Check that it is still running, then try again.";
 const RESTARTED = "Antigravity was just restarted. Try again.";
+const CLOSED =
+  "The Antigravity app that has this conversation is not running on this machine. Start it, then try again.";
 const GONE =
   "Antigravity does not have this conversation any more. Start a new one.";
 const LOST =
@@ -24,6 +26,7 @@ export const stillWorking = () =>
     "session_busy",
     "Antigravity is still working in this conversation, or waits for you there. Try again when it is done.",
   );
+export const appClosed = () => new AdapterError("agent_unavailable", CLOSED);
 export const sessionGone = () => new AdapterError("session_not_found", GONE);
 /** For a turn that had begun, because nobody can tell how it went on. */
 export const connectionLost = () => new AdapterError("connection_lost", LOST);

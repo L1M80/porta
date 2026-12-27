@@ -3,9 +3,10 @@
  */
 
 import type { Hono } from "hono";
-import { NOT_RUNNING, noAnswer } from "../adapters/antigravity/errors.js";
-import { AdapterError, toRunError } from "../adapters/types.js";
-import { discovery, rpc } from "../routing.js";
+import { fetchLoaded } from "../adapters/antigravity/sessions.js";
+import { toRunError } from "../adapters/types.js";
+import type { LSInstance } from "../discovery.js";
+import { rpc } from "../routing.js";
 import { getMetadata } from "../metadata.js";
 import { handleRPCError } from "../errors.js";
 import { readableTitle } from "../hub/prompt.js";
@@ -58,7 +59,10 @@ export function extractStepText(step: Record<string, unknown>): string {
 }
 
 /** Fetch and cache step texts for a conversation (with timeout) */
-async function getStepTexts(cascadeId: string): Promise<string[]> {
+async function getStepTexts(
+  cascadeId: string,
+  instance: LSInstance,
+): Promise<string[]> {
   const cached = stepCache.get(cascadeId);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) {
     return cached.texts;
@@ -73,11 +77,11 @@ async function getStepTexts(cascadeId: string): Promise<string[]> {
   try {
     const metadata = await getMetadata(true);
     while (true) {
-      const page = (await rpc.call("GetCascadeTrajectorySteps", {
-        metadata,
-        cascadeId,
-        stepOffset: offset,
-      })) as { steps?: Record<string, unknown>[] };
+      const page = await rpc.call<{ steps?: Record<string, unknown>[] }>(
+        "GetCascadeTrajectorySteps",
+        { metadata, cascadeId, stepOffset: offset },
+        instance,
+      );
 
       const steps = page.steps ?? [];
       if (steps.length === 0) break;
@@ -99,28 +103,6 @@ async function getStepTexts(cascadeId: string): Promise<string[]> {
 
   stepCache.set(cascadeId, { texts, fetchedAt: Date.now() });
   return texts;
-}
-
-/**
- * What Antigravity has in memory, by conversation ID. Fails in the same words
- * as its list of sessions, so that the web app can show them once.
- */
-async function listConversations(
-  isRetry = false,
-): Promise<Record<string, Record<string, unknown>>> {
-  const instance = await discovery.getInstance();
-  if (!instance) throw new AdapterError("agent_unavailable", NOT_RUNNING);
-  try {
-    const metadata = await getMetadata(true);
-    const { trajectorySummaries = {} } = await rpc.call<{
-      trajectorySummaries?: Record<string, Record<string, unknown>>;
-    }>("GetAllCascadeTrajectories", { metadata }, instance);
-    return trajectorySummaries;
-  } catch {
-    if (isRetry) throw noAnswer();
-    // After a restart, Antigravity has another address. Now Porta looks for it.
-    return listConversations(true);
-  }
 }
 
 /** Run promises with limited concurrency */
@@ -154,29 +136,27 @@ export function registerSearchRoutes(app: Hono): void {
     const startTime = Date.now();
 
     // Get all conversations
-    let trajectories: Record<string, Record<string, unknown>> = {};
+    let entries: Awaited<ReturnType<typeof fetchLoaded>>;
     try {
-      trajectories = await listConversations();
+      entries = await fetchLoaded();
     } catch (err) {
       return c.json({ error: toRunError(err).message }, 500);
     }
 
-    const entries = Object.entries(trajectories);
     console.log(
-      `[search] Searching "${query}" across ${entries.length} conversations...`,
+      `[search] Searching "${query}" across ${entries.size} conversations...`,
     );
 
     // Process conversations in parallel (concurrency 5)
     const searchResults = await pMap(
-      entries,
-      async ([id, summary]) => {
-        const name = summary.summary as string | undefined;
-        const title = readableTitle(name || id.slice(0, 8));
+      [...entries],
+      async ([id, { summary, instance }]) => {
+        const title = readableTitle(summary.summary || id.slice(0, 8));
 
         // Quick check: search title first
         const titleMatch = title.toLowerCase().includes(queryLower);
 
-        const texts = await getStepTexts(id);
+        const texts = await getStepTexts(id, instance);
         const snippets: string[] = [];
         let matchCount = titleMatch ? 1 : 0;
 
@@ -218,7 +198,7 @@ export function registerSearchRoutes(app: Hono): void {
     return c.json({
       query,
       results,
-      totalConversations: entries.length,
+      totalConversations: entries.size,
       elapsedMs: elapsed,
     });
   });

@@ -63,10 +63,10 @@ function app() {
   return hono;
 }
 
-function post(path: string, body: unknown, headers: Record<string, string> = {}) {
+function post(path: string, body: unknown) {
   return app().request(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }
@@ -367,25 +367,6 @@ describe("POST /api/conversations", () => {
     mockScanDiskConversations.mockResolvedValue([]);
   });
 
-  it("does not fall back to a different engine when the selected engine is unavailable", async () => {
-    mockGetInstances.mockResolvedValue([]);
-
-    const res = await app().request("/api/conversations", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-porta-target-app": "antigravity",
-      },
-      body: JSON.stringify({}),
-    });
-
-    expect(res.status).toBe(503);
-    await expect(res.json()).resolves.toEqual({
-      error: "No running Language Server found for antigravity.",
-    });
-    expect(mockRpcCall).not.toHaveBeenCalled();
-  });
-
   it("sets the Antigravity 2.x required trajectory source and caches unscoped hub ownership", async () => {
     const hubLS = makeInstance({ pid: 4, workspaceId: undefined });
     mockGetInstances.mockResolvedValue([hubLS]);
@@ -630,6 +611,20 @@ describe("POST /api/conversations: which Language Server starts it", () => {
     expect(mockRpcCall).not.toHaveBeenCalled();
   });
 
+  it("starts it in the hub while the IDE shows only its start screen", async () => {
+    const hub = makeInstance({ pid: 2, isHub: true, workspaceId: "file_work_other" });
+    mockGetInstances.mockResolvedValue([makeInstance(), hub]);
+
+    const res = await post("/api/conversations", { workspaceFolderAbsoluteUri: uri });
+
+    expect(res.status).toBe(201);
+    expect(mockRpcCall).toHaveBeenCalledExactlyOnceWith(
+      "StartCascade",
+      expect.objectContaining({ workspaceFolderAbsoluteUri: uri }),
+      hub,
+    );
+  });
+
   it("reports a Language Server that fails to start it", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => {});
     mockGetInstances.mockResolvedValue([makeInstance()]);
@@ -753,18 +748,15 @@ describe("GET /api/conversations/:id/steps", () => {
 });
 
 describe("GET /api/conversations/:id", () => {
-  it.each([
-    [{}, []],
-    [{ "x-porta-target-app": "antigravity-ide" }, ["antigravity-ide"]],
-  ])("returns what the Language Server knows, with the headers %j", async (headers, targetApp) => {
+  it("returns what the Language Server knows", async () => {
     vi.clearAllMocks();
     mockRpcForConversation.mockResolvedValue({ status: "CASCADE_RUN_STATUS_IDLE" });
 
-    const res = await app().request("/api/conversations/c-1", { headers });
+    const res = await app().request("/api/conversations/c-1");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "CASCADE_RUN_STATUS_IDLE" });
     expect(mockRpcForConversation.mock.calls).toEqual([
-      ["GetCascadeTrajectory", "c-1", { cascadeId: "c-1" }, undefined, true, ...targetApp],
+      ["GetCascadeTrajectory", "c-1", { cascadeId: "c-1" }, undefined, true],
     ]);
   });
 });
@@ -775,8 +767,8 @@ describe("GET /api/conversations/:id/items", () => {
     messageTracker.clearConversation("c-1");
   });
 
-  async function getItems(query = "", headers = {}): Promise<TranscriptPage> {
-    const res = await app().request(`/api/conversations/c-1/items${query}`, { headers });
+  async function getItems(query = ""): Promise<TranscriptPage> {
+    const res = await app().request(`/api/conversations/c-1/items${query}`);
     expect(res.status).toBe(200);
     return res.json();
   }
@@ -883,7 +875,7 @@ describe("GET /api/conversations/:id/items", () => {
       "4",
       "_(Language Server: invalid UTF-8 in step data)_",
     ]);
-    expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, true, undefined]]);
+    expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, true]]);
     // From then on, the reads go to the Language Server that gave the length.
     expect(mockRpcForConversation.mock.lastCall?.[3]).toBe(instance);
   });
@@ -921,23 +913,13 @@ describe("GET /api/conversations/:id/items", () => {
     });
   });
 
-  it.each([
-    ["any app", {}, []],
-    ["the selected app", { "x-porta-target-app": "antigravity-ide" }, ["antigravity-ide"]],
-  ])("asks %s", async (_name, headers, targetApp) => {
+  it("lets any Language Server answer", async () => {
     serveSteps([userInput("Go")]);
-    await getItems("?tail=1", headers);
+    await getItems("?tail=1");
 
-    expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, true, ...targetApp]]);
+    expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, true]]);
     expect(mockRpcForConversation.mock.calls).toEqual([
-      [
-        "GetCascadeTrajectorySteps",
-        "c-1",
-        { cascadeId: "c-1", stepOffset: 0 },
-        undefined,
-        true,
-        ...targetApp,
-      ],
+      ["GetCascadeTrajectorySteps", "c-1", { cascadeId: "c-1", stepOffset: 0 }, undefined, true],
     ]);
   });
 
@@ -972,7 +954,7 @@ describe("POST /api/conversations/:id/messages", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
-    expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, false, undefined]]);
+    expect(mockGetStepCount.mock.calls).toEqual([["c-1"]]);
     expect(mockRpcForConversation.mock.calls).toEqual([
       [
         "SendUserCascadeMessage",
@@ -989,13 +971,14 @@ describe("POST /api/conversations/:id/messages", () => {
 
   it("passes on everything else that a message can have", async () => {
     const media = [{ mimeType: "image/png", inlineData: "abc123" }];
-    await post(
-      "/api/conversations/c-1/messages",
-      { items, media, model: "MODEL_1", plannerType: "planning", fileAccessGranted: true },
-      { "x-porta-target-app": "antigravity" },
-    );
+    await post("/api/conversations/c-1/messages", {
+      items,
+      media,
+      model: "MODEL_1",
+      plannerType: "planning",
+      fileAccessGranted: true,
+    });
 
-    expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, false, "antigravity"]]);
     expect(mockRpcForConversation.mock.calls).toEqual([
       [
         "SendUserCascadeMessage",
@@ -1013,8 +996,6 @@ describe("POST /api/conversations/:id/messages", () => {
           },
         },
         instance,
-        false,
-        "antigravity",
       ],
     ]);
   });
@@ -1119,22 +1100,14 @@ describe("other changes to a conversation", () => {
       { cascadeId: "c-1", stepIndex: 3, metadata },
     ],
   ])("%s %s goes to the owner only", async (method, path, rpcMethod, body) => {
-    const request = (headers = {}) =>
-      app().request(`/api/conversations/c-1${path}`, {
-        method,
-        headers,
-        body: method === "POST" ? JSON.stringify({ stepIndex: 3 }) : undefined,
-      });
-
-    const res = await request();
+    const res = await app().request(`/api/conversations/c-1${path}`, {
+      method,
+      body: method === "POST" ? JSON.stringify({ stepIndex: 3 }) : undefined,
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
-    await request({ "x-porta-target-app": "antigravity" });
 
-    expect(mockRpcForConversation.mock.calls).toEqual([
-      [rpcMethod, "c-1", body],
-      [rpcMethod, "c-1", body, undefined, false, "antigravity"],
-    ]);
+    expect(mockRpcForConversation.mock.calls).toEqual([[rpcMethod, "c-1", body]]);
   });
 
   it.each([
@@ -1493,34 +1466,6 @@ describe("POST /api/conversations/:id/approvals", () => {
     ]);
   });
 
-  it("answers in the selected app", async () => {
-    serveStep(waiting(command));
-    await post(
-      "/api/conversations/c-1/approvals",
-      { approvalId: approvalId(command), response: { optionId: "allow" } },
-      { "x-porta-target-app": "antigravity" },
-    );
-
-    expect(mockRpcForConversation.mock.calls).toEqual([
-      [
-        "GetCascadeTrajectorySteps",
-        "c-1",
-        { cascadeId: "c-1", stepOffset: position },
-        undefined,
-        false,
-        "antigravity",
-      ],
-      [
-        "HandleCascadeUserInteraction",
-        "c-1",
-        { cascadeId: "c-1", interaction: { ...target, permission: { allow: true } } },
-        undefined,
-        false,
-        "antigravity",
-      ],
-    ]);
-  });
-
   it.each([
     ["no JSON", "{"],
     ["no object", "null"],
@@ -1714,13 +1659,13 @@ describe("POST /api/conversations/:id/command-action", () => {
     );
   });
 
-  it.each([true, false])("routes a web/tool permission (%s) to the selected app and resumes polling", async (approved) => {
+  it.each([true, false])("passes on a web/tool permission (%s) and resumes polling", async (approved) => {
     const activate = vi.fn();
     conversationSignals.on("activate", activate);
     try {
       const res = await app().request("/api/conversations/c-1/command-action", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-porta-target-app": "antigravity" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ trajectoryId: "traj-web", stepIndex: 0, approved }),
       });
       expect(res.status).toBe(200);
@@ -1728,7 +1673,7 @@ describe("POST /api/conversations/:id/command-action", () => {
         "HandleCascadeUserInteraction", "c-1", {
           cascadeId: "c-1",
           interaction: { trajectoryId: "traj-web", stepIndex: 0, permission: { allow: approved } },
-        }, undefined, false, "antigravity",
+        },
       );
       expect(activate).toHaveBeenCalledWith("c-1");
     } finally {

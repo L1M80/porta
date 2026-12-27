@@ -32,7 +32,7 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { threadRoutes } from "./routes/threads.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
-import { discovery, extractTargetAppDataDir } from "./routing.js";
+import { discovery } from "./routing.js";
 import { createThreadSocket } from "./thread-socket.js";
 import { handleUpgrades, refuseOtherPages, refuseUnknown } from "./upgrade.js";
 import { withTimeout } from "./with-timeout.js";
@@ -104,9 +104,7 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
   );
 
   app.get("/api/health", async (c) => {
-    const instances = hasAntigravity
-      ? await discovery.getInstances(false, extractTargetAppDataDir(c))
-      : [];
+    const instances = hasAntigravity ? await discovery.getInstances() : [];
     return c.json({
       status: "ok",
       contractVersion: CONTRACT_VERSION,

@@ -10,7 +10,6 @@ const mockRpcCall = vi.fn<
 vi.mock("../routing.js", () => ({
   discovery: { getInstances: mockGetInstances },
   rpc: { call: mockRpcCall },
-  extractTargetAppDataDir: () => undefined,
 }));
 
 const { registerWorkspaceRoutes } = await import("../routes/workspaces.js");
@@ -75,6 +74,32 @@ describe("GET /api/workspaces", () => {
       },
     ]);
   });
+
+  it.each(["GetWorkspaceInfos", "GetAllCascadeTrajectories"])(
+    "lists the projects in the same order, whoever answers %s first",
+    async (asked) => {
+      const uriOf = ({ pid }: LSInstance) => `file:///home/user/${pid}`;
+      const instances = [makeInstance({ pid: 1 }), makeInstance({ pid: 2 })];
+      mockGetInstances.mockResolvedValue(instances);
+      for (const slow of instances) {
+        mockRpcCall.mockImplementation(async (method, _body, instance) => {
+          if (method !== asked) return {};
+          if (instance === slow) await new Promise((done) => setTimeout(done, 5));
+          const uri = uriOf(instance);
+          return {
+            workspaceInfos: [{ workspaceUri: uri }],
+            trajectorySummaries: {
+              c1: { workspaces: [{ workspaceFolderAbsoluteUri: uri }] },
+            },
+          };
+        });
+        const { workspaceInfos } = await (await app().request("/api/workspaces")).json();
+        expect(workspaceInfos).toEqual(
+          instances.map((instance) => ({ workspaceUri: uriOf(instance) })),
+        );
+      }
+    },
+  );
 
   it("keeps GetWorkspaceInfos results and deduplicates conversation fallback workspaces", async () => {
     const ls = makeInstance({ pid: 2, workspaceId: "file_home_user_porta" });

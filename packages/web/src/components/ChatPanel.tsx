@@ -32,7 +32,7 @@ import type {
   ApprovalResponse,
   TranscriptItem,
 } from "../contract";
-import type { CardItem, ChatMessage, TargetApp } from "../types";
+import type { CardItem, ChatMessage } from "../types";
 
 type RespondToApproval = (
   approvalId: string,
@@ -41,7 +41,6 @@ type RespondToApproval = (
 
 interface Props {
   cascadeId: string;
-  targetApp?: TargetApp;
   onRevert: (stepIndex: number, editText?: string) => void;
   onRespond: RespondToApproval;
   onConfirmOptimistic?: (ids: string[]) => void;
@@ -365,7 +364,6 @@ const MessageBubble = memo(
 
 export function ChatPanel({
   cascadeId,
-  targetApp = "all",
   onRevert,
   onRespond,
   onConfirmOptimistic,
@@ -394,7 +392,6 @@ export function ChatPanel({
     totalStepCount,
     onSidebarRefresh,
     browserNotificationsEnabled,
-    targetApp,
   );
 
   useChatNotifications({

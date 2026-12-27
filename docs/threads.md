@@ -69,9 +69,7 @@ Choose **Invite** at the top of a thread. You decide:
   them later with the **Share with …** button on each message.
 - **Session**: a new one, or one that the agent already has. What such a session
   contains so far does not appear in the thread. An agent that has left the thread
-  comes back under its old name when you choose the session it had there. A new
-  session starts in any Antigravity that runs. The setting **Language Server Target**
-  does not change that.
+  comes back under its old name when you choose the session it had there.
 - **Folder**: where the agent works.
 - **Access**: what it may do without asking you. See [Permissions](#permissions).
 - **Model**: its name as the agent itself writes it. Leave it empty to use the

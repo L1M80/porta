@@ -193,6 +193,25 @@ describe("GET /api/search", () => {
     });
   });
 
+  it("looks into the conversations of every Antigravity app", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    run([instance, { ...instance, pid: 2 }]);
+    vi.spyOn(rpc, "call").mockImplementation(async (method, body, one) => {
+      const id = `in-app-${one!.pid}`;
+      if (method === "GetAllCascadeTrajectories")
+        return { trajectorySummaries: { [id]: { summary: id } } };
+      const { cascadeId, stepOffset } = body as Record<string, unknown>;
+      // Each one only knows its own.
+      if (cascadeId !== id) throw new Error("not found");
+      return { steps: stepOffset ? [] : [said("A needle")] };
+    });
+    const { results } = await search();
+    expect(results.map(({ id }: { id: string }) => id)).toEqual([
+      "in-app-1",
+      "in-app-2",
+    ]);
+  });
+
   it("reads a long conversation to its end, and every step once", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     run([instance]);

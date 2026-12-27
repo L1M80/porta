@@ -40,7 +40,6 @@ interface StepPage {
 export async function readStepPage(
   cascadeId: string,
   range: StepRange,
-  targetApp?: string,
 ): Promise<StepPage> {
   let offset = Math.max(0, range.offset || 0);
   let size = DEFAULT_PAGE_SIZE;
@@ -50,9 +49,7 @@ export async function readStepPage(
   if (range.tail !== undefined) {
     // readOnly, because this instance is never used for changes. Conversations
     // that no Language Server has in memory yet need the wider search.
-    const found = targetApp
-      ? await getStepCount(cascadeId, undefined, true, targetApp)
-      : await getStepCount(cascadeId, undefined, true);
+    const found = await getStepCount(cascadeId, undefined, true);
     instance = found.instance;
     if (found.count > 0) {
       stepCount = found.count;
@@ -74,7 +71,7 @@ export async function readStepPage(
 
   while (steps.length < size) {
     try {
-      const chunk = await fetchSteps(cascadeId, next, targetApp, instance);
+      const chunk = await fetchSteps(cascadeId, next, instance);
       if (chunk.length === 0) break;
       steps.push(...chunk);
       next += chunk.length;
@@ -84,12 +81,7 @@ export async function readStepPage(
         skipTo(oversized + 1, OVERSIZED_REASON);
       } else if (isRecoverableStepError(err)) {
         if (stepCount === undefined) {
-          const found = await getStepCount(
-            cascadeId,
-            undefined,
-            true,
-            targetApp,
-          );
+          const found = await getStepCount(cascadeId, undefined, true);
           stepCount = found.count;
           instance ??= found.instance;
         }
@@ -139,10 +131,7 @@ export class WindowTranslator {
   /** The last steps that went through here. */
   private seen: { offset: number; steps: unknown[] } = { offset: 0, steps: [] };
 
-  constructor(
-    private readonly cascadeId: string,
-    private readonly targetApp?: string,
-  ) {}
+  constructor(private readonly cascadeId: string) {}
 
   /** Never rejects. Without the steps before it, a marker has no details. */
   async translate(offset: number, steps: unknown[]): Promise<TranscriptItem[]> {
@@ -170,11 +159,10 @@ export class WindowTranslator {
   private async fetchBefore(offset: number): Promise<unknown[]> {
     const count = Math.min(offset, LOOKBACK);
     try {
-      const { steps } = await readStepPage(
-        this.cascadeId,
-        { offset: offset - count, limit: count },
-        this.targetApp,
-      );
+      const { steps } = await readStepPage(this.cascadeId, {
+        offset: offset - count,
+        limit: count,
+      });
       if (steps.length === count) return steps;
     } catch {
       // Handled like a page that is too short.

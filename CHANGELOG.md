@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Pictures from other websites appear as links. Files on your machine still
   appear as pictures. (#156)
 
+### Removed
+
+- The setting Target AI Engine, with its menu at the top of each chat. Porta
+  always shows the chats of both Antigravity and Antigravity IDE. (#156)
+
 ### Fixed
 
 - Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
@@ -88,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and finds them by title. It reads each step only once, so conversations with
   more than 500 steps no longer slow it down by many seconds. (#156)
 - A chat goes on after Antigravity was restarted in the middle of an answer.
+  (#156)
+- While Antigravity and Antigravity IDE run at the same time, a new chat always
+  starts, the search looks into both, and the start page keeps to one project.
   (#156)
 - The text stays in place while older messages load. (#156)
 - The close icon shows both of its strokes. (#156)

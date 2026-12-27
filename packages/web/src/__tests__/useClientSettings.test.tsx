@@ -7,17 +7,19 @@ describe("useClientSettings", () => {
     localStorage.clear();
   });
 
-  it("restores the selected target engine after a reload", () => {
+  it("restores the settings after a reload", () => {
     const first = renderHook(() => useClientSettings());
 
     act(() => {
-      first.result.current.updateSettings({ targetApp: "antigravity-ide" });
+      first.result.current.updateSettings({ defaultPlannerType: "planning" });
     });
     first.unmount();
 
     const reloaded = renderHook(() => useClientSettings());
 
-    expect(reloaded.result.current.settings.targetApp).toBe("antigravity-ide");
+    expect(reloaded.result.current.settings.defaultPlannerType).toBe(
+      "planning",
+    );
   });
 
   it("follows other tabs, but not the agent they choose for a new chat", () => {
@@ -29,7 +31,7 @@ describe("useClientSettings", () => {
       "porta:settings",
       JSON.stringify({
         ...result.current.settings,
-        targetApp: "antigravity-ide",
+        defaultPlannerType: "planning",
         newChatAgent: { environmentId: "env_1", adapterId: "claude-code" },
       }),
     );
@@ -39,7 +41,7 @@ describe("useClientSettings", () => {
       );
     });
     expect(result.current.settings).toMatchObject({
-      targetApp: "antigravity-ide",
+      defaultPlannerType: "planning",
       newChatAgent,
     });
   });

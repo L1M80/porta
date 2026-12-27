@@ -7,7 +7,6 @@ import {
 } from "../api/client";
 import { CONTRACT_VERSION } from "../contract";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
-import type { TargetApp } from "../types";
 import { useAppResume } from "./useAppResume";
 
 /** How many items to fetch on initial load and each lazy-load page. */
@@ -29,13 +28,13 @@ const isAlive = (socket: WebSocket | null): socket is WebSocket =>
   socket !== null && socket.readyState < WebSocket.CLOSING;
 
 /** Named after the contract version, so an app never reads items it cannot. */
-function cacheKey(cascadeId: string, targetApp: TargetApp): string {
-  return `porta:items:v${CONTRACT_VERSION}:${targetApp}:${cascadeId}`;
+function cacheKey(cascadeId: string): string {
+  return `porta:items:v${CONTRACT_VERSION}:${cascadeId}`;
 }
 
-function readCachedWindow(cascadeId: string, targetApp: TargetApp): ItemWindow {
+function readCachedWindow(cascadeId: string): ItemWindow {
   try {
-    const cached = sessionStorage.getItem(cacheKey(cascadeId, targetApp));
+    const cached = sessionStorage.getItem(cacheKey(cascadeId));
     if (!cached) return { offset: 0, items: [] };
 
     const parsed = JSON.parse(cached) as unknown;
@@ -140,11 +139,8 @@ export function useTranscriptStream(
   totalStepCount?: number,
   onIdleTransition?: () => void,
   keepAliveWhenHidden = false,
-  targetApp: TargetApp = "all",
 ): UseTranscriptStreamResult {
-  const [loaded, setLoaded] = useState(() =>
-    readCachedWindow(cascadeId, targetApp),
-  );
+  const [loaded, setLoaded] = useState(() => readCachedWindow(cascadeId));
   const [loading, setLoading] = useState(loaded.items.length === 0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [versionProblem, setVersionProblem] = useState<string | null>(null);
@@ -167,15 +163,12 @@ export function useTranscriptStream(
       loadedRef.current = newWindow;
       setLoaded(newWindow);
       try {
-        sessionStorage.setItem(
-          cacheKey(cascadeId, targetApp),
-          JSON.stringify(newWindow),
-        );
+        sessionStorage.setItem(cacheKey(cascadeId), JSON.stringify(newWindow));
       } catch {
         // Ignore quota errors.
       }
     },
-    [cascadeId, targetApp],
+    [cascadeId],
   );
   const reportRunning = useCallback((running: boolean) => {
     wsRunningRef.current = running;
@@ -266,11 +259,9 @@ export function useTranscriptStream(
         return;
       }
 
-      const params = new URLSearchParams({
-        contract: String(CONTRACT_VERSION),
-      });
-      if (targetApp !== "all") params.set("targetApp", targetApp);
-      const url = webSocketUrl(`/api/conversations/${cascadeId}/ws?${params}`);
+      const url = webSocketUrl(
+        `/api/conversations/${cascadeId}/ws?contract=${CONTRACT_VERSION}`,
+      );
       const gen = genRef.current;
 
       try {
@@ -368,7 +359,6 @@ export function useTranscriptStream(
       reportRunning,
       retryLater,
       saveWindow,
-      targetApp,
     ],
   );
 

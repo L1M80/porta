@@ -22,7 +22,6 @@ const SOCKET_KEEPALIVE_INTERVAL = 25_000;
 
 interface ConversationRequest {
   cascadeId: string;
-  targetApp?: string;
   /** The client wants `TranscriptFrame`s. */
   contract?: boolean;
 }
@@ -30,20 +29,13 @@ interface ConversationRequest {
 /** Undefined when the request is for something else. */
 export function readConversationRequest({
   url: target = "",
-  headers,
-}: Pick<IncomingMessage, "url" | "headers">): ConversationRequest | undefined {
+}: Pick<IncomingMessage, "url">): ConversationRequest | undefined {
   const url = new URL(target, "http://localhost");
   const match = url.pathname.match(/^\/api\/conversations\/([^/]+)\/ws$/);
   if (!match) return undefined;
 
-  const targetAppParam = url.searchParams.get("targetApp");
-  const targetAppHeader = Array.isArray(headers["x-porta-target-app"])
-    ? headers["x-porta-target-app"][0]
-    : headers["x-porta-target-app"];
-  const targetApp = targetAppParam || targetAppHeader || undefined;
   const contract = url.searchParams.has("contract") || undefined;
-
-  return { cascadeId: match[1], targetApp, contract };
+  return { cascadeId: match[1], contract };
 }
 
 export function createConversationSocket(): UpgradeHandler {
@@ -59,16 +51,13 @@ export function createConversationSocket(): UpgradeHandler {
 
 function deliver(
   ws: WebSocket,
-  { cascadeId, targetApp, contract }: ConversationRequest,
+  { cascadeId, contract }: ConversationRequest,
 ): void {
   const label = `ws:${cascadeId.slice(0, 8)}`;
   console.log(`[${label}] connected`);
 
-  const items = contract ? itemSender(ws, cascadeId, targetApp) : undefined;
-  const stream = followSteps(cascadeId, items ?? stepSender(ws), {
-    label,
-    targetApp,
-  });
+  const items = contract ? itemSender(ws, cascadeId) : undefined;
+  const stream = followSteps(cascadeId, items ?? stepSender(ws), { label });
 
   let peerAlive = true;
   const keepAlive = setInterval(() => {
@@ -132,9 +121,8 @@ interface ItemWindow {
 function itemSender(
   ws: WebSocket,
   cascadeId: string,
-  targetApp?: string,
 ): StepListener & { startOver(): void } {
-  const translator = new WindowTranslator(cascadeId, targetApp);
+  const translator = new WindowTranslator(cascadeId);
   /** What the client has. Before it asks for the first time, it needs nothing. */
   let sent: ItemWindow | undefined;
   // Translating can wait for a lookup. Later frames have to wait with it.

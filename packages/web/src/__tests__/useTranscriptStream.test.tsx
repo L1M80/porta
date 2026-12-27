@@ -4,7 +4,6 @@ import { AntigravityOffError, api, ContractMismatchError } from "../api/client";
 import { CONTRACT_VERSION } from "../contract";
 import { useTranscriptStream } from "../hooks/useTranscriptStream";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
-import type { TargetApp } from "../types";
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -93,10 +92,8 @@ function receive(frame: TranscriptFrame) {
   });
 }
 
-function stream(total = 0, targetApp?: TargetApp, onIdle?: () => void) {
-  return renderHook(() =>
-    useTranscriptStream("cascade-1", total, onIdle, false, targetApp),
-  );
+function stream(total = 0, onIdle?: () => void) {
+  return renderHook(() => useTranscriptStream("cascade-1", total, onIdle));
 }
 
 /** Renders the hook and waits until its socket has sent the first message. */
@@ -328,7 +325,7 @@ describe("useTranscriptStream", () => {
     it("reports a run and calls back when it ends", async () => {
       vi.spyOn(api, "getItems").mockResolvedValue(page(0, []));
       const onIdle = vi.fn();
-      const { result } = await connected(0, "all", onIdle);
+      const { result } = await connected(0, onIdle);
 
       receive({ type: "status", running: true });
       expect(result.current.wsRunning).toBe(true);
@@ -342,7 +339,7 @@ describe("useTranscriptStream", () => {
     it("does not call back when nobody was at work", async () => {
       vi.spyOn(api, "getItems").mockResolvedValue(page(0, []));
       const onIdle = vi.fn();
-      await connected(0, "all", onIdle);
+      await connected(0, onIdle);
 
       receive({ type: "status", running: false });
       expect(onIdle).not.toHaveBeenCalled();
@@ -504,13 +501,10 @@ describe("useTranscriptStream", () => {
     const cachedPage = JSON.stringify({ offset: 42, items: range(42, 43) });
 
     it("shows the cached window while the first request is pending", () => {
-      sessionStorage.setItem(
-        "porta:items:v1:antigravity-ide:cascade-1",
-        cachedPage,
-      );
+      sessionStorage.setItem("porta:items:v1:cascade-1", cachedPage);
       vi.spyOn(api, "getItems").mockReturnValue(new Promise(() => {}));
 
-      const { result } = stream(0, "antigravity-ide");
+      const { result } = stream();
 
       expect(texts(result.current.items)).toEqual(["42"]);
       expect(result.current).toMatchObject({
@@ -526,7 +520,7 @@ describe("useTranscriptStream", () => {
       receive({ type: "items", offset: 43, items: range(43, 44) });
 
       expect(
-        JSON.parse(sessionStorage.getItem("porta:items:v1:all:cascade-1")!),
+        JSON.parse(sessionStorage.getItem("porta:items:v1:cascade-1")!),
       ).toEqual({ offset: 42, items: range(42, 44) });
     });
 
@@ -548,24 +542,19 @@ describe("useTranscriptStream", () => {
   });
 
   describe("connection", () => {
-    it.each([
-      ["all", "/api/conversations/cascade-1/ws?contract=1"],
-      [
-        "antigravity-ide",
-        "/api/conversations/cascade-1/ws?contract=1&targetApp=antigravity-ide",
-      ],
-    ] as const)("asks the engine %s for contract frames", async (app, path) => {
+    it("asks for contract frames", async () => {
       vi.spyOn(api, "getItems").mockResolvedValue(page(0, []));
 
-      await connected(0, app);
+      await connected();
 
+      const path = "/api/conversations/cascade-1/ws?contract=1";
       expect(MockWebSocket.instances[0].url).toMatch(/^ws:/);
       expect(MockWebSocket.instances[0].url.endsWith(path)).toBe(true);
     });
 
     it("reconnects on resume even when the conversation is idle", async () => {
       const getItems = vi.spyOn(api, "getItems").mockResolvedValue(page(0, []));
-      await connected(0, "antigravity-ide");
+      await connected();
 
       changeVisibility(true);
       expect(MockWebSocket.instances[0].readyState).toBe(MockWebSocket.CLOSED);
@@ -624,7 +613,7 @@ describe("useTranscriptStream", () => {
   describe("a server with another contract", () => {
     it("asks to update an older server, even with a cached window", async () => {
       sessionStorage.setItem(
-        "porta:items:v1:all:cascade-1",
+        "porta:items:v1:cascade-1",
         JSON.stringify({ offset: 0, items: range(0, 2) }),
       );
       vi.spyOn(api, "getItems").mockRejectedValue(new ContractMismatchError());

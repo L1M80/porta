@@ -141,7 +141,6 @@ export function buildRecoverableStepDelta(
 interface FollowOptions {
   /** Starts every log line, such as "ws:1a2b3c4d". */
   label: string;
-  targetApp?: string;
   /**
    * Whether a step waits for the human. An idle stream then looks at the steps
    * too, because an answer can change them without a trace in the count.
@@ -154,7 +153,7 @@ interface FollowOptions {
 export function followSteps(
   cascadeId: string,
   listener: StepListener,
-  { label, targetApp, isWaiting = () => false, timing }: FollowOptions,
+  { label, isWaiting = () => false, timing }: FollowOptions,
 ): StepStream {
   const { activeMs, heartbeatMs, minActiveMs } = { ...TIMING, ...timing };
   /** Where the steps end that the listener has. */
@@ -259,7 +258,7 @@ export function followSteps(
       // One response holds only as many steps as fit into 4 MB. Large ones,
       // such as pictures, can take several to get past those that are known.
       do {
-        const page = await fetchSteps(cascadeId, newEnd, targetApp);
+        const page = await fetchSteps(cascadeId, newEnd);
         if (page.length === 0) break;
         steps.push(...page);
         newEnd += page.length;
@@ -279,12 +278,7 @@ export function followSteps(
       if (oversized >= 0) return skipTo(oversized + 1, OVERSIZED_REASON);
       if (!isRecoverableStepError(err)) return false;
 
-      const { count } = await getStepCount(
-        cascadeId,
-        undefined,
-        true,
-        targetApp,
-      );
+      const { count } = await getStepCount(cascadeId, undefined, true);
       if (count <= newEnd) return false; // It is gone, or away.
       // Known steps after the broken one can still change.
       const nextValid = await findNextValidOffset(cascadeId, newEnd + 1, count);
@@ -304,10 +298,8 @@ export function followSteps(
   /** Is the conversation definitively stopped, and every step reported? */
   const isDefinitelyDone = async (): Promise<boolean> => {
     try {
-      const { status = "", numTotalSteps = 0 } = await fetchTrajectory(
-        cascadeId,
-        targetApp,
-      );
+      const { status = "", numTotalSteps = 0 } =
+        await fetchTrajectory(cascadeId);
       await followUndo(numTotalSteps);
       const isTerminal = TERMINAL_STATUSES.has(status);
       // The last words can have come since the look before. And new steps can
@@ -362,10 +354,7 @@ export function followSteps(
       if (stopped || pollState !== "idle") return;
 
       try {
-        const { status, numTotalSteps } = await fetchTrajectory(
-          cascadeId,
-          targetApp,
-        );
+        const { status, numTotalSteps } = await fetchTrajectory(cascadeId);
         await followUndo(numTotalSteps);
         if (shouldActivateIdlePolling(lastStepCount, status, numTotalSteps)) {
           // Heartbeat only observes already-visible server state, so it
@@ -393,9 +382,7 @@ export function followSteps(
   conversationSignals.on("activate", onActivate);
 
   const start = async () => {
-    const trajectory = await fetchTrajectory(cascadeId, targetApp).catch(
-      () => undefined,
-    );
+    const trajectory = await fetchTrajectory(cascadeId).catch(() => undefined);
     if (stopped) return;
     const { numTotalSteps = 0, status = "" } = trajectory ?? {};
     if (trajectory) {
