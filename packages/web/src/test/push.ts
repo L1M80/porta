@@ -36,6 +36,7 @@ export class FakePush extends EventTarget {
   private made = 0;
 
   readonly ready = Promise.resolve({
+    scope: "http://localhost:3000/porta/",
     pushManager: {
       getSubscription: async () => this.subscription,
       subscribe: async (options: PushSubscriptionOptionsInit) => {

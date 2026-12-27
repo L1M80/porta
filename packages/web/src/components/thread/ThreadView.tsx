@@ -79,14 +79,20 @@ export function ThreadView({
   const [dialog, setDialog] = useState<"invite" | "details" | null>(
     startsWithInvite ? "invite" : null,
   );
-  const [{ reply, chosen, invited }, changeAddress] = useAddress(threadId);
+  const [{ reply, chosen }, changeAddress] = useAddress(
+    threadId,
+    draftText !== "" || picker.images.length > 0,
+  );
   const { problem: actionProblem, run: act } = useAction();
 
-  const participants = state?.thread.participants;
-  const agents = useMemo(
-    () => activeAgents(participants ?? []),
-    [participants],
-  );
+  /** The thread can hear of a new agent a moment after the dialog. */
+  const [invited, setInvited] = useState<Participant>();
+  const known = state?.thread.participants;
+  const participants = useMemo(() => {
+    const isKnown = known?.some(({ id }) => id === invited?.id);
+    return [...(known ?? []), ...(invited && !isKnown ? [invited] : [])];
+  }, [known, invited]);
+  const agents = useMemo(() => activeAgents(participants), [participants]);
   const working = useMemo(() => liveRuns(state?.runs ?? {}), [state?.runs]);
 
   const status = [state?.thread.title, working.map((run) => run.status)].join();
@@ -127,18 +133,16 @@ export function ThreadView({
   }
 
   const nameOf = (id: string) =>
-    participants?.find((person) => person.id === id)?.name ?? "";
+    participants.find((person) => person.id === id)?.name ?? "";
   const hasLeft = (id: string) =>
-    participants?.some((person) => person.id === id && person.leftAt);
+    participants.some((person) => person.id === id && person.leftAt);
   const repliedTo = messages.find(({ id }) => id === reply?.messageId);
   const choice = chosen?.filter((id) => !hasLeft(id)) ?? [];
   const { discussion } = state.thread;
   const isOpen = discussion?.open && discussion.status === "active";
   const suggested = suggestRecipients(draftText, agents, messages, {
     repliedTo,
-    // It can be missing from the participants here.
-    invited: invited && !hasLeft(invited) ? invited : undefined,
-    isOpen,
+    openSince: isOpen ? discussion.startedAt : undefined,
   });
   // Nobody is a choice too, but only where the human can see it.
   const asksNobody = chosen?.length === 0 && agents.length > 1;
@@ -178,11 +182,7 @@ export function ThreadView({
           to: recipients,
           ...(reply ? { replyTo: reply } : {}),
         });
-        changeAddress({
-          reply: undefined,
-          chosen: undefined,
-          invited: undefined,
-        });
+        changeAddress({ reply: undefined, chosen: undefined });
       },
       { asPixels: true },
     );
@@ -313,7 +313,8 @@ export function ThreadView({
           onLoadOlder={() => void act(loadOlder)}
           onInvited={(participant) => {
             setDialog(null);
-            changeAddress({ invited: participant.id, chosen: undefined });
+            setInvited(participant);
+            changeAddress({ chosen: undefined });
           }}
           onClose={() => setDialog(null)}
         />

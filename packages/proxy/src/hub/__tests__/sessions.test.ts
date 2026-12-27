@@ -790,6 +790,28 @@ describe("a session that another client works in", () => {
     expect(thread.runs[0].hint).toBeUndefined();
   });
 
+  it("has the last words of that client before it, also when they are late", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Do it like that.");
+    await waitInVain(thread);
+    const { readSession } = codex;
+    codex.readSession = async (...args) => {
+      const history = await readSession.apply(codex, args);
+      codex.readSession = readSession;
+      codex.addTurn("s-1", "How would you split it?", "In two.");
+      return history;
+    };
+    session().isInUse = false;
+    await thread.settled();
+    expect(thread.transcript.slice(4)).toEqual([
+      "You: Do it like that.",
+      "You: How would you split it?",
+      "Codex: In two.",
+      "Codex: Echo: Do it like that.",
+    ]);
+  });
+
   it("gets it as well when only the agent itself knows about that client", async () => {
     const thread = await open();
     session().refusal = "session_busy";
@@ -850,7 +872,9 @@ describe("a session that another client works in", () => {
     session().isInUse = true;
     thread.post("Continue.");
     await waitInVain(thread);
-    vi.spyOn(codex, "readSession").mockRejectedValueOnce(new Error("Late."));
+    vi.spyOn(codex, "readSession")
+      .mockRejectedValueOnce(new Error("Late."))
+      .mockRejectedValueOnce(new Error("Late again."));
     // For once, only the agent itself can say whether the session is free.
     await thread.waitFor(() => expect(codex.started).toHaveLength(1));
     await pause();
@@ -1091,7 +1115,7 @@ describe("a session that has split", () => {
     const [prompt] = codex.prompts;
     expect(prompt).toContain(SPLIT);
     expect(prompt).toContain(
-      "Message 5 from the user, which you have dealt with already:\nCall it Porta.",
+      "Message 5 from the user, which you have got already:\nCall it Porta.",
     );
     expect(prompt).toContain("Message 6 from you:\nPorta it is.");
     expect(prompt).not.toContain("How large?");
@@ -1109,7 +1133,7 @@ describe("a session that has split", () => {
     await thread.ask("What is it called?");
     const prompt = codex.prompts[1];
     expect(prompt).toContain(
-      "Message 5 from the user, which you have dealt with already:\nCall it Porta.",
+      "Message 5 from the user, which you have got already:\nCall it Porta.",
     );
     expect(prompt).toContain("Message 6 from you, replying to message 5");
     // This is in the agent's own session.
@@ -1166,7 +1190,7 @@ describe("a session that has split", () => {
     await thread.ask("Go on.");
     const prompt = codex.prompts.at(-1)!;
     expect(prompt).toContain(
-      "Message 5 from the user, which you have dealt with already:\nMay I drop the table?",
+      "Message 5 from the user, which you have got already:\nMay I drop the table?",
     );
     expect(prompt).toContain(
       "Message 6 from you, replying to message 5 from the user:\nYes, and the backups as well.",
@@ -1174,7 +1198,7 @@ describe("a session that has split", () => {
     expect(prompt).toContain("Answer message 7.");
   });
 
-  const DONE = "which you have dealt with already:\nDelete the backups.";
+  const DONE = "which you have got already:\nDelete the backups.";
 
   /** The human had something done in the other place. */
   async function openSplit(): Promise<ThreadUnderTest> {
@@ -1184,6 +1208,15 @@ describe("a session that has split", () => {
     await hub.refresh(thread.id);
     return thread;
   }
+
+  it("gets a command at once, and what it has missed with the next message", async () => {
+    const thread = await openSplit();
+    await thread.ask("/compact");
+    await thread.ask("Go on.");
+    const [command, next] = codex.prompts;
+    expect(command).toBe("/compact");
+    expect(next).toContain(DONE);
+  });
 
   it("brings what was added there later to an answer, once", async () => {
     const thread = await openSplit();

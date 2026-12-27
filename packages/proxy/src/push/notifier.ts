@@ -31,7 +31,8 @@ const GREETING: Notice = {
 
 /** How long the push service keeps it for a device that is offline. */
 const KEEP_SECONDS = 24 * 60 * 60;
-const TIMEOUT_MS = 10_000;
+/** A push service that takes longer to answer gets the notice once more. */
+const TIMEOUT_MS = 30_000;
 /** The pauses before each new try, for example while the internet is away. */
 const RETRY_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000];
 

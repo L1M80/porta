@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   NEW_CHAT,
   newChatOutbox,
@@ -8,6 +8,7 @@ import {
 import type { AccessLevel, AgentRef } from "../contract";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useDraft } from "../hooks/useDraft";
+import { placeStore, type NewChatPlace } from "../hooks/useDraftText";
 import type { ImagePicker } from "../hooks/useImagePicker";
 import type { ModelChoice } from "../hooks/useModelChoice";
 import { useOutbox } from "../hooks/useOutbox";
@@ -15,6 +16,7 @@ import {
   folderOf,
   foldersInAntigravity,
   foldersOn,
+  isSameFolder,
 } from "../transforms/projectFolders";
 import {
   agentLabel,
@@ -43,6 +45,8 @@ interface Props {
   onAgentChange: (agent: AgentRef) => void;
   /** Why the agent cannot be asked. */
   unavailable?: string;
+  /** Why the page may have nothing to choose from. */
+  problem?: string;
   /** The project in the address of the page. */
   project?: string;
   onProjectChange: (project: string) => void;
@@ -55,10 +59,11 @@ interface Props {
   picker: ImagePicker;
   onMenuToggle: () => void;
   /**
-   * `text` is what the human has written since. Without it, they have gone to
-   * another page.
+   * @param text What the human has written since. Without it, they have gone to
+   *   another page.
+   * @param isForNext Whether that is for the next chat. Else it goes along.
    */
-  onStarted: (chat: StartedChat, text?: string) => void;
+  onStarted: (chat: StartedChat, text?: string, isForNext?: boolean) => void;
 }
 
 /** Begins a chat: with whom, in which folder, and how freely it may act. */
@@ -66,6 +71,7 @@ export function NewChatPage({
   agent,
   onAgentChange,
   unavailable,
+  problem,
   project,
   onProjectChange,
   isFindingProject,
@@ -89,35 +95,93 @@ export function NewChatPage({
 
   const [access, setAccess] = useState<AccessLevel>("ask");
   /** Other machines have other folders. */
-  const [chosen, setChosen] = useState<{ path: string; on: string }>();
+  const [chosen, setChosen] = useState(() => placeStore.get()?.folder);
   const folders = isAntigravity
     ? foldersInAntigravity(workspaces)
     : foldersOn(environmentId, directory);
-  const known = (path = "") => folders.find((folder) => folder.path === path);
+  const known = (path = "") =>
+    folders.find((folder) => isSameFolder(folder.path, path));
   const isChosen =
     chosen?.on === environmentId && (!isAntigravity || known(chosen.path));
   // No other folder will do: the agent would work in the wrong project.
   const usual = project ? folderOf(project, folders) : undefined;
-  const path = (isChosen ? chosen.path : usual?.path) ?? "";
+  const path = isChosen
+    ? (known(chosen.path)?.path ?? chosen.path)
+    : (usual?.path ?? "");
   const folder =
     known(path.trim()) ?? (path.trim() ? { path: path.trim() } : undefined);
-  const chooseFolder = (next: string) => {
-    setChosen({ path: next, on: environmentId });
-    if (known(next)) onProjectChange(lastPathSegment(next));
+
+  /** The text is still there later, and it has to go to the same place. */
+  const putPlace = (changes: Partial<NewChatPlace> = {}) =>
+    placeStore.set({
+      project,
+      // Before the list of agents is there, this one is only a guess.
+      agent: environments.length > 0 ? agent : placeStore.get()?.agent,
+      folder: chosen,
+      ...changes,
+    });
+  /**
+   * The text goes where the page says now. The lists go on changing, and a copy
+   * of the project has the same name.
+   */
+  const keepPlace = () => {
+    const place =
+      path && chosen?.on !== environmentId
+        ? { path, on: environmentId }
+        : chosen;
+    setChosen(place);
+    putPlace({ folder: place });
   };
+  const write = (next: string) => {
+    keepPlace();
+    onTextChange(next);
+  };
+  const chooseAgent = (next: AgentRef) => {
+    putPlace({ agent: next });
+    onAgentChange(next);
+  };
+  const chooseFolder = (next: string) => {
+    const place = { path: next, on: environmentId };
+    setChosen(place);
+    if (!known(next)) return putPlace({ folder: place });
+    putPlace({ folder: place, project: lastPathSegment(next) });
+    onProjectChange(lastPathSegment(next));
+  };
+
+  // The page of another project can open meanwhile, for example on the way back.
+  // It must not take the text over.
+  useEffect(() => {
+    const place = placeStore.get();
+    if (!place || place.project === project) return;
+    if (place.project) onProjectChange(place.project);
+    // Porta did not know a project when the text was written.
+    else keepPlace();
+    // Only another page or another text matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, project]);
 
   const draft = useDraft(text, onTextChange, picker);
   const outgoing = useOutbox(newChatOutbox, NEW_CHAT);
   /** The message that this page waits for. */
   const [sent, setSent] = useState<NewChatRequest>();
+  const hasDraft = text.trim() !== "" || picker.images.length > 0;
   const failed = outgoing.filter(({ problem }) => problem);
   const isStarting = !!sent && !failed.some(({ request }) => request === sent);
+  /** What was not sent can be for another folder than the one on the page. */
+  const receiverOf = (request: NewChatRequest) => {
+    const { path: used = "" } = request.folder ?? {};
+    const isElsewhere =
+      request.project !== project || (path !== "" && !isSameFolder(used, path));
+    return [hasChoice && nameOf(request.agent), isElsewhere && used]
+      .filter(Boolean)
+      .join(", ");
+  };
 
-  const start = async (request: NewChatRequest) => {
+  const start = async (request: NewChatRequest, isForNext = false) => {
     setSent(request);
     const chat = await newChatOutbox.send(NEW_CHAT, request);
     if (!chat) return setSent(undefined);
-    onStarted(chat, draft.input.current?.value);
+    onStarted(chat, draft.input.current?.value, isForNext);
     newChatOutbox.discard(NEW_CHAT, request.clientMessageId);
   };
   const send = () =>
@@ -128,24 +192,27 @@ export function NewChatPage({
           agent,
           folder,
           access,
-          project: project ?? "unknown",
+          project,
           model: modelChoice.model,
           plannerType: modelChoice.mode,
         }),
       { asPixels: !isAntigravity },
     );
   const edit = (request: NewChatRequest) => {
-    onAgentChange(request.agent);
-    setChosen({
-      path: request.folder?.path ?? "",
-      on: request.agent.environmentId,
-    });
+    const { agent: to, project: earlier, folder: used } = request;
+    const place = { path: used?.path ?? "", on: to.environmentId };
+    onAgentChange(to);
+    setChosen(place);
     setAccess(request.access);
+    placeStore.set({ project: earlier, agent: to, folder: place });
     draft.putBack(request);
   };
 
-  // Antigravity can do without a folder, but not before Porta has looked.
-  const lacksFolder = !folder && (!isAntigravity || isFindingProject);
+  // Antigravity can do without a folder, but if it knows any, it can take one of
+  // them by itself.
+  const mustChoose =
+    !folder && (!isAntigravity || (folders.length > 0 && !isFindingProject));
+  const lacksFolder = mustChoose || (!folder && isFindingProject);
   return (
     <>
       <PageHeader
@@ -157,12 +224,13 @@ export function NewChatPage({
         <div className="chat-area-inner">
           <OutgoingMessages
             messages={isStarting ? [...failed, { request: sent }] : failed}
-            onSendAgain={(request) => void start(request)}
+            // What the human has written by then is for another chat.
+            onSendAgain={(request) => void start(request, hasDraft)}
             onEdit={picker.isPreparing ? undefined : edit}
             onDiscard={({ clientMessageId }) =>
               newChatOutbox.discard(NEW_CHAT, clientMessageId)
             }
-            nameOf={hasChoice ? ({ agent: to }) => nameOf(to) : undefined}
+            receiverOf={receiverOf}
           />
           {isStarting && (
             <AtWork
@@ -180,7 +248,7 @@ export function NewChatPage({
               <AgentSelect
                 environments={environments}
                 value={agent}
-                onChange={onAgentChange}
+                onChange={chooseAgent}
               />
             )}
             <FolderSelect
@@ -189,7 +257,7 @@ export function NewChatPage({
               value={path}
               onChange={chooseFolder}
               allowsOther={!isAntigravity}
-              placeholder={isAntigravity ? "No folder" : undefined}
+              placeholder={mustChoose ? undefined : "No folder"}
             />
             {hasChoice && (
               <AccessSelect
@@ -198,6 +266,7 @@ export function NewChatPage({
                 onChange={setAccess}
               />
             )}
+            {problem && <Problem>{problem}</Problem>}
             {unavailable && (
               <>
                 <Problem>{unavailable}</Problem>
@@ -208,14 +277,12 @@ export function NewChatPage({
         )}
       </div>
       <Composer
-        draft={draft}
+        draft={{ ...draft, setText: write }}
         onSend={send}
         disabled={!!unavailable}
         isWaiting={lacksFolder || isStarting}
         placeholder={
-          lacksFolder && !isAntigravity
-            ? "Choose a folder first"
-            : `Ask ${nameOf(agent)}`
+          mustChoose ? "Choose a folder first" : `Ask ${nameOf(agent)}`
         }
       >
         {isAntigravity && <ModelControls choice={modelChoice} />}

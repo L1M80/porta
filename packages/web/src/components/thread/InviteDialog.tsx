@@ -64,8 +64,18 @@ export function InviteDialog({
   const isListed = (chosen: NativeSession) =>
     free.some((one) => sessionKey(one) === sessionKey(chosen));
   if (session && !isListed(session)) free.unshift(session);
-  const inProject = free.filter((one) => one.project?.name === project?.name);
-  const elsewhere = free.filter((one) => !inProject.includes(one));
+  /** With one of these, an agent that has left is back under its old name. */
+  const fromHere = free.filter((one) =>
+    participants.some(
+      ({ agent: other }) =>
+        other &&
+        isSameAgent(other, one) &&
+        other.nativeSessionId === one.nativeSessionId,
+    ),
+  );
+  const others = free.filter((one) => !fromHere.includes(one));
+  const inProject = others.filter((one) => one.project?.name === project?.name);
+  const elsewhere = others.filter((one) => !inProject.includes(one));
 
   const choose = (next: AgentRef) => {
     setAgent(next);
@@ -135,6 +145,7 @@ export function InviteDialog({
                 label="Session"
                 options={[
                   { value: "", label: "New session" },
+                  ...optionsOf(fromHere, "From this thread"),
                   ...optionsOf(inProject, project ? `In ${project.name}` : NO_PROJECT),
                   ...optionsOf(elsewhere, "Other projects"),
                 ]}
@@ -146,7 +157,7 @@ export function InviteDialog({
               {session && (
                 <p className="hint">
                   The agent goes on from this session. What the session already
-                  contains does not appear in the thread.
+                  contains is not added to the thread.
                 </p>
               )}
             </Field>

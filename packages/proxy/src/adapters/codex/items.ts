@@ -97,7 +97,7 @@ export function toActivity(item: ThreadItem, done: boolean): Activity[] {
     case "fileChange":
       return item.changes.map((change, index) => ({
         id: `${item.id}/${index}`,
-        item: { ...fileChange(change), status },
+        item: { ...fileItem(change), status },
       }));
     case "mcpToolCall":
       return one(toolLine.use(item.tool, item.server));
@@ -118,7 +118,7 @@ export function toActivity(item: ThreadItem, done: boolean): Activity[] {
 
 // ── Files ──
 
-function fileChange({ path, kind, diff }: FileChange): FileChangeItem {
+export function fileItem({ path, kind, diff }: FileChange): FileChangeItem {
   const change = { kind: "file_change", path } as const;
   switch (kind.type) {
     case "add":

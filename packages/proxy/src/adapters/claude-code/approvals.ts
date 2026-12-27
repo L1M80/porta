@@ -6,9 +6,8 @@ import type {
   ApprovalOption,
   ApprovalRequest,
   ApprovalResponse,
-  DiffLine,
 } from "../../contract/index.js";
-import { limitText } from "../text.js";
+import { diffText, limitText } from "../text.js";
 import { asRecord, asRecords, asText, type Json } from "./json.js";
 import { fileChange, shellCommand, toolLabel } from "./tool-items.js";
 
@@ -21,13 +20,6 @@ const ALLOW_LONGER: ApprovalOption = {
   label: "Allow for this turn",
 };
 const SKIP: ApprovalOption = { id: "skip", intent: "deny", label: "Skip" };
-
-const DIFF_PREFIX: Record<DiffLine["type"], string> = {
-  context: "  ",
-  add: "+ ",
-  remove: "- ",
-  hunk: "@@",
-};
 
 type Question = Pick<ApprovalRequest, "kind" | "title" | "subject" | "detail">;
 
@@ -100,11 +92,11 @@ function questionFor(tool: string, input: Json): Question {
           : "Change this file?",
       subject: path,
       detail: [
-        ...(input.replace_all ? ["Every occurrence is replaced."] : []),
-        ...(change.diff ?? []).map(
-          ({ type, text }) => DIFF_PREFIX[type] + text,
-        ),
-      ].join("\n"),
+        input.replace_all ? "Every occurrence is replaced." : "",
+        diffText(change.diff ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n"),
     };
   }
   switch (tool) {

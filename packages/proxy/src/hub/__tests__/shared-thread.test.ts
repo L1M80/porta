@@ -64,6 +64,29 @@ describe("a thread with one agent", () => {
     });
   });
 
+  it("works in the folder that the agent has found", async () => {
+    codex.checkFolder = async (path) => path.replace("~", "/home/dev");
+    const { thread } = await hub.create({
+      agents: [{ ...CODEX, cwd: "~/porta" }],
+      message: { text: "Hello", clientMessageId: randomUUID() },
+    });
+    expect(thread.project).toEqual({ name: "porta", path: "/home/dev/porta" });
+    await new ThreadUnderTest(hub, thread.id).settled();
+    expect(codex.started[0].cwd).toBe("/home/dev/porta");
+  });
+
+  it("does not begin in a folder that is not there", async () => {
+    const problem = "There is no folder /work/prota on this machine.";
+    codex.checkFolder = () =>
+      Promise.reject(new AdapterError("agent_error", problem));
+    const agents = [{ ...CODEX, cwd: "/work/prota" }];
+    await expect(hub.create({ agents })).rejects.toMatchObject({
+      status: 409,
+      message: problem,
+    });
+    expect(hub.list()).toEqual([]);
+  });
+
   it.each(["completed", "failed", "canceled"] as const)(
     "shows what the agent has to say about work that is %s",
     async (status) => {

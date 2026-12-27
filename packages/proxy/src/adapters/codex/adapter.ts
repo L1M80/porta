@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentCapabilities } from "../../contract/index.js";
 import type { AgentCommand } from "../agent-process.js";
+import { requireFolder } from "../folder.js";
 import {
   toRunError,
   type AdapterRun,
@@ -115,6 +116,10 @@ export class CodexAdapter implements AgentAdapter {
     return this.lookup.ask((codex) =>
       readSession(codex, nativeSessionId, options),
     );
+  }
+
+  checkFolder(path: string): Promise<string> {
+    return requireFolder(path);
   }
 
   startRun(request: RunRequest, listener: RunListener): AdapterRun {

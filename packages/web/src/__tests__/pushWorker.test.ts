@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 describe("a message from the Porta server", () => {
-  it("is shown as it is, with a sound even if it takes the place of another", async () => {
+  it("takes the place of an older one about the same chat, with a sound", async () => {
     const notification = {
       title: "Codex needs your answer",
       body: "pnpm test",
@@ -53,7 +53,7 @@ describe("a message from the Porta server", () => {
       worker.registration.showNotification,
     ).toHaveBeenCalledExactlyOnceWith("Codex needs your answer", {
       body: "pnpm test",
-      tag: "porta:th_1:a1",
+      tag: THREAD,
       renotify: true,
       icon: "icons/icon-192.png",
       data: { url: THREAD },
@@ -74,7 +74,7 @@ describe("a message from the Porta server", () => {
       expect.objectContaining({
         body: "Open Porta to see what is new.",
         // Without one, a browser would refuse `renotify`.
-        tag: "porta",
+        tag: SCOPE,
         data: { url: SCOPE },
       }),
     );

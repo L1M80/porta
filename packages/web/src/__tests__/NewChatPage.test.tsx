@@ -10,7 +10,7 @@ import type { AgentInfo, AgentRef, ThreadSummary } from "../contract";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { image, pick, previews, uploaded } from "../test/images";
-import { environment, snapshot } from "../test/threads";
+import { at, environment, snapshot } from "../test/threads";
 
 vi.mock("../api/threads");
 
@@ -54,6 +54,7 @@ interface Options {
   project?: string;
   isFindingProject?: boolean;
   unavailable?: string;
+  sessions?: AgentDirectory["sessions"];
   workspaces?: AgentDirectory["workspaces"];
 }
 
@@ -63,6 +64,7 @@ function Page({
   project = "website",
   isFindingProject = false,
   unavailable,
+  sessions = [],
   workspaces = [
     { uri: "file:///work/porta", name: "porta" },
     { uri: "file:///work/website", name: "website" },
@@ -81,7 +83,7 @@ function Page({
       directory={{
         threads: [],
         environments: [environment({ agents })],
-        sessions: [],
+        sessions,
         missing: [],
         workspaces,
         refresh: () => {},
@@ -140,7 +142,7 @@ describe("NewChatPage", () => {
       agents: [{ ...agent("codex"), access: "edit", cwd: "/work/website" }],
       message: { text: "Hello", clientMessageId: expect.any(String) },
     });
-    expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, "");
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, "", false);
     expect(field()).toHaveValue("");
     expect(newChatOutbox.list(NEW_CHAT)).toEqual([]);
   });
@@ -162,6 +164,7 @@ describe("NewChatPage", () => {
     expect(onStarted).toHaveBeenCalledExactlyOnceWith(
       { id: "c2", url: "/website/c2" },
       "",
+      false,
     );
     expect(create).not.toHaveBeenCalled();
   });
@@ -213,9 +216,28 @@ describe("NewChatPage", () => {
     const [first, second] = create.mock.calls.map(([body]) => body);
     expect(second).toEqual(first);
     expect(first.message!.images).toEqual([uploaded("a")]);
-    expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, "");
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, "", false);
     expect(newChatOutbox.list(NEW_CHAT)).toEqual([]);
   });
+
+  it.each<[string, () => Promise<unknown>, string, boolean]>([
+    ["a text", () => userEvent.type(field(), "Next"), "Next", true],
+    ["a picture", async () => pick(image("b")), "", true],
+    ["a stray blank", () => userEvent.type(field(), " "), " ", false],
+  ])(
+    "tells what is for the next chat when it sends one again: %s",
+    async (_, add, text, isForNext) => {
+      create.mockRejectedValueOnce(lost).mockResolvedValueOnce(created);
+      render(<Page />);
+      await say("Hello");
+      await screen.findByRole("alert");
+      await add();
+      await click("Send again");
+      const [call] = onStarted.mock.calls;
+      expect(call).toEqual([started, text, isForNext]);
+      expect(field()).toHaveValue(text);
+    },
+  );
 
   it("puts a message back with its agent, its folder and its access", async () => {
     create.mockRejectedValue(lost);
@@ -262,6 +284,14 @@ describe("NewChatPage", () => {
     expect(create.mock.calls[0][0].project).toBeUndefined();
   });
 
+  it("shows the folder as soon as Porta knows it, also after the first words", async () => {
+    const { rerender } = render(<Page workspaces={[]} />);
+    expect(list("Folder")).toHaveDisplayValue("Choose a folder");
+    await userEvent.type(field(), "Hello");
+    rerender(<Page />);
+    expect(list("Folder")).toHaveDisplayValue("website");
+  });
+
   it("begins with Antigravity outside of any project, but only when there is none", async () => {
     startConversation.mockResolvedValue({ cascadeId: "c2" });
     sendMessage.mockResolvedValue(undefined);
@@ -284,6 +314,34 @@ describe("NewChatPage", () => {
     expect(startConversation).toHaveBeenCalledWith(undefined, true);
   });
 
+  it("lets nobody begin in another project than the one on the page", async () => {
+    startConversation.mockResolvedValue({ cascadeId: "c2" });
+    sendMessage.mockResolvedValue(undefined);
+    const page = (isFindingProject: boolean) => (
+      <Page
+        first="antigravity"
+        project="mobile"
+        isFindingProject={isFindingProject}
+      />
+    );
+    const { rerender } = render(page(true));
+    expect(screen.getByPlaceholderText("Ask Antigravity")).toBe(field());
+
+    // Antigravity has other projects, but not this one.
+    rerender(page(false));
+    expect(list("Folder")).toHaveDisplayValue("Choose a folder");
+    expect(screen.getByPlaceholderText("Choose a folder first")).toBe(field());
+    await say("Hello");
+    expect(startConversation).not.toHaveBeenCalled();
+
+    await userEvent.selectOptions(list("Folder"), "website");
+    await userEvent.type(field(), "{Enter}");
+    expect(startConversation).toHaveBeenCalledExactlyOnceWith(
+      "file:///work/website",
+      true,
+    );
+  });
+
   it("does not take a folder of one agent over to one that cannot use it", async () => {
     render(<Page />);
     await userEvent.selectOptions(list("Folder"), "Other folder…");
@@ -295,7 +353,77 @@ describe("NewChatPage", () => {
     expect(list("Folder")).toHaveDisplayValue("Other folder…");
     await userEvent.selectOptions(list("Agent"), "Antigravity");
     expect(list("Folder")).toHaveDisplayValue("website");
+
+    // It is still the one that the human has chosen.
+    await userEvent.type(field(), "Hello");
+    await userEvent.selectOptions(list("Agent"), "claude");
+    expect(screen.getByDisplayValue("/work/mobile")).toBeVisible();
   });
+
+  it("knows a Windows folder again under the name that another agent gives it", async () => {
+    create.mockResolvedValue(created);
+    const project = { name: "website", path: "C:\\Work\\website" };
+    render(
+      <Page
+        first="antigravity"
+        sessions={[
+          {
+            ...agent("codex"),
+            nativeSessionId: "s1",
+            title: "",
+            project,
+            updatedAt: at(1),
+            activity: "idle",
+          },
+        ]}
+        workspaces={[{ uri: "file:///c%3A/Work/website", name: "website" }]}
+      />,
+    );
+    await userEvent.type(field(), "Hello");
+    await userEvent.selectOptions(list("Agent"), "codex");
+    expect(list("Folder")).toHaveDisplayValue("website");
+    await userEvent.type(field(), "{Enter}");
+    expect(create.mock.calls[0][0]).toMatchObject({
+      project,
+      agents: [{ cwd: project.path }],
+    });
+  });
+
+  it.each([
+    ["codex", all, "To codex", "To codex, /work/website"],
+    ["antigravity", [antigravityInfo], undefined, "To /work/website"],
+  ])(
+    "says where a message of %s goes when the page shows another folder",
+    async (first, agents, here, elsewhere) => {
+      create.mockRejectedValue(lost);
+      startConversation.mockRejectedValue(lost);
+      const workspaces = ["work/porta", "work/website", "old/website"].map(
+        (path) => ({ uri: `file:///${path}`, name: path.split("/")[1] }),
+      );
+      const page = (project: string, known = workspaces) => (
+        <Page {...{ first, agents, project, workspaces: known }} />
+      );
+      const { rerender, unmount } = render(page("website"));
+      await say("Hello");
+      await screen.findByRole("alert");
+      const header = () =>
+        document.querySelector(".message-header")?.textContent;
+      expect(header()).toBe(here);
+      rerender(page("porta"));
+      expect(header()).toBe(elsewhere);
+
+      // A copy of the project has the same name.
+      rerender(page("website"));
+      expect(header()).toBe(here);
+      await userEvent.selectOptions(list("Folder"), "/old/website");
+      expect(header()).toBe(elsewhere);
+
+      // Nothing jumps while the page does not have its folders yet.
+      unmount();
+      render(page("website", []));
+      expect(header()).toBe(here);
+    },
+  );
 
   it("does not take the human away from what they have opened meanwhile", async () => {
     let answer!: (response: typeof created) => void;
@@ -308,7 +436,11 @@ describe("NewChatPage", () => {
     expect(screen.queryByText("Hello")).toBeNull();
     expect(list("Agent")).toBeVisible();
     await act(async () => answer(created));
-    expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, undefined);
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith(
+      started,
+      undefined,
+      false,
+    );
   });
 
   it("says why the agent cannot be asked, and how to use others", () => {

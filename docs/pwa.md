@@ -54,5 +54,5 @@ about.
 its access to Porta first: set a new [access token](../README.md#lan-access), or end
 its session in [Cloudflare Access](../README.md#remote-access-with-cloudflare). Then
 delete the file `push.json` in Porta's data folder, which is `~/.porta` unless you have
-set `PORTA_DATA_DIR`. Your other devices get notifications again as soon as you open
-Porta there.
+set `PORTA_DATA_DIR`. Your other devices get notifications again as soon as you close
+Porta there and open it again.

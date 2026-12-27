@@ -10,15 +10,15 @@ self.addEventListener("push", (event) => {
   const {
     title = "Porta",
     body = "Open Porta to see what is new.",
-    tag = "porta",
     navigate = self.registration.scope,
   } = read(event.data);
   // iOS takes the permission away from an app that shows nothing.
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      tag,
-      // One that takes the place of another would come without a sound.
+      // What is new about a chat takes the place of what is outdated by then.
+      tag: navigate,
+      // Without this, it would come without a sound.
       renotify: true,
       icon: "icons/icon-192.png",
       data: { url: navigate },

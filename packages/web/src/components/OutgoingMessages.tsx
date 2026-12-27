@@ -11,8 +11,8 @@ interface Actions<R extends OutgoingRequest> {
   /** Puts a message back into the composer, unless that is busy. */
   onEdit?: (request: R) => void;
   onDiscard: (request: R) => void;
-  /** Names the agent that gets a message, where that is not obvious. */
-  nameOf?: (request: R) => string;
+  /** Says who gets a message, and where. Empty where that is obvious. */
+  receiverOf?: (request: R) => string;
 }
 
 interface Props<R extends OutgoingRequest, A> extends Actions<R> {
@@ -42,14 +42,15 @@ function OutgoingBubble<R extends OutgoingRequest, A>({
   onSendAgain,
   onEdit,
   onDiscard,
-  nameOf,
+  receiverOf,
 }: BubbleProps<R, A>) {
   const pictures = useMemo(
     () => request.images?.map(dataUrl),
     [request.images],
   );
   const quote = request.replyTo?.quote;
-  const to = nameOf && `To ${nameOf(request)}`;
+  const receiver = receiverOf?.(request);
+  const to = receiver && `To ${receiver}`;
   const ref = useRef<HTMLElement>(null);
 
   // The human may have answered something far above.

@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
+  Navigate,
   Routes,
   Route,
   useParams,
   useNavigate,
   useLocation,
+  useMatch,
 } from "react-router-dom";
 import { Sidebar } from "./components/Sidebar";
 import { ConversationPage } from "./components/ConversationPage";
@@ -26,7 +28,7 @@ import { useClientSettings } from "./hooks/useClientSettings";
 import { useModelChoice } from "./hooks/useModelChoice";
 import { useNewChatAgent } from "./hooks/useNewChatAgent";
 import { useNotificationClicks } from "./hooks/useNotificationClicks";
-import { api } from "./api/client";
+import { api, ContractMismatchError } from "./api/client";
 import {
   chatOutbox,
   threadOutbox,
@@ -48,12 +50,12 @@ import {
   sessionKey,
   whyUnavailable,
 } from "./utils/agents";
+import { retryPause } from "./utils/retry";
 import { threadUrl } from "./utils/threadUrl";
 import type { NativeSession, ThreadSummary } from "./contract";
 import type { HealthResponse } from "./types";
 
 export default function App() {
-  useNotificationClicks();
   return (
     <Routes>
       <Route path="/" element={<ChatView />} />
@@ -64,13 +66,17 @@ export default function App() {
         path="/:projectSlug/session/:environmentId/:adapterId/:sessionId"
         element={<ChatView />}
       />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
 // ── Start page: goes on to the new-chat page of a project ──
 
-/** The first Antigravity workspace, else the project that was used last. */
+/**
+ * The first Antigravity workspace, else the project that was used last. Rejects
+ * when there is none, but not every question got an answer.
+ */
 async function findProject(): Promise<string | undefined> {
   const attempts = [
     async () => {
@@ -84,11 +90,17 @@ async function findProject(): Promise<string | undefined> {
       (await agentsApi.sessions()).sessions.find(({ project }) => project)
         ?.project?.name,
   ];
+  let failure: unknown;
   for (const attempt of attempts) {
-    // Without Antigravity or shared threads, one of them fails.
-    const project = await attempt().catch(() => undefined);
-    if (project) return project;
+    try {
+      const project = await attempt();
+      if (project) return project;
+    } catch (err) {
+      // Without Antigravity or shared threads, there is nothing to ask for.
+      if (!(err instanceof ContractMismatchError)) failure = err;
+    }
   }
+  if (failure) throw failure;
   return undefined;
 }
 
@@ -101,15 +113,27 @@ function useStartPage(projectSlug: string | undefined) {
   useEffect(() => {
     if (projectSlug) return;
     let hasLeft = false;
-    void findProject().then((project) => {
-      if (hasLeft) return;
-      // ChatView handles the empty state, so always go there.
-      navigate(`/${encodeURIComponent(project ?? "unknown")}`, {
-        replace: true,
-      });
-    });
+    let timer: ReturnType<typeof setTimeout>;
+    const look = async (failedBefore = 0) => {
+      try {
+        const project = await findProject();
+        if (hasLeft) return;
+        // ChatView handles the empty state, so always go there.
+        navigate(`/${encodeURIComponent(project ?? "unknown")}`, {
+          replace: true,
+        });
+      } catch {
+        if (hasLeft) return;
+        timer = setTimeout(
+          () => void look(failedBefore + 1),
+          retryPause(failedBefore),
+        );
+      }
+    };
+    void look();
     return () => {
       hasLeft = true;
+      clearTimeout(timer);
     };
   }, [projectSlug, navigate]);
 }
@@ -131,7 +155,8 @@ function ChatView() {
     }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const isSettingsPage = location.pathname.endsWith("/settings");
+  // A project can have this name as well.
+  const isSettingsPage = !!useMatch("/:projectSlug/settings");
   const threadId = chatId?.startsWith("th_") ? chatId : null;
   /** The open conversation with Antigravity. */
   const activeId = threadId ? null : (chatId ?? null);
@@ -140,11 +165,14 @@ function ChatView() {
   const { conversations, error, loading, refresh, optimisticRemove } = useConversations(15_000);
   const { data: health, error: healthError } = usePolling<HealthResponse>(api.health, 30_000);
 
+  const connected = !!health && health.languageServers.length > 0;
+
   // ── Hooks ──
   useStartPage(projectSlug);
   const { workspaces, currentWorkspaceUri, isLoaded } = useWorkspaces(
     conversations,
     projectSlug,
+    connected,
   );
   /** A new chat would not belong to the project that is about to appear. */
   const isFindingProject =
@@ -153,7 +181,6 @@ function ChatView() {
   const { draftText, handleDraftChange } = useDraftText(activeId);
   const picker = useImagePicker(chatId ?? null);
   const { settings, updateSettings } = useClientSettings();
-  const connected = !!health && health.languageServers.length > 0;
   const modelChoice = useModelChoice(settings, connected);
 
   // ── Shared threads: only with a server that has them ──
@@ -246,16 +273,26 @@ function ChatView() {
     handleDraftChange("");
     picker.moveTo(id);
   };
-  const handleStarted = ({ id, url }: StartedChat, text?: string) => {
+  const handleStarted = (
+    { id, url }: StartedChat,
+    text?: string,
+    isForNext?: boolean,
+  ) => {
     refresh();
     refreshThreads();
     if (text === undefined) return;
-    moveDraft(id, text);
+    if (!isForNext) moveDraft(id, text);
     navigate(url, { replace: true });
   };
 
   // ── Delete ──
   const [deleting, setDeleting] = useState<Deletable>();
+  // Nothing may cover the page that opens.
+  useNotificationClicks(() => {
+    if (isMobile()) setSidebarOpen(false);
+    setSearching(false);
+    setDeleting(undefined);
+  });
   const handleDeleted = (id: string) => {
     draftStore.delete(id);
     addressStore.delete(id);
@@ -430,6 +467,7 @@ function ChatView() {
             ? antigravityProblem
             : whyUnavailable(environments, newChatAgent)
         }
+        problem={healthError ?? undefined}
         project={project}
         onProjectChange={(name) =>
           navigate(`/${encodeURIComponent(name)}`, { replace: true })

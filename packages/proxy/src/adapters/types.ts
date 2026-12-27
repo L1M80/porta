@@ -224,6 +224,11 @@ export interface AgentAdapter {
     nativeSessionId: string,
     options: ReadSessionOptions,
   ): Promise<SessionHistory | null>;
+  /**
+   * The full path of a folder for a new session. Rejects when it is not there.
+   * Without this, the agent only finds that out when it starts.
+   */
+  checkFolder?(path: string): Promise<string>;
 
   /**
    * Sends the prompt and reports what happens. Never throws: every outcome,

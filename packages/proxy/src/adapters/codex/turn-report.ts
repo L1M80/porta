@@ -41,8 +41,32 @@ export class TurnReport {
         this.show(earlier.message, true);
     }
     this.newest = { message: item, done };
-    this.emitter.setDraft(item.text);
-    if (done && item.phase === "commentary") this.show(item, true);
+    const isStep = done && item.phase === "commentary";
+    this.emitter.setDraft(isStep ? "" : item.text);
+    if (isStep) this.show(item, true);
+  }
+
+  /** Codex tells about a step before it asks whether it may take it. */
+  setWaiting(itemId: string, isWaiting: boolean): void {
+    const status = isWaiting ? "waiting" : "running";
+    for (const [id, item] of this.running) {
+      // A change has a step for each of its files.
+      if (id === itemId || id.startsWith(`${itemId}/`))
+        this.emitter.emit({ type: "activity", id, item: { ...item, status } });
+    }
+  }
+
+  /** The item of a call that has no result yet. */
+  openCall(server: string, tool: string): string | undefined {
+    for (const item of this.items.values()) {
+      if (
+        item.type === "mcpToolCall" &&
+        item.status === "inProgress" &&
+        item.server === server &&
+        item.tool === tool
+      )
+        return item.id;
+    }
   }
 
   write(itemId: string, text: string): void {

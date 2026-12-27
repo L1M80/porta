@@ -138,6 +138,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `PORTA_CORS_ORIGINS` only if a server in front of Porta hides that address, or
   for a name of your own over plain HTTP, such as `http://porta.lan`.
 - When the conversations cannot be loaded, the empty sidebar says why.
+- When the app opens while Porta cannot be reached, it keeps trying and then goes
+  to your project. It used to stay in “No project”. (#156)
+- A link to a file in an answer is plain text. It used to open an empty page.
+  (#156)
+- A new chat starts in the project and the folder for which you wrote its first
+  message, whatever you open in between. When Antigravity does not know the
+  project, you choose a folder first. (#156)
 - The search shows the titles of Antigravity's conversations instead of their IDs,
   and finds them by title. It reads each step only once, so conversations with
   more than 500 steps no longer slow it down by many seconds. (#156)

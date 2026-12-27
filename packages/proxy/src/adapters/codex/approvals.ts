@@ -1,5 +1,6 @@
 /** What Codex asks the human, and how each answer goes back. */
 
+import { existsSync } from "node:fs";
 import type {
   ApprovalAnswer,
   ApprovalOption,
@@ -8,17 +9,21 @@ import type {
   ApprovalResponse,
 } from "../../contract/index.js";
 import { AdapterError } from "../types.js";
+import { fileItem } from "./items.js";
 import type {
   Elicitation,
+  FileChange,
   FormField,
   RequestedPermissions,
   ServerRequest,
 } from "./protocol.js";
-import { limitText } from "../text.js";
+import { diffText, limitText, MAX_CHARS } from "../text.js";
 import { withoutShell } from "./text.js";
 
 export interface PendingApproval {
   request: Omit<ApprovalRequest, "id">;
+  /** The request leaves something out. The steps of the item show more. */
+  isCut?: boolean;
   /** What Codex gets for this answer. Throws when the answer does not fit. */
   resultFor(response: ApprovalResponse): unknown;
 }
@@ -40,11 +45,11 @@ const SKIP: ApprovalOption = { id: "skip", intent: "deny", label: "Skip" };
 /** Undefined when Porta cannot show the request. It then counts as denied. */
 export function toApproval(
   request: ServerRequest,
-  changedFiles: string[],
+  changes: FileChange[],
   /** On the server that the user's own Codex clients use. */
   shared: boolean,
 ): PendingApproval | undefined {
-  const pending = readRequest(request, changedFiles);
+  const pending = readRequest(request, changes);
   // Codex forgets what it was allowed when the session closes. Porta closes it
   // with the answer, but another client can keep it open there.
   return pending && shared ? forWholeSession(pending) : pending;
@@ -86,13 +91,13 @@ function forWholeSession(pending: PendingApproval): PendingApproval {
 
 function readRequest(
   request: ServerRequest,
-  changedFiles: string[],
+  changes: FileChange[],
 ): PendingApproval | undefined {
   switch (request.method) {
     case "item/commandExecution/requestApproval":
       return command(request.params);
     case "item/fileChange/requestApproval":
-      return fileChange(request.params, changedFiles);
+      return fileChange(request.params, changes);
     case "item/permissions/requestApproval":
       return permissions(request.params);
     case "item/tool/requestUserInput":
@@ -167,17 +172,24 @@ function command(
 
 function fileChange(
   { reason, grantRoot }: ParamsOf<"item/fileChange/requestApproval">,
-  files: string[],
+  changes: FileChange[],
 ): PendingApproval {
-  return decision(
+  const isOne = changes.length === 1;
+  const diffs = changes.map((change) => {
+    const diff = diffText(fileItem(change).diff ?? []);
+    return isOne ? diff : `${describeChange(change)}\n${diff}`;
+  });
+  const detail = diffs.join("\n\n");
+  const pending = decision(
     {
       kind: "file_change",
-      title: files.length === 1 ? "Change this file?" : "Change these files?",
-      subject: files.join(", ") || undefined,
+      title: isOne ? "Change this file?" : "Change these files?",
+      subject: changes.map(describeChange).join(", ") || undefined,
       detail: lines(
         reason,
         grantRoot &&
           `This also allows changes in ${grantRoot} for the rest of the session.`,
+        limitText(detail),
       ),
     },
     {
@@ -186,6 +198,17 @@ function fileChange(
       deny: { decision: "decline" },
     },
   );
+  return { ...pending, isCut: detail.length > MAX_CHARS };
+}
+
+function describeChange({ path, kind }: FileChange): string {
+  const { type, move_path: target } = kind;
+  if (type === "delete") return `${path} (delete)`;
+  if (type === "update" && !target) return path;
+  const name = target ? `${path} → ${target}` : path;
+  // Codex also adds or moves a file to the place of one that is there.
+  if (existsSync(target ?? path)) return `${name} (replace)`;
+  return type === "add" ? `${name} (new)` : name;
 }
 
 function permissions(

@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { AccessLevel, AgentCapabilities } from "../../contract/index.js";
 import { hasInName } from "../../name-search.js";
 import { findCommand, type AgentCommand } from "../agent-process.js";
+import { requireFolder } from "../folder.js";
 import { limitImages } from "../turn-images.js";
 import {
   AdapterError,
@@ -317,6 +318,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   // ── Runs ──
 
+  checkFolder(path: string): Promise<string> {
+    return requireFolder(path);
+  }
+
   startRun(request: RunRequest, listener: RunListener): AdapterRun {
     return this.track(
       new ClaudeRun(
@@ -372,13 +377,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const launch = { command: this.command, env: this.env };
     if (!nativeSessionId) {
       const sessionId = randomUUID();
-      const cwd = await existingFolder(request.cwd);
+      const cwd = await requireFolder(request.cwd);
       args.push("--session-id", sessionId);
       return { ...launch, args, cwd, sessionId };
     }
 
     const { transcript, summary } = await this.find(nativeSessionId);
-    const cwd = await existingFolder(summary.cwd ?? request.cwd);
+    const cwd = await requireFolder(summary.cwd ?? request.cwd);
     args.push("--resume", nativeSessionId);
     const windows = await this.windowsOf(nativeSessionId);
     const lastRun = await lastRunAt(transcript.path);
@@ -386,7 +391,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     // last run, or has opened one.
     const isNews = windows.some(({ startedAt }) => startedAt >= lastRun);
     const notice =
-      "This session is also open in another Claude Code window. Claude does not know these messages there until you resume the session in that window.";
+      "This session is also open in another Claude Code window. Claude does not know these messages there. In Porta, it knows both sides. Resume the session in that window before you write there.";
     return {
       ...launch,
       args,
@@ -409,21 +414,4 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     }
     return open.filter(({ isHeadless }) => !isHeadless);
   }
-}
-
-async function existingFolder(cwd: string | undefined): Promise<string> {
-  if (!cwd) {
-    throw new AdapterError(
-      "agent_error",
-      "Choose a project folder for the new session.",
-    );
-  }
-  const info = await stat(cwd).catch(() => undefined);
-  if (!info?.isDirectory()) {
-    throw new AdapterError(
-      "agent_error",
-      `The folder ${cwd} does not exist. Restore it, or start a new session in another folder.`,
-    );
-  }
-  return cwd;
 }

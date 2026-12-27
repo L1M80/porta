@@ -34,6 +34,9 @@ export function pathFromUri(uri: string): string {
 const folderKey = (path: string): string =>
   /^[a-z]:/i.test(path) ? path.replace(/\\/g, "/").toLowerCase() : path;
 
+export const isSameFolder = (one: string, other: string): boolean =>
+  folderKey(one) === folderKey(other);
+
 /** Known project folders on one machine, the last used one first. */
 export function foldersOn(
   environmentId: string,

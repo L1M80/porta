@@ -10,6 +10,9 @@ import {
 import { useAction } from "./useAction";
 import { useAppResume } from "./useAppResume";
 
+/** How often to ask a server that could not be reached. */
+const RETRY_MS = 10_000;
+
 interface View {
   status: "On" | "Off" | "Blocked" | "Unsupported";
   /** What the human has to do before notifications can be switched on. */
@@ -47,6 +50,13 @@ export function useNotifications(): UseNotificationsResult {
       await look();
     });
   }, [view, access, run, look]);
+  // The reason stays on the page until the server answers again.
+  useEffect(() => {
+    if (!problem || access) return;
+    const ask = () => void getPushAccess().then(look, () => {});
+    const timer = setInterval(ask, RETRY_MS);
+    return () => clearInterval(timer);
+  }, [problem, access, look]);
 
   const change = async (isOn: boolean) => {
     await run(async () => {

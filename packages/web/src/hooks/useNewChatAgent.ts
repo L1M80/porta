@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { AgentRef, EnvironmentInfo } from "../contract";
 import { findAgent, LOCAL_ANTIGRAVITY, whyUnavailable } from "../utils/agents";
+import { placeStore } from "./useDraftText";
 
 function suggestAgent(
   environments: EnvironmentInfo[],
@@ -45,10 +46,10 @@ export function useNewChatAgent({
     () => suggestAgent(environments, chosen),
     [environments, chosen],
   );
-  const [draftAgent, setDraftAgent] = useState<AgentRef>();
+  const [draftAgent, setDraftAgent] = useState(() => placeStore.get()?.agent);
   const agent = draftAgent ?? suggested;
-  // A draft can be there before the list of agents, also after a reload.
-  const keepsAgent = isWriting && environments.length > 0;
+  // Somebody can begin to write before the list of agents is there.
+  const keepsAgent = isWriting && (!!draftAgent || environments.length > 0);
   if (keepsAgent !== undefined && keepsAgent !== !!draftAgent) {
     setDraftAgent(keepsAgent ? agent : undefined);
   }

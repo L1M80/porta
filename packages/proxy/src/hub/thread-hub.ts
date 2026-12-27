@@ -183,6 +183,8 @@ interface LiveRun {
   handle?: AdapterRun;
   /** The reader knows that it goes out as soon as the session is free. */
   hasWaited?: boolean;
+  /** The last look has found another client at work in the session. */
+  wasInUse?: boolean;
   cancelRequested: boolean;
   /** Porta lost track of the run and is finding out how it went. */
   lookedUp: boolean;
@@ -1196,8 +1198,15 @@ export class ThreadHub {
     }
     const [session] = sessionOf(participant);
     const seen = session && thread.seen.get(sessionKey(session));
+    const wasInUse = live.wasInUse;
+    live.wasInUse = seen?.isInUse;
     if (seen?.isInUse) {
       this.waitForSession(thread, current, live, busyMs);
+      return;
+    }
+    if (wasInUse) {
+      // The other client can write its last words a moment after it is done.
+      this.beginLater(thread, runId, live, busyMs);
       return;
     }
     const news = new Set(
@@ -2041,15 +2050,18 @@ export class ThreadHub {
   private async prepare(invite: AgentInvite): Promise<PreparedInvite> {
     const adapter = this.agents.find(invite);
     if (!adapter) throw notFound("agent");
-    if (!invite.nativeSessionId) {
-      if (!adapter.capabilities.newSessions) {
-        throw invalid(`${adapter.name} cannot start a new session from Porta.`);
-      }
-      return { invite, adapter };
-    }
+    const { nativeSessionId, cwd } = invite;
+    if (!nativeSessionId && !adapter.capabilities.newSessions)
+      throw invalid(`${adapter.name} cannot start a new session from Porta.`);
     try {
+      if (!nativeSessionId) {
+        // The folder cannot be changed any more once the agent is in a thread.
+        const folder =
+          cwd && adapter.checkFolder ? await adapter.checkFolder(cwd) : cwd;
+        return { invite: { ...invite, cwd: folder }, adapter };
+      }
       const history = await withTimeout(
-        adapter.readSession(invite.nativeSessionId, { limit: IMPORT_TURNS }),
+        adapter.readSession(nativeSessionId, { limit: IMPORT_TURNS }),
         this.timing.importMs,
         adapter.name,
       );

@@ -38,6 +38,9 @@ const POSTED = "Your final reply is posted to the thread for everyone in it.";
 /** Well below the input limit of every supported agent. */
 const MAX_PROMPT_CHARS = 200_000;
 
+/** A command for the agent itself. It only counts at the very beginning. */
+const COMMAND = /^\/[\w:-]+(?:\s|$)/;
+
 export interface PromptInput {
   state: ThreadState;
   participant: Participant;
@@ -104,11 +107,15 @@ export function buildPrompt(input: PromptInput): Prompt {
     input.undelivered?.has(id) ?? false;
   const isMissed = ({ id }: Message) => input.missed?.has(id) ?? false;
   const hasSplit = input.messages.some(isMissed);
-  const isAlone = agentsEver.length === 1 && !hasSplit;
   // Among the human's bare words, an old request would look like a new one.
-  const given = isAlone
-    ? input.messages.filter((message) => !isUndelivered(message))
-    : input.messages;
+  const fresh = input.messages.filter(
+    (message) => !isUndelivered(message) && !isMissed(message),
+  );
+  // What the agent has missed can wait for the next prompt, a command cannot.
+  const isAlone =
+    agentsEver.length === 1 &&
+    (!hasSplit || COMMAND.test(fresh[0]?.text ?? ""));
+  const given = isAlone ? fresh : input.messages;
   const messages = fit(given, triggerId);
   const images = pickImages(messages, triggerId);
   const imageNumbers = new Map(images.map(({ id }, index) => [id, index + 1]));
@@ -159,9 +166,7 @@ export function buildPrompt(input: PromptInput): Prompt {
       `Message ${state.messageNumber(message.id)} from ${nameOf(authorId)}`,
       asked.length > 0 ? ` to ${asked.join(" and ")}` : "",
       isUndelivered(message) ? ", which Porta could not deliver to you" : "",
-      isAddressed && isMissed(message)
-        ? ", which you have dealt with already"
-        : "",
+      isAddressed && isMissed(message) ? ", which you have got already" : "",
       target
         ? `, replying to message ${state.messageNumber(target.id)} from ${nameOf(target.authorId)}`
         : "",
@@ -199,13 +204,17 @@ export function buildPrompt(input: PromptInput): Prompt {
       : [`Answer ${question}. ${POSTED}`];
   if (hasSplit) {
     introduction.push(
-      "This conversation went on in two places, and your session only has one side of it. The messages below bring in the other side. Do not act on them again.",
+      "This conversation went on in two places, and your session only has one side of it. The messages below bring in the other side.",
+    );
+  }
+  const unlessAsked = input.optional ? "" : `, unless ${question} asks for it`;
+  if (hasSplit) {
+    request.push(
+      `Do not act again on what you have got already${unlessAsked}.`,
     );
   }
   if (messages.some(isUndelivered)) {
-    request.push(
-      `Do not act on what Porta could not deliver${input.optional ? "" : `, unless ${question} asks for it`}.`,
-    );
+    request.push(`Do not act on what Porta could not deliver${unlessAsked}.`);
   }
   if (others.length > 0) {
     introduction.push(

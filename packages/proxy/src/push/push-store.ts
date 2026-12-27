@@ -62,7 +62,7 @@ export class PushStore {
     return readDataFile(
       this.file,
       parseFile,
-      "open Porta again on every device",
+      "close Porta on every device and open it again",
     );
   }
 

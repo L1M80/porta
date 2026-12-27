@@ -57,8 +57,14 @@ describe("FolderSelect", () => {
     expect(shownPath()).toBe("/work/website");
   });
 
-  it("keeps a path that is not in the list", () => {
+  it("shows a folder that is not in the list like any other, and lets it be changed", async () => {
     open("/srv/api");
-    expect(pathInput()).toHaveValue("/srv/api");
+    expect(select()).toHaveDisplayValue("api");
+    expect(shownPath()).toBe("/srv/api");
+    expect(pathInput()).toBeNull();
+
+    await userEvent.selectOptions(select(), "Other folder…");
+    await userEvent.type(pathInput()!, "/v2");
+    expect(pathInput()).toHaveValue("/srv/api/v2");
   });
 });

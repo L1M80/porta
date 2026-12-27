@@ -1,0 +1,85 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
+import { useWorkspaces } from "../hooks/useWorkspaces";
+
+const getWorkspaces = vi.spyOn(api, "getWorkspaces");
+const opened = (...names: string[]) => ({
+  workspaceInfos: names.map((name) => ({
+    workspaceUri: `file:///work/${name}`,
+  })),
+});
+const conversation = (name: string, day: number) => ({
+  id: `${name}-${day}`,
+  summary: {
+    lastModifiedTime: `2026-01-0${day}T10:00:00Z`,
+    workspaces: [{ workspaceFolderAbsoluteUri: `file:///work/${name}` }],
+  },
+});
+const conversations = [
+  conversation("mobile", 3),
+  conversation("porta", 8),
+  conversation("website", 7),
+  conversation("porta", 5),
+];
+
+const open = async (project = "porta") => {
+  const { result } = renderHook(() =>
+    useWorkspaces(conversations, project, true),
+  );
+  await act(async () => {});
+  return result;
+};
+
+beforeEach(() => void vi.resetAllMocks());
+
+describe("useWorkspaces", () => {
+  it("puts a project without conversations first, then what was used last", async () => {
+    getWorkspaces.mockResolvedValue(opened("website", "new"));
+    const { current } = await open();
+    expect(current).toEqual({
+      workspaces: ["new", "porta", "website", "mobile"].map((name) => ({
+        uri: `file:///work/${name}`,
+        name,
+      })),
+      currentWorkspaceUri: "file:///work/porta",
+      isLoaded: true,
+    });
+  });
+
+  it("knows the projects of the conversations while Antigravity does not answer", async () => {
+    let fail!: () => void;
+    getWorkspaces.mockReturnValue(
+      new Promise((_, reject) => (fail = () => reject(new Error("offline")))),
+    );
+    const result = await open("new");
+    // The project of the page can still be among those that are open.
+    expect(result.current.isLoaded).toBe(false);
+    await act(async () => fail());
+    expect(result.current.isLoaded).toBe(true);
+    expect(result.current.workspaces[0].name).toBe("porta");
+    expect(result.current.currentWorkspaceUri).toBeUndefined();
+  });
+
+  it("asks once more when Antigravity starts, and does not go by the old answer", async () => {
+    getWorkspaces.mockResolvedValue(opened());
+    const { result, rerender } = renderHook(
+      ({ connected }) => useWorkspaces([], "porta", connected),
+      { initialProps: { connected: false } },
+    );
+    await act(async () => {});
+    expect(result.current).toMatchObject({ workspaces: [], isLoaded: true });
+
+    let answer!: () => void;
+    getWorkspaces.mockReturnValue(
+      new Promise((resolve) => (answer = () => resolve(opened("porta")))),
+    );
+    rerender({ connected: true });
+    expect(result.current.isLoaded).toBe(false);
+    await act(async () => answer());
+    expect(result.current).toMatchObject({
+      currentWorkspaceUri: "file:///work/porta",
+      isLoaded: true,
+    });
+  });
+});

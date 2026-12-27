@@ -42,6 +42,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "standalone");
   Reflect.deleteProperty(navigator, "maxTouchPoints");
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("the switch for notifications", () => {
@@ -217,19 +218,30 @@ describe("the switch for notifications", () => {
     });
   });
 
-  it("waits for a server that cannot be reached", async () => {
-    push.answers["/api/push"] = new TypeError("Failed to fetch");
-    open();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Porta cannot be reached.",
-    );
-    expect(theSwitch()).toBeDisabled();
+  it.each([
+    ["the human comes back to the app", comeBack],
+    ["it has waited for a while", () => vi.advanceTimersByTimeAsync(10_000)],
+  ])(
+    "asks a server that could not be reached again when %s",
+    async (_, act) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      push.answers["/api/push"] = new TypeError("Failed to fetch");
+      open();
+      const problem = await screen.findByRole("alert");
+      expect(problem).toHaveTextContent("Porta cannot be reached.");
+      expect(theSwitch()).toBeDisabled();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(screen.getByRole("alert")).toBe(problem);
 
-    push.answers = {};
-    comeBack();
-    await waitFor(() => expect(theSwitch()).toBeEnabled());
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
+      push.answers = {};
+      await act();
+      await waitFor(() => expect(theSwitch()).toBeEnabled());
+      expect(screen.queryByRole("alert")).toBeNull();
+      push.log.length = 0;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(push.log).toEqual([]);
+    },
+  );
 
   it("asks to update an older server", async () => {
     push.answers["/api/push"] = [404, "404 Not Found"];

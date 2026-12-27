@@ -161,11 +161,13 @@ export function DiscussionBar({
       ) : (
         <>
           <span className="discussion-text">
-            {openQuestion
-              ? `${openQuestion.from} spoke to ${openQuestion.to}.`
-              : discussion
-                ? endOf(discussion)
-                : "Agents answer only when you ask them."}
+            {[
+              discussion && endOf(discussion),
+              openQuestion &&
+                `${openQuestion.from} spoke to ${openQuestion.to}.`,
+            ]
+              .filter(Boolean)
+              .join(" ") || "Agents answer only when you ask them."}
           </span>
           <button
             type="button"

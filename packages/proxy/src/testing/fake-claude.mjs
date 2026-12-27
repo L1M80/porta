@@ -264,8 +264,11 @@ function register(status) {
 
 const unregister = () => fs.rmSync(registry, { force: true });
 process.on("exit", unregister);
+/** A tool that is at work fails when its process has to stop. */
+let failTool = () => {};
 process.on("SIGTERM", () => {
   unregister();
+  failTool();
   setTimeout(() => process.exit(143), 100);
 });
 
@@ -460,7 +463,10 @@ async function use(step) {
     return;
   }
   const reject = (callEnded) => (err) => {
-    giveResult(block.id, REJECTED, true, "User rejected tool use", callEnded);
+    giveResult(block.id, REJECTED, true, "User rejected tool use", {
+      toolDenialKind: "user-rejected",
+      toolCallEnded: callEnded,
+    });
     throw err;
   };
   if (step.ask) {
@@ -468,13 +474,19 @@ async function use(step) {
     permission = await ask(block, step).catch(rejected);
   }
   if ("write" in step) fs.writeFileSync(step.write, step.content);
-  if (step.hang) await untilInterrupted().catch(reject("stopped_during_run"));
+  if (step.hang) {
+    failTool = () => giveResult(block.id, "Exit code 137", true, "Error");
+    // The tool keeps the process alive, also when nobody listens any more.
+    const end = Promise.race([pause(600_000), untilInterrupted()]);
+    await end.catch(reject("stopped_during_run"));
+  }
   if (step.ask && permission.behavior !== "allow") {
     giveResult(
       block.id,
       permission.message,
       true,
       `Error: ${permission.message}`,
+      { toolDenialKind: "permission-rule" },
     );
     return;
   }
@@ -532,8 +544,9 @@ async function ask(block, step) {
   }
 }
 
-/** `callEnded` tells when the human stopped the tool, if at all. */
-function giveResult(id, content, is_error, result, callEnded) {
+/** `refusal` tells who did not let the tool finish, and when. */
+function giveResult(id, content, is_error, result, refusal = {}) {
+  const { toolCallEnded: call_ended } = refusal;
   const message = {
     role: "user",
     content: [{ type: "tool_result", tool_use_id: id, content, is_error }],
@@ -543,13 +556,13 @@ function giveResult(id, content, is_error, result, callEnded) {
     message,
     parent_tool_use_id: null,
     tool_use_result: result,
-    ...(callEnded ? { tool_result_meta: [{ id, call_ended: callEnded }] } : {}),
+    ...(call_ended ? { tool_result_meta: [{ id, call_ended }] } : {}),
   });
   record({
     type: "user",
     message,
     toolUseResult: result,
-    ...(callEnded ? { toolCallEnded: callEnded } : {}),
+    ...refusal,
   });
 }
 

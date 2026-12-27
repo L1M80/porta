@@ -108,6 +108,8 @@ export class ScriptedAdapter implements AgentAdapter {
   onStart: () => void = () => {};
   /** A new session is gone unless its first prompt gets through. */
   forgetsEmptySessions = false;
+  /** Its folders do not have to exist, unless a test says so. */
+  checkFolder: AgentAdapter["checkFolder"];
   currentStatus: AdapterStatus = { state: "ready", version: "1.0.0" };
 
   private readonly live = new Map<

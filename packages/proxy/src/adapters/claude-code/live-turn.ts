@@ -16,7 +16,7 @@ import {
 import {
   afterBackgroundWork,
   isInBackground,
-  toolItem,
+  startedItem,
   withResult,
 } from "./tool-items.js";
 import { UsageCount } from "./usage.js";
@@ -30,9 +30,6 @@ interface LiveTurnOptions {
   onDone: () => void;
   followUpMs: number;
 }
-
-/** The human sees a question itself. The other one looks up its own tools. */
-const NOT_SHOWN: unknown[] = ["AskUserQuestion", "ToolSearch"];
 
 /** Reports what Claude Code prints while it works on one prompt. */
 export class LiveTurn {
@@ -218,7 +215,8 @@ export class LiveTurn {
         this.options.emitter.setDraft(this.texts.join("\n\n"));
       } else if (block.type === "tool_use") {
         this.moveTextToActivity();
-        this.startTool(block);
+        const item = startedItem(block);
+        if (item) this.setItem(asText(block.id), item);
       }
     }
   }
@@ -243,12 +241,6 @@ export class LiveTurn {
   }
 
   // ── Tools ──
-
-  private startTool({ id, name, input }: Json): void {
-    if (NOT_SHOWN.includes(name)) return;
-    const item = toolItem(asText(name), asRecord(input));
-    this.setItem(asText(id), { ...item, status: "running" });
-  }
 
   private onToolResult(line: Json): void {
     const result = asRecord(line.tool_use_result);

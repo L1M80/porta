@@ -48,9 +48,13 @@ const directory: AgentDirectory = {
 describe("InviteDialog", () => {
   const onInvited = vi.fn();
 
-  function open(more: Partial<AgentDirectory> = {}) {
+  function open(
+    more: Partial<AgentDirectory> = {},
+    thread = snapshot().thread,
+  ) {
     const state = fromSnapshot(
       snapshot({
+        thread,
         messages: [
           message("Where do we cache?", 1),
           message("In the store.", 2, { authorId: "codex" }),
@@ -150,6 +154,33 @@ describe("InviteDialog", () => {
     expect(body.nativeSessionId).toBe("review");
     // The session has its own folder.
     expect(body.cwd).toBeUndefined();
+  });
+
+  it("offers first what the agent had here before it left", async () => {
+    const { thread } = snapshot();
+    const [human, codex, claude] = thread.participants;
+    const had = (nativeSessionId: string, one = claude) => ({
+      ...one,
+      leftAt: at(3),
+      agent: { ...one.agent!, nativeSessionId },
+    });
+    open(
+      {},
+      {
+        ...thread,
+        participants: [human, had("review", codex), had("notes"), had("gone")],
+      },
+    );
+    await chooseAgent();
+    const groups = within(
+      screen.getByRole("combobox", { name: "Session" }),
+    ).getAllByRole<HTMLOptGroupElement>("group");
+    expect(
+      groups.map(({ label, textContent }) => [label, textContent]),
+    ).toEqual([
+      ["From this thread", "notes"],
+      ["In porta", "review"],
+    ]);
   });
 
   it("keeps the chosen session while the list goes without it", async () => {

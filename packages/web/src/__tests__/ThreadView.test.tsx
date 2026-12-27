@@ -57,6 +57,9 @@ const participants = (...ids: string[]): ThreadSnapshot["thread"] => ({
   participants: [human, ...ids.map((id) => agent(id))],
 });
 
+/** An agent that somebody has invited since. */
+const reviewer = agent("reviewer", { joinedAt: at(9) });
+
 const question: ThreadSnapshot["approvals"][number] = {
   id: "a1",
   runId: "r1",
@@ -206,7 +209,6 @@ describe("ThreadView", () => {
   });
 
   it("shares what was selected with a new agent, and asks it next", async () => {
-    const reviewer = agent("reviewer");
     vi.mocked(threadsApi.invite).mockResolvedValue({ participant: reviewer });
     openThread();
 
@@ -243,9 +245,7 @@ describe("ThreadView", () => {
 
   /** Invites a third agent. The stream brings it a moment later. */
   const inviteReviewer = async (change: ReturnType<typeof openThread>) => {
-    vi.mocked(threadsApi.invite).mockResolvedValue({
-      participant: agent("reviewer"),
-    });
+    vi.mocked(threadsApi.invite).mockResolvedValue({ participant: reviewer });
     await click("Invite");
     const dialog = within(screen.getByRole("dialog"));
     await userEvent.selectOptions(
@@ -254,32 +254,47 @@ describe("ThreadView", () => {
     );
     await userEvent.click(dialog.getByRole("button", { name: "Invite" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const thread = participants("codex", "claude", "reviewer");
+    const { participants: others, ...rest } = participants("codex", "claude");
+    const thread = { ...rest, participants: [...others, reviewer] };
     act(() => change({ thread }));
     return thread;
   };
 
   it("asks whoever a message names, also right after an invitation", async () => {
-    await inviteReviewer(openThread());
+    const change = openThread();
+    const thread = await inviteReviewer(change);
     await write("@claude is that right?");
     await click("Send");
     expect(post.mock.lastCall![1].to).toEqual(["claude"]);
+    const asked = message("m3", 10, { to: ["claude"] });
+    act(() => change({ thread, messages: [...ANSWERED, asked] }));
 
-    // Codex was asked last. The human takes somebody else, and then names it.
+    // The human takes somebody else instead, and then names it.
     await userEvent.click(recipient("reviewer"));
-    await userEvent.click(recipient("codex"));
-    expect(recipient("codex")).toHaveAttribute("aria-pressed", "false");
-    await write("@codex and you?");
-    expect(recipient("codex")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(recipient("claude"));
+    expect(recipient("claude")).toHaveAttribute("aria-pressed", "false");
+    await write("@claude and you?");
+    expect(recipient("claude")).toHaveAttribute("aria-pressed", "true");
     await click("Send");
-    expect(post.mock.lastCall![1].to).toEqual(["reviewer", "codex"]);
+    expect(post.mock.lastCall![1].to).toEqual(["reviewer", "claude"]);
+  });
+
+  it("leaves it open who answers when agents may join in since the invitation", async () => {
+    const change = openThread();
+    await userEvent.click(recipient("claude"));
+    const thread = await inviteReviewer(change);
+    expect(recipient("reviewer")).toHaveAttribute("aria-pressed", "true");
+    expect(recipient("claude")).toHaveAttribute("aria-pressed", "false");
+    const talk = { ...joining.discussion!, startedAt: at(10) };
+    act(() => change({ thread: { ...thread, discussion: talk } }));
+    expect(recipient("reviewer")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Any agent can answer.")).toBeVisible();
   });
 
   it("goes back to its suggestion when everybody who was chosen has left", async () => {
     const change = openThread({ thread: participants("codex", "claude") });
     const thread = await inviteReviewer(change);
     expect(recipient("reviewer")).toHaveAttribute("aria-pressed", "true");
-    const [reviewer] = thread.participants.slice(-1);
     act(() =>
       change({
         thread: {
@@ -722,6 +737,20 @@ describe("ThreadView", () => {
       clientMessageId: expect.any(String),
       text: "Why?",
       to: ["codex"],
+    });
+  });
+
+  it("knows only who is new when nothing was written before a look at another chat", async () => {
+    const thread = await inviteReviewer(openThread());
+    await replyTo("m1");
+    cleanup();
+    openThread({ thread });
+    await write("Why?");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Why?",
+      to: ["reviewer"],
     });
   });
 

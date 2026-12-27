@@ -63,6 +63,12 @@ const settings = (
 });
 /** What clients answered to the requests of Codex. */
 const answers = () => codex.sent().filter(({ method }) => !method);
+/** How far each step is, and when Codex asks. */
+const stepsOf = ({ events }: RunRecorder) =>
+  events.flatMap((event) => {
+    if (event.type === "approval") return ["asks"];
+    return event.type === "activity" ? (event.item.status ?? []) : [];
+  });
 
 /** Turns that were made later, in another client. */
 const laterTurns = (count: number) =>
@@ -287,6 +293,14 @@ describe("a turn", () => {
     ]);
   });
 
+  it("does not go on writing once a comment is done", async () => {
+    const comment = { say: "I run the tests first.", phase: "commentary" };
+    codex.next(script(comment, { hang: true }));
+    const { recorder } = start(codex.adapter(), codex);
+    await recorder.until(() => recorder.of("activity")[0]);
+    expect(recorder.draft()).toBe("");
+  });
+
   it("keeps an unfinished comment, but not as the answer", async () => {
     codex.next(
       script({ write: "I look at", phase: "commentary" }, { hang: true }),
@@ -415,9 +429,17 @@ describe("a turn", () => {
     expect(codex.prompts()).toHaveLength(1);
   });
 
+  it("starts in the full path of the folder", async () => {
+    codex.next(reply("Done."));
+    const cwd = join(codex.cwd, "/");
+    await start(codex.adapter(), codex, { cwd }).recorder.result();
+    expect(codex.sent("thread/start")[0].params).toEqual({ cwd: codex.cwd });
+  });
+
   it("does not start in a folder that is not there", async () => {
     const adapter = codex.adapter();
     const cwd = join(codex.folder, "gone");
+    await expect(adapter.checkFolder(cwd)).rejects.toThrow(cwd);
     const { recorder } = start(adapter, codex, { cwd });
     expect((await recorder.result()).error?.message).toContain(cwd);
     expect(codex.started()).toEqual([]);
@@ -459,15 +481,87 @@ describe("a request of Codex", () => {
     ]);
   });
 
-  it("names the files that would change", async () => {
+  const deletesNote = (server: string) => ({
+    type: "mcpToolCall",
+    server,
+    tool: "delete_note",
+    status: "completed",
+  });
+  const askToDeleteNote = {
+    item: deletesNote("notes"),
+    ask: {
+      method: "mcpServer/elicitation/request",
+      params: {
+        serverName: "notes",
+        mode: "form",
+        message: "Allow notes to run delete_note?",
+        _meta: { tool_name: "delete_note" },
+      },
+    },
+  };
+
+  it.each([
+    [
+      "a command",
+      { ...askTo("rm -rf dist"), item: command("rm -rf dist"), yes: [] },
+    ],
+    ["a tool of an MCP server", askToDeleteNote],
+  ])("holds %s until it is answered", async (_, step) => {
+    codex.next(script(step, { say: "Done." }));
+    const { run, recorder } = start(codex.adapter(), codex);
+    const { id } = await recorder.approval();
+    expect(stepsOf(recorder)).toEqual(["running", "waiting", "asks"]);
+    await run.respond(id, { optionId: "allow" });
+    await recorder.result();
+    expect(stepsOf(recorder).slice(3)).toEqual(["running", "done"]);
+  });
+
+  it("holds only the call of a tool that it asks about", async () => {
+    codex.next(
+      script(
+        { item: deletesNote("mail"), leaveRunning: true },
+        { item: deletesNote("notes") },
+        askToDeleteNote,
+      ),
+    );
+    const { recorder } = start(codex.adapter(), codex);
+    await recorder.approval();
+    const latest = new Map(
+      recorder.of("activity").map(({ id, item }) => [id, item.status]),
+    );
+    expect([...latest.values()]).toEqual(["running", "done", "waiting"]);
+  });
+
+  it("does not hold a command that only gets some input", async () => {
+    const input = askTo("write_stdin yes", { kind: "writeStdin" });
+    codex.next(script({ ...input, item: command("npm init") }));
+    const { run, recorder } = start(codex.adapter(), codex);
+    const { id } = await recorder.approval();
+    await run.respond(id, { optionId: "allow" });
+    await recorder.result();
+    expect(stepsOf(recorder)).toEqual(["running", "asks", "done"]);
+  });
+
+  it("shows what would change in which files", async () => {
     codex.next(script(askToChangeFiles));
     const { run, recorder } = start(codex.adapter(), codex);
-    const { id, kind, subject } = await recorder.approval();
-    expect({ kind, subject }).toEqual({
+    const { id, kind, subject, detail } = await recorder.approval();
+    expect({ kind, subject, detail }).toEqual({
       kind: "file_change",
       subject:
-        "/work/porta/a.ts, /work/porta/b.ts (delete), /work/porta/c.ts → /home/dev/.bashrc",
+        "/work/porta/a.ts (new), /work/porta/b.ts (delete), /work/porta/c.ts → /home/dev/.bashrc",
+      detail: [
+        "/work/porta/a.ts (new)\n+ one",
+        "/work/porta/b.ts (delete)\n- two",
+        "/work/porta/c.ts → /home/dev/.bashrc\n@@-1 +1\n- three\n+ four",
+      ].join("\n\n"),
     });
+    const shown = recorder.of("activity").slice(-3);
+    expect(shown.map(({ item }) => item.status)).toEqual([
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
 
     await run.respond(id, { optionId: "deny" });
     expect((await recorder.result()).text).toBe("I left them alone.");
@@ -476,6 +570,24 @@ describe("a request of Codex", () => {
       "canceled",
       "canceled",
       "canceled",
+    ]);
+  });
+
+  it("does not take the place of the steps when it cannot show all of it", async () => {
+    const changes = ["a", "b", "c"].map((name) => ({
+      path: `/work/porta/${name}.ts`,
+      kind: { type: "add" },
+      diff: "x\n".repeat(5_000),
+    }));
+    const item = { ...askToChangeFiles.item, changes };
+    codex.next(script({ ...askToChangeFiles, item }));
+    const { recorder } = start(codex.adapter(), codex);
+    expect((await recorder.approval()).detail).toContain("Porta left out");
+    expect(stepsOf(recorder)).toEqual([
+      "running",
+      "running",
+      "running",
+      "asks",
     ]);
   });
 
@@ -1115,7 +1227,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
   it("closes a request that the desktop client answered", async () => {
     await codex.serve();
     const desktop = await desktopSession();
-    codex.next(script(askTo("npm test")));
+    codex.next(script({ ...askTo("npm test"), item: command("npm test") }));
     const { run, recorder } = start(codex.adapter(), codex, {
       nativeSessionId: desktop.sessionId,
     });
@@ -1130,6 +1242,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       "no longer open",
     );
     expect((await recorder.result()).text).toBe("I ran it.");
+    expect(stepsOf(recorder).slice(3)).toEqual(["running", "done"]);
   });
 
   it("leaves a request to the desktop client that Porta does not know", async () => {

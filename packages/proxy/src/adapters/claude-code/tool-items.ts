@@ -20,6 +20,7 @@ import { limitDiff, limitText } from "../text.js";
 import { compare, linesOf, patchLines } from "./diffs.js";
 import {
   asNumber,
+  asRecord,
   asRecords,
   asText,
   contentBlocks,
@@ -48,7 +49,17 @@ export function toolLabel(tool: string): string {
 
 // ── Calls ──
 
-export function toolItem(tool: string, input: Json): ActivityItem {
+/** The human sees a question itself. The other one looks up its own tools. */
+const NOT_SHOWN = new Set(["AskUserQuestion", "ToolSearch"]);
+
+/** What a call shows until it has a result. Undefined when that is nothing. */
+export function startedItem(call: Json): ActivityItem | undefined {
+  const tool = asText(call.name);
+  if (NOT_SHOWN.has(tool)) return undefined;
+  return { ...toolItem(tool, asRecord(call.input)), status: "running" };
+}
+
+function toolItem(tool: string, input: Json): ActivityItem {
   const command = shellCommand(tool, input);
   if (command) return { kind: "command", command };
   if (tool === "Task" || tool === "Agent") return subagent(input);

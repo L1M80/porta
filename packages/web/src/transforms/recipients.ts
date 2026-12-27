@@ -1,6 +1,7 @@
 /** Works out which agents the next message is for. */
 
 import { findMentions } from "../../../proxy/src/hub/addressing.js";
+import { HUMAN_ID } from "../../../proxy/src/hub/thread-state.js";
 import type { Message, Participant } from "../contract";
 
 /** The agents that a text mentions, in the order they joined. */
@@ -12,35 +13,44 @@ export function mentionedIn(text: string, agents: Participant[]): string[] {
 interface Occasion {
   /** The message being answered. */
   repliedTo?: Message;
-  /** An agent that was just invited. The human wants something from it. */
-  invited?: string;
-  /** Agents join in by themselves, so whoever has something to say answers. */
-  isOpen?: boolean;
+  /**
+   * When the human let agents join in by themselves, if they still do. Whoever
+   * has something to say answers then.
+   */
+  openSince?: string;
 }
 
 /**
  * The agents to ask unless the human chooses otherwise: whoever is mentioned,
- * else the author of the message being answered, else an agent that is new,
- * else whoever was asked last. Where any agent can answer, it is nobody in
- * particular instead.
+ * else the author of the message being answered, else an agent that has joined
+ * since the human last did something here, else whoever was asked last. Where
+ * any agent can answer, it is nobody in particular instead.
  */
 export function suggestRecipients(
   text: string,
   agents: Participant[],
   messages: Message[],
-  { repliedTo, invited, isOpen }: Occasion = {},
+  { repliedTo, openSince = "" }: Occasion = {},
 ): string[] {
   const mentioned = mentionedIn(text, agents);
   if (mentioned.length > 0) return mentioned;
   if (agents.some(({ id }) => id === repliedTo?.authorId)) {
     return [repliedTo!.authorId];
   }
-  if (invited) return [invited];
-  if (isOpen) return [];
+
+  const own = messages
+    .filter(({ authorId, native }) => authorId === HUMAN_ID && !native)
+    .reverse();
+  // Without one, the last that the human wrote is older than what is loaded.
+  const { createdAt = "" } = own[0] ?? messages[0] ?? {};
+  const [newest] = agents
+    .filter(({ joinedAt }) => joinedAt > createdAt && joinedAt > openSince)
+    .sort((a, b) => b.joinedAt.localeCompare(a.joinedAt));
+  if (newest) return [newest.id];
+  if (openSince) return [];
 
   const active = new Set(agents.map(({ id }) => id));
-  for (const { authorId, native, to } of [...messages].reverse()) {
-    if (active.has(authorId) || native) continue;
+  for (const { to } of own) {
     const asked = to.filter((id) => active.has(id));
     if (asked.length > 0) return asked;
   }

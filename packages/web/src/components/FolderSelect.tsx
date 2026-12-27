@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ProjectFolder } from "../transforms/projectFolders";
+import { lastPathSegment } from "../utils/workspaceNames";
 import { IconFolder } from "./Icons";
 import { TextField } from "./ui/Field";
 import { Select } from "./ui/Select";
@@ -26,12 +27,16 @@ export function FolderSelect({
   placeholder = "Choose a folder",
 }: Props) {
   const [writing, setWriting] = useState(false);
-  const isKnown = folders.some(({ path }) => path === value);
-  const showInput = allowsOther && (writing || (value !== "" && !isKnown));
+  const showInput = allowsOther && writing;
+  // One from before can be missing in the list, or the list is not there yet.
+  const isMissing = value !== "" && !folders.some(({ path }) => path === value);
+  const listed = isMissing
+    ? [...folders, { name: lastPathSegment(value), path: value }]
+    : folders;
   // Copies of one project, such as worktrees, have the same name.
   const isUnique = (name: string) =>
-    folders.filter((folder) => folder.name === name).length === 1;
-  const options = folders.map(({ name, path }) => ({
+    listed.filter((folder) => folder.name === name).length === 1;
+  const options = listed.map(({ name, path }) => ({
     value: path,
     label: isUnique(name) ? name : `${name} (${path})`,
     short: name,
@@ -52,7 +57,9 @@ export function FolderSelect({
         disabled={!allowsOther && folders.length === 0}
         onChange={(path) => {
           setWriting(path === OTHER);
-          onChange(path === OTHER ? "" : path);
+          if (path !== OTHER) onChange(path);
+          // Somebody goes on writing the path of a folder that is not listed.
+          else if (!isMissing) onChange("");
         }}
       />
       {showInput ? (

@@ -74,7 +74,7 @@ export interface NewChatRequest extends ChatRequest {
   folder?: Partial<ProjectFolder>;
   access: AccessLevel;
   /** The project in the address of the page. */
-  project: string;
+  project?: string;
 }
 
 /** A chat that did not exist when its first message was written. */
@@ -102,7 +102,7 @@ export const newChatOutbox = new Outbox<NewChatRequest, StartedChat>(
     void chatOutbox.send(cascadeId, message);
     return {
       id: cascadeId,
-      url: `/${encodeURIComponent(project)}/${cascadeId}`,
+      url: `/${encodeURIComponent(project ?? "unknown")}/${cascadeId}`,
     };
   },
 );

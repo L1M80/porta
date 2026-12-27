@@ -173,6 +173,21 @@ describe("DiscussionBar", () => {
     expect(bar()).toHaveTextContent(text);
   });
 
+  it.each([
+    ["Codex spoke to Claude Code.", undefined],
+    [
+      "The discussion used all 6 turns. Codex spoke to Claude Code.",
+      { ...active, status: "ended", endReason: "turn_limit", turnsUsed: 6 },
+    ],
+  ] satisfies [string, Discussion | undefined][])(
+    'says "%s" when a question is left over',
+    (text, discussion) => {
+      const openQuestion = { from: "Codex", to: "Claude Code" };
+      show(discussion, false, { openQuestion });
+      expect(bar()).toHaveTextContent(`${text}Let them discuss`);
+    },
+  );
+
   it("pauses, resumes and stops", async () => {
     const { unmount } = show(active);
     await click("Pause");

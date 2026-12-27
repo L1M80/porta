@@ -119,7 +119,8 @@ async function tellThatTheyAreOff(
   await worker
     .showNotification("Notifications are off", {
       body: reason,
-      tag: "porta:on",
+      // As the worker does it, so that only one of "on" and "off" is there.
+      tag: worker.scope,
       icon: `${PORTA_BASE_PATH}icons/icon-192.png`,
       data: { url: new URL(settings, window.location.origin).href },
     })

@@ -59,8 +59,11 @@ and never makes a copy:
   in that window, your message waits until you go on there or close the window.
 - **Claude Code** answers in Porta, as soon as it is done in the other window. That
   window does not show it until you resume the session there. If you write there
-  before that, Claude does not know in that window what was said in Porta. In Porta,
-  it knows both.
+  before that, Claude does not know in that window what was said in Porta, and a
+  later resume brings back only one of the two sides. In Porta, it knows both. For
+  that, Porta adds the other side to your next message. In that message, and in
+  every thread that has had more than one agent, Claude only sees the names of the
+  files that you mention with `@`, and has to open them itself.
 
 A chat with Antigravity becomes a shared thread when you choose **Invite** at the
 top of the chat. Plan mode is only available in the chat itself. To get back to
@@ -75,8 +78,9 @@ Choose **Invite** at the top of a thread. You decide:
   sees an earlier message that you did not share with it. You can share more of
   them later with the **Share with …** button on each message.
 - **Session**: a new one, or one that the agent already has. What such a session
-  contains so far does not appear in the thread. An agent that has left the thread
-  comes back under its old name when you choose the session it had there.
+  contains so far is not added to the thread. An agent that has left the thread
+  comes back under its old name when you choose its session under **From this
+  thread**.
 - **Folder**: where the agent works.
 - **Access**: what it may do without asking you. See [Permissions](#permissions).
 - **Model**: its name as the agent itself writes it. Leave it empty to use the
@@ -200,9 +204,10 @@ your browser send something to that website.
   Look at what the agent did before you ask it again. When it is back, Porta asks how
   its turn ended and adds the answer, at the latest when you open the thread.
 - **Porta restarts.** All threads are still there. Porta looks up every turn that
-  was running in the agent's own session, and adds the answer or says that there
-  is none. If the agent cannot be asked yet, Porta says so and asks it later. A
-  discussion that was going on stays paused until you resume it.
+  was running in the agent's own session. It adds what the agent did and its
+  answer, or says that there is none. If the agent cannot be asked yet, Porta says
+  so and asks it later. A discussion that was going on stays paused until you
+  resume it.
 
 Porta never sends a message to an agent a second time by itself. Choose **Ask
 again** if you want that.

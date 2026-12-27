@@ -80,7 +80,7 @@ describe("when the page starts", () => {
       {
         title: "Notifications are off",
         body: expect.stringMatching(reason),
-        tag: "porta:on",
+        tag: "http://localhost:3000/porta/",
         icon: "/porta/icons/icon-192.png",
         data: { url: "http://localhost:3000/porta/unknown/settings" },
       },

@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import { NEW_CHAT } from "../api/outboxes";
+import type { AgentRef } from "../contract";
 
 /** Persist draft text per cascadeId across re-renders, HMR, and page reloads. */
 const DRAFT_PREFIX = "porta:draft:";
@@ -27,6 +28,37 @@ const draftStore = {
       localStorage.removeItem(DRAFT_PREFIX + key);
     } catch {
       // localStorage can be unavailable in restricted browser contexts.
+    }
+  },
+};
+
+/** Where the chat begins for which somebody is writing. */
+export interface NewChatPlace {
+  /** Missing while Porta knows none. */
+  project?: string;
+  /** Missing while the usual one will do. */
+  agent?: AgentRef;
+  /** Missing while the folder of the project will do. */
+  folder?: { path: string; on: string };
+}
+
+const PLACE = "porta:draft-place";
+
+/** Goes with the text for a new chat, and means nothing without one. */
+export const placeStore = {
+  get(): NewChatPlace | undefined {
+    if (!draftStore.get(NEW_CHAT).trim()) return undefined;
+    try {
+      return JSON.parse(localStorage.getItem(PLACE) ?? "{}");
+    } catch {
+      return {};
+    }
+  },
+  set(place: NewChatPlace): void {
+    try {
+      localStorage.setItem(PLACE, JSON.stringify(place));
+    } catch {
+      // Then the text is not kept either.
     }
   },
 };
