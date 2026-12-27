@@ -40,9 +40,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     try {
       msg = JSON.parse(body).error ?? body;
     } catch {
-      msg = body;
+      // The source of an error page would explain nothing.
+      msg = body.trimStart().startsWith("<")
+        ? `${res.status} ${res.statusText}`.trim()
+        : body;
     }
-    throw new Error(`API ${res.status}: ${msg}`);
+    // The server of the web app says nothing more when Porta does not answer it.
+    throw new Error(`API ${res.status}: ${msg || "Porta cannot be reached."}`);
   }
 
   const contentType = res.headers.get("content-type") ?? "";

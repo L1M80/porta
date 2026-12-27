@@ -54,6 +54,22 @@ describe("api client", () => {
     );
   });
 
+  it.each([
+    ["", "API 502: Porta cannot be reached."],
+    ["<html><h1>nginx</h1></html>", "API 502: 502 Bad Gateway"],
+    ['{"error":"Antigravity is away."}', "API 502: Antigravity is away."],
+  ])("says why a request has failed, also after the answer %j", async (body, reason) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(body, { status: 502, statusText: "Bad Gateway" }),
+      ),
+    );
+
+    const api = await loadApi();
+    await expect(api.conversations()).rejects.toThrow(reason);
+  });
+
   it("keeps same-origin API calls rooted at /api when PORTA_BASE_PATH is set", async () => {
     const fetchStub = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ status: "ok" }), {

@@ -53,6 +53,19 @@ Wildcard binds (`0.0.0.0`, `::`) are rejected by default and require `PORTA_ALLO
 > pnpm --filter @porta/web dev -- --host
 > ```
 
+Every one of these devices can then use your agents. To let in only your own, set
+an access token in `.env`:
+
+```bash
+PORTA_REQUIRE_AUTH=1
+PORTA_ACCESS_TOKEN=<a long random string>
+```
+
+Then open the web UI once on each device with `?access_token=<token>` at the end
+of its address. Use the IP address, or a name like `desktop.local` that you have
+added to `PORTA_ALLOWED_HOSTS` in `.env`. With other names, browsers keep the token
+only over HTTPS.
+
 ## Why Porta?
 
 There are several ways to access a local development environment
@@ -228,8 +241,8 @@ equivalent `wrangler pages deploy` command manually.
 ### 5. Secure your API with Cloudflare Access (Zero Trust)
 
 Complete this step **before starting the tunnel**. Porta's proxy exposes
-conversation, command approval, file, and raw RPC endpoints and does not provide
-its own authentication. CORS is not an authentication boundary.
+conversation, command approval, file, and raw RPC endpoints, and it asks for an
+access token only if you set one. CORS is not an authentication boundary.
 
 Protect **both** your frontend and your API using Cloudflare Access.
 
@@ -258,6 +271,7 @@ In your **Cloudflare Zero Trust** dashboard, under **Access > Applications**, yo
    - `PORTA_API_BASE`: Set this to your exact API URL (e.g., `https://<YOUR_API_SUBDOMAIN>`).
    - `CF_ACCESS_CLIENT_ID`: The Client ID from Step 2.
    - `CF_ACCESS_CLIENT_SECRET`: The Client Secret from Step 2.
+3. If you use `PORTA_REQUIRE_AUTH`, add your `PORTA_ACCESS_TOKEN` in the same way.
 
 **5. Route Frontend Traffic Through the Proxy**
 By default, the Porta frontend tries to fetch the API directly. To force it to use the secure Edge Proxy:
@@ -268,8 +282,10 @@ By default, the Porta frontend tries to fetch the API directly. To force it to u
 > **Backwards Compatibility Note:** If `VITE_API_BASE` is defined, the frontend
 > bypasses the Pages Edge proxy and connects directly to the backend. Use this
 > only for local/LAN development or when the backend has its own authentication;
-> never point it at an unprotected public tunnel. The Edge proxy skips Service
-> Token injection when the `CF_ACCESS_CLIENT_ID` variables are missing.
+> never point it at an unprotected public tunnel. It does not work together with
+> `PORTA_REQUIRE_AUTH`, because the browser keeps the token for the frontend's own
+> address. The Edge proxy skips Service Token injection when the
+> `CF_ACCESS_CLIENT_ID` variables are missing.
 
 ### 6. Start the proxy + named tunnel
 

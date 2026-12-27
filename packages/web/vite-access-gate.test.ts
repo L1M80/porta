@@ -153,6 +153,33 @@ describe("accessGate", () => {
     expect(authenticated.end).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["192.168.1.20:3070", undefined, false],
+    ["[fd7a:115c:a1e0::1]:3070", undefined, false],
+    ["localhost:3070", undefined, false],
+    ["desktop.local:3070", undefined, false],
+    ["192.168.1.20", "https", true],
+    ["desktop.tail1234.ts.net", "https", true],
+    ["porta.example.com", undefined, true],
+    ["porta.example.com:3070", undefined, true],
+  ])(
+    "lets the browser keep the cookie at %s (forwarded as %s)",
+    (host, proto, isSecure) => {
+      const { getMiddleware } = configureGate({
+        enabled: true,
+        token: "secret",
+      });
+      const { res, headers } = response();
+      const visit = request("/?access_token=secret");
+      visit.headers.host = host;
+      if (proto) visit.headers["x-forwarded-proto"] = proto;
+      getMiddleware()(visit, res, vi.fn());
+      expect(String(headers.get("set-cookie")).includes("; Secure;")).toBe(
+        isSecure,
+      );
+    },
+  );
+
   it("treats a malformed cookie as unauthenticated without crashing HTTP", () => {
     const { getMiddleware } = configureGate({
       enabled: true,

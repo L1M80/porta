@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { resolveSafeHomeFilePath } from "../routes/files.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { describe, expect, it, vi } from "vitest";
+import { registerFileRoutes, resolveSafeHomeFilePath } from "../routes/files.js";
 
 describe("resolveSafeHomeFilePath", () => {
   it("allows files under home", () => {
@@ -62,5 +66,31 @@ describe("resolveSafeHomeFilePath", () => {
         true,
       ),
     ).toBeNull();
+  });
+});
+
+describe("GET /api/files", () => {
+  it("serves an image that cannot run scripts when it is opened as a page", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "porta-files-"));
+    vi.stubEnv("HOME", folder);
+    vi.stubEnv("USERPROFILE", folder);
+    try {
+      const file = join(folder, "chart.svg");
+      writeFileSync(file, "<svg xmlns='http://www.w3.org/2000/svg'/>");
+      const app = new Hono();
+      registerFileRoutes(app);
+      const response = await app.request(
+        `/api/files?uri=${encodeURIComponent(file)}`,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/svg+xml");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      const policy = response.headers.get("content-security-policy");
+      expect(policy).toMatch(/^sandbox; default-src 'none';/);
+      expect(await response.text()).toContain("<svg");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
