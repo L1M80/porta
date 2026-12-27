@@ -36,6 +36,11 @@ export interface PromptInput {
   messages: Message[];
   /** Those among them that the human asked before, and that never went out. */
   undelivered?: ReadonlySet<string>;
+  /**
+   * Those that the agent got before, in turns that its session lacks now. This
+   * happens when two clients go on with a session from the same point.
+   */
+  missed?: ReadonlySet<string>;
   /** Nobody asked the agent. It may join in, or pass. */
   optional?: boolean;
   triggerId: string;
@@ -79,9 +84,11 @@ export function buildPrompt(input: PromptInput): Prompt {
   const agentsEver = [...state.participants.values()].filter(
     (p) => p.kind === "agent",
   );
-  const isAlone = agentsEver.length === 1;
   const isUndelivered = ({ id }: Message) =>
     input.undelivered?.has(id) ?? false;
+  const isMissed = ({ id }: Message) => input.missed?.has(id) ?? false;
+  const hasSplit = input.messages.some(isMissed);
+  const isAlone = agentsEver.length === 1 && !hasSplit;
   // Among the human's bare words, an old request would look like a new one.
   const given = isAlone
     ? input.messages.filter((message) => !isUndelivered(message))
@@ -124,7 +131,9 @@ export function buildPrompt(input: PromptInput): Prompt {
   const describe = (message: Message) => {
     const { authorId, replyTo, status, to } = message;
     const target = replyTo && state.message(replyTo.messageId);
-    const isAsked = to.includes(participant.id) && !isUndelivered(message);
+    const isAddressed = to.includes(participant.id);
+    const isAsked =
+      isAddressed && !isUndelivered(message) && !isMissed(message);
     const asked = [
       ...(isAsked ? [participant.id] : []),
       ...to.filter((id) => id !== participant.id),
@@ -133,6 +142,9 @@ export function buildPrompt(input: PromptInput): Prompt {
       `Message ${state.messageNumber(message.id)} from ${nameOf(authorId)}`,
       asked.length > 0 ? ` to ${asked.join(" and ")}` : "",
       isUndelivered(message) ? ", which Porta could not deliver to you" : "",
+      isAddressed && isMissed(message)
+        ? ", which you have dealt with already"
+        : "",
       target
         ? `, replying to message ${state.messageNumber(target.id)} from ${nameOf(target.authorId)}`
         : "",
@@ -171,6 +183,11 @@ export function buildPrompt(input: PromptInput): Prompt {
     : [
         `Answer ${question}. Your final reply is posted to the thread for everyone in it.`,
       ];
+  if (hasSplit) {
+    introduction.push(
+      "This conversation went on in two places, and your session only has one side of it. The messages below bring in the other side. Do not act on them again.",
+    );
+  }
   if (messages.some(isUndelivered)) {
     request.push(
       `Do not act on what Porta could not deliver${input.optional ? "" : `, unless ${question} asks for it`}.`,

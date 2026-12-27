@@ -10,7 +10,6 @@ import type {
   PostMessageRequest,
   ProjectRef,
   RespondToApprovalRequest,
-  RetryRunRequest,
   ShareMessagesRequest,
   ShareSelection,
   ThreadResponse,
@@ -214,13 +213,9 @@ export function threadRoutes(hub: ThreadHub): Hono {
     return c.json({ ok: true });
   });
 
-  app.post("/:id/runs/:runId/retry", async (c) => {
-    const { copy } = await readBody(
-      c,
-      object<RetryRunRequest>({ copy: optional(flag) }),
-    );
+  app.post("/:id/runs/:runId/retry", (c) => {
     const { id, runId } = c.req.param();
-    return c.json({ run: hub.retryRun(id, runId, copy ?? false) });
+    return c.json({ run: hub.retryRun(id, runId) });
   });
 
   app.post("/:id/approvals/:approvalId", async (c) => {

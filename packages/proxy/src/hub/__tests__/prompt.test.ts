@@ -312,6 +312,37 @@ describe("buildPrompt", () => {
     });
   });
 
+  describe("for a session that has split", () => {
+    const state = stateOf(
+      [person, codex],
+      [
+        { authorId: "human", text: "Call it Porta.", to: ["codex"] },
+        { authorId: "codex", text: "Porta it is." },
+        { authorId: "human", text: "What is it called?", to: ["codex"] },
+      ],
+    );
+    const split = prompt(state, codex, { missed: new Set(["m1", "m2"]) });
+
+    it("brings in the other side, as something from before", () => {
+      expect(split.context).toContain("went on in two places");
+      expect(split.context).toContain(
+        "Message 1 from the user, which you have dealt with already:\nCall it Porta.",
+      );
+      expect(split.context).toContain("Message 2 from you:\nPorta it is.");
+      expect(split.context).toContain(
+        "Message 3 from the user to you:\nWhat is it called?",
+      );
+      expect(split.text).toContain("Answer message 3.");
+      expect(whole(split)).not.toContain("ther agents");
+    });
+
+    it("does not make that look like a question later on", () => {
+      expect(questionIn({ prompt: whole(split) }).prompt).toBe(
+        "What is it called?",
+      );
+    });
+  });
+
   it("leaves out the oldest messages when they do not fit", () => {
     const state = stateOf(
       [person, codex],

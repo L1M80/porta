@@ -51,7 +51,7 @@ export type SandboxPolicy =
   | { type: "dangerFullAccess" }
   | { type: "externalSandbox" };
 
-/** What `thread/start`, `thread/resume` and `thread/fork` return. */
+/** What `thread/start` and `thread/resume` return. */
 export interface OpenedThread {
   thread: Thread;
   cwd: string;
@@ -63,6 +63,13 @@ export interface OpenedThread {
   activePermissionProfile?: { id: string } | null;
   /** Only when the request asked for it. */
   initialTurnsPage?: { data: Turn[] } | null;
+}
+
+/** A prompt that waits until its session has nothing else to do. */
+export interface QueuedPrompt {
+  id: string;
+  input: UserInput[];
+  clientUserMessageId: string;
 }
 
 export interface Page<T> {

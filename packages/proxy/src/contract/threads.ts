@@ -138,6 +138,11 @@ export interface Run {
   /** The message the run posted to the thread. */
   replyId?: string;
   error?: RunError;
+  /**
+   * What the human should know while the run goes on, such as what the agent
+   * waits for. Gone when the run has ended.
+   */
+  hint?: string;
   /** Something worth knowing that did not stop the run. */
   notice?: string;
   usage?: TokenUsage;
@@ -145,8 +150,6 @@ export interface Run {
   steps?: number;
   /** The run this one repeats, when the human asked for a retry. */
   retryOf?: string;
-  /** The human chose to go on in a copy of the session. */
-  copy?: boolean;
 }
 
 export interface RunActivity {

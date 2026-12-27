@@ -20,7 +20,6 @@ const codex = {
   handle: "codex",
   capabilities: {
     newSessions: true,
-    copySessions: true,
     searchContent: true,
     accessLevels: true,
   },

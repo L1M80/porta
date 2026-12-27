@@ -114,7 +114,6 @@ function readArguments() {
         version: flag,
         verbose: flag,
         "include-partial-messages": flag,
-        "fork-session": flag,
         "input-format": text,
         "output-format": text,
         "permission-prompt-tool": text,
@@ -178,7 +177,7 @@ const chosenId = args["session-id"];
 if (chosenId && !UUID.test(chosenId)) {
   exit("Error: Invalid session ID. Must be a valid UUID.");
 }
-if (chosenId && resume && !args["fork-session"]) {
+if (chosenId && resume) {
   exit(
     "Error: --session-id with --continue or --resume also needs --fork-session.",
   );
@@ -200,8 +199,7 @@ if (resume && !resumed) {
   exit(reason);
 }
 
-let sessionId =
-  args["fork-session"] || !resume ? (chosenId ?? randomUUID()) : resume;
+let sessionId = resume ?? chosenId ?? randomUUID();
 let transcript =
   sessionId === resume ? resumed : join(projectFolder, `${sessionId}.jsonl`);
 /** ID of the entry that the next one follows. */
@@ -211,9 +209,6 @@ if (resumed) {
     ({ uuid, isSidechain }) => uuid && !isSidechain,
   );
   leaf = messages.at(-1)?.uuid ?? null;
-  if (sessionId !== resume) {
-    for (const entry of messages) store({ ...entry, cwd, sessionId });
-  }
 }
 
 function store(entry) {

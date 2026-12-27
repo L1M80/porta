@@ -114,6 +114,7 @@ const activity = (item: ActivityItem): RunEvent => ({
 
 const events: RunEvent[] = [
   { type: "session", nativeSessionId: "s1", cwd: "/work/porta" },
+  { type: "hint", text: "Codex is still busy in its other window." },
   { type: "accepted", nativeTurnId: "t1" },
   { type: "draft", offset: 3, text: "more" },
   activity(message),
@@ -145,20 +146,20 @@ const session: Required<AdapterSession> = {
   createdAt: at,
   updatedAt: at,
   activity: "unknown",
-  openElsewhere: true,
   snippet: "the match",
 };
 
 const request: Required<RunRequest> = {
   runId: "run_1",
   nativeSessionId: "s1",
-  copy: true,
   cwd: "/work/porta",
   context: "Codex says:\nhi",
   prompt: 'Say "hi"\n',
   images: [{ mimeType: "image/png", data: "iVBORw0KGgo=" }],
   promptId: "p1",
   access: "edit",
+  unasked: true,
+  optional: true,
   model: "large",
 };
 
@@ -193,6 +194,8 @@ describe("the link protocol", () => {
         },
       ],
       truncated: false,
+      isInUse: true,
+      beside: ["t0"],
       revision: "7",
     };
     expect(
@@ -356,7 +359,6 @@ describe("the link protocol", () => {
       handle: "codex",
       capabilities: {
         newSessions: true,
-        copySessions: false,
         searchContent: true,
         accessLevels: false,
       },

@@ -860,9 +860,8 @@ describe("ThreadView", () => {
       runs: [
         run("r1", {
           participantId: "agy",
-          status: "failed",
-          finishedAt: at(6),
-          error: { code: "session_busy", message: "It is still working." },
+          status: "queued",
+          hint: "It is still working.",
         }),
       ],
     });

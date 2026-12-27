@@ -4,18 +4,21 @@ import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentBehavior } from "../../../testing/behavior.js";
 import { RunRecorder } from "../../../testing/adapter-contract.js";
 import { picture } from "../../../testing/pictures.js";
-import {
-  stopUnconfirmed,
-  type AgentAdapter,
-  type RecoverRequest,
-  type RunRequest,
-} from "../../types.js";
+import { stopUnconfirmed } from "../../types.js";
 import { CodexConnection } from "../connection.js";
 import type { OpenedThread } from "../protocol.js";
-import { FakeCodex, start, type Script } from "./fake-codex.js";
+import {
+  askTo,
+  command,
+  FakeCodex,
+  recover,
+  reply,
+  script,
+  start,
+  until,
+} from "./fake-codex.js";
 
 let codex: FakeCodex;
 
@@ -29,24 +32,6 @@ afterEach(async () => {
   await codex.dispose();
 });
 
-const reply = (text: string): AgentBehavior => ({ kind: "reply", text });
-const script = (...steps: object[]): Script => ({ kind: "script", steps });
-const askTo = (command: string, params: object = {}) => ({
-  ask: {
-    method: "item/commandExecution/requestApproval",
-    params: { command, ...params },
-  },
-  yes: [{ say: "I ran it." }],
-  no: [{ say: "I did not run it." }],
-});
-const command = (text: string) => ({
-  type: "commandExecution",
-  command: text,
-  cwd: "/work/porta",
-  status: "completed",
-  aggregatedOutput: "ok",
-  exitCode: 0,
-});
 const askToChangeFiles = {
   item: {
     type: "fileChange",
@@ -65,8 +50,6 @@ const askToChangeFiles = {
   yes: [{ say: "I changed them." }],
   no: [{ say: "I left them alone." }],
 };
-const until = <T>(check: () => T) =>
-  vi.waitFor(check, { timeout: 5_000, interval: 10 });
 /** Settings that a session can have from another client. */
 const settings = (
   sandbox: object,
@@ -123,89 +106,7 @@ const loseAnswer = (send: () => Promise<unknown>, from: CodexConnection) => {
   return answer;
 };
 
-/** Runs one prompt to its end. */
-async function complete(
-  adapter: AgentAdapter,
-  behavior: AgentBehavior | Script,
-  overrides: Partial<RunRequest> = {},
-) {
-  codex.next(behavior);
-  const { recorder, request } = start(adapter, codex, overrides);
-  const result = await recorder.result();
-  return {
-    result,
-    recorder,
-    promptId: request.promptId,
-    sessionId: recorder.of("session")[0].nativeSessionId,
-    turnId: recorder.of("accepted")[0].nativeTurnId,
-  };
-}
-
-function recover(
-  adapter: AgentAdapter,
-  request: Omit<RecoverRequest, "runId">,
-) {
-  const recorder = new RunRecorder();
-  const run = adapter.recoverRun(
-    { runId: "run_1", ...request },
-    recorder.listener,
-  );
-  return { run, recorder };
-}
-
 describe("a session of the user", () => {
-  it("continues in a copy while another client has it open", async () => {
-    const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("Original."));
-    const desktop = await codex.client();
-    await desktop.connection.request("thread/resume", { threadId: sessionId });
-
-    const { recorder } = start(adapter, codex, { nativeSessionId: sessionId });
-    expect(await recorder.result()).toEqual({
-      status: "failed",
-      text: "",
-      error: {
-        code: "session_busy",
-        message:
-          "This session is open in another Codex client. Close it there, or continue in a copy.",
-      },
-    });
-
-    const copy = await complete(adapter, reply("In the copy."), {
-      nativeSessionId: sessionId,
-      copy: true,
-    });
-    expect(copy.result).toMatchObject({
-      status: "completed",
-      text: "In the copy.",
-    });
-    expect(copy.sessionId).not.toBe(sessionId);
-  });
-
-  it.each([
-    ["a goal", { goal: { status: "active" } }],
-    ["queued messages", { queue: [{ id: "q1" }] }],
-  ])(
-    "stays closed when Codex would go on with %s by itself",
-    async (_, changes) => {
-      const adapter = codex.adapter();
-      const { sessionId } = await complete(adapter, reply("One."));
-      codex.edit(sessionId, changes);
-
-      const { recorder } = start(adapter, codex, {
-        nativeSessionId: sessionId,
-      });
-      expect((await recorder.result()).error?.code).toBe("session_busy");
-      expect(codex.sent("thread/resume")).toEqual([]);
-
-      const copy = await complete(adapter, reply("In the copy."), {
-        nativeSessionId: sessionId,
-        copy: true,
-      });
-      expect(copy.result.status).toBe("completed");
-    },
-  );
-
   it.each([
     ["policy", settings({ type: "dangerFullAccess" })],
     [
@@ -214,9 +115,9 @@ describe("a session of the user", () => {
     ],
   ])("gets its own %s back after a run", async (_, usersOwn) => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
     codex.edit(sessionId, { settings: usersOwn });
-    await complete(adapter, reply("Two."), {
+    await codex.complete(adapter, reply("Two."), {
       nativeSessionId: sessionId,
       access: "edit",
       model: "another-model",
@@ -258,15 +159,13 @@ describe("a session of the user", () => {
 describe("access", () => {
   it("lets only the human approve, whatever the user's own settings are", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
-    await complete(adapter, reply("Two."), { nativeSessionId: sessionId });
-    await complete(adapter, reply("Three."), {
+    const { sessionId } = await codex.complete(adapter, reply("One."));
+    await codex.complete(adapter, reply("Two."), {
       nativeSessionId: sessionId,
-      copy: true,
     });
 
     const turns = codex.sent("turn/start");
-    expect(turns).toHaveLength(3);
+    expect(turns).toHaveLength(2);
     for (const { params } of turns) {
       expect(params).toMatchObject({
         approvalsReviewer: "user",
@@ -279,10 +178,10 @@ describe("access", () => {
 
   it("gives write access to the project only with the level for edits", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."), {
+    const { sessionId } = await codex.complete(adapter, reply("One."), {
       access: "ask",
     });
-    await complete(adapter, reply("Two."), {
+    await codex.complete(adapter, reply("Two."), {
       nativeSessionId: sessionId,
       access: "edit",
     });
@@ -324,9 +223,9 @@ describe("access", () => {
     "with the level %s keeps %s",
     async (access, _, usersOwn, approvalPolicy) => {
       const adapter = codex.adapter();
-      const { sessionId } = await complete(adapter, reply("One."));
+      const { sessionId } = await codex.complete(adapter, reply("One."));
       codex.edit(sessionId, { settings: usersOwn });
-      await complete(adapter, reply("Two."), {
+      await codex.complete(adapter, reply("Two."), {
         nativeSessionId: sessionId,
         access,
       });
@@ -348,9 +247,9 @@ describe("access", () => {
     "with the level %s replaces what does not fit",
     async (access, usersOwn, type) => {
       const adapter = codex.adapter();
-      const { sessionId } = await complete(adapter, reply("One."));
+      const { sessionId } = await codex.complete(adapter, reply("One."));
       codex.edit(sessionId, { settings: usersOwn });
-      await complete(adapter, reply("Two."), {
+      await codex.complete(adapter, reply("Two."), {
         nativeSessionId: sessionId,
         access,
       });
@@ -364,7 +263,7 @@ describe("access", () => {
 
 describe("a turn", () => {
   it("tells comments on the work from the answer", async () => {
-    const { result, recorder } = await complete(
+    const { result, recorder } = await codex.complete(
       codex.adapter(),
       script(
         { say: "I look at the tests.", phase: "commentary" },
@@ -405,7 +304,7 @@ describe("a turn", () => {
   });
 
   it("forgets half a message when Codex starts it over", async () => {
-    const { result, recorder } = await complete(
+    const { result, recorder } = await codex.complete(
       codex.adapter(),
       script({ write: "They pa" }, { say: "They pass." }),
     );
@@ -415,7 +314,7 @@ describe("a turn", () => {
 
   it("takes a comment for the answer when there is nothing else", async () => {
     const adapter = codex.adapter();
-    const { result, sessionId } = await complete(
+    const { result, sessionId } = await codex.complete(
       adapter,
       script({ say: "All is well.", phase: "commentary" }),
     );
@@ -426,8 +325,8 @@ describe("a turn", () => {
 
   it("counts the tokens of all its requests, and of no earlier turn", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
-    const { recorder } = await complete(
+    const { sessionId } = await codex.complete(adapter, reply("One."));
+    const { recorder } = await codex.complete(
       adapter,
       script({ item: command("ls") }, { say: "Two." }),
       { nativeSessionId: sessionId },
@@ -448,7 +347,7 @@ describe("a turn", () => {
     "counts the tokens of a subagent as well, in %s",
     async (_, usedBefore) => {
       const steps = [{ item: command("ls") }, { say: "Two files." }];
-      const { recorder } = await complete(
+      const { recorder } = await codex.complete(
         codex.adapter(),
         script({ spawn: steps, usage: usedBefore }, { say: "Two." }),
       );
@@ -462,7 +361,7 @@ describe("a turn", () => {
   );
 
   it("says which command cannot go on after the answer", async () => {
-    const { result, recorder } = await complete(
+    const { result, recorder } = await codex.complete(
       codex.adapter(),
       script(
         { item: command("npm test") },
@@ -484,7 +383,7 @@ describe("a turn", () => {
 
   it("says what to do when Codex is not signed in", async () => {
     const message = "unexpected status 401 Unauthorized: Missing bearer";
-    const { result } = await complete(codex.adapter(), {
+    const { result } = await codex.complete(codex.adapter(), {
       kind: "fail",
       message,
     });
@@ -495,7 +394,7 @@ describe("a turn", () => {
   });
 
   it("goes on after an item it cannot read", async () => {
-    const { result } = await complete(
+    const { result } = await codex.complete(
       codex.adapter(),
       script(
         { item: { type: "collabAgentToolCall", tool: "wait" } },
@@ -507,15 +406,13 @@ describe("a turn", () => {
 
   it("leaves nothing behind when it was canceled before Codex was there", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
     const { run, recorder } = start(adapter, codex, {
       nativeSessionId: sessionId,
-      copy: true,
     });
     await run.cancel();
     expect(await recorder.result()).toEqual({ status: "canceled", text: "" });
     expect(codex.prompts()).toHaveLength(1);
-    expect((await adapter.listSessions({ limit: 5 })).sessions).toHaveLength(1);
   });
 
   it("does not start in a folder that is not there", async () => {
@@ -586,7 +483,7 @@ describe("a request of Codex", () => {
     ["is of a kind", { method: "item/tool/call", params: { tool: "x" } }],
     ["has a form", { method: "item/tool/requestUserInput", params: {} }],
   ])("is refused when it %s that Porta does not know", async (_, ask) => {
-    const { result, recorder } = await complete(
+    const { result, recorder } = await codex.complete(
       codex.adapter(),
       script({ ...askTo(""), ask }),
     );
@@ -599,11 +496,13 @@ describe("a request of Codex", () => {
 describe("a run from before a restart", () => {
   it("is reported from the history, with what Codex did", async () => {
     const before = codex.adapter();
-    const { sessionId, turnId, promptId } = await complete(
+    const { sessionId, turnId, promptId } = await codex.complete(
       before,
       script({ item: command("npm test") }, { say: "They pass." }),
     );
-    await complete(before, reply("Later."), { nativeSessionId: sessionId });
+    await codex.complete(before, reply("Later."), {
+      nativeSessionId: sessionId,
+    });
     await before.close();
 
     const { recorder } = recover(codex.adapter(), {
@@ -627,7 +526,10 @@ describe("a run from before a restart", () => {
 
   it("is found behind all the turns that came later", async () => {
     const adapter = codex.adapter();
-    const { sessionId, promptId } = await complete(adapter, reply("Done."));
+    const { sessionId, promptId } = await codex.complete(
+      adapter,
+      reply("Done."),
+    );
     codex.edit(sessionId, ({ turns }) => ({
       turns: [...turns, ...laterTurns(230)],
     }));
@@ -665,9 +567,26 @@ describe("a run from before a restart", () => {
     });
   });
 
+  it("can also be sent again with a Codex that has no queues yet", async () => {
+    const adapter = codex.adapter();
+    const { sessionId } = await codex.complete(adapter, reply("Done."));
+    codex.forget("thread/queue/", "thread/goal/");
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId: sessionId,
+      promptId: "never-sent",
+    });
+    expect((await recorder.result()).error?.message).toContain(
+      "You can send it again.",
+    );
+    const { result } = await codex.complete(adapter, reply("Again."), {
+      nativeSessionId: sessionId,
+    });
+    expect(result.text).toBe("Again.");
+  });
+
   it("is not offered again when Codex had it", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("Done."));
+    const { sessionId } = await codex.complete(adapter, reply("Done."));
     // The user can have taken the turn back in another client.
     const { recorder } = recover(adapter, {
       nativeSessionId: sessionId,
@@ -682,7 +601,10 @@ describe("a run from before a restart", () => {
 
   it("starts nothing any more when Porta stops at once", async () => {
     const before = codex.adapter();
-    const { sessionId, promptId } = await complete(before, reply("Done."));
+    const { sessionId, promptId } = await codex.complete(
+      before,
+      reply("Done."),
+    );
     await before.close();
     const after = codex.adapter();
     const { recorder } = recover(after, {
@@ -696,7 +618,10 @@ describe("a run from before a restart", () => {
 
   it("is found in a session that an older Codex made", async () => {
     const adapter = codex.adapter();
-    const { sessionId, promptId } = await complete(adapter, reply("Done."));
+    const { sessionId, promptId } = await codex.complete(
+      adapter,
+      reply("Done."),
+    );
     codex.edit(sessionId, { legacy: true });
     const { recorder } = recover(adapter, {
       nativeSessionId: sessionId,
@@ -750,13 +675,22 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
         threadId: thread.id,
         input: [{ type: "text", text }],
       });
-    return { ...desktop, sessionId: thread.id, prompt };
+    /** Before that, Codex does not say that it is busy. */
+    const turnHasBegun = () =>
+      until(async () => {
+        const { thread: now } = await desktop.connection.request<OpenedThread>(
+          "thread/read",
+          { threadId: thread.id },
+        );
+        expect(now.status.type).toBe("active");
+      });
+    return { ...desktop, sessionId: thread.id, prompt, turnHasBegun };
   }
 
   it("continues a session under the eyes of the desktop client", async () => {
     await codex.serve();
     const desktop = await desktopSession();
-    const { result } = await complete(
+    const { result } = await codex.complete(
       codex.adapter(),
       reply("From the phone."),
       {
@@ -791,8 +725,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     });
     expect((await recorder.result()).error).toEqual({
       code: "session_busy",
-      message:
-        "Codex is still working in this session. Wait until it is done, or continue in a copy.",
+      message: "Codex is still working in this session.",
     });
     expect(codex.prompts()).toEqual(["A long task"]);
   });
@@ -855,9 +788,9 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
   it("lets go of a session, also for the next run that follows at once", async () => {
     await codex.serve();
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
     // The server is still closing the session now.
-    const next = await complete(adapter, reply("Two."), {
+    const next = await codex.complete(adapter, reply("Two."), {
       nativeSessionId: sessionId,
     });
     expect(next.result.text).toBe("Two.");
@@ -990,6 +923,41 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     );
   });
 
+  it("does not take the next turn for its own while the prompt still waits", async () => {
+    await codex.serve();
+    const desktop = await desktopSession();
+    codex.next(script({ say: "Something long.", pauseUntil: "test/goOn" }));
+    await desktop.prompt("A long task");
+    await desktop.connection.request("thread/queue/add", {
+      threadId: desktop.sessionId,
+      input: [{ type: "text", text: "Something else" }],
+      clientUserMessageId: "the-user's",
+    });
+    const before = codex.adapter();
+    const { request } = start(before, codex, {
+      nativeSessionId: desktop.sessionId,
+      prompt: "From the phone",
+    });
+    await until(() => expect(codex.queue(desktop.sessionId)).toHaveLength(2));
+    // Codex shortens the session, so it does not show the message of this turn.
+    codex.next({ ...script({ say: "Private." }), prepareUntil: "test/goOn" });
+    desktop.connection.request("test/goOn", {}).catch(() => {});
+    await until(() =>
+      expect(codex.queue(desktop.sessionId)).toEqual(["From the phone"]),
+    );
+    await desktop.turnHasBegun();
+    await before.close();
+
+    const { recorder } = recover(
+      codex.adapter({ timing: { lookMs: 10, quietMs: 150 } }),
+      { nativeSessionId: desktop.sessionId, promptId: request.promptId },
+    );
+    await recorder.until(() => recorder.of("hint")[0]);
+    codex.next(reply("For the phone."));
+    desktop.connection.request("test/goOn", {}).catch(() => {});
+    expect((await recorder.result()).text).toBe("For the phone.");
+  });
+
   describe("with a turn that has only just begun", () => {
     async function restartEarly(text: string) {
       await codex.serve();
@@ -999,24 +967,16 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
         ...script({ say: text }),
         prepareUntil: "thread/resume",
       });
-      const turnHasBegun = () =>
-        until(async () => {
-          const { thread } = await desktop.connection.request<OpenedThread>(
-            "thread/read",
-            { threadId: desktop.sessionId },
-          );
-          expect(thread.status.type).toBe("active");
-        });
-      return { desktop, turnHasBegun };
+      return desktop;
     }
 
     it("waits until it is clear that the turn is its own", async () => {
-      const { desktop, turnHasBegun } = await restartEarly("Done.");
+      const desktop = await restartEarly("Done.");
       const before = codex.adapter();
       const { recorder: lost, request } = start(before, codex, {
         nativeSessionId: desktop.sessionId,
       });
-      await turnHasBegun();
+      await desktop.turnHasBegun();
       await before.close();
       expect(lost.of("accepted")).toEqual([]);
 
@@ -1032,9 +992,9 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     });
 
     it("leaves a turn alone that is not its own", async () => {
-      const { desktop, turnHasBegun } = await restartEarly("Private.");
+      const desktop = await restartEarly("Private.");
       await desktop.prompt("Something else");
-      await turnHasBegun();
+      await desktop.turnHasBegun();
       const { run, recorder } = recover(codex.adapter(), {
         nativeSessionId: desktop.sessionId,
         promptId: "unknown",
@@ -1196,7 +1156,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
 
   it("refuses such a request when no other client answers", async () => {
     await codex.serve();
-    const { result } = await complete(
+    const { result } = await codex.complete(
       codex.adapter({ timing: { answerMs: 50 } }),
       script({ ...askTo(""), ask: { method: "item/tool/call", params: {} } }),
     );
@@ -1246,7 +1206,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     mkdirSync(folder);
     const controlSocket = join(folder, "s");
     symlinkSync(codex.controlSocket, controlSocket);
-    const { result } = await complete(
+    const { result } = await codex.complete(
       codex.adapter({ controlSocket }),
       reply("Found."),
     );
@@ -1257,7 +1217,10 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
   it("is not needed when only its socket file is left", async () => {
     (await codex.serve()).kill();
     await until(() => expect(codex.running()).toEqual([]));
-    const { result } = await complete(codex.adapter(), reply("On my own."));
+    const { result } = await codex.complete(
+      codex.adapter(),
+      reply("On my own."),
+    );
     expect(result.text).toBe("On my own.");
   });
 
@@ -1265,7 +1228,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     const silent = createServer().listen(codex.controlSocket);
     try {
       const adapter = codex.adapter({ timing: { joinMs: 50 } });
-      const { result } = await complete(adapter, reply("On my own."));
+      const { result } = await codex.complete(adapter, reply("On my own."));
       expect(result.text).toBe("On my own.");
     } finally {
       silent.close();
@@ -1302,8 +1265,8 @@ describe("the process for lookups", () => {
 
   it("finds a session by the name that the user gave it", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
-    await complete(adapter, reply("Two."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
+    await codex.complete(adapter, reply("Two."));
     const before = await adapter.readSession(sessionId, { limit: 1 });
     codex.edit(sessionId, { name: "Release plan" });
 
@@ -1324,10 +1287,10 @@ describe("the process for lookups", () => {
   it("finds what was said in one project only", async () => {
     const adapter = codex.adapter();
     const text = "We chose plain files.";
-    const { sessionId } = await complete(adapter, reply(text));
+    const { sessionId } = await codex.complete(adapter, reply(text));
     const other = join(codex.folder, "other");
     mkdirSync(other);
-    await complete(adapter, reply(text), { cwd: other });
+    await codex.complete(adapter, reply(text), { cwd: other });
 
     const { sessions } = await adapter.listSessions({
       limit: 5,
@@ -1341,7 +1304,7 @@ describe("the process for lookups", () => {
 
   it("reads a session whose turns were all taken back", async () => {
     const adapter = codex.adapter();
-    const { sessionId: nativeSessionId } = await complete(
+    const { sessionId: nativeSessionId } = await codex.complete(
       adapter,
       reply("One."),
     );
@@ -1352,13 +1315,15 @@ describe("the process for lookups", () => {
       turns: [],
       truncated: false,
     });
-    const next = await complete(adapter, reply("Two."), { nativeSessionId });
+    const next = await codex.complete(adapter, reply("Two."), {
+      nativeSessionId,
+    });
     expect(next.result).toEqual({ status: "completed", text: "Two." });
   });
 
   it("reads more turns than Codex returns at once", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
     const turns = laterTurns(120);
     codex.edit(sessionId, { turns });
 
@@ -1373,7 +1338,7 @@ describe("the process for lookups", () => {
 
   it("reads everything that the user wrote during one turn", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
     const said = (id: string, text: string) => ({
       type: "userMessage",
       id,
@@ -1420,7 +1385,7 @@ describe("the process for lookups", () => {
 
   it("finds the pictures that the user picked in Codex itself", async () => {
     const adapter = codex.adapter();
-    const { sessionId } = await complete(adapter, reply("One."));
+    const { sessionId } = await codex.complete(adapter, reply("One."));
     const file = (name: string, savedAt: number) => {
       const path = join(codex.folder, `${name}.png`);
       writeFileSync(path, picture(name));

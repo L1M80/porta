@@ -184,11 +184,6 @@ export interface ShareMessagesRequest {
 }
 
 /** POST /api/threads/:id/runs/:runId/retry */
-export interface RetryRunRequest {
-  /** Continue in a copy of the session. For a run that failed as busy. */
-  copy?: boolean;
-}
-
 export interface RetryRunResponse {
   run: Run;
 }

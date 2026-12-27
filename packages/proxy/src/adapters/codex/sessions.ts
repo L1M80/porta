@@ -203,6 +203,30 @@ function isRunning(turn: Turn, thread: Thread): boolean {
   );
 }
 
+/** A turn that another process works on looks as if it was broken off. */
+export const hasEnded = ({ status, completedAt }: Turn): boolean =>
+  status === "completed" ||
+  status === "failed" ||
+  (status === "interrupted" && completedAt !== null);
+
+/** The newest turn, and whether another process seems to work on it. */
+export async function newestTurn(
+  codex: CodexConnection,
+  threadId: string,
+): Promise<{ thread: Thread; turn?: Turn; isRunning: boolean }> {
+  const [{ thread }, { data }] = await Promise.all([
+    codex.request<{ thread: Thread }>("thread/read", { threadId }),
+    codex.request<Page<Turn>>("thread/turns/list", {
+      threadId,
+      itemsView: "summary",
+      limit: 1,
+    }),
+  ]);
+  const turn = data.at(0);
+  const isAtWork = turn !== undefined && isRunning(turn, thread);
+  return { thread, turn, isRunning: isAtWork };
+}
+
 function toTurn(turn: Turn, running: boolean): SessionTurn {
   return {
     id: turn.id,

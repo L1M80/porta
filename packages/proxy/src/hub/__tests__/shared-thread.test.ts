@@ -64,16 +64,21 @@ describe("a thread with one agent", () => {
     });
   });
 
-  it("shows what the agent has to say about its work", async () => {
-    const { startRun } = codex;
-    codex.startRun = (request, listener) =>
-      startRun.call(codex, request, (event) => {
-        if (event.type === "finished") event.result.notice = "I was cut short.";
-        listener(event);
-      });
-    const thread = await startWithCodex();
-    expect(thread.runs[0].notice).toBe("I was cut short.");
-  });
+  it.each(["completed", "failed", "canceled"] as const)(
+    "shows what the agent has to say about work that is %s",
+    async (status) => {
+      const { startRun } = codex;
+      const notice = "I was cut short.";
+      codex.startRun = (request, listener) =>
+        startRun.call(codex, request, (event) => {
+          if (event.type === "finished")
+            Object.assign(event.result, { status, notice });
+          listener(event);
+        });
+      const thread = await startWithCodex();
+      expect(thread.runs[0]).toMatchObject({ status, notice });
+    },
+  );
 
   it("continues in the same native session", async () => {
     const thread = await startWithCodex();
@@ -559,7 +564,7 @@ describe("several clients", () => {
     };
     const thread = await startWithCodex("m1");
     for (const text of ["m2", "m3"]) thread.post(text, { to: [] });
-    hub.retryRun(thread.id, thread.runs[0].id, false);
+    hub.retryRun(thread.id, thread.runs[0].id);
     await thread.settled();
     const { messages, runs } = hub.snapshot(thread.id, 1);
     expect(messages.map(({ text }) => text)).toEqual(["m3"]);

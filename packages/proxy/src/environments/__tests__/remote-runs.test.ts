@@ -695,14 +695,10 @@ describe("a run on another machine", () => {
       expect(agent.started).toHaveLength(1);
     });
 
-    it.each([
-      ["a new session", {}],
-      ["a copy", { nativeSessionId: "s1", copy: true }],
-    ])("does not guess when %s has no ID yet", async (_case, overrides) => {
+    it("does not guess when a new session has no ID yet", async () => {
       await connect();
-      agent.addSession({ id: "s1" });
       laptop.network.losesAnswers = true;
-      const { recorder } = start(runRequest(overrides));
+      const { recorder } = start(runRequest());
       await agent.turn();
       await interrupt();
       await laptop.host.close();

@@ -9,7 +9,7 @@ import type {
 } from "../../contract";
 import { cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
-import { findAgent, otherMachine } from "../../utils/agents";
+import { otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
 import { AuthorLabel } from "./AuthorLabel";
 import { RunDetails } from "./RunDetails";
@@ -56,7 +56,6 @@ export const History = memo(function History({
   const ending = (run: Run) => {
     const participant = people.get(run.participantId)!;
     const isActive = activeAgents([participant]).length > 0;
-    const agent = findAgent(environments, participant.agent!)?.agent;
     return (
       <>
         <RunDetails
@@ -70,7 +69,6 @@ export const History = memo(function History({
           run={run}
           name={participant.name}
           canRetry={isActive && !askedAgain.has(run.id)}
-          canCopy={agent?.capabilities.copySessions ?? false}
           ownChat={ownChatUrl(thread, participant.agent!)}
         />
       </>

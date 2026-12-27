@@ -32,6 +32,10 @@ const TIMING = {
   statusMs: 30_000,
   /** How long Codex may take to stop a turn, and to let go of a session. */
   graceMs: 5_000,
+  /** How often to look what another client does with a prompt. */
+  lookMs: 1_000,
+  /** After this long without news, Porta checks whether that client is there. */
+  quietMs: 20_000,
   /**
    * How long another client may take to answer what Porta cannot show. Tools of
    * the desktop client can be slow, and refusing would make them fail.
@@ -57,7 +61,6 @@ export class CodexAdapter implements AgentAdapter {
   readonly handle = "codex";
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
-    copySessions: true,
     searchContent: true,
     accessLevels: true,
   };
@@ -66,6 +69,8 @@ export class CodexAdapter implements AgentAdapter {
   private readonly lookup: LookupProcess;
   private readonly servers: CodexServers;
   private readonly runs = new Set<CodexRun>();
+  /** Sessions whose other client may get prompts that are not the human's. */
+  private readonly mayPassOn = new Set<string>();
   private checked: { at: number; status: Promise<AdapterStatus> } | undefined;
 
   constructor(options: CodexAdapterOptions = {}) {
@@ -136,6 +141,7 @@ export class CodexAdapter implements AgentAdapter {
       },
       this.servers,
       this.timing,
+      this.mayPassOn,
     );
     this.runs.add(run);
     return run;

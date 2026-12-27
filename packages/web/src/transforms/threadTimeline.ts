@@ -33,6 +33,10 @@ export const isOffer = ({ automatic, optional }: Run): boolean =>
 export const hasPassed = ({ automatic, optional, status, replyId }: Run) =>
   (automatic || !!optional) && status === "completed" && !replyId;
 
+/** Porta has not asked the agent after all. The notice says why. */
+const wasNotNeeded = ({ status, startedAt, notice }: Run): boolean =>
+  status === "canceled" && !startedAt && !!notice;
+
 /** The turn that ended last, apart from those that nobody waited for. */
 export function lastEnded({ messages, runs }: ThreadState): Run | undefined {
   const newest = messages.at(-1);
@@ -45,6 +49,7 @@ export function lastEnded({ messages, runs }: ThreadState): Run | undefined {
       (run) =>
         run.finishedAt &&
         !hasPassed(run) &&
+        !wasNotNeeded(run) &&
         (run.replyId || run.status === "canceled" || isAwaited(run)),
     )
     .sort((a, b) => a.finishedAt!.localeCompare(b.finishedAt!))
@@ -57,6 +62,7 @@ export function outcomeOf(run: Run, name: string): string | undefined {
     return `${run.error.message} To go on, remove ${name} from this thread and invite it again.`;
   }
   if (run.error) return run.error.message;
+  if (wasNotNeeded(run)) return undefined;
   if (run.status === "canceled") return `You stopped ${name}.`;
   if (run.status !== "completed") return `${name} did not finish.`;
   if (hasPassed(run)) return `${name} had nothing to add.`;

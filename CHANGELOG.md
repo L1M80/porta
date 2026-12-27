@@ -15,9 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   restart, and a turn that could not be finished says so instead of being
   repeated. See [Shared threads](docs/threads.md). (#156)
 - Codex and Claude Code can be used next to Antigravity. Porta lists their
-  sessions, goes on with them, streams their answers, and passes their
-  permission requests on to you. Both are off until you set
-  `PORTA_AGENTS=antigravity,codex,claude-code`. (#156)
+  sessions, goes on with them, even while they are open in a terminal or an
+  editor, streams their answers, and passes their permission requests on to you.
+  Both are off until you set `PORTA_AGENTS=antigravity,codex,claude-code`. (#156)
 - The search covers threads and the sessions of all agents, by title, project
   and text. It says when it could not look everywhere. (#156)
 - Agents can answer each other when you allow it, up to a limit of turns and

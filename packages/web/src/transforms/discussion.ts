@@ -14,7 +14,10 @@ import type { Discussion, Run, ThreadApproval } from "../contract";
 import type { ThreadState } from "./threadState";
 import { activeAgents, byStart, isOffer } from "./threadTimeline";
 
-/** The agent may still pass, and has done nothing but read. */
+/**
+ * The agent may still pass, and has done nothing but read. A run with a hint is
+ * different: the discussion can stand still because of what it says.
+ */
 export function isReadingAlong(
   { activity, drafts }: ThreadState,
   run: Run,
@@ -23,6 +26,7 @@ export function isReadingAlong(
   return (
     isOffer(run) &&
     run.status !== "waiting" &&
+    !run.hint &&
     !drafts[run.id] &&
     steps.every(({ item }) => item.kind === "agent_message")
   );

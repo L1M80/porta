@@ -122,28 +122,31 @@ export class ClaudeRun implements AdapterRun {
   private conclude(launch: Launch, exitReason: string): RunResult {
     this.live?.turn.close(this.halted?.status ?? "interrupted");
     const text = this.emitter.draft.trimEnd();
+    const notice = this.noticeFor(launch);
     const result = this.live?.turn.result;
     if (result?.subtype === "success" && !result.is_error) {
       const answer = asText(result.result).trimEnd();
+      const tooLate =
+        this.halted && "The answer was complete before the agent was stopped.";
       return {
         status: "completed",
         // The result only has the last block of the text. A command that
         // Claude Code handles itself has no text apart from the result.
         text: text.endsWith(answer) ? text : answer,
-        notice: this.noticeFor(launch),
+        notice: [tooLate, notice].filter(Boolean).join(" ") || undefined,
       };
     }
-    if (this.halted) return { ...this.halted, text };
+    if (this.halted) return { ...this.halted, text, notice };
     const problem = result ? explain(result) : this.explainExit(exitReason);
-    return { status: "failed", text, error: toRunError(problem) };
+    return { status: "failed", text, error: toRunError(problem), notice };
   }
 
+  /** What the human has to know, however the run ended. */
   private noticeFor(launch: Launch): string | undefined {
-    if (this.halted)
-      return "The answer was complete before the agent was stopped.";
-    return this.sessionId === launch.sessionId
-      ? launch.notice
-      : "Claude Code started an empty session. It no longer knows what was said before.";
+    if (this.sessionId !== launch.sessionId)
+      return "Claude Code started an empty session. It no longer knows what was said before.";
+    // With the prompt in the session, the next run does not say it again.
+    return this.emitter.promptAccepted ? launch.notice : undefined;
   }
 
   private explainExit(reason: string): Error {

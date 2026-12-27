@@ -27,6 +27,7 @@ import type {
   Attachment,
   CreateThreadRequest,
   CreateThreadResponse,
+  Discussion,
   DiscussionRequest,
   InviteRequest,
   Message,
@@ -135,6 +136,8 @@ export interface HubTiming {
   retryMs: number;
   /** What a run uses is not saved more often than this while it works. */
   usageMs: number;
+  /** How often to look whether a session is free that another client uses. */
+  busyMs: number;
 }
 
 const DEFAULT_TIMING: HubTiming = {
@@ -145,7 +148,10 @@ const DEFAULT_TIMING: HubTiming = {
   refreshMs: 3_000,
   retryMs: 5_000,
   usageMs: 60_000,
+  busyMs: 2_000,
 };
+/** Asking the agent itself takes more, so that is done less and less often. */
+const MAX_BUSY_MS = 60_000;
 
 export interface ThreadHubOptions {
   dataFolder: string;
@@ -162,6 +168,8 @@ const LOOK_UP_MS = 10_000;
 /** A run in progress, with the parts that are not worth an event each. */
 interface LiveRun {
   handle?: AdapterRun;
+  /** The reader knows that it goes out as soon as the session is free. */
+  hasWaited?: boolean;
   cancelRequested: boolean;
   /** Porta lost track of the run and is finding out how it went. */
   lookedUp: boolean;
@@ -175,6 +183,10 @@ interface LiveRun {
   sentDraft: string;
   draftTimer?: ReturnType<typeof setTimeout>;
   cancelTimer?: ReturnType<typeof setTimeout>;
+  /** Set while the run waits to be started, or to be tried again. */
+  waitTimer?: ReturnType<typeof setTimeout>;
+  /** How often the agent has said that another client uses its session. */
+  refusals: number;
   /** How it ended, until that is on disk. */
   result?: RunResult;
   /** The result is Porta's own. The agent can still report a better one. */
@@ -194,6 +206,15 @@ interface LiveRun {
   promptChars: number;
 }
 
+/** What the last look at an agent's own session has shown. */
+interface SeenSession {
+  revision: string;
+  /** Another client is at work in it. */
+  isInUse: boolean;
+  /** Turns that the agent's next run will not know. */
+  beside: ReadonlySet<string>;
+}
+
 interface LiveThread {
   id: string;
   state: ThreadState;
@@ -202,8 +223,7 @@ interface LiveThread {
   live: Map<string, LiveRun>;
   /** Runs that Porta gave up on, while their agents may still report. */
   late: Map<string, LiveRun>;
-  /** Per native session: the last revision that was read. */
-  revisions: Map<string, string>;
+  seen: Map<string, SeenSession>;
   /** Per participant: when its session was last checked, on a steady clock. */
   checkedAt: Map<string, number>;
   /** Runs that were looked up again since their agents were last away. */
@@ -672,8 +692,14 @@ export class ThreadHub {
         : []),
     );
     this.updateBindings(thread);
+    // With the discussion, the answers end that others still wait to give.
+    const isOver = (run: Run) =>
+      run.participantId === participantId ||
+      (discussion?.status === "ended" &&
+        run.automatic &&
+        run.status === "queued");
     // The last one first. Else the end of one would start the next.
-    const open = thread.state.runsOf(participantId).filter(isUnfinished);
+    const open = thread.state.unfinishedRuns().filter(isOver);
     await Promise.all(
       open.reverse().map(({ id }) =>
         this.stopRun(thread, id).catch((err) =>
@@ -798,6 +824,10 @@ export class ThreadHub {
     runId: string,
     live: LiveRun,
   ): Promise<void> {
+    if (live.waitTimer) {
+      this.finish(thread, runId, { status: "canceled", text: "" });
+      return;
+    }
     // Not sent yet, then `begin` looks at the flag. Or it has just ended.
     if (!live.handle || live.result) return;
     const run = thread.state.runs.get(runId)!;
@@ -819,7 +849,7 @@ export class ThreadHub {
   }
 
   /** Asks again. Only ever because the human wants to. */
-  retryRun(threadId: string, runId: string, copy: boolean): Run {
+  retryRun(threadId: string, runId: string): Run {
     const thread = this.require(threadId);
     const { state } = thread;
     const run = state.runs.get(runId);
@@ -837,20 +867,11 @@ export class ThreadHub {
     if (state.runsOf(participant.id).some(isUnfinished)) {
       throw conflict("agent_busy", `${participant.name} is already working.`);
     }
-    if (
-      copy &&
-      !this.agents.find(participant.agent!)?.capabilities.copySessions
-    ) {
-      throw invalid(
-        `${participant.name} cannot continue in a copy of its session.`,
-      );
-    }
     const retry: Run = {
       ...newRun(run.participantId, run.triggerId),
       ...(run.optional ? { optional: true } : {}),
       messageIds: run.messageIds,
       retryOf: run.id,
-      ...(copy ? { copy } : {}),
     };
     this.commit(thread, { type: "run.saved", run: retry });
     this.advance(thread);
@@ -948,17 +969,10 @@ export class ThreadHub {
     const { state } = thread;
     for (const run of state.unfinishedRuns()) {
       if (run.status !== "queued" || thread.live.has(run.id)) continue;
-      const busy = state
-        .runsOf(run.participantId)
-        .some(({ id }) => thread.live.has(id));
-      if (busy) continue;
+      if (this.isBehind(thread, run)) continue;
       const live = newLiveRun();
       thread.live.set(run.id, live);
-      this.begin(thread, run.id, live).catch((err) => {
-        console.error(`[threads] could not start a run: ${messageOf(err)}`);
-        if (thread.live.get(run.id) === live) thread.live.delete(run.id);
-        this.advanceLater(thread);
-      });
+      this.tryToBegin(thread, run.id, live);
     }
 
     // Automatic turns come one at a time, after everything the human asked for.
@@ -984,20 +998,29 @@ export class ThreadHub {
     this.startTurns(thread);
   }
 
+  /** Whether Porta still follows another run of the same agent. */
+  private isBehind(thread: LiveThread, { id, participantId }: Run): boolean {
+    return thread.state
+      .runsOf(participantId)
+      .some((other) => other.id !== id && thread.live.has(other.id));
+  }
+
   /** The agent's run that is not sent yet, or a new one. */
   private runForQuestion(
     thread: LiveThread,
     participantId: string,
     triggerId: string,
   ): Run {
+    // An older one can wait again, after its agent has refused it.
     const waiting = thread.state
       .runsOf(participantId)
-      .find(
+      .filter(
         (run) =>
           run.status === "queued" &&
           !run.retryOf &&
           !thread.live.get(run.id)?.cancelRequested,
-      );
+      )
+      .at(-1);
     if (!waiting) return newRun(participantId, triggerId);
     const {
       optional: _optional,
@@ -1006,6 +1029,74 @@ export class ThreadHub {
     } = waiting;
     const messageIds = [...waiting.messageIds, triggerId];
     return { ...run, triggerId, messageIds, automatic: false };
+  }
+
+  private tryToBegin(thread: LiveThread, runId: string, live: LiveRun): void {
+    this.begin(thread, runId, live).catch((err) => {
+      console.error(`[threads] could not start a run: ${messageOf(err)}`);
+      if (thread.live.get(runId) === live)
+        this.beginLater(thread, runId, live, this.timing.retryMs);
+    });
+  }
+
+  private beginLater(
+    thread: LiveThread,
+    runId: string,
+    live: LiveRun,
+    delayMs: number,
+  ): void {
+    clearTimeout(live.waitTimer);
+    live.waitTimer = setTimeout(() => {
+      live.waitTimer = undefined;
+      this.tryToBegin(thread, runId, live);
+    }, delayMs);
+    live.waitTimer.unref();
+  }
+
+  /**
+   * Another client is at work in the agent's session. Two at once would answer
+   * over each other, so the run stays in the queue until the session is free.
+   */
+  private waitForSession(
+    thread: LiveThread,
+    run: Run,
+    live: LiveRun,
+    delayMs: number,
+  ): void {
+    const name = nameOf(thread.state, run);
+    const busy = `${name} is still working in this session, or waits there for your answer.`;
+    if (run.optional) {
+      // Nobody asked the agent, and the others need not wait for it.
+      const error = { code: "session_busy", message: busy } as const;
+      this.finish(thread, run.id, { status: "failed", text: "", error });
+      return;
+    }
+    live.hasWaited = true;
+    const hint = `${busy} It gets this message afterwards.`;
+    this.postpone(thread, run, live, delayMs, hint);
+  }
+
+  /** Puts a run back into the queue, and says why. */
+  private postpone(
+    thread: LiveThread,
+    run: Run,
+    live: LiveRun,
+    delayMs: number,
+    hint: string,
+  ): void {
+    this.beginLater(thread, run.id, live, delayMs);
+    if (run.status === "queued" && run.hint === hint) return;
+    // What happened to its messages is only true for that attempt.
+    const {
+      startedAt: _startedAt,
+      startedSeq: _startedSeq,
+      notice: _notice,
+      ...rest
+    } = run;
+    this.commit(thread, {
+      type: "run.saved",
+      run: { ...rest, status: "queued", hint },
+    });
   }
 
   private async begin(
@@ -1017,10 +1108,20 @@ export class ThreadHub {
     // Turns made in the agent's own client belong before the new one.
     await this.importNews(thread, state.runs.get(runId)!.participantId);
     if (thread.live.get(runId) !== live) return; // Deleted, or shutting down.
-    const run = state.runs.get(runId)!;
+    const { hint: _hint, notice: _notice, ...run } = state.runs.get(runId)!;
     const participant = state.participants.get(run.participantId)!;
     if (live.cancelRequested || participant.leftAt) {
       this.finish(thread, runId, { status: "canceled", text: "" });
+      return;
+    }
+    if (this.isBehind(thread, run)) {
+      // The agent is there again, and so is a turn that Porta had lost.
+      thread.live.delete(runId);
+      return;
+    }
+    if (state.runs.get(run.retryOf ?? "")?.status === "completed") {
+      const notice = `${participant.name} has finished this after all, so Porta did not ask again.`;
+      this.finish(thread, runId, { status: "canceled", text: "", notice });
       return;
     }
 
@@ -1037,21 +1138,43 @@ export class ThreadHub {
       return;
     }
 
+    const { busyMs } = this.timing;
+    const current = state.runs.get(runId)!;
+    if (isHeldBack(run, state.discussion)) {
+      const hint = "This goes on when you resume the discussion.";
+      this.postpone(thread, current, live, busyMs, hint);
+      return;
+    }
+    const [session] = sessionOf(participant);
+    const seen = session && thread.seen.get(sessionKey(session));
+    if (seen?.isInUse) {
+      this.waitForSession(thread, current, live, busyMs);
+      return;
+    }
+    // An earlier attempt can have brought more than what the human asks.
+    const asked = run.messageIds.filter(
+      (id) => id === run.triggerId || state.isAskedIn(run, state.message(id)!),
+    );
     const wanted = new Set([
-      ...run.messageIds,
-      ...state.unreadBy(participant.id).map((message) => message.id),
+      ...asked,
+      ...state.unreadBy(participant.id, seen?.beside).map(({ id }) => id),
     ]);
+    const missed = state.messagesIn(participant.id, seen?.beside ?? new Set());
+    // Whatever the human asks again is a request, wherever it was before.
+    for (const id of asked) missed.delete(id);
     const unread = state.messages.filter(({ id }) => wanted.has(id));
     const lost = this.lostImages(thread, unread);
     const messages = unread.map((message) => withoutImages(message, lost));
-    const undelivered = messages.filter((message) =>
-      state.isAskedElsewhere(run, message),
+    const undelivered = messages.filter(
+      (message) =>
+        !missed.has(message.id) && state.isAskedElsewhere(run, message),
     );
     const { context, text, messageIds, ...prompt } = buildPrompt({
       state,
       participant,
       messages,
       undelivered: new Set(undelivered.map(({ id }) => id)),
+      missed,
       optional: run.optional,
       triggerId: run.triggerId,
     });
@@ -1089,8 +1212,7 @@ export class ThreadHub {
           startedSeq: state.seq + 1,
           access,
           messageIds,
-          // A copy gets a session of its own.
-          ...(nativeSessionId && !run.copy ? { nativeSessionId } : {}),
+          ...(nativeSessionId ? { nativeSessionId } : {}),
           ...(notice ? { notice } : {}),
         },
       },
@@ -1105,17 +1227,24 @@ export class ThreadHub {
       {
         runId,
         nativeSessionId,
-        copy: run.copy,
         cwd: agent.cwd,
         context,
         prompt: text,
         ...(images.length > 0 ? { images } : {}),
         promptId: promptIdOf(run),
         access,
+        ...(asksHuman ? {} : { unasked: true }),
+        ...(run.optional ? { optional: true } : {}),
         model: agent.model,
       },
       this.listenerFor(thread.id, runId),
     );
+  }
+
+  private whyAway(state: ThreadState, run: Run): string {
+    const { name, agent } = state.participants.get(run.participantId)!;
+    const machine = this.agents.environmentName(agent!.environmentId);
+    return `${machine} is offline. ${name} gets this message when it is back.`;
   }
 
   /** Says how to get an agent back that Porta does not offer any more. */
@@ -1212,6 +1341,7 @@ export class ThreadHub {
         this.finish(thread, runId, event.result);
         return;
       // Nobody watches it any more, and it should not go on in any case.
+      case "hint":
       case "draft":
       case "approval":
       case "approval_closed":
@@ -1231,19 +1361,28 @@ export class ThreadHub {
       case "session": {
         const { nativeSessionId, provisional } = event;
         live.session = event;
-        // A copy only counts once the agent has the prompt. Until then a retry
-        // has to start from the original. The same goes for a new session that
-        // the agent could still forget.
-        const counts = !run.copy && !provisional;
         const isNews = run.nativeSessionId !== nativeSessionId;
         this.commit(
           thread,
           ...(isNews
             ? [{ type: "run.saved" as const, run: { ...run, nativeSessionId } }]
             : []),
-          ...(counts ? sessionChange(state, run, live) : []),
+          // The agent could still forget a new one.
+          ...(provisional ? [] : sessionChange(state, run, live)),
         );
         this.updateBindings(thread);
+        return;
+      }
+      case "hint": {
+        const { hint, ...rest } = run;
+        const { text } = event;
+        if (text === (hint ?? "")) return;
+        this.commit(thread, {
+          type: "run.saved",
+          run: { ...rest, ...(text ? { hint: text } : {}) },
+        });
+        // What the run has waited for can be over now, and belongs before it.
+        void this.importNews(thread, run.participantId);
         return;
       }
       case "accepted":
@@ -1309,9 +1448,40 @@ export class ThreadHub {
         if (isUsageDue(live, this.timing.usageMs))
           this.saveUsage(thread, run.id, live);
         return;
-      case "finished":
-        this.finish(thread, run.id, event.result);
+      case "finished": {
+        const { result } = event;
+        const { status, error } = result;
+        const isBusy = error?.code === "session_busy";
+        // The machine of an agent that is busy can be away for a moment.
+        const isAway =
+          live.hasWaited &&
+          status === "failed" &&
+          error?.code === "environment_offline";
+        const isRefused = (isBusy || isAway) && !run.nativeTurnId;
+        if (!isRefused || live.lookedUp) {
+          const end = () => this.finish(thread, run.id, result);
+          // What the agent did before, in its other window, belongs above.
+          if (result.text && (run.hint || live.lookedUp)) {
+            live.result = result; // Nobody can stop it any more.
+            void this.importNews(thread, run.participantId).then(end);
+          } else end();
+          return;
+        }
+        live.promptChars = 0; // The agent did not take it.
+        if (live.cancelRequested) {
+          this.finish(thread, run.id, { status: "canceled", text: "" });
+          return;
+        }
+        live.handle = undefined;
+        const delayMs = Math.min(
+          this.timing.busyMs * 2 ** ++live.refusals,
+          MAX_BUSY_MS,
+        );
+        if (isBusy) this.waitForSession(thread, run, live, delayMs);
+        else
+          this.postpone(thread, run, live, delayMs, this.whyAway(state, run));
         return;
+      }
     }
   }
 
@@ -1386,12 +1556,12 @@ export class ThreadHub {
     const live = thread.live.get(runId);
     if (!live) return;
     clearTimers(live);
-    const { notice } = live;
     if (!live.result || live.gaveUp) {
-      live.result = notice ? { ...latest, notice } : latest;
+      live.result = latest;
       live.gaveUp = gaveUp;
     }
-    const { result } = live;
+    const { notice = live.result.notice } = live;
+    const result = { ...live.result, notice };
     const run = thread.state.runs.get(runId)!;
     const saved = this.attempt("save how a run ended", () =>
       this.closeRun(
@@ -1442,7 +1612,7 @@ export class ThreadHub {
     // What an agent only thought before it passed is of no use to anybody.
     const isWorthReading =
       !passed || (live && [...live.activity.values()].some(isAction));
-    const { error: _error, ...rest } = run;
+    const { error: _error, hint: _hint, ...rest } = run;
     const notice = joined(run.notice, result.notice);
     // An agent that Porta has lost can go on, and nobody counts that.
     const usage =
@@ -1548,7 +1718,11 @@ export class ThreadHub {
   ): void {
     const { state } = thread;
     const runs = state.runsOf(id);
-    if (!this.agents.find(agent!) || runs.some(isUnfinished)) return;
+    // A run in the queue can be waiting for the very one that was lost.
+    const isAtWork = runs.some(
+      (run) => isUnfinished(run) && run.status !== "queued",
+    );
+    if (!this.agents.find(agent!) || isAtWork) return;
     for (const lost of runs) {
       // The agent was not ready for the session yet, or the wrong one was asked.
       const isBack =
@@ -1612,6 +1786,7 @@ export class ThreadHub {
     const adapter = this.agents.find(participant.agent!);
     const [session] = sessionOf(participant);
     if (!adapter || !session || participant.leftAt) return false;
+    const key = sessionKey(session);
     thread.checkedAt.set(participantId, performance.now());
 
     let history: SessionHistory | null = null;
@@ -1621,13 +1796,16 @@ export class ThreadHub {
         history = await withTimeout(
           adapter.readSession(session.nativeSessionId, {
             limit,
-            unlessRevision: thread.revisions.get(sessionKey(session)),
+            unlessRevision: thread.seen.get(key)?.revision,
           }),
           this.timing.readMs,
         );
       } catch {
-        if (!history) return false;
-        break; // What the last attempt returned is better than nothing.
+        if (history) break; // What the last attempt returned is better than nothing.
+        // Nobody can say any more. The agent itself finds out when it is asked.
+        const seen = thread.seen.get(key);
+        if (seen) Object.assign(seen, { isInUse: false, revision: "" });
+        return false;
       }
       if (
         !history?.truncated ||
@@ -1636,13 +1814,21 @@ export class ThreadHub {
         break;
     }
     if (!history) return true;
+    // What comes after the turn of an open run belongs below its answer.
+    const open = state
+      .runsOf(participantId)
+      .find(({ id }) => thread.live.has(id));
+    const end = history.turns.findIndex(({ id }) => id === open?.nativeTurnId);
+    if (end >= 0) {
+      const turns = history.turns.slice(0, end);
+      history = { ...history, turns, revision: "" };
+    }
     const turns = lacksImages(state, participant, history.turns)
       ? await this.addImages(adapter, session.nativeSessionId, limit, history)
       : history.turns;
     if (this.stopped || this.threads.get(thread.id) !== thread) return true;
-    // The agent can have left by now, or gone on in a copy of the session.
+    // The agent can have left by now, or gone on in another session.
     const current = state.participants.get(participantId)!;
-    const key = sessionKey(session);
     if (
       current.leftAt ||
       !sessionOf(current).some((s) => sessionKey(s) === key)
@@ -1662,7 +1848,8 @@ export class ThreadHub {
           run,
         );
       }
-      thread.revisions.set(key, history.revision);
+      const { revision, isInUse = false, beside } = history;
+      thread.seen.set(key, { revision, isInUse, beside: new Set(beside) });
     });
     this.advance(thread);
     return true;
@@ -1880,7 +2067,7 @@ function newLiveThread(id: string): LiveThread {
     subscribers: new Set(),
     live: new Map(),
     late: new Map(),
-    revisions: new Map(),
+    seen: new Map(),
     checkedAt: new Map(),
     askedAgain: new Set(),
   };
@@ -2102,6 +2289,15 @@ function newRun(participantId: string, triggerId: string): Run {
 const canPass = ({ automatic, optional }: Run): boolean =>
   automatic || !!optional;
 
+/** The human has paused the discussion that a turn belongs to. */
+const isHeldBack = (
+  { automatic, discussionId }: Run,
+  discussion: Discussion | undefined,
+): boolean =>
+  automatic &&
+  discussion?.id === discussionId &&
+  discussion?.status === "paused";
+
 const isAction = ({ item }: RunActivity): boolean =>
   item.kind !== "agent_message";
 
@@ -2110,6 +2306,7 @@ function newLiveRun(usage?: TokenUsage): LiveRun {
   const begunAt = performance.now();
   return {
     cancelRequested: false,
+    refusals: 0,
     lookedUp: false,
     begunAt,
     gaveUp: false,
@@ -2133,6 +2330,7 @@ function abandon(run: LiveRun): void {
 function clearTimers(live: LiveRun): void {
   clearTimeout(live.draftTimer);
   clearTimeout(live.cancelTimer);
+  clearTimeout(live.waitTimer);
   clearTimeout(live.saveTimer);
 }
 

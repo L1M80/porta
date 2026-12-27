@@ -96,7 +96,6 @@ export const environment = (
     state: "ready",
     capabilities: {
       newSessions: true,
-      copySessions: true,
       searchContent: true,
       accessLevels: true,
     },

@@ -266,6 +266,7 @@ export async function readSession(
     },
     turns: limitImages(turns, withImages),
     truncated: all.length > limit,
+    ...(isAtWork ? { isInUse: true } : {}),
     revision,
   };
 }

@@ -11,6 +11,9 @@
  * - `sessions/`: one file per session. Its last line is the current state, with
  *   `legacy` for one that an older version made.
  * - `locks/`: which process may write to a session.
+ * - `queues/`: one folder per session with the messages that wait there, one
+ *   file each, in name order. The process that has the session open takes them.
+ * - `unknown.json`: beginnings of the methods that this version does not know.
  * - `account.json`: what `account/read` returns if nobody has signed in with
  *   OpenAI. Empty for a version that does not know this method. A process reads
  *   it only at its start.
@@ -24,7 +27,9 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -37,7 +42,7 @@ import {
 import { WebSocketServer } from "ws";
 
 const folder = process.env.FAKE_CODEX_DIR;
-for (const name of ["next", "sessions", "locks"]) {
+for (const name of ["next", "sessions", "locks", "queues"]) {
   mkdirSync(join(folder, name), { recursive: true });
 }
 
@@ -45,6 +50,12 @@ const accountFile = join(folder, "account.json");
 const savedAccount = existsSync(accountFile)
   ? readFileSync(accountFile, "utf8")
   : undefined;
+const unknownFile = join(folder, "unknown.json");
+const unknownMethods = existsSync(unknownFile)
+  ? JSON.parse(readFileSync(unknownFile, "utf8"))
+  : [];
+const isUnknown = (method) =>
+  unknownMethods.some((beginning) => method.startsWith(beginning));
 
 /** The least careful settings a user can have. Porta must not rely on them. */
 const USER_SETTINGS = {
@@ -59,6 +70,8 @@ const ONE_REQUEST = { inputTokens: 100, outputTokens: 10, totalTokens: 110 };
 const STARTING_MS = 20;
 /** How long the shared server needs to close a session. */
 const CLOSING_MS = 100;
+/** How often a process looks for messages in the queues. Codex takes 10 s. */
+const QUEUE_MS = 20;
 
 const clients = new Set();
 /** Sessions this process has open, by ID. */
@@ -68,6 +81,8 @@ const asked = new Map();
 let nextRequestId = 0;
 /** Steps that go on once a client sends a certain message. */
 const waitingFor = new Set();
+/** Methods that a test has sent before a step waited for them. */
+const early = [];
 
 class Refusal extends Error {
   constructor(message, code = -32600) {
@@ -118,14 +133,22 @@ function find(id) {
   return data;
 }
 
+const lockOf = (id) => join(folder, "locks", id);
+
+function requireFree(id) {
+  if (!existsSync(lockOf(id))) return;
+  const owner = Number(readFileSync(lockOf(id), "utf8"));
+  if (isAlive(owner))
+    throw new Refusal(`thread ${id} already has an active writer`);
+}
+
 function lock(id) {
-  const file = join(folder, "locks", id);
-  if (existsSync(file)) {
-    const owner = Number(readFileSync(file, "utf8"));
-    if (isAlive(owner))
-      throw new Refusal(`thread ${id} already has an active writer`);
-  }
-  writeFileSync(file, String(process.pid));
+  requireFree(id);
+  writeFileSync(lockOf(id), String(process.pid));
+}
+
+function unlock(id) {
+  rmSync(lockOf(id), { force: true });
 }
 
 function isAlive(pid) {
@@ -136,6 +159,74 @@ function isAlive(pid) {
     return false;
   }
 }
+
+// ── Queues ──
+
+const queueOf = (id) => join(folder, "queues", id);
+
+function requireSaved(id) {
+  if (readSaved(id)?.isArchived) {
+    throw new Refusal(
+      `session ${id} is archived. Run \`codex unarchive ${id}\` to unarchive it first.`,
+    );
+  }
+  if (existsSync(fileOf(id))) return;
+  throw new Refusal(
+    `failed to read thread: invalid thread-store request: no rollout found for thread id ${id}`,
+  );
+}
+
+function readQueue(id) {
+  if (!existsSync(queueOf(id))) return [];
+  return readdirSync(queueOf(id))
+    .sort()
+    .flatMap((name) => {
+      try {
+        return JSON.parse(readFileSync(join(queueOf(id), name), "utf8"));
+      } catch {
+        return []; // It was taken in the meantime.
+      }
+    });
+}
+
+function addToQueue(threadId, { input, clientUserMessageId }) {
+  // By number, because the clock of a machine can be set back.
+  const last = Number.parseInt(readQueue(threadId).at(-1)?.id ?? "0", 10);
+  const id = `${String(last + 1).padStart(4, "0")}-${randomUUID()}`;
+  const entry = { id, input, clientUserMessageId };
+  const draft = join(folder, "queues", `${id}.json`);
+  mkdirSync(queueOf(threadId), { recursive: true });
+  // At once, because others read it at any time.
+  writeFileSync(draft, JSON.stringify(entry));
+  renameSync(draft, join(queueOf(threadId), `${id}.json`));
+  return entry;
+}
+
+function removeFromQueue(threadId, id) {
+  try {
+    unlinkSync(join(queueOf(threadId), `${id}.json`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function takeFromQueues() {
+  for (const session of open.values()) {
+    const { id } = session.data;
+    if (session.turn || session.closing || session.isResting) continue;
+    const [next] = readQueue(id);
+    if (!next) continue;
+    const { staysQueuedMs = 5 } = nextBehavior();
+    startPrompt(session, next);
+    // For a moment it is in both places.
+    setTimeout(() => {
+      removeFromQueue(id, next.id);
+      log({ taken: next.id });
+    }, staysQueuedMs);
+  }
+}
+if (!isUnknown("thread/queue/")) setInterval(takeFromQueues, QUEUE_MS).unref();
 
 // ── Open sessions ──
 
@@ -148,7 +239,7 @@ function openSession(data) {
 
 function closeSession(session) {
   open.delete(session.data.id);
-  rmSync(join(folder, "locks", session.data.id), { force: true });
+  unlock(session.data.id);
 }
 
 /** Nobody can open the session in the meantime. */
@@ -169,7 +260,6 @@ function newSession(fields) {
     usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
     turns: [],
     goal: null,
-    queue: [],
     ...fields,
   };
 }
@@ -312,16 +402,13 @@ const methods = {
     return enter(client, session, params, initialTurnsPage);
   },
 
-  "thread/fork": (client, { threadId, ...params }) => {
-    const source = open.get(threadId)?.data ?? readSaved(threadId);
-    if (!source)
-      throw new Refusal(`no rollout found for thread id ${threadId}`);
-    const { cwd, preview, settings, usage, turns } = structuredClone(source);
-    const session = openSession(
-      newSession({ cwd, preview, settings, usage, turns }),
-    );
-    save(session);
-    return enter(client, session, params);
+  "thread/unarchive": (_, { threadId }) => {
+    requireFree(threadId);
+    const data = readSaved(threadId);
+    if (!data?.isArchived)
+      throw new Refusal(`no archived rollout found for thread id ${threadId}`);
+    save({ data: { ...data, isArchived: false } });
+    return { thread: threadView(data) };
   },
 
   "thread/read": (_, { threadId }) => ({ thread: threadView(find(threadId)) }),
@@ -365,7 +452,10 @@ const methods = {
       throw new Refusal("thread/items/list is not supported yet", -32601);
     }
     const turn = turns.find(({ id }) => id === turnId);
-    const newestFirst = [...(turn?.items ?? [])].reverse();
+    const newestFirst = (turn?.items ?? [])
+      // Another process only notes what is over.
+      .filter(({ status }) => open.has(threadId) || status !== "inProgress")
+      .reverse();
     return page(
       newestFirst.map((item) => ({ turnId, item })),
       cursor,
@@ -375,8 +465,20 @@ const methods = {
 
   "thread/goal/get": (_, { threadId }) => ({ goal: find(threadId).goal }),
 
-  "thread/queue/list": (_, { threadId, limit }) =>
-    page(find(threadId).queue, null, limit),
+  "thread/queue/list": (_, { threadId, limit }) => {
+    requireSaved(threadId);
+    return page(readQueue(threadId), null, limit);
+  },
+
+  "thread/queue/add": (_, { threadId, ...prompt }) => {
+    requireSaved(threadId);
+    return { queuedSubmission: addToQueue(threadId, prompt) };
+  },
+
+  "thread/queue/delete": (_, { threadId, queuedSubmissionId }) => {
+    requireSaved(threadId);
+    return { deleted: removeFromQueue(threadId, queuedSubmissionId) };
+  },
 
   "thread/settings/update": (_, { threadId, ...params }) => {
     const session = writable(threadId);
@@ -385,30 +487,8 @@ const methods = {
     return {};
   },
 
-  "turn/start": (_, { threadId, clientUserMessageId, input, ...params }) => {
-    const session = writable(threadId);
-    const { data } = session;
-    changeSettings(data.settings, params);
-    const prompt = {
-      type: "userMessage",
-      id: randomUUID(),
-      clientId: clientUserMessageId,
-      content: input,
-      startedAtMs: Date.now(),
-    };
-    if (session.turn) {
-      // Codex takes this as another message for the turn that runs already.
-      session.added.push(prompt);
-      if (session.turn.items.length > 0) recordAdded(session);
-      return { turn: { ...session.turn, items: [] } };
-    }
-    data.preview ||= input.find(({ type }) => type === "text")?.text ?? "";
-    const turn = startTurn(session);
-    const behavior = takeBehavior();
-    const steps = [{ item: prompt }, ...stepsOf(behavior)];
-    void playTurn(session, turn, steps, behavior.prepareUntil);
-    return { turn: { ...turn, items: [] } };
-  },
+  "turn/start": (_, { threadId, ...prompt }) =>
+    startPrompt(writable(threadId), prompt),
 
   "turn/interrupt": (_, { threadId, turnId }) => {
     const session = writable(threadId);
@@ -418,6 +498,30 @@ const methods = {
     return {};
   },
 };
+
+function startPrompt(session, { clientUserMessageId, input, ...params }) {
+  const { data } = session;
+  changeSettings(data.settings, params);
+  const prompt = {
+    type: "userMessage",
+    id: randomUUID(),
+    clientId: clientUserMessageId,
+    content: input,
+    startedAtMs: Date.now(),
+  };
+  if (session.turn) {
+    // Codex takes this as another message for the turn that runs already.
+    session.added.push(prompt);
+    if (session.turn.items.length > 0) recordAdded(session);
+    return { turn: { ...session.turn, items: [] } };
+  }
+  data.preview ||= input.find(({ type }) => type === "text")?.text ?? "";
+  const turn = startTurn(session);
+  const behavior = takeBehavior();
+  const steps = [{ item: prompt }, ...stepsOf(behavior)];
+  void playTurn(session, turn, steps, behavior.prepareUntil);
+  return { turn: { ...turn, items: [] } };
+}
 
 function enter(client, session, params, turns) {
   session.clients.add(client);
@@ -440,11 +544,16 @@ function isDescendant({ parentThreadId }, ancestorId) {
   );
 }
 
-function takeBehavior() {
+function nextBehavior() {
   const [name] = readdirSync(join(folder, "next")).sort();
   if (!name) return { kind: "fail", message: "The test queued no behavior." };
-  const behavior = JSON.parse(readFileSync(join(folder, "next", name), "utf8"));
-  rmSync(join(folder, "next", name));
+  const file = join(folder, "next", name);
+  return { ...JSON.parse(readFileSync(file, "utf8")), file };
+}
+
+function takeBehavior() {
+  const { file, ...behavior } = nextBehavior();
+  if (file) rmSync(file);
   return behavior;
 }
 
@@ -559,6 +668,8 @@ async function playTurn(session, turn, steps, prepareUntil) {
   if (turn.status === "failed") turn.error = { message: failure.message };
   turn.completedAt = now();
   session.turn = undefined;
+  // After a stop, Codex waits until its user goes on.
+  session.isResting = turn.status === "interrupted";
   for (const [id, request] of asked)
     if (request.session === session) asked.delete(id);
   save(session);
@@ -587,10 +698,10 @@ async function play(session, turn, steps = []) {
         phase,
       };
       report("item/started", { item });
-      for (const [index, delta] of (
-        text.match(/[\s\S]{1,8}/gu) ?? []
-      ).entries()) {
-        if (index === 1 && step.pauseUntil)
+      const parts = text.match(/[\s\S]{1,8}/gu) ?? [];
+      const pauseAt = Math.min(1, parts.length - 1);
+      for (const [index, delta] of parts.entries()) {
+        if (index === pauseAt && step.pauseUntil)
           await orStopped(clientSends(step.pauseUntil));
         report("item/agentMessage/delta", { itemId: item.id, delta });
         await orStopped(tick());
@@ -666,8 +777,10 @@ function recordAdded(session) {
   save(session);
 }
 
-function clientSends(method) {
-  return new Promise((resolve) => waitingFor.add({ method, resolve }));
+async function clientSends(method) {
+  const index = early.indexOf(method);
+  if (index >= 0) early.splice(index, 1);
+  else await new Promise((resolve) => waitingFor.add({ method, resolve }));
 }
 
 function useTokens(session, turnId) {
@@ -738,7 +851,7 @@ function connectClient(send) {
         request.resolve(message);
       } else if (id !== undefined) {
         try {
-          if (!methods[method]) {
+          if (!methods[method] || isUnknown(method)) {
             throw unknownMethod(method);
           }
           send({ id, result: methods[method](client, params) });
@@ -749,11 +862,12 @@ function connectClient(send) {
           });
         }
       }
-      for (const waiter of waitingFor) {
-        if (waiter.method !== method) continue;
+      const waiters = [...waitingFor].filter((it) => it.method === method);
+      for (const waiter of waiters) {
         waitingFor.delete(waiter);
         setImmediate(waiter.resolve);
       }
+      if (method?.startsWith("test/") && !waiters.length) early.push(method);
     },
     leave() {
       clients.delete(client);

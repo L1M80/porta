@@ -65,7 +65,7 @@ export class RunRecorder {
     );
   }
 
-  async until<T>(find: () => T | undefined, timeoutMs = 5_000): Promise<T> {
+  async until<T>(find: () => T | undefined, timeoutMs = 10_000): Promise<T> {
     const found = find();
     if (found !== undefined) return found;
     return new Promise<T>((resolve, reject) => {
@@ -350,33 +350,6 @@ export function describeAdapterContract(
       const page = await harness.adapter.listSessions({ limit: 1 });
       expect(page.sessions).toHaveLength(1);
       expect(page.truncated).toBe(true);
-    });
-
-    it("continues in a copy and leaves the original alone", async ({
-      skip,
-    }) => {
-      skip(!harness.adapter.capabilities.copySessions, "makes no copies");
-      const original = await complete("Original answer.");
-      const copy = await complete("Copied answer.", {
-        nativeSessionId: original.sessionId,
-        copy: true,
-        prompt: "Continue here",
-      });
-
-      expect(copy.sessionId).not.toBe(original.sessionId);
-      const kept = await harness.adapter.readSession(original.sessionId, {
-        limit: 10,
-      });
-      expect(kept?.turns.map((turn) => turn.answer)).toEqual([
-        "Original answer.",
-      ]);
-      const copied = await harness.adapter.readSession(copy.sessionId, {
-        limit: 10,
-      });
-      expect(copied?.turns.at(-1)).toMatchObject({
-        id: copy.turnId,
-        answer: "Copied answer.",
-      });
     });
 
     it("reports a command and its result", async () => {

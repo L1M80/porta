@@ -88,7 +88,6 @@ export const offeredAgents: Parser<OfferedAgent[]> = list(
     handle: agentName,
     capabilities: object<AgentCapabilities>({
       newSessions: flag,
-      copySessions: flag,
       searchContent: flag,
       accessLevels: flag,
     }),
@@ -113,7 +112,6 @@ const adapterSession: Parser<AdapterSession> = object({
     running: true,
     unknown: true,
   }),
-  openElsewhere: optional(flag),
   snippet: optional(text),
 });
 
@@ -142,6 +140,8 @@ const sessionHistory: Parser<SessionHistory> = object({
   session: adapterSession,
   turns: list(sessionTurn),
   truncated: flag,
+  isInUse: optional(flag),
+  beside: optional(list(text)),
   revision: text,
 });
 
@@ -215,6 +215,7 @@ const runEvent = variant<"type", RunEvent>("type", {
     cwd: optional(text),
     provisional: optional(flag),
   }),
+  hint: object({ text }),
   accepted: object({ nativeTurnId: text }),
   draft: object({ offset: count, text }),
   activity: object({ id: text, item: activityItem }),
@@ -233,13 +234,14 @@ export const parseRunEvent = (value: unknown): RunEvent =>
 const runRequest: Parser<RunRequest> = object({
   runId: text,
   nativeSessionId: optional(text),
-  copy: optional(flag),
   cwd: optional(text),
   context: optional(text),
   prompt: text,
   images: optional(list(attachment)),
   promptId: text,
   access: accessLevel,
+  unasked: optional(flag),
+  optional: optional(flag),
   model: optional(text),
 });
 

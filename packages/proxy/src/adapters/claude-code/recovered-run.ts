@@ -9,7 +9,7 @@ import {
 } from "../types.js";
 import { readOpenSessions } from "./open-sessions.js";
 import type { Transcripts } from "./transcripts.js";
-import { turnsBackwards, type Turn } from "./turns.js";
+import { readTurns, type Turn } from "./turns.js";
 
 const STOPPING_POLL_MS = 100;
 
@@ -90,24 +90,26 @@ export class RecoveredRun implements AdapterRun {
       if (found) {
         this.emitter.emit({ type: "session", nativeSessionId: this.sessionId });
         this.emitter.emit({ type: "accepted", nativeTurnId: this.turnId });
-        this.emitter.setDraft(found.turn.answer);
+        this.emitter.setDraft(found.answer);
       }
       if (
         !worker ||
-        found?.isNewest === false ||
+        // A newer turn means that this one is over, unless it has no end. Then
+        // the human opened the session in the middle of it, and went on there.
+        (found?.isLast === false && found.status !== "interrupted") ||
         // Looks twice, because the last entries are written with a delay.
         (worker.isIdle && wasIdle)
       ) {
-        return this.finish(found?.turn);
+        return this.finish(found);
       }
-      if (this.isClosed) return this.finish(found?.turn, true);
+      if (this.isClosed) return this.finish(found, true);
 
       const isCanceled = this.canceledAt !== undefined;
       if (isCanceled && !worker.isIdle) {
         const isOverdue = Date.now() - this.canceledAt! > this.timing.haltMs;
         // The other processes are not Porta's to stop.
         if (worker.isOurs) stop(worker.pid, isOverdue);
-        else if (isOverdue) return this.finish(found?.turn, true);
+        else if (isOverdue) return this.finish(found, true);
       }
       await this.pause(isCanceled ? STOPPING_POLL_MS : this.timing.pollMs);
     }
@@ -166,17 +168,11 @@ export class RecoveredRun implements AdapterRun {
     return commandLine.includes(this.promptId);
   }
 
-  private async findTurn(): Promise<
-    { turn: Turn; isNewest: boolean } | undefined
-  > {
+  private async findTurn(): Promise<Turn | undefined> {
     const transcript = await this.transcripts.find(this.sessionId);
     if (!transcript) return undefined;
-    let isNewest = true;
-    for await (const turn of turnsBackwards(transcript.path)) {
-      if (turn.id === this.turnId) return { turn, isNewest };
-      isNewest = false;
-    }
-    return undefined;
+    const find = (turns: Turn[]) => turns.find(({ id }) => id === this.turnId);
+    return find(await readTurns(transcript.path, (turns) => !!find(turns)));
   }
 
   private pause(ms: number): Promise<void> {

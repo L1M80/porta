@@ -30,6 +30,7 @@ import type {
   ApprovalRequest,
   ApprovalResponse,
   Attachment,
+  RunErrorCode,
   TokenUsage,
 } from "../contract/index.js";
 
@@ -41,6 +42,8 @@ export interface ScriptTools {
   write(text: string): void;
   activity(id: string, item: ActivityItem): void;
   usage(usage: TokenUsage): void;
+  /** Says why the agent waits. An empty text ends that. */
+  hint(text: string): void;
   /** Resolves with the human's answer. Rejects when the run is canceled. */
   ask(request: ApprovalRequest): Promise<ApprovalResponse>;
   /**
@@ -63,7 +66,12 @@ interface StoredSession {
   updatedAt: string;
   turns: SessionTurn[];
   revision: number;
-  openElsewhere: boolean;
+  /** Another client is at work in it. */
+  isInUse: boolean;
+  /** Turns that only another client knows of. */
+  beside: string[];
+  /** Why the agent does not take a prompt in it. */
+  refusal?: RunErrorCode;
 }
 
 export interface ScriptedAdapterOptions {
@@ -79,7 +87,6 @@ export class ScriptedAdapter implements AgentAdapter {
   readonly handle: string;
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
-    copySessions: true,
     searchContent: true,
     accessLevels: true,
   };
@@ -143,7 +150,8 @@ export class ScriptedAdapter implements AgentAdapter {
         ...turn,
       })),
       revision: 1,
-      openElsewhere: false,
+      isInUse: false,
+      beside: [],
     });
   }
 
@@ -199,13 +207,16 @@ export class ScriptedAdapter implements AgentAdapter {
     options: ReadSessionOptions,
   ): Promise<SessionHistory | null> {
     const session = this.require(nativeSessionId);
-    const revision = String(session.revision);
+    const { isInUse, beside } = session;
+    const revision = JSON.stringify([session.revision, isInUse, beside]);
     if (options.unlessRevision === revision) return null;
     const turns = session.turns.slice(-options.limit);
     return {
       session: this.describe(session),
       turns: limitImages(turns, options.withImages),
       truncated: session.turns.length > options.limit,
+      ...(isInUse ? { isInUse } : {}),
+      ...(beside.length > 0 ? { beside: [...beside] } : {}),
       revision,
     };
   }
@@ -303,6 +314,8 @@ export class ScriptedAdapter implements AgentAdapter {
             ),
           usage: (usage) =>
             broadcast("usage", (e) => e.emit({ type: "usage", usage })),
+          hint: (text) =>
+            broadcast("hint", (e) => e.emit({ type: "hint", text })),
           closeApproval: (approvalId, response) => {
             waiting.delete(approvalId);
             current.delete(`approval:${approvalId}`);
@@ -395,17 +408,10 @@ export class ScriptedAdapter implements AgentAdapter {
   private open(request: RunRequest): StoredSession {
     if (!request.nativeSessionId) return this.create(request);
     const session = this.require(request.nativeSessionId);
-    if (request.copy) {
-      const copy = this.create({ ...request, cwd: session.cwd });
-      copy.title = session.title;
-      copy.turns = session.turns.map((turn) => ({ ...turn }));
-      return copy;
-    }
-    if (session.openElsewhere) {
-      throw new AdapterError(
-        "session_busy",
-        `This session is open in ${this.name}.`,
-      );
+    const refusal =
+      session.refusal ?? (session.isInUse ? "session_busy" : undefined);
+    if (refusal) {
+      throw new AdapterError(refusal, `${this.name} did not take the prompt.`);
     }
     return session;
   }
@@ -420,7 +426,8 @@ export class ScriptedAdapter implements AgentAdapter {
       updatedAt: now,
       turns: [],
       revision: 1,
-      openElsewhere: false,
+      isInUse: false,
+      beside: [],
     };
     this.sessions.set(session.id, session);
     return session;
@@ -449,10 +456,10 @@ export class ScriptedAdapter implements AgentAdapter {
       project: { name: basename(session.cwd), path: session.cwd },
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
-      activity: session.turns.some((turn) => turn.status === "running")
-        ? ("running" as const)
-        : ("idle" as const),
-      ...(session.openElsewhere ? { openElsewhere: true } : {}),
+      activity:
+        session.isInUse || session.turns.some((t) => t.status === "running")
+          ? ("running" as const)
+          : ("idle" as const),
     };
   }
 }

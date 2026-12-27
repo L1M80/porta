@@ -44,9 +44,37 @@ export function toApproval(
   shared: boolean,
 ): PendingApproval | undefined {
   const pending = readRequest(request, changedFiles);
-  if (!pending || !shared) return pending;
   // Codex forgets what it was allowed when the session closes. Porta closes it
   // with the answer, but another client can keep it open there.
+  return pending && shared ? forWholeSession(pending) : pending;
+}
+
+export type PassOnAnswer = "no" | "once" | "session";
+
+/**
+ * Porta's own question, before another client gets a prompt that is not from
+ * the human. Codex can be allowed more there than in this thread.
+ */
+export function toPassOn(): PendingApproval {
+  const answers: Record<keyof Decisions, PassOnAnswer> = {
+    deny: "no",
+    allow: "once",
+    allowSession: "session",
+  };
+  return forWholeSession(
+    decision(
+      {
+        kind: "tool",
+        title: "Let Codex answer in its other window?",
+        detail:
+          "This session is open in another Codex window, so Codex would answer there. The settings of that window decide what it may do without asking you, and this time the question is not from you.",
+      },
+      answers,
+    ),
+  );
+}
+
+function forWholeSession(pending: PendingApproval): PendingApproval {
   const options = pending.request.options.map((option) =>
     option.id === ALLOW_LONGER.id
       ? { ...option, label: "Allow for this session" }

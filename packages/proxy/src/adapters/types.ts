@@ -79,6 +79,14 @@ export interface SessionHistory {
   turns: SessionTurn[];
   /** Older turns exist but were left out. */
   truncated: boolean;
+  /** Another client is at work in it. A run would only be `session_busy`. */
+  isInUse?: boolean;
+  /**
+   * IDs of turns that the next run will not know. Two clients can go on with a
+   * session from the same point, and then each has only its own side of it.
+   * These can be older than `turns`.
+   */
+  beside?: string[];
   /** Changes whenever the history changes. */
   revision: string;
 }
@@ -98,8 +106,6 @@ export interface RunRequest {
   runId: string;
   /** Session to continue. Missing means start a new one. */
   nativeSessionId?: string;
-  /** Continue in a copy of the session and leave the original alone. */
-  copy?: boolean;
   /** Project directory for a new session. */
   cwd?: string;
   /**
@@ -115,6 +121,16 @@ export interface RunRequest {
   /** A UUID to store with the prompt, where the agent allows it. */
   promptId: string;
   access: AccessLevel;
+  /**
+   * The human did not ask for this turn. So the agent needs their permission for
+   * all that it does, also where Porta cannot see to that.
+   */
+  unasked?: boolean;
+  /**
+   * Not even another agent asked for this turn. It ends as `session_busy` when
+   * another client is at work in the session, because the others wait for it.
+   */
+  optional?: boolean;
   model?: string;
 }
 
@@ -155,6 +171,11 @@ export type RunEvent =
       cwd?: string;
       provisional?: boolean;
     }
+  /**
+   * What the human should know while the run goes on. Replaces the last one, and
+   * an empty text takes it away.
+   */
+  | { type: "hint"; text: string }
   /** The agent has the prompt. From here on it must not be sent again. */
   | { type: "accepted"; nativeTurnId: string }
   /** Keep `offset` characters of the current draft, then append `text`. */
@@ -206,7 +227,9 @@ export interface AgentAdapter {
 
   /**
    * Sends the prompt and reports what happens. Never throws: every outcome,
-   * including a failure to start, arrives as exactly one "finished" event.
+   * including a failure to start, arrives as exactly one "finished" event. When
+   * another client is using the session, that is `session_busy`, and the prompt
+   * must not have gone out. It is then sent again a little later.
    */
   startRun(request: RunRequest, listener: RunListener): AdapterRun;
   /**

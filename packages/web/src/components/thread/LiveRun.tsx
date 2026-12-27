@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { threadsApi } from "../../api/threads";
 import type {
   Participant,
@@ -17,7 +18,7 @@ import { AuthorLabel } from "./AuthorLabel";
 const PREVIEW_STEPS = 3;
 
 const STATUS: Partial<Record<Run["status"], string>> = {
-  queued: "is about to start",
+  queued: "answers this next",
   running: "is working",
   waiting: "needs your answer",
 };
@@ -32,6 +33,8 @@ interface Props {
   approvals: ThreadApproval[];
   /** What the agent has written so far. */
   draft?: string;
+  /** Address of the page where the human is alone with the agent. */
+  ownChat?: string;
 }
 
 /** An agent at work: what it does, what it writes and what it asks. */
@@ -43,6 +46,7 @@ export function LiveRun({
   activity = [],
   approvals,
   draft = "",
+  ownChat,
 }: Props) {
   const [showAll, setShowAll] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -56,6 +60,8 @@ export function LiveRun({
 
   // It can have been stopped on another device.
   const isStopping = stopping || (!!run.stopRequestedAt && !problem);
+  const isWaiting = run.hint !== undefined && !run.nativeTurnId;
+  const status = isWaiting ? "is waiting" : STATUS[run.status];
 
   const stop = async () => {
     setStopping(true);
@@ -65,11 +71,11 @@ export function LiveRun({
   return (
     <section
       className="message assistant thread-message"
-      aria-label={`${participant.name} ${STATUS[run.status]}`}
+      aria-label={`${participant.name} ${status}`}
     >
       <header className="thread-message-header">
         <AuthorLabel participant={participant} />
-        <span>{isStopping ? "is stopping" : STATUS[run.status]}</span>
+        <span>{isStopping ? "is stopping" : status}</span>
         {run.automatic && <span>automatic turn</span>}
         {!isStopping && (
           <button
@@ -82,6 +88,16 @@ export function LiveRun({
         )}
       </header>
       {problem && <div role="alert">{problem}</div>}
+      {run.hint && (
+        <div className="run-outcome">
+          <div className="run-outcome-text">{run.hint}</div>
+          {isWaiting && ownChat && (
+            <Link className="thread-btn" to={ownChat}>
+              Open its own chat
+            </Link>
+          )}
+        </div>
+      )}
       {hidden > 0 && (
         <button
           type="button"

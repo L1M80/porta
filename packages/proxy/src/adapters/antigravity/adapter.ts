@@ -42,7 +42,6 @@ export class AntigravityAdapter implements AgentAdapter {
   readonly handle = "antigravity";
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
-    copySessions: false,
     searchContent: false,
     accessLevels: false,
   };

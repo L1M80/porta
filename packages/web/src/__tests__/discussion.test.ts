@@ -38,6 +38,11 @@ describe("isReadingAlong", () => {
     expect(readsWith({ runs: [{ ...offer, status: "waiting" }] })).toBe(false);
   });
 
+  it("does not hide why a discussion stands still", () => {
+    const hint = "Codex answers there.";
+    expect(readsWith({ runs: [{ ...offer, hint }] })).toBe(false);
+  });
+
   it("does not hold for an agent that somebody asked", () => {
     expect(readsWith({ runs: [run("r1", { automatic: true })] })).toBe(false);
     // The human wants to know what becomes of a turn that they repeat.

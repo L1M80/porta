@@ -10,6 +10,7 @@ import {
   onTestFinished,
   vi,
 } from "vitest";
+import { RunEmitter } from "../../adapters/run-emitter.js";
 import { AdapterError } from "../../adapters/types.js";
 import type { InviteRequest, ThreadEvent } from "../../contract/index.js";
 import { gate, HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
@@ -353,12 +354,12 @@ describe("inviting an agent again with the session it had", () => {
   it("knows what it is asked again, whoever had asked it", async () => {
     hub.discuss(thread.id, { action: "start", maxTurns: 10 });
     codex.onStart = () => {
-      throw new AdapterError("session_busy", "Codex has it open.");
+      throw new AdapterError("agent_error", "The model is overloaded.");
     };
     claude.script = () => "Look at the keys, @codex.";
     await thread.ask("@claude begin.");
     await thread.waitFor(() =>
-      expect(thread.runs.at(-1)!.error?.code).toBe("session_busy"),
+      expect(thread.runs.at(-1)!.error?.code).toBe("agent_error"),
     );
     hub.discuss(thread.id, { action: "stop" });
     codex.onStart = () => {};
@@ -366,7 +367,7 @@ describe("inviting an agent again with the session it had", () => {
     await leave();
     const { id } = await comeBack();
     expect(thread.message("Look at the keys").audience).not.toContain(id);
-    hub.retryRun(thread.id, failed.id, false);
+    hub.retryRun(thread.id, failed.id);
     await thread.settled();
     expect(codex.prompts.at(-1)).toContain("Look at the keys");
     expect(thread.message("Look at the keys").audience).toContain(id);
@@ -415,7 +416,7 @@ describe("inviting an agent again with the session it had", () => {
 
   it("can be asked again what went wrong before it left", async () => {
     codex.onStart = () => {
-      throw new AdapterError("session_busy", "Codex has it open.");
+      throw new AdapterError("agent_error", "The model is overloaded.");
     };
     await thread.ask("@codex and the keys?");
     codex.onStart = () => {};
@@ -424,7 +425,7 @@ describe("inviting an agent again with the session it had", () => {
     const { id } = await comeBack();
     // Nobody can say that it has not seen the question that it answers.
     expect(thread.message("and the keys?").audience).toContain(id);
-    hub.retryRun(thread.id, failed.id, false);
+    hub.retryRun(thread.id, failed.id);
     await thread.settled();
     expect(codex.prompts.at(-1)).toContain("and the keys?");
   });
@@ -732,41 +733,544 @@ describe("a session that goes on outside Porta", () => {
   });
 });
 
-describe("a session that is open in another client", () => {
-  it("offers to go on in a copy and leaves the original alone", async () => {
-    const thread = await open();
-    codex.sessions.get("s-1")!.openElsewhere = true;
-    await thread.ask("Continue.");
-    const [failed] = thread.runs;
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: { code: "session_busy" },
-    });
-    expect(codex.sessions.get("s-1")!.turns).toHaveLength(2);
+describe("a session that another client works in", () => {
+  const HINT =
+    "Codex is still working in this session, or waits there for your answer. It gets this message afterwards.";
+  const session = () => codex.sessions.get("s-1")!;
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-    hub.retryRun(thread.id, failed.id, true);
+  async function waitInVain(thread: ThreadUnderTest): Promise<void> {
+    await thread.waitFor(() =>
+      expect(thread.runs[0]).toMatchObject({ status: "queued", hint: HINT }),
+    );
+    expect(thread.runs[0].startedAt).toBeUndefined();
+  }
+
+  const inviteClaude = (thread: ThreadUnderTest) =>
+    hub.invite(thread.id, {
+      environmentId: "local",
+      adapterId: "claude",
+      share: { mode: "none" },
+    });
+
+  /** Posts a message, whose first attempt is refused when the test says so. */
+  async function attempt(thread: ThreadUnderTest, text: string) {
+    const { opened, open: refuse } = gate();
+    const start = vi.spyOn(codex, "startRun");
+    start.mockImplementationOnce((_request, listener) => {
+      const emitter = new RunEmitter(listener);
+      const busy = new AdapterError("session_busy", "Codex is busy.");
+      void opened.then(() => emitter.fail(busy));
+      return { cancel: async () => {}, respond: async () => {} };
+    });
+    thread.post(text);
+    await thread.waitFor(() => expect(start).toHaveBeenCalled());
+    return refuse;
+  }
+
+  it("gets a message as soon as it is free", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    await pause();
+    expect(codex.started).toEqual([]);
+
+    codex.addTurn("s-1", "In the window.", "Seen.");
+    session().isInUse = false;
     await thread.settled();
+    expect(codex.prompts).toEqual(["Continue."]);
+    expect(session().turns).toHaveLength(4);
+    expect(thread.transcript.slice(4)).toEqual([
+      "You: Continue.",
+      "You: In the window.",
+      "Codex: Seen.",
+      "Codex: Echo: Continue.",
+    ]);
+    expect(thread.runs[0].hint).toBeUndefined();
+  });
+
+  it("gets it as well when only the agent itself knows about that client", async () => {
+    const thread = await open();
+    session().refusal = "session_busy";
+    thread.post("Continue.");
+    await thread.waitFor(() => expect(codex.started.length).toBeGreaterThan(1));
+    await waitInVain(thread);
+    session().refusal = undefined;
+    await thread.settled();
+    expect(session().turns).toHaveLength(3);
+    expect(thread.runs).toMatchObject([
+      { status: "completed", startedAt: expect.any(String) },
+    ]);
+    expect(thread.runs[0].hint).toBeUndefined();
     expect(thread.transcript.slice(4)).toEqual([
       "You: Continue.",
       "Codex: Echo: Continue.",
     ]);
-    const { agent } = thread.snapshot.thread.participants[1];
-    expect(agent!.nativeSessionId).not.toBe("s-1");
-    expect(hub.threadFor(SESSION)).toBeUndefined();
+  });
 
-    // Both sessions change on their own, so their revisions can be the same.
-    const copy = codex.sessions.get(agent!.nativeSessionId!)!;
-    codex.addTurn(copy.id, "From the desktop.", "Seen.");
-    copy.revision = codex.sessions.get("s-1")!.revision;
+  it("gets it as well when nobody can look into the session any more", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    codex.readSession = () => Promise.reject(new Error("Too many files."));
+    session().isInUse = false;
+    await thread.settled();
+    expect(codex.prompts).toEqual(["Continue."]);
+  });
 
-    // The copied turns are not new, although they are in another session.
-    await hub.refresh(thread.id);
-    expect(thread.transcript.slice(6)).toEqual([
-      "You: From the desktop.",
+  it("gets everything at once that was written in the meantime", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    thread.post("And add a test.");
+    session().isInUse = false;
+    await thread.settled();
+    expect(thread.runs).toHaveLength(1);
+    expect(codex.prompts).toEqual(["Continue.\n\nAnd add a test."]);
+  });
+
+  it("gets what was written during an attempt in the same order", async () => {
+    const thread = await open();
+    const refuse = await attempt(thread, "One.");
+    thread.post("Two.");
+    session().isInUse = true;
+    refuse();
+    await waitInVain(thread);
+    thread.post("Three.");
+    session().isInUse = false;
+    await thread.settled();
+    expect(codex.prompts).toEqual(["One.", "Two.\n\nThree."]);
+  });
+
+  it("is looked at again after a look that failed", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    vi.spyOn(codex, "readSession").mockRejectedValueOnce(new Error("Late."));
+    // For once, only the agent itself can say whether the session is free.
+    await thread.waitFor(() => expect(codex.started).toHaveLength(1));
+    await pause();
+    expect(codex.started).toHaveLength(1);
+    session().isInUse = false;
+    await thread.settled();
+    expect(thread.transcript.at(-1)).toBe("Codex: Echo: Continue.");
+  });
+
+  it("does not fill the thread while a message waits", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    const { seq } = thread.snapshot;
+    await pause();
+    expect(thread.snapshot.seq).toBe(seq);
+  });
+
+  it("says why a message waits only while it waits", async () => {
+    const thread = await open();
+    const answer = gate();
+    codex.script = () => answer.opened.then(() => "Done.");
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    session().isInUse = false;
+    await thread.waitFor(() => expect(thread.runs[0].status).toBe("running"));
+    expect(thread.runs[0].hint).toBeUndefined();
+    answer.open();
+    await thread.settled();
+  });
+
+  it("shows what the agent itself says about that client", async () => {
+    const thread = await open();
+    const taken = gate();
+    const answer = gate();
+    codex.script = async ({ hint }) => {
+      hint("Codex answers in its other window.");
+      await taken.opened;
+      hint("");
+      await answer.opened;
+      return "Done.";
+    };
+    thread.post("Continue.");
+    await thread.waitFor(() =>
+      expect(thread.runs[0].hint).toBe("Codex answers in its other window."),
+    );
+    taken.open();
+    await thread.waitFor(() => expect(thread.runs[0].hint).toBeUndefined());
+    expect(thread.runs[0].status).toBe("running");
+    answer.open();
+    await thread.settled();
+  });
+
+  it("has what was said there above the answer", async () => {
+    const thread = await open();
+    // This is over just when the agent gets to the message.
+    codex.onStart = () => codex.addTurn("s-1", "In the window.", "Seen.");
+    const answer = gate();
+    codex.script = async ({ hint }) => {
+      hint("Codex answers in its other window.");
+      await answer.opened;
+      return "Done.";
+    };
+    thread.post("Continue.");
+    await thread.waitFor(() =>
+      expect(thread.transcript.at(-1)).toBe("Codex: Seen."),
+    );
+    answer.open();
+    await thread.settled();
+    expect(thread.transcript.slice(4)).toEqual([
+      "You: Continue.",
+      "You: In the window.",
       "Codex: Seen.",
+      "Codex: Done.",
     ]);
-    await thread.ask("Next.");
-    expect(thread.transcript).toHaveLength(10);
-    expect(codex.started.at(-1)!.nativeSessionId).toBe(copy.id);
+  });
+
+  it.each(["isInUse", "refusal"] as const)(
+    "gets nothing that the human has stopped (%s)",
+    async (how) => {
+      const thread = await open();
+      if (how === "refusal") session().refusal = "session_busy";
+      else session().isInUse = true;
+      thread.post("Continue.");
+      await waitInVain(thread);
+      await hub.cancelRun(thread.id, thread.runs[0].id);
+      expect(thread.runs).toMatchObject([{ status: "canceled" }]);
+      expect(thread.runs[0].hint).toBeUndefined();
+      expect(thread.runs[0].usage).toBeUndefined();
+      session().isInUse = false;
+      session().refusal = undefined;
+      await pause();
+      expect(session().turns).toHaveLength(2);
+    },
+  );
+
+  it("gets nothing that the human has stopped during an attempt", async () => {
+    const thread = await open();
+    const refuse = await attempt(thread, "Continue.");
+    await hub.cancelRun(thread.id, thread.runs[0].id);
+    refuse();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(thread.runs).toMatchObject([{ status: "canceled" }]);
+    expect(thread.runs[0].error).toBeUndefined();
+    expect(thread.runs[0].usage).toBeUndefined();
+    await pause();
+    expect(session().turns).toHaveLength(2);
+  });
+
+  it("gets all that waited when the human asks again after a stop", async () => {
+    const thread = await open();
+    session().isInUse = true;
+    thread.post("Continue.");
+    await waitInVain(thread);
+    thread.post("And add a test.");
+    const [run] = thread.runs;
+    await hub.cancelRun(thread.id, run.id);
+    session().isInUse = false;
+    hub.retryRun(thread.id, run.id);
+    await thread.settled();
+    expect(codex.prompts).toEqual(["Continue.\n\nAnd add a test."]);
+  });
+
+  it.each(["isInUse", "refusal"] as const)(
+    "gets nothing by itself after a restart (%s)",
+    async (how) => {
+      const thread = await open();
+      if (how === "refusal") session().refusal = "session_busy";
+      else session().isInUse = true;
+      thread.post("Continue.");
+      await waitInVain(thread);
+      hub.stop();
+      session().isInUse = false;
+      session().refusal = undefined;
+      ({ hub } = await lab.start({ local: [codex, claude] }));
+      const after = new ThreadUnderTest(hub, thread.id);
+      await pause();
+      expect(after.runs[0].error?.message).toContain("Nothing was sent.");
+      expect(after.runs[0].hint).toBeUndefined();
+      expect(session().turns).toHaveLength(2);
+    },
+  );
+
+  it.each(["goes on with it", "asks its agent"])(
+    "gets no turn of a paused discussion until the human %s",
+    async (how) => {
+      const thread = await open();
+      await inviteClaude(thread);
+      claude.script = () => "@codex please check this.";
+      codex.script = () => "Fine.";
+      session().isInUse = true;
+      hub.discuss(thread.id, { action: "start", maxTurns: 5 });
+      thread.post("@claude what do you think?");
+      await thread.waitFor(() =>
+        expect(thread.runs[1]).toMatchObject({ automatic: true, hint: HINT }),
+      );
+      hub.discuss(thread.id, { action: "pause" });
+      session().isInUse = false;
+      await thread.waitFor(() =>
+        expect(thread.runs[1].hint).toBe(
+          "This goes on when you resume the discussion.",
+        ),
+      );
+      await pause();
+      expect(codex.started).toEqual([]);
+
+      if (how === "asks its agent") thread.post("@codex and you?");
+      else hub.discuss(thread.id, { action: "resume" });
+      await thread.settled();
+      expect(codex.started).toHaveLength(1);
+    },
+  );
+
+  it.each(["active", "paused"])(
+    "gets no turn of a discussion that has ended by then (%s)",
+    async (status) => {
+      const thread = await open();
+      await inviteClaude(thread);
+      claude.script = () => "@codex please delete the old backups.";
+      session().isInUse = true;
+      hub.discuss(thread.id, { action: "start", maxTurns: 5 });
+      thread.post("@claude what do you think?");
+      await thread.waitFor(() =>
+        expect(thread.runs[1]).toMatchObject({ automatic: true, hint: HINT }),
+      );
+      if (status === "paused") hub.discuss(thread.id, { action: "pause" });
+      await hub.removeParticipant(thread.id, thread.participant("claude"));
+      expect(thread.runs[1].status).toBe("canceled");
+      session().isInUse = false;
+      await pause();
+      expect(codex.started).toEqual([]);
+    },
+  );
+
+  it("still gets what the human has asked when a discussion ends", async () => {
+    const thread = await open();
+    await inviteClaude(thread);
+    session().isInUse = true;
+    hub.discuss(thread.id, { action: "start", maxTurns: 5 });
+    thread.post("@codex how old are the backups?");
+    await waitInVain(thread);
+    await hub.removeParticipant(thread.id, thread.participant("claude"));
+    session().isInUse = false;
+    await thread.settled();
+    expect(codex.started).toHaveLength(1);
+  });
+
+  it("does not hold up the others when nobody has asked its agent", async () => {
+    const thread = await open();
+    await inviteClaude(thread);
+    session().isInUse = true;
+    claude.script = () => "Fine.";
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 5 });
+    await thread.ask("@claude and you?");
+    await thread.waitFor(() => expect(thread.runs).toHaveLength(2));
+    await thread.settled();
+    expect(thread.runs[1]).toMatchObject({
+      status: "failed",
+      error: { code: "session_busy" },
+    });
+    expect(thread.snapshot.thread.discussion?.status).toBe("active");
+    expect(session().turns).toHaveLength(2);
+  });
+});
+
+describe("a session that has split", () => {
+  const session = () => codex.sessions.get("s-1")!;
+  const SPLIT = "This conversation went on in two places";
+
+  it("brings the agent what was said in the other place, once", async () => {
+    const thread = await open();
+    codex.addTurn("s-1", "Call it Porta.", "Porta it is.");
+    session().beside = [session().turns.at(-1)!.id];
+    await hub.refresh(thread.id);
+    await thread.ask("What is it called?");
+    const [prompt] = codex.prompts;
+    expect(prompt).toContain(SPLIT);
+    expect(prompt).toContain(
+      "Message 5 from the user, which you have dealt with already:\nCall it Porta.",
+    );
+    expect(prompt).toContain("Message 6 from you:\nPorta it is.");
+    expect(prompt).not.toContain("How large?");
+    expect(prompt).toContain("Answer message 7.");
+
+    await thread.ask("Thanks.");
+    expect(codex.prompts[1]).toBe("Thanks.");
+  });
+
+  it("does the same when Porta is that other place", async () => {
+    const thread = await open();
+    await thread.ask("Call it Porta.");
+    session().beside = [session().turns.at(-1)!.id];
+    codex.addTurn("s-1", "In the window.", "Seen.");
+    await thread.ask("What is it called?");
+    const prompt = codex.prompts[1];
+    expect(prompt).toContain(
+      "Message 5 from the user, which you have dealt with already:\nCall it Porta.",
+    );
+    expect(prompt).toContain("Message 6 from you, replying to message 5");
+    // This is in the agent's own session.
+    expect(prompt).not.toContain("In the window.");
+  });
+
+  it("follows when the agent goes on in the other place", async () => {
+    const thread = await open();
+    await thread.ask("Call it Porta.");
+    codex.addTurn("s-1", "In the window.", "Seen.");
+    const [mine, other] = session().turns.slice(-2);
+    session().beside = [other.id];
+    await hub.refresh(thread.id);
+    // The other client was closed, and the last one that closes counts.
+    session().beside = [mine.id];
+    await thread.ask("What is it called?");
+    expect(codex.prompts[1]).toContain("Call it Porta.");
+    expect(codex.prompts[1]).not.toContain("In the window.");
+  });
+
+  it("tells the agent's words from the human's when they ask again", async () => {
+    const thread = await open();
+    codex.script = ({ write, signal }) => {
+      write("Yes, drop it now.");
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", reject),
+      );
+    };
+    thread.post("May I drop the table?");
+    await thread.waitFor(() => expect(thread.snapshot.drafts).toHaveLength(1));
+    await hub.cancelRun(thread.id, thread.runs[0].id);
+    await thread.settled();
+    session().beside = [session().turns.at(-1)!.id];
+    codex.script = () => "Better not.";
+    hub.retryRun(thread.id, thread.runs[0].id);
+    await thread.settled();
+    expect(codex.prompts[1]).toContain(
+      "Message 6 from you, replying to message 5 from the user, unfinished:\nYes, drop it now.",
+    );
+    expect(codex.prompts[1]).toContain("Answer message 5.");
+  });
+
+  it("brings an answer with its question, also one that was stopped at first", async () => {
+    const thread = await open();
+    session().refusal = "session_busy";
+    thread.post("May I drop the table?");
+    await thread.waitFor(() => expect(thread.runs[0].hint).toBeDefined());
+    await hub.cancelRun(thread.id, thread.runs[0].id);
+    session().refusal = undefined;
+    codex.script = () => "Yes, and the backups as well.";
+    hub.retryRun(thread.id, thread.runs[0].id);
+    await thread.settled();
+    session().beside = [session().turns.at(-1)!.id];
+    await thread.ask("Go on.");
+    const prompt = codex.prompts.at(-1)!;
+    expect(prompt).toContain(
+      "Message 5 from the user, which you have dealt with already:\nMay I drop the table?",
+    );
+    expect(prompt).toContain(
+      "Message 6 from you, replying to message 5 from the user:\nYes, and the backups as well.",
+    );
+    expect(prompt).toContain("Answer message 7.");
+  });
+
+  const DONE = "which you have dealt with already:\nDelete the backups.";
+
+  /** The human had something done in the other place. */
+  async function openSplit(): Promise<ThreadUnderTest> {
+    const thread = await open();
+    codex.addTurn("s-1", "Delete the backups.", "They are gone.");
+    session().beside = [session().turns.at(-1)!.id];
+    await hub.refresh(thread.id);
+    return thread;
+  }
+
+  it("brings what was added there later to an answer, once", async () => {
+    const thread = await openSplit();
+    await thread.ask("What did you delete?");
+    const turn = session().turns.at(-2)!;
+    turn.answer += " The logs as well.";
+    session().revision += 1;
+    await thread.ask("Anything else?");
+    expect(thread.transcript[5]).toBe(
+      "Codex: They are gone. The logs as well.",
+    );
+    expect(codex.prompts[1]).toContain(
+      "Message 6 from you:\nThey are gone. The logs as well.",
+    );
+    await thread.ask("Thanks.");
+    expect(codex.prompts[2]).toBe("Thanks.");
+  });
+
+  it.each(["failed", "was stopped"])(
+    "does not get old words as a new request when the first run %s",
+    async (how) => {
+      const thread = await openSplit();
+      codex.script = ({ signal }) => {
+        if (how === "failed") throw new Error("The model is overloaded.");
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", reject),
+        );
+      };
+      thread.post("What time is it?");
+      const [run] = thread.runs;
+      await thread.waitFor(() =>
+        expect(thread.runs[0].nativeTurnId).toBeDefined(),
+      );
+      if (how === "was stopped") await hub.cancelRun(thread.id, run.id);
+      await thread.settled();
+      codex.script = () => "Noon.";
+      hub.retryRun(thread.id, run.id);
+      await thread.settled();
+      const [first, again] = codex.prompts;
+      expect(first).toContain(DONE);
+      expect(again).toBe("What time is it?");
+    },
+  );
+
+  it.each([
+    ["is busy again", "session_busy"],
+    ["does not start", "agent_error"],
+  ] as const)("does not get them like that when it %s", async (_case, code) => {
+    const thread = await openSplit();
+    codex.onStart = () => {
+      codex.onStart = () => {};
+      throw new AdapterError(code, "Codex did not take the prompt.");
+    };
+    await thread.ask("What time is it?");
+    // Porta itself only repeats what has to wait.
+    if (code === "agent_error") hub.retryRun(thread.id, thread.runs[0].id);
+    await thread.settled();
+    expect(codex.prompts).toHaveLength(2);
+    for (const prompt of codex.prompts) {
+      expect(prompt).toContain(DONE);
+      expect(prompt).toContain("Message 6 from you:\nThey are gone.");
+    }
+  });
+
+  it("still hears of the other place after a message that was stopped early", async () => {
+    const thread = await openSplit();
+    session().refusal = "session_busy";
+    thread.post("What time is it?");
+    await thread.waitFor(() => expect(thread.runs[0].hint).toBeDefined());
+    await hub.cancelRun(thread.id, thread.runs[0].id);
+    session().refusal = undefined;
+    await thread.ask("What did you delete?");
+    expect(codex.prompts.at(-1)).toContain(DONE);
+    expect(codex.prompts.at(-1)).not.toContain("What time is it?");
+  });
+
+  it("is told nothing about it when there is nothing new to say", async () => {
+    const thread = await open();
+    codex.script = () => {
+      throw new Error("The model is overloaded.");
+    };
+    await thread.ask("Call it Porta.");
+    session().beside = [session().turns.at(-1)!.id];
+    codex.script = () => "Porta it is.";
+    // The human asks again for what the agent only had on the other side.
+    hub.retryRun(thread.id, thread.runs[0].id);
+    await thread.settled();
+    expect(codex.prompts).toEqual(["Call it Porta.", "Call it Porta."]);
   });
 });

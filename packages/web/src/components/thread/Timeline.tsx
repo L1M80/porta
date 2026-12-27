@@ -9,6 +9,7 @@ import { isReadingAlong } from "../../transforms/discussion";
 import type { ThreadState } from "../../transforms/threadState";
 import { liveRuns } from "../../transforms/threadTimeline";
 import { otherMachine } from "../../utils/agents";
+import { ownChatUrl } from "../../utils/threadUrl";
 import { History } from "./History";
 import { LiveRun } from "./LiveRun";
 
@@ -53,6 +54,7 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
           activity={activity[run.id]}
           approvals={approvals.filter(({ runId }) => runId === run.id)}
           draft={drafts[run.id]}
+          ownChat={ownChatUrl(thread, agentOf(run).agent!)}
         />
       ))}
     </>

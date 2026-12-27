@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -16,10 +17,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expect, vi } from "vitest";
 import type { Attachment } from "../../../contract/index.js";
 import { RunRecorder } from "../../../testing/adapter-contract.js";
 import type { AgentBehavior } from "../../../testing/behavior.js";
-import type { AgentAdapter, RunRequest } from "../../types.js";
+import type { AgentAdapter, RecoverRequest, RunRequest } from "../../types.js";
 import { CodexAdapter, type CodexAdapterOptions } from "../adapter.js";
 import { CodexConnection } from "../connection.js";
 import type { Notification, ServerRequest } from "../protocol.js";
@@ -34,7 +36,34 @@ export type Script = {
   steps: object[];
   /** Codex notes the prompt only after a client has sent this. */
   prepareUntil?: string;
+  /** How long it stays in the queue of the session after that has begun. */
+  staysQueuedMs?: number;
 };
+
+export const reply = (text: string): AgentBehavior => ({ kind: "reply", text });
+export const script = (...steps: object[]): Script => ({
+  kind: "script",
+  steps,
+});
+export const askTo = (command: string, params: object = {}) => ({
+  ask: {
+    method: "item/commandExecution/requestApproval",
+    params: { command, ...params },
+  },
+  yes: [{ say: "I ran it." }],
+  no: [{ say: "I did not run it." }],
+});
+export const command = (text: string) => ({
+  type: "commandExecution",
+  command: text,
+  cwd: "/work/porta",
+  status: "completed",
+  aggregatedOutput: "ok",
+  exitCode: 0,
+});
+
+export const until = <T>(check: () => T) =>
+  vi.waitFor(check, { timeout: 5_000, interval: 10 });
 
 /** A message of a client. An answer to a request has no method. */
 export interface Sent {
@@ -49,6 +78,8 @@ interface LogEntry {
   pid: number;
   started?: { shared: boolean; env: string[] };
   message?: Sent;
+  /** A prompt that Codex took out of a queue, to answer it. */
+  taken?: string;
 }
 
 export class FakeCodex {
@@ -82,6 +113,29 @@ export class FakeCodex {
   next(behavior: AgentBehavior | Script): void {
     const name = `${String(this.queued++).padStart(4, "0")}.json`;
     writeFileSync(join(this.folder, "next", name), JSON.stringify(behavior));
+  }
+
+  /** Runs one prompt to its end. */
+  async complete(
+    adapter: AgentAdapter,
+    behavior: AgentBehavior | Script,
+    overrides: Partial<RunRequest> = {},
+  ) {
+    this.next(behavior);
+    const { recorder, request } = start(adapter, this, overrides);
+    const result = await recorder.result();
+    return {
+      result,
+      recorder,
+      promptId: request.promptId,
+      sessionId: recorder.of("session")[0].nativeSessionId,
+      turnId: recorder.of("accepted")[0].nativeTurnId,
+    };
+  }
+
+  /** Makes it an older version, which lacks the methods that begin like this. */
+  forget(...methods: string[]): void {
+    writeFileSync(join(this.folder, "unknown.json"), JSON.stringify(methods));
   }
 
   /** What Codex says about its account. Older versions do not know this. */
@@ -122,6 +176,54 @@ export class FakeCodex {
     return { connection, received };
   }
 
+  /** Another Codex window, with a session that it keeps open. */
+  async window(threadId: string) {
+    const { connection, received } = await this.client();
+    const { pid } = this.started().at(-1)!;
+    await connection.request("thread/resume", { threadId });
+    const ask = async (text: string) => {
+      const input = [{ type: "text", text }];
+      const params = { threadId, input };
+      type Started = { turn: { id: string } };
+      const { turn } = await connection.request<Started>("turn/start", params);
+      return turn.id;
+    };
+    return {
+      ask,
+      /** Asks something that Codex cannot finish, and stops it. */
+      stop: async () => {
+        const turnId = await ask("Something long");
+        // Codex refuses this until the turn has begun.
+        await until(() =>
+          connection.request("turn/interrupt", { threadId, turnId }),
+        );
+        await until(() =>
+          expect(received.map(({ method }) => method)).toContain(
+            "turn/completed",
+          ),
+        );
+      },
+      /** Lets a step go on that waits for this message. */
+      send: (method: string) =>
+        void connection.request(method, {}).catch(() => {}),
+      close: () => connection.close(),
+      kill: async () => {
+        process.kill(pid, "SIGKILL");
+        await until(() => expect(this.running()).not.toContain(pid));
+      },
+    };
+  }
+
+  /** Texts of the messages that wait in a session. */
+  queue(sessionId: string): string[] {
+    const queue = join(this.folder, "queues", sessionId);
+    const names = existsSync(queue) ? readdirSync(queue).sort() : [];
+    return names.map((name) => {
+      const { input } = JSON.parse(readFileSync(join(queue, name), "utf8"));
+      return input.flatMap(({ text }: { text?: string }) => text ?? []).join();
+    });
+  }
+
   /** Changes a session that no process has open. */
   edit(
     sessionId: string,
@@ -138,6 +240,11 @@ export class FakeCodex {
     return this.log()
       .flatMap(({ message }) => message ?? [])
       .filter((message) => !method || message.method === method);
+  }
+
+  /** The prompts that Codex took out of queues. */
+  taken(): string[] {
+    return this.log().flatMap(({ taken }) => taken ?? []);
   }
 
   prompts(): string[] {
@@ -211,4 +318,16 @@ export function start(
     recorder,
     request,
   };
+}
+
+export function recover(
+  adapter: AgentAdapter,
+  request: Omit<RecoverRequest, "runId">,
+) {
+  const recorder = new RunRecorder();
+  const run = adapter.recoverRun(
+    { runId: "run_1", ...request },
+    recorder.listener,
+  );
+  return { run, recorder };
 }

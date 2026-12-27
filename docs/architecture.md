@@ -63,7 +63,13 @@ the Antigravity adapter's translation, but not the hub.
   client calls. Text in a thread cannot answer one.
 - **A turn that the user did not ask for runs with the access level `ask`**, whatever
   the user has chosen. An agent without the capability `accessLevels` decides by
-  its own settings instead, and the web app says so.
+  its own settings instead, and the web app says so. When another Codex window
+  answers for Porta, the settings of that window apply, so Porta asks the user first.
+- **A session has one original.** Porta never copies it to get around another client
+  that has it open. The adapter lets that client answer, or reports `session_busy`,
+  and the hub tries again. When two clients went on after the same message,
+  `readSession` names the turns that the agent does not know (`beside`), and the hub
+  hands them over with the next prompt.
 - **A native session ID is only unique together with its machine and agent.** Use a
   `SessionRef`.
 

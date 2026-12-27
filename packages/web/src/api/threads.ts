@@ -67,8 +67,8 @@ export const threadsApi = {
     request<RunActivityResponse>(path(id, `/runs/${runId}/activity`)),
   cancelRun: (id: string, runId: string) =>
     send("POST", path(id, `/runs/${runId}/cancel`)),
-  retryRun: (id: string, runId: string, copy: boolean) =>
-    send<RetryRunResponse>("POST", path(id, `/runs/${runId}/retry`), { copy }),
+  retryRun: (id: string, runId: string) =>
+    send<RetryRunResponse>("POST", path(id, `/runs/${runId}/retry`)),
   respond: (id: string, approvalId: string, response: ApprovalResponse) =>
     send("POST", path(id, `/approvals/${approvalId}`), { response }),
   discuss: (id: string, body: DiscussionRequest) =>

@@ -13,8 +13,6 @@ export type AccessLevel = "ask" | "edit";
 export interface AgentCapabilities {
   /** Can start a new session in a chosen project. */
   newSessions: boolean;
-  /** Can continue in a copy when the original is in use elsewhere. */
-  copySessions: boolean;
   /** Search covers message text, not only titles and project names. */
   searchContent: boolean;
   /**
@@ -74,8 +72,6 @@ export interface NativeSession extends SessionRef {
   createdAt?: string;
   updatedAt: string;
   activity: "idle" | "running" | "unknown";
-  /** Another client on that machine has the session open. */
-  openElsewhere?: boolean;
   /** The Porta thread that continues this session, if there is one. */
   threadId?: string;
   /** Text around a search match. */

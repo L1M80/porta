@@ -75,6 +75,26 @@ describe("useThreadNotifications", () => {
     ]);
   });
 
+  it("shows an answer although Porta was to ask for it once more", () => {
+    const answer = { authorId: "codex", text: "Published." };
+    const change = watch({
+      runs: [run("r1"), run("r2", { status: "queued", retryOf: "r1" })],
+    });
+    change({
+      messages: [message("m1", 1), message("m2", 2, answer)],
+      runs: [
+        ended("r1", { replyId: "m2" }),
+        ended("r2", {
+          status: "canceled",
+          finishedAt: at(6),
+          retryOf: "r1",
+          notice: "Codex has finished this after all.",
+        }),
+      ],
+    });
+    expect(notify.mock.calls).toMatchObject([[{ body: "Published." }]]);
+  });
+
   it("shows the last answer when all agents have finished", () => {
     const answer = { authorId: "claude", text: "Use\na cache." };
     const change = watch({

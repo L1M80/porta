@@ -199,13 +199,6 @@ describe("starting a conversation", () => {
     expect((await recorder.result()).error).toEqual(reason);
   });
 
-  it("does not make copies", async () => {
-    const { nativeSessionId } = await play(reply("One."));
-    const { recorder } = start({ nativeSessionId, copy: true });
-    expect((await recorder.result()).error?.message).toContain("copy");
-    expect(porta.prompts()).toHaveLength(1);
-  });
-
   it("can be canceled before anything was sent", async () => {
     const { run, recorder } = start();
     await run.cancel();
@@ -289,6 +282,9 @@ describe("a message that is canceled before it goes out", () => {
 });
 
 describe("a conversation that is in use", () => {
+  const isInUse = async (nativeSessionId: string) =>
+    (await porta.adapter.readSession(nativeSessionId, { limit: 1 }))!.isInUse;
+
   it("is left alone while the agent works for somebody else", async () => {
     const { nativeSessionId } = await play(reply("One."));
     porta.next(hang("Working"));
@@ -299,6 +295,7 @@ describe("a conversation that is in use", () => {
     const { recorder } = start({ nativeSessionId });
     expect((await recorder.result()).error?.code).toBe("session_busy");
     expect(porta.prompts()).toHaveLength(2);
+    expect(await isInUse(nativeSessionId)).toBe(true);
   });
 
   it("is left alone while it waits for the human there", async () => {
@@ -311,6 +308,7 @@ describe("a conversation that is in use", () => {
     );
     const { recorder } = start({ nativeSessionId });
     expect((await recorder.result()).error?.code).toBe("session_busy");
+    expect(await isInUse(nativeSessionId)).toBe(true);
   });
 
   it("is left alone right after somebody wrote there", async () => {
@@ -324,6 +322,8 @@ describe("a conversation that is in use", () => {
       limit: 1,
     });
     expect(history?.turns[0].status).toBe("running");
+    // Only the time ends that. So nobody may wait for news of it.
+    expect(history?.isInUse).toBeUndefined();
   });
 
   it("takes only one of two messages that come at the same time", async () => {
@@ -875,7 +875,17 @@ describe("a request of the agent", () => {
   });
 
   it("closes with the answer that arrived although its receipt was lost", async () => {
-    porta.next(askCommand);
+    let goOn = () => {};
+    const waiting = new Promise<void>((resolve) => (goOn = resolve));
+    porta.next(async (agent) => {
+      const { update } = await agent.ask({
+        type: STEP.command,
+        runCommand: { proposedCommandLine: "make" },
+      });
+      update({ status: STATUS.done });
+      await waiting;
+      await agent.say("Built it.");
+    });
     const { run, recorder } = start();
     const { id } = await recorder.approval();
     const conversation = conversationOf(recorder);
@@ -891,6 +901,7 @@ describe("a request of the agent", () => {
     await expect(run.respond(id, { optionId: "allow" })).rejects.toMatchObject({
       code: "agent_unavailable",
     });
+    goOn();
     expect((await recorder.result()).text).toBe("Built it.");
     expect(recorder.of("approval_closed")).toEqual([
       {

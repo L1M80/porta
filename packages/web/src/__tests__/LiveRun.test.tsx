@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { threadsApi } from "../api/threads";
 import { LiveRun } from "../components/thread/LiveRun";
@@ -15,7 +16,9 @@ const renderRun = (overrides: Partial<Run> = {}) =>
       run={run("r1", { status: "running", ...overrides })}
       participant={agent("codex")}
       approvals={[]}
+      ownChat="/porta/c1"
     />,
+    { wrapper: MemoryRouter },
   );
 
 const stopButton = () => screen.queryByRole("button", { name: "Stop" });
@@ -38,6 +41,28 @@ describe("LiveRun", () => {
     renderRun({ stopRequestedAt: at(3) });
     expect(screen.getByText("is stopping")).toBeInTheDocument();
     expect(stopButton()).toBeNull();
+  });
+
+  it("says what the agent waits for, and leads there", () => {
+    const hint = "Codex is still working in this session.";
+    const { unmount } = renderRun({ status: "queued", hint });
+    expect(screen.getByText("is waiting")).toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open its own chat" }),
+    ).toHaveAttribute("href", "/porta/c1");
+    unmount();
+
+    // It has the message, and answers in another window.
+    renderRun({ hint: "Codex answers there.", nativeTurnId: "turn-1" });
+    expect(screen.getByText("is working")).toBeInTheDocument();
+    expect(screen.getByText("Codex answers there.")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("does not promise a start while the agent has another message", () => {
+    renderRun({ status: "queued" });
+    expect(screen.getByText("answers this next")).toBeInTheDocument();
   });
 
   it("offers it again after a failure", async () => {

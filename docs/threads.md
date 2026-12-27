@@ -50,10 +50,17 @@ in a terminal or an editor. Open one to go on with it in Porta. What you do in t
 other client later shows up in the thread as well. The search also finds older
 sessions, by title, project and text.
 
-Two clients cannot write to one session at the same time. If the session is in use
-in the other one, Porta sends nothing and offers **Continue in a copy**. A window
-of Claude Code that was already open does not show what happens in Porta until you
-resume the session there.
+The session can stay open in the other client. Porta goes on with the same session
+and never makes a copy:
+
+- **Codex** answers in the window that has the session open, and Porta shows the
+  answer. It can take ten seconds to begin. The settings of that window apply, and
+  only there can you stop Codex or give it a permission. If you have stopped Codex
+  in that window, your message waits until you go on there or close the window.
+- **Claude Code** answers in Porta, as soon as it is done in the other window. That
+  window does not show it until you resume the session there. If you write there
+  before that, Claude does not know in that window what was said in Porta. In Porta,
+  it knows both.
 
 A chat with Antigravity becomes a shared thread when you choose **Invite** at the
 top of the chat. Plan mode is only available in the chat itself. To get back to
@@ -158,6 +165,9 @@ A request appears on all your devices, apart from the messages. Only you can
 answer it. Nothing that an agent writes counts as permission. When Codex or Claude
 Code answers another agent, or joins in by itself, it always has the level **Ask
 before changing anything**, whatever you have chosen.
+
+When another window of Codex answers for Porta, the settings of that window apply
+instead of the level. If the question is not from you, Porta asks you first.
 
 An agent should not go on where you cannot see or stop it. Claude Code therefore
 works without some of its tools in Porta: background commands, reminders, separate
