@@ -92,6 +92,23 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/*
+ * iOS 26 and later blurs the top of an installed app, unless something opaque is
+ * fixed there. The status bar gets the colour of that element. iOS does not mind
+ * that nothing of it is painted, but it ignores one that is not above 10px high.
+ */
+.top-edge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2147483647;
+  height: 11px;
+  background-color: var(--bg-primary);
+  background-clip: text;
+  pointer-events: none;
+}
+
 /* ── Scrollbar ── */
 
 ::-webkit-scrollbar {

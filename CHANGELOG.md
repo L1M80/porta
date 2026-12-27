@@ -91,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (#156)
 - The text stays in place while older messages load. (#156)
 - The close icon shows both of its strokes. (#156)
+- The top of the installed app is no longer dark and blurred on iOS 26 and later.
+  iOS reads this only when you add the app, so remove Porta from the home screen
+  once and add it again. (#156)
 
 ### Security
 

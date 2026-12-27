@@ -14,6 +14,10 @@ its own window and receives updates automatically.
 | **Desktop (Chrome)** | Click the install icon (⊕) in the address bar, or go to the browser menu (⋮) → **Install Porta**. See [Chrome: Install PWAs](https://support.google.com/chrome/answer/9658361).                          |
 | **Desktop (Edge)**   | Click the install icon (⊕) in the address bar, or go to Settings (···) → **Apps** → **Install Porta**. See [Edge: Install PWAs](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps/). |
 
+> **iOS 26 and later:** If the top of the app is dark and blurred, you added it with
+> Porta 0.16 or earlier. Remove it from the home screen and add it again. You may
+> have to sign in and choose your settings again after that.
+
 > **Note:** PWA installation requires HTTPS or `localhost`. If you access
 > Porta over LAN by IP address, the install prompt will not appear.
 > Use [Cloudflare remote access](../README.md#remote-access-with-cloudflare) for a
