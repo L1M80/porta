@@ -341,6 +341,65 @@ describe("ThreadView", () => {
     expect(screen.getByRole("button", { name: /2 steps/ })).toBeVisible();
   });
 
+  it("shows how much each agent wants to speak below the message", () => {
+    const messages = [
+      message("m1", 5, { text: "Any ideas?", toAnybody: true }),
+    ];
+    const bid = (
+      participantId: string,
+      confidence?: number,
+      more = {},
+    ): Run => ({
+      ...offer,
+      id: `bid-${participantId}`,
+      participantId,
+      triggerId: "m1",
+      messageIds: ["m1"],
+      bid: {},
+      ...(confidence !== undefined
+        ? { status: "completed", finishedAt: at(8), bid: { confidence } }
+        : {}),
+      ...more,
+    });
+    const change = openThread({
+      thread: joining,
+      messages,
+      runs: [bid("codex"), bid("claude")],
+    });
+    const become = (...runs: Run[]) =>
+      act(() => change({ thread: joining, messages, runs }));
+    const question = within(document.getElementById("m1")!);
+    expect(discussion()).toHaveTextContent(
+      "codex and claude are reading along.",
+    );
+    expect(question.getByText("To any agent")).toBeVisible();
+    expect(question.queryByRole("note")).toBeNull();
+
+    become(bid("codex", 0.3), bid("claude"));
+    expect(discussion()).toHaveTextContent("claude is reading along.");
+    expect(question.getByRole("note")).toHaveTextContent(/^codex 0.3$/);
+
+    become(bid("codex", 0.3), bid("claude", 0.85));
+    expect(discussion()).toHaveTextContent("The agents talk to each other.");
+    expect(
+      question.getByRole("note", { name: /wants to speak/ }),
+    ).toHaveTextContent("claude 0.85 · codex 0.3");
+
+    // Nobody answers, and the numbers say why.
+    become(bid("codex", 0.1), bid("claude", 0));
+    expect(discussion()).toHaveTextContent("No agent has anything to add.");
+    expect(question.getByRole("note")).toHaveTextContent(
+      "codex 0.1 · claude 0.0",
+    );
+    expect(document.querySelectorAll(".message")).toHaveLength(1);
+
+    become(bid("codex", 0.1, { steps: 1 }), bid("claude", 0));
+    expect(
+      screen.getByText("codex said how much it wants to speak."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: /1 step/ })).toBeVisible();
+  });
+
   it("does not say that the agents rest while one is about to be offered a turn", () => {
     openThread({ ...ANSWER, runs: [answered] });
     expect(discussion()).toHaveTextContent("The agents talk to each other.");
@@ -373,13 +432,68 @@ describe("ThreadView", () => {
     expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
   });
 
-  it("says that any agent can answer when they join in by themselves", async () => {
-    const change = openThread({ thread: joining });
-    await userEvent.click(recipient("codex"));
-    expect(screen.getByText("Any agent can answer.")).toBeVisible();
-    const paused = { ...joining.discussion!, status: "paused" as const };
-    act(() => change({ thread: { ...joining, discussion: paused } }));
-    expect(screen.getByText("Nobody will answer.")).toBeVisible();
+  describe("while agents join in by themselves", () => {
+    const paused: ThreadSnapshot["thread"] = {
+      ...joining,
+      discussion: { ...joining.discussion!, status: "paused" },
+    };
+    const anyAgent = () => screen.getByText("Any agent can answer.");
+
+    it("asks nobody in particular, or whoever the human chooses", async () => {
+      openThread({ thread: joining });
+      expect(anyAgent()).toBeVisible();
+      await write("Any ideas?");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+
+      await write("And you?");
+      await userEvent.click(recipient("claude"));
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["claude"]);
+
+      await write("@codex is wrong");
+      await userEvent.click(recipient("codex"));
+      expect(anyAgent()).toBeVisible();
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+    });
+
+    it("suggests an agent again when they pause", async () => {
+      const change = openThread({ thread: joining });
+      await write("Any ideas?");
+      // The human has thought better of it.
+      await userEvent.click(recipient("claude"));
+      await userEvent.click(recipient("claude"));
+      expect(anyAgent()).toBeVisible();
+      act(() => change({ thread: paused }));
+      expect(recipient("codex")).toHaveAttribute("aria-pressed", "true");
+      act(() => change({ thread: joining }));
+      expect(anyAgent()).toBeVisible();
+    });
+
+    it("only calls a message a note when nobody can answer it", () => {
+      const messages = [
+        message("m1", 5, { toAnybody: true }),
+        message("m2", 6),
+      ];
+      openThread({ thread: paused, messages });
+      const labelled = (id: string, label: string) =>
+        within(document.getElementById(id)!).getByText(label);
+      expect(labelled("m1", "To any agent")).toBeVisible();
+      expect(labelled("m2", "Note")).toBeVisible();
+    });
+
+    it("does not make a note of a message that comes back", async () => {
+      post.mockRejectedValueOnce(new Error("The connection was lost."));
+      const change = openThread({ thread: joining });
+      await write("Any ideas?");
+      await click("Send");
+      await screen.findByText("Not sent. The connection was lost.");
+      await click("Edit");
+      expect(anyAgent()).toBeVisible();
+      act(() => change({ thread: paused }));
+      expect(recipient("codex")).toHaveAttribute("aria-pressed", "true");
+    });
   });
 
   it("warns of an agent that Porta cannot tell to ask", async () => {

@@ -132,17 +132,23 @@ export function ThreadView({
     participants?.some((person) => person.id === id && person.leftAt);
   const repliedTo = messages.find(({ id }) => id === reply?.messageId);
   const choice = chosen?.filter((id) => !hasLeft(id)) ?? [];
+  const { discussion } = state.thread;
+  const isOpen = discussion?.open && discussion.status === "active";
+  const suggested = suggestRecipients(draftText, agents, messages, {
+    repliedTo,
+    // It can be missing from the participants here.
+    invited: invited && !hasLeft(invited) ? invited : undefined,
+    isOpen,
+  });
   // Nobody is a choice too, but only where the human can see it.
   const asksNobody = chosen?.length === 0 && agents.length > 1;
-  const recipients =
-    choice.length > 0 || asksNobody
-      ? choice
-      : suggestRecipients(draftText, agents, messages, {
-          repliedTo,
-          // It can be missing from the participants here.
-          invited: invited && !hasLeft(invited) ? invited : undefined,
-        });
-  const { discussion } = state.thread;
+  const recipients = choice.length > 0 || asksNobody ? choice : suggested;
+  /**
+   * Where any agent can answer, to choose nobody is no choice. Else nobody would
+   * answer once the discussion pauses or ends.
+   */
+  const asChoice = (ids: string[]) =>
+    ids.length === 0 && suggested.length === 0 ? undefined : ids;
   const isReading =
     working.length > 0 && working.every((run) => isReadingAlong(state, run));
   const withoutLevels = agents.filter(({ agent }) => {
@@ -182,7 +188,10 @@ export function ThreadView({
     );
   const edit = (request: PostMessageRequest) => {
     draft.putBack(request);
-    changeAddress({ reply: request.replyTo ?? reply, chosen: request.to });
+    changeAddress({
+      reply: request.replyTo ?? reply,
+      chosen: request.to && asChoice(request.to),
+    });
   };
 
   const warning = problem ?? actionProblem;
@@ -253,8 +262,10 @@ export function ThreadView({
                   }
                 }
                 isWorking={working.length > 0 || goesOn(state)}
-                listener={
-                  isReading ? nameOf(working[0].participantId) : undefined
+                listeners={
+                  isReading
+                    ? working.map(({ participantId }) => nameOf(participantId))
+                    : []
                 }
                 withoutLevels={withoutLevels.map(({ name }) => name)}
                 hasAntigravity={agents.some(
@@ -269,8 +280,8 @@ export function ThreadView({
           <Recipients
             agents={agents}
             value={recipients}
-            onChange={(ids) => changeAddress({ chosen: ids })}
-            isOpen={discussion?.open && discussion.status === "active"}
+            onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
+            isOpen={isOpen}
           />
         }
         reply={

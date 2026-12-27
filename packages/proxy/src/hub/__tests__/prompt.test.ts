@@ -10,6 +10,7 @@ import { picture, upload } from "../../testing/pictures.js";
 import {
   answerIn,
   buildPrompt,
+  confidenceIn,
   isPass,
   questionIn,
   visibleDraft,
@@ -299,6 +300,37 @@ describe("buildPrompt", () => {
       expect(requestTo()).not.toContain("[pass]");
     });
 
+    it("asks how much an agent wants to speak, and for nothing else", () => {
+      const bid = requestTo({ optional: true, isBid: true });
+      expect(bid).toContain('Reply only with "Confidence: "');
+      expect(bid).toContain("Do not use any tools");
+      expect(bid).not.toContain("is posted to the thread");
+      expect(bid).not.toContain("mention");
+    });
+
+    it("tells the one that wants it most that it is its turn", () => {
+      const turn = requestTo({ optional: true, hasBid: true });
+      expect(turn).toContain("You want to speak most");
+      expect(turn).toContain("Respond to message 1.");
+      expect(turn).toContain("reply only with [pass]");
+      expect(turn).toContain("Do not change anything");
+      expect(turn).not.toContain("Nobody asked you for an answer");
+    });
+
+    it.each([false, true])(
+      "lets an agent do what the user asked anybody for, after a number: %j",
+      (hasBid) => {
+        const toAnybody = { ...state.message("m1")!, to: [], toAnybody: true };
+        const seq = state.seq + 1;
+        state.apply({ type: "message.saved", message: toAnybody, seq, at: "" });
+        const turn = requestTo({ optional: true, hasBid });
+        expect(turn).toContain("message 1");
+        expect(turn).toContain("reply only with [pass]");
+        expect(turn).not.toMatch(/nobody asked you/i);
+        expect(turn).not.toContain("Do not change anything");
+      },
+    );
+
     it("says when the other agents answer", () => {
       const onlyTheUser =
         "Other agents answer only when the user asks them to.";
@@ -441,6 +473,56 @@ describe("isPass", () => {
   });
 });
 
+describe("confidenceIn", () => {
+  it.each([
+    ["Confidence: 0.8", 0.8],
+    ["confidence 0.85.", 0.85],
+    ["Confidence: 1", 1],
+    ["**Confidence:** 0,8 – I see a mistake", 0.8],
+    ["Confidence: 0.6 (2 of 3 tests fail)", 0.6],
+    ["I have read it.\n\n`Confidence: 0.2`", 0.2],
+    ["0.8", 0.8],
+    ["**1.0**", 1],
+    ["0", 0],
+    ["0.7 – the cache has no limit", 0.7],
+    ["0.8\n\n3 tests fail.", 0.8],
+  ])("reads the number in %j", (reply, confidence) => {
+    expect(confidenceIn(reply)).toBe(confidence);
+  });
+
+  it.each([
+    "I see a mistake.",
+    "1. First, the cache needs a limit.",
+    "1) The cache needs a limit.",
+    "0 of 3 tests pass.",
+    "0.5 MB is too much for a phone.",
+    "1.0.3 has this fixed.",
+    "Confidence: 12",
+    "Confidence: 1.5",
+    "[PASS] login\n[FAIL] logout",
+  ])("takes %j for something to say", (reply) => {
+    expect(confidenceIn(reply)).toBe(0.5);
+  });
+
+  it.each(["", "[pass]", "I agree.\n\n[pass]"])(
+    "takes %j for nothing to say",
+    (reply) => {
+      expect(confidenceIn(reply)).toBe(0);
+    },
+  );
+
+  // As with `isPass`, the whole server waits for this.
+  it.each(["confidence: ", "0.1", "0", "*", "\n"])(
+    "gets to the end of a long row of %j",
+    (piece) => {
+      expect(confidenceIn(`${piece.repeat(150_000)}!`)).toBe(0.5);
+      expect(
+        confidenceIn(`Confidence: 0.${piece.repeat(150_000)}!`),
+      ).toBeLessThan(1);
+    },
+  );
+});
+
 describe("visibleDraft", () => {
   /** What a reader sees, one letter after the other. */
   const shown = (reply: string, wasOffered = true) => [
@@ -508,6 +590,21 @@ describe("answerIn", () => {
     expect(answerTo(offer, agrees)).toBe("");
     expect(answerTo(offer, "[pa", "interrupted")).toBe("");
     expect(answerTo(offer, "[pa")).toBe("[pa");
+  });
+
+  it("leaves out how much an agent wanted to speak, but not what it said then", () => {
+    const optional = true;
+    const bid = whole(prompt(state, claude, { optional, isBid: true }));
+    expect(answerTo(bid, "Confidence: 0.8")).toBe("");
+    expect(answerTo(bid, "I see a mis", "interrupted")).toBe("");
+    // It has read the message before, so there is none in this prompt.
+    const turn = whole(
+      prompt(state, claude, { optional, hasBid: true, messages: [] }),
+    );
+    expect(turn).not.toContain("Use a map.");
+    expect(answerTo(turn, "It has no limit.")).toBe("It has no limit.");
+    expect(answerTo(turn, "I agree.\n\n[pass]")).toBe("");
+    expect(questionIn({ prompt: turn }).prompt).toBe("");
   });
 });
 

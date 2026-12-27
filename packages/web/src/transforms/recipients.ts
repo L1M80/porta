@@ -14,18 +14,21 @@ interface Occasion {
   repliedTo?: Message;
   /** An agent that was just invited. The human wants something from it. */
   invited?: string;
+  /** Agents join in by themselves, so whoever has something to say answers. */
+  isOpen?: boolean;
 }
 
 /**
  * The agents to ask unless the human chooses otherwise: whoever is mentioned,
  * else the author of the message being answered, else an agent that is new,
- * else whoever was asked last.
+ * else whoever was asked last. Where any agent can answer, it is nobody in
+ * particular instead.
  */
 export function suggestRecipients(
   text: string,
   agents: Participant[],
   messages: Message[],
-  { repliedTo, invited }: Occasion = {},
+  { repliedTo, invited, isOpen }: Occasion = {},
 ): string[] {
   const mentioned = mentionedIn(text, agents);
   if (mentioned.length > 0) return mentioned;
@@ -33,6 +36,7 @@ export function suggestRecipients(
     return [repliedTo!.authorId];
   }
   if (invited) return [invited];
+  if (isOpen) return [];
 
   const active = new Set(agents.map(({ id }) => id));
   for (const { authorId, native, to } of [...messages].reverse()) {

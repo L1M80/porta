@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { ActivityItem, Discussion, ThreadSnapshot } from "../contract";
+import type {
+  ActivityItem,
+  Discussion,
+  Message,
+  Run,
+  ThreadSnapshot,
+} from "../contract";
 import { agent, at, human, message, run, snapshot } from "../test/threads";
 import {
+  bidsOn,
   cameToNothing,
   goesOn,
   isReadingAlong,
@@ -20,6 +27,16 @@ const open: Discussion = {
   waiting: [],
 };
 const offer = run("r1", { automatic: true, optional: true });
+/** The agent has said how much it wants to speak. */
+const bid = (confidence: number, more: Partial<Run> = {}) =>
+  run("b1", {
+    automatic: true,
+    optional: true,
+    status: "completed",
+    finishedAt: at(6),
+    bid: { confidence },
+    ...more,
+  });
 const stateOf = (more: Partial<ThreadSnapshot>) => fromSnapshot(snapshot(more));
 
 describe("isReadingAlong", () => {
@@ -47,6 +64,23 @@ describe("isReadingAlong", () => {
     expect(readsWith({ runs: [run("r1", { automatic: true })] })).toBe(false);
     // The human wants to know what becomes of a turn that they repeat.
     expect(readsWith({ runs: [run("r1", { optional: true })] })).toBe(false);
+    const messages = [message("m1", 5, { toAnybody: true })];
+    expect(readsWith({ messages })).toBe(false);
+  });
+
+  it("holds while an agent thinks about a number, but not in its turn", () => {
+    const said = message("m1", 5, { authorId: "claude" });
+    const reads = (question: Partial<Message>, ...runs: Run[]) =>
+      readsWith({ messages: [{ ...said, ...question }], runs });
+    const thinks = { ...offer, bid: {} };
+    expect(reads({}, thinks)).toBe(true);
+    expect(reads({ authorId: "human", toAnybody: true }, thinks)).toBe(true);
+    const number = (confidence: number) =>
+      bid(confidence, { messageIds: ["m1"] });
+    expect(reads({}, number(0.8), offer)).toBe(false);
+    // Nobody competes with an agent that is offered a turn after a low number.
+    expect(reads({}, number(0.1), offer)).toBe(true);
+    expect(reads({}, { ...number(0.8), messageIds: [] }, offer)).toBe(true);
   });
 });
 
@@ -76,6 +110,18 @@ describe("cameToNothing", () => {
     expect(cameToNothing({ ...unsent, optional: undefined }, [])).toBe(false);
   });
 
+  it("holds for a number, unless the agent did more or failed", () => {
+    expect(cameToNothing(bid(0.8), [])).toBe(true);
+    expect(cameToNothing(bid(0.8, { steps: 1 }), [])).toBe(false);
+    const without = { bid: {}, status: "failed" } as const;
+    expect(cameToNothing(bid(0, without), [])).toBe(false);
+    // The human can stop many of them at once. With an answer, it is news.
+    const stopped = { ...without, status: "canceled" } as const;
+    expect(cameToNothing(bid(0, stopped), [])).toBe(true);
+    expect(cameToNothing(bid(0, { ...stopped, steps: 1 }), [])).toBe(false);
+    expect(cameToNothing({ ...passed, status: "canceled" }, [])).toBe(false);
+  });
+
   it("keeps a turn in which the agent asked the human something", () => {
     const { approvals } = snapshot({
       approvals: [
@@ -91,6 +137,37 @@ describe("cameToNothing", () => {
     });
     expect(cameToNothing(passed, approvals)).toBe(false);
     expect(cameToNothing({ ...passed, id: "r2" }, approvals)).toBe(true);
+  });
+});
+
+describe("bidsOn", () => {
+  const people = new Map(
+    ["codex", "claude", "agy"].map((id) => [id, agent(id)]),
+  );
+  const [codex, claude, agy] = ["codex", "claude", "agy"].map(
+    (participantId) =>
+      (confidence: number, triggerId = "m1") =>
+        bid(confidence, { participantId, triggerId }),
+  );
+  const shown = (...runs: Run[]) => bidsOn("m1", runs, people);
+
+  it("begins with the agent that wants to speak most", () => {
+    expect(shown(codex(0.3), claude(1), agy(0.85))).toBe(
+      "claude 1.0 · agy 0.85 · codex 0.3",
+    );
+    expect(shown(codex(0), claude(0))).toBe("codex 0.0 · claude 0.0");
+  });
+
+  it("leaves out who has not said a number about this message", () => {
+    const failed = { ...claude(0), status: "failed", bid: {} } as const;
+    expect(shown(codex(0.5), failed, agy(0.9, "m2"), offer)).toBe("codex 0.5");
+    expect(shown(failed, offer)).toBe("");
+  });
+
+  it("only shows the last word of an agent", () => {
+    expect(shown(codex(0.9), claude(0.5), codex(0.1))).toBe(
+      "claude 0.5 · codex 0.1",
+    );
   });
 });
 
@@ -131,6 +208,20 @@ describe("goesOn", () => {
     expect(after({}, { messages: [asked, hidden], runs })).toBe(false);
     const own = { ...said, native: { participantId: "codex", turnId: "t" } };
     expect(after({}, { messages: [asked, own], runs })).toBe(false);
+  });
+
+  it("holds while an agent wants to speak and has not had its turn", () => {
+    const wants = (confidence: number) =>
+      bid(confidence, { messageIds: ["m1", "m2"], createdAt: at(7) });
+    expect(after({}, { runs: [answer, wants(0.8)] })).toBe(true);
+    expect(after({}, { runs: [answer, wants(0.1)] })).toBe(false);
+    const turn = { ...read, triggerId: "m2", createdAt: at(8) };
+    expect(after({}, { runs: [answer, wants(0.8), turn] })).toBe(false);
+
+    // The numbers can use up the budget, but not the turn of the highest one.
+    const spent = { tokenBudget: 8_000, tokensUsed: 9_000 };
+    expect(after(spent, { runs: [answer, wants(0.8)] })).toBe(true);
+    expect(after(spent, { runs: [answer, wants(0.8), turn] })).toBe(false);
   });
 
   it("holds again when an answer is completed that somebody has read", () => {
@@ -174,7 +265,10 @@ describe("goesOn", () => {
     expect(after({ status: "paused" })).toBe(false);
     expect(after({ status: "ended" })).toBe(false);
     expect(after({ turnsUsed: 6 })).toBe(false);
-    expect(after({ tokenBudget: 8_000, tokensUsed: 9_000 })).toBe(false);
+    const spent = { tokenBudget: 8_000, tokensUsed: 9_000 };
+    expect(after(spent)).toBe(false);
+    const waiting = [{ participantId: "codex", messageId: "m2" }];
+    expect(after({ ...spent, waiting })).toBe(false);
     expect(goesOn(stateOf({}))).toBe(false);
   });
 
@@ -197,6 +291,9 @@ describe("openQuestion", () => {
     expect(asked({ runs: [failed] })).toBeDefined();
     const passed = { ...heard, status: "completed" } as const;
     expect(asked({ runs: [passed] })).toBeUndefined();
+    // It could only say how much it wants to speak.
+    const onlyBid = { ...passed, bid: { confidence: 0.1 } };
+    expect(asked({ runs: [onlyBid] })).toBeDefined();
   });
 
   it("is nothing that would not start a discussion", () => {

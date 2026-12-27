@@ -55,6 +55,18 @@ describe("suggestRecipients", () => {
     expect(suggestRecipients("And now?", agents, messages)).toEqual(["claude"]);
   });
 
+  it("leaves it open where any agent can answer, unless one is meant", () => {
+    const asked = [from("human", ["codex"])];
+    const isOpen = true;
+    const suggest = (text: string, more = {}) =>
+      suggestRecipients(text, agents, asked, { isOpen, ...more });
+    expect(suggest("Any ideas?")).toEqual([]);
+    expect(suggest("@claude any ideas?")).toEqual(["claude"]);
+    expect(suggest("Why?", { repliedTo: from("claude") })).toEqual(["claude"]);
+    expect(suggest("Why?", { repliedTo: from("human") })).toEqual([]);
+    expect(suggest("Hi", { invited: "reviewer" })).toEqual(["reviewer"]);
+  });
+
   it("starts with the first agent", () => {
     expect(suggestRecipients("Hi", agents, [])).toEqual(["codex"]);
     expect(suggestRecipients("Hi", [], [])).toEqual([]);

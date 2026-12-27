@@ -68,6 +68,7 @@ import {
   discussionAfterUsage,
   discussionWithout,
   nextTurn,
+  openQuestion,
   stopConcerns,
 } from "./discussion.js";
 import { conflict, HubError, invalid, notFound } from "./errors.js";
@@ -79,6 +80,7 @@ import {
   withoutImages,
   type CheckedImage,
 } from "./images.js";
+import { bidFor, newestFor } from "./listeners.js";
 import {
   finishedAfterAll,
   importTurns,
@@ -87,12 +89,13 @@ import {
 } from "./native-turns.js";
 import {
   buildPrompt,
+  confidenceIn,
   isPass,
   questionIn,
   readableTitle,
   visibleDraft,
 } from "./prompt.js";
-import { lastEnded } from "./run-outcome.js";
+import { isOffer, lastEnded } from "./run-outcome.js";
 import { RunUsage } from "./run-usage.js";
 import {
   HUMAN_ID,
@@ -754,6 +757,9 @@ export class ThreadHub {
     if (request.replyTo && !state.message(request.replyTo.messageId)) {
       throw notFound("message you reply to");
     }
+    const to = recipientsOf(state, request);
+    const canAnybodyAnswer =
+      state.discussion?.open && state.discussion.status === "active";
     const message: Message = {
       id: shortId("m"),
       seq: 0,
@@ -761,7 +767,8 @@ export class ThreadHub {
       text: request.text.trim() ? request.text : "",
       ...(images.length > 0 ? { images: this.saveImages(thread, images) } : {}),
       createdAt: now(),
-      to: recipientsOf(state, request),
+      to,
+      ...(to.length === 0 && canAnybodyAnswer ? { toAnybody: true } : {}),
       audience: state.agents().map((agent) => agent.id),
       ...(request.replyTo ? { replyTo: request.replyTo } : {}),
       clientMessageId: request.clientMessageId,
@@ -1001,25 +1008,27 @@ export class ThreadHub {
       this.tryToBegin(thread, run.id, live);
     }
 
-    // Automatic turns come one at a time, after everything the human asked for.
+    // Agents speak one at a time, after everything the human asked for. They
+    // can all say at once how much they want to.
     if (state.unfinishedRuns().length > 0) return;
     const next = nextTurn(state);
     if (!next) return;
-    const { participantId, messageId, optional, discussion } = next;
+    const { turns, optional, discussion } = next;
     this.commit(
       thread,
       ...(discussion !== state.discussion
         ? [{ type: "discussion.saved" as const, discussion }]
         : []),
-      {
+      ...turns.map(({ participantId, messageId }): ThreadEventBody => ({
         type: "run.saved",
         run: {
           ...newRun(participantId, messageId),
           automatic: true,
           discussionId: discussion.id,
           ...(optional ? { optional } : {}),
+          ...(turns.length > 1 ? { bid: {} } : {}),
         },
-      },
+      })),
     );
     this.startTurns(thread);
   }
@@ -1063,6 +1072,7 @@ export class ThreadHub {
     if (!waiting) return newRun(participantId, triggerId);
     const {
       optional: _optional,
+      bid: _bid,
       discussionId: _discussionId,
       ...run
     } = waiting;
@@ -1190,14 +1200,17 @@ export class ThreadHub {
       this.waitForSession(thread, current, live, busyMs);
       return;
     }
-    // An earlier attempt can have brought more than what the human asks.
-    const asked = run.messageIds.filter(
-      (id) => id === run.triggerId || state.isAskedIn(run, state.message(id)!),
+    const news = new Set(
+      state.unreadBy(participant.id, seen?.beside).map(({ id }) => id),
     );
-    const wanted = new Set([
-      ...asked,
-      ...state.unreadBy(participant.id, seen?.beside).map(({ id }) => id),
-    ]);
+    // An earlier attempt can have brought more than what the human asks. And an
+    // agent that nobody asks can have read the message before.
+    const asked = run.messageIds.filter((id) =>
+      id === run.triggerId
+        ? !isOffer(run) || news.has(id)
+        : state.isAskedIn(run, state.message(id)!),
+    );
+    const wanted = new Set([...asked, ...news]);
     const missed = state.messagesIn(participant.id, seen?.beside ?? new Set());
     // Whatever the human asks again is a request, wherever it was before.
     for (const id of asked) missed.delete(id);
@@ -1208,6 +1221,14 @@ export class ThreadHub {
       (message) =>
         !missed.has(message.id) && state.isAskedElsewhere(run, message),
     );
+    // The human can have asked something else since the agent was picked.
+    const trigger =
+      (isOffer(run) && openQuestion(state, participant.id)) ||
+      state.message(run.triggerId)!;
+    const triggerId = trigger.id;
+    const bid = run.optional
+      ? bidFor({ ...run, triggerId }, [...state.runs.values()])
+      : undefined;
     const { context, text, messageIds, ...prompt } = buildPrompt({
       state,
       participant,
@@ -1215,7 +1236,9 @@ export class ThreadHub {
       undelivered: new Set(undelivered.map(({ id }) => id)),
       missed,
       optional: run.optional,
-      triggerId: run.triggerId,
+      isBid: !!run.bid,
+      hasBid: !!bid,
+      triggerId,
     });
     const images = this.loadImages(thread, prompt.images);
     const handedOver = unread.filter(({ id }) => messageIds.includes(id));
@@ -1225,15 +1248,21 @@ export class ThreadHub {
         .flatMap(({ id }) => (lost.has(id) ? id : [])),
     );
     const notice = joined(
+      bid?.notice,
       leftOutNotice(prompt.leftOut, prompt.imagesLeftOut),
       missing.size > 0
         ? `Porta has lost ${counted(missing.size, "picture")}, so ${participant.name} did not get ${missing.size === 1 ? "it" : "them"}.`
         : undefined,
     );
     // What the human allows is for their own questions. When another agent asks,
-    // or nobody does, every action has to be approved.
-    const asksHuman =
-      state.message(run.triggerId)?.authorId === HUMAN_ID && !run.optional;
+    // or nobody does, every action has to be approved. That also goes for a
+    // question to anybody after which an agent has said something: the next one
+    // may well act on that.
+    const isNewest =
+      newestFor(participant.id, state.messages)?.id === triggerId;
+    const asksHuman = run.optional
+      ? !!trigger.toAnybody && isNewest && !run.bid
+      : trigger.authorId === HUMAN_ID;
     const access = asksHuman ? agent.access : "ask";
     const { nativeSessionId } = agent;
     // An agent that came back can be asked again for what it did not see since.
@@ -1246,6 +1275,7 @@ export class ThreadHub {
         type: "run.saved",
         run: {
           ...run,
+          triggerId,
           status: "running",
           startedAt: now(),
           startedSeq: state.seq + 1,
@@ -1528,6 +1558,7 @@ export class ThreadHub {
     live.draftTimer = undefined;
     const { sentDraft } = live;
     const run = thread.state.runs.get(runId)!;
+    if (run.bid) return;
     const draft = canPass(run)
       ? visibleDraft(live.draft, !!run.optional)
       : live.draft;
@@ -1648,9 +1679,11 @@ export class ThreadHub {
   ): void {
     const { state } = thread;
     const live = thread.live.get(run.id);
+    // To say how much it wants to speak is nothing for the thread either.
     const passed =
-      canPass(run) &&
-      isPass(result.text, !!run.optional, result.status === "completed");
+      !!run.bid ||
+      (canPass(run) &&
+        isPass(result.text, !!run.optional, result.status === "completed"));
     const reply =
       result.text.trim() && !passed ? replyOf(state, run, result) : undefined;
     // What an agent only thought before it passed is of no use to anybody.
@@ -1670,6 +1703,9 @@ export class ThreadHub {
       ...(usage ? { usage } : {}),
       ...(facts.steps && isWorthReading ? { steps: facts.steps } : {}),
       ...(reply ? { replyId: reply.id } : {}),
+      ...(run.bid && result.status === "completed"
+        ? { bid: { confidence: confidenceIn(result.text) } }
+        : {}),
       ...(result.error ? { error: result.error } : {}),
       ...(notice ? { notice } : {}),
     };

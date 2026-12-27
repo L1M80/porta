@@ -1,6 +1,7 @@
 /**
- * Who is offered a turn in an open discussion. The web app uses this as well,
- * to tell whether the agents go on by themselves.
+ * Who speaks next in an open discussion: who has something to read, and who of
+ * them wants to speak most. The web app uses this as well, to tell whether the
+ * agents go on by themselves.
  */
 
 import type {
@@ -16,6 +17,8 @@ const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
   "canceled",
   "interrupted",
 ]);
+/** An agent that wants to speak less than this stays silent. */
+const MIN_CONFIDENCE = 0.3;
 
 /** Porta stopped before it offered this turn, so the agent never had it. */
 export const isUnsentOffer = ({ optional, startedAt, error }: Run): boolean =>
@@ -31,6 +34,70 @@ export const hasOnlyRead = ({
 }: Run): boolean =>
   automatic && !!optional && status === "completed" && !replyId && !steps;
 
+/** Whether an agent has said that it wants to speak. */
+const wantsToSpeak = ({ bid }: Run): boolean =>
+  (bid?.confidence ?? 0) >= MIN_CONFIDENCE;
+
+/** Where an agent has said that it wants to speak about the message of a turn. */
+export const bidFor = (
+  { participantId, triggerId }: Run,
+  runs: Run[],
+): Run | undefined =>
+  runs.find(
+    (run) =>
+      run.participantId === participantId &&
+      wantsToSpeak(run) &&
+      run.messageIds.includes(triggerId),
+  );
+
+/** Place of an agent's last turn. It is -1 when there was none. */
+const lastTurnOf = (id: string, turns: Run[]): number =>
+  turns.map(({ participantId }) => participantId).lastIndexOf(id);
+
+/** Whoever was quiet longest is first. To say how much one wants to speak does not count. */
+const byLastTurn = (turns: Run[]) => {
+  const spoken = turns.filter(({ bid }) => !bid);
+  return (a: { participantId: string }, b: { participantId: string }) =>
+    lastTurnOf(a.participantId, spoken) - lastTurnOf(b.participantId, spoken);
+};
+
+/** The newest message of somebody else that an agent may read. */
+export const newestFor = (
+  id: string,
+  messages: Message[],
+): Message | undefined =>
+  messages
+    .filter(
+      (message) => message.audience.includes(id) && !isOwnMessage(message, id),
+    )
+    .at(-1);
+
+/**
+ * The agent that wants to speak most, among those that have said so about the
+ * newest message they may read, and had no turn since. `runs` are in the order
+ * in which they were made.
+ */
+export function highestBid(
+  agents: Participant[],
+  messages: Message[],
+  runs: Run[],
+): Discussion["waiting"][number] | undefined {
+  const turns = runs.filter((run) => !isUnsentOffer(run));
+  const byQuiet = byLastTurn(turns);
+  return agents
+    .flatMap(({ id: participantId }) => {
+      const last = turns[lastTurnOf(participantId, turns)];
+      const newest = newestFor(participantId, messages);
+      if (!last || !newest || !wantsToSpeak(last)) return [];
+      const confidence = last.bid!.confidence!;
+      return hasRead(last, newest)
+        ? [{ participantId, messageId: newest.id, confidence }]
+        : [];
+    })
+    .sort((a, b) => b.confidence - a.confidence || byQuiet(a, b))
+    .at(0);
+}
+
 /**
  * The agents that were never given the newest message they may read. Whoever
  * was quiet longest is first. `runs` are in the order in which they were made.
@@ -41,8 +108,6 @@ export function listeners(
   runs: Run[],
 ): Discussion["waiting"] {
   const turns = runs.filter((run) => !isUnsentOffer(run));
-  const lastTurnOf = (id: string) =>
-    turns.map(({ participantId }) => participantId).lastIndexOf(id);
   /** What the human wrote last, and everything after it. */
   let current = new Set<string>();
   for (const { id, authorId } of messages) {
@@ -52,17 +117,11 @@ export function listeners(
 
   return agents
     .flatMap(({ id: participantId }) => {
-      const last = turns[lastTurnOf(participantId)];
+      const last = turns[lastTurnOf(participantId, turns)];
       // Another turn would most likely go wrong as well. The others can go on.
       if (last && WENT_WRONG.has(last.status) && current.has(last.triggerId))
         return [];
-      const newest = messages
-        .filter(
-          (message) =>
-            message.audience.includes(participantId) &&
-            !isOwnMessage(message, participantId),
-        )
-        .at(-1);
+      const newest = newestFor(participantId, messages);
       const hadItsTurn = turns.some(
         (turn) =>
           turn.participantId === participantId &&
@@ -73,5 +132,5 @@ export function listeners(
         ? [{ participantId, messageId: newest.id }]
         : [];
     })
-    .sort((a, b) => lastTurnOf(a.participantId) - lastTurnOf(b.participantId));
+    .sort(byLastTurn(turns));
 }

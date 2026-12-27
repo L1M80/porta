@@ -140,6 +140,20 @@ describe("a shared thread", () => {
       await page.waitForText("No agent has anything to add.");
       await page.waitForText("1 of 6 turns");
     }
+  });
+
+  it("lets the agent answer that wants to speak most", async () => {
+    await phone.waitForText("Any agent can answer.");
+    await send(phone, "What else is missing?");
+    transcript.push(
+      "You: What else is missing?",
+      "Claude Code: It has no limit.",
+    );
+    await expectTranscript(transcript);
+    for (const page of [desktop, phone]) {
+      await page.waitForText("Claude Code 0.9 · Codex 0.2");
+      await page.waitForText("No agent has anything to add.");
+    }
     await phone.clickText(".discussion-bar button", "Stop");
     await desktop.waitForText("The discussion ended after 1 turn.");
   });

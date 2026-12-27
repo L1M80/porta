@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Agents can answer each other when you allow it, up to a limit of turns and
   tokens. If you like, they also join in without being asked. You can pause or
   stop them at any time. (#156)
+- When several agents could join in, each first says how much it wants to speak,
+  from 0 to 1, and the highest number goes first. The thread shows the numbers
+  below the message. What you write is for any of them then, unless you choose
+  one. (#156)
 - Messages in a shared thread can have pictures. The pictures of a session or a
   chat come along when it becomes a thread. (#156)
 - Agents on other machines: `pnpm connect` offers the agents of one machine to

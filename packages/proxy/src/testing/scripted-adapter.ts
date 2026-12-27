@@ -58,6 +58,10 @@ export interface ScriptTools {
 /** Returns the final answer. Throwing fails the run. */
 export type AgentScript = (tools: ScriptTools) => Promise<string> | string;
 
+/** Porta only asks how much the agent wants to speak. */
+export const isBid = (prompt: string): boolean =>
+  prompt.includes('Reply only with "Confidence: "');
+
 interface StoredSession {
   id: string;
   title: string;

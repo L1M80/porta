@@ -5,8 +5,10 @@
  * has to be asked by another one, and the discussion ends at the limit the
  * human set. In an open discussion, each agent is also offered a turn when it
  * has not read the newest message. It joins in or passes, and so the discussion
- * rests as soon as everybody has read that. There, the limit counts from the
- * human's last message, and an agent that fails does not stop the others.
+ * rests as soon as everybody has read that. When several have not read it, all
+ * of them first say how much they want to speak, and the highest number goes
+ * first. There, the limit counts from the human's last message, and an agent
+ * that fails does not stop the others.
  *
  * The functions here work out what comes next. Starting and stopping runs is up
  * to the hub.
@@ -23,8 +25,8 @@ import type {
   TokenUsage,
 } from "../contract/index.js";
 import { conflict, invalid } from "./errors.js";
-import { listeners } from "./listeners.js";
-import { isUnfinished, type ThreadState } from "./thread-state.js";
+import { highestBid, listeners } from "./listeners.js";
+import { HUMAN_ID, isUnfinished, type ThreadState } from "./thread-state.js";
 
 const MAX_TURNS = 50;
 /** How long a "Stop" can take to arrive. The run may end before it does. */
@@ -109,16 +111,17 @@ const hasAnswered = (
   state: ThreadState,
   { participantId, messageId }: Discussion["waiting"][number],
 ): boolean =>
-  state
-    .runsOf(participantId)
-    .some(
-      ({ status, messageIds }) =>
-        status === "completed" && messageIds.includes(messageId),
-    ) && !state.unreadBy(participantId).some(({ id }) => id === messageId);
+  state.runsOf(participantId).some(
+    ({ status, triggerId, messageIds, bid }) =>
+      status === "completed" &&
+      !bid &&
+      // What it has read before a turn is not in there again.
+      [triggerId, ...messageIds].includes(messageId),
+  ) && !state.unreadBy(participantId).some(({ id }) => id === messageId);
 
 export interface NextTurn {
-  participantId: string;
-  messageId: string;
+  /** When there are several, each only says how much it wants to speak. */
+  turns: Discussion["waiting"];
   /** Nobody asked the agent. */
   optional?: boolean;
   /** The discussion once this turn has begun. */
@@ -133,15 +136,45 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   if (!discussion.open) {
     const turnsUsed = discussion.turnsUsed + 1;
     return (
-      asked && { ...asked, discussion: { ...discussion, turnsUsed, waiting } }
+      asked && {
+        turns: [asked],
+        discussion: { ...discussion, turnsUsed, waiting },
+      }
     );
   }
-  if (limitReached(discussion)) return undefined;
-  if (asked) return { ...asked, discussion: { ...discussion, waiting } };
-  const [listener] = listeners(state.agents(), state.messages, [
-    ...state.runs.values(),
-  ]);
-  return listener && { ...listener, optional: true, discussion };
+  const agents = state.agents();
+  const { messages } = state;
+  const runs = [...state.runs.values()];
+  const speaker = asked ? undefined : highestBid(agents, messages, runs);
+  // Else the numbers could use up the whole budget, and nobody would speak.
+  if (limitReached(discussion) && !speaker) return undefined;
+  if (asked) return { turns: [asked], discussion: { ...discussion, waiting } };
+  const turns = speaker ? [speaker] : listeners(agents, messages, runs);
+  return turns.length > 0 ? { turns, optional: true, discussion } : undefined;
+}
+
+/**
+ * What the human last asked whoever has something to say, until somebody has
+ * answered. An agent that was at work by then can have said something since,
+ * but the next turn is still about the question. An agent that has already had
+ * a turn with it is not asked again.
+ */
+export function openQuestion(
+  state: ThreadState,
+  participantId: string,
+): Message | undefined {
+  const last = state.messages
+    .filter(({ authorId }) => authorId === HUMAN_ID)
+    .at(-1);
+  if (!last?.toAnybody || !last.audience.includes(participantId))
+    return undefined;
+  const isAnswered = [...state.runs.values()].some(
+    ({ triggerId, replyId, status }) =>
+      triggerId === last.id && replyId && status === "completed",
+  );
+  return isAnswered || hasAnswered(state, { participantId, messageId: last.id })
+    ? undefined
+    : last;
 }
 
 /** The discussion after the human wrote something, if that changes it. */
@@ -276,10 +309,12 @@ export function discussionAfterRun(
   const stillOpen = discussion.waiting.filter(
     ({ participantId, messageId }) =>
       // A newer question replaces an older one to the same agent, and a
-      // question the agent has just read along with others is answered.
+      // question the agent has just read along with others is answered, unless
+      // it could only say how much it wants to speak.
       !asked.includes(participantId) &&
       !(
         after.nativeTurnId &&
+        !after.bid &&
         participantId === after.participantId &&
         after.messageIds.includes(messageId)
       ),

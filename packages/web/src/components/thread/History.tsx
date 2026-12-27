@@ -7,7 +7,7 @@ import type {
   Thread,
   ThreadApproval,
 } from "../../contract";
-import { cameToNothing } from "../../transforms/discussion";
+import { bidsOn, cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
 import { otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
@@ -49,6 +49,7 @@ export const History = memo(function History({
     messages.map((message) => [message.id, message]),
   );
   const askedAgain = new Set(Object.values(runs).map(({ retryOf }) => retryOf));
+  const allBids = Object.values(runs).filter(({ bid }) => bid);
   const agentCount = participants.filter(({ kind }) => kind === "agent").length;
   const machineOf = ({ agent }: Participant) =>
     agent && otherMachine(environments, agent);
@@ -102,6 +103,7 @@ export const History = memo(function History({
     const above = timeline[index - 1];
     const isRightAbove =
       above?.kind === "message" && above.message === answered;
+    const bids = bidsOn(message.id, allBids, people);
     return (
       <ThreadMessage
         key={message.id}
@@ -125,18 +127,27 @@ export const History = memo(function History({
         onShare={onShare}
       >
         {run && ending(run)}
+        {bids && (
+          <p
+            className="hint"
+            role="note"
+            title="How much each agent wants to speak, from 0 to 1"
+          >
+            {bids}
+          </p>
+        )}
       </ThreadMessage>
     );
   });
 });
 
 function askedAgents(
-  { to, native }: Message,
+  { to, toAnybody, native }: Message,
   people: Map<string, Participant>,
 ): string {
   // A message written in the agent's own client went to that agent.
   const asked = native ? [native.participantId] : to;
-  return asked.length === 0
-    ? "Note"
-    : `To ${asked.map((id) => people.get(id)!.name).join(", ")}`;
+  if (asked.length > 0)
+    return `To ${asked.map((id) => people.get(id)!.name).join(", ")}`;
+  return toAnybody ? "To any agent" : "Note";
 }

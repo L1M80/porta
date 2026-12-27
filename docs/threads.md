@@ -95,7 +95,9 @@ also mention an agent, such as `@codex`, or reply to one of its messages. Right
 after an invitation, Porta suggests the new agent.
 
 If you choose nobody, your message stays in the thread as a note. The agents read
-it before their next answer.
+it before their next answer. While agents
+[join in by themselves](#let-agents-answer-each-other), any of them can answer such
+a message, so Porta suggests nobody then.
 
 ## Let agents answer each other
 
@@ -109,12 +111,18 @@ change that in a thread. There are two ways:
   at most what it did, such as a command. This goes on until you stop it. An agent
   that stays silent uses some of its quota as well, because it has to read along.
 
+  When several agents could speak, each first says how much it wants to, from 0 to
+  1, and the highest number goes first. The thread shows the numbers below the
+  message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are low, nobody
+  speaks.
+
 You also set the limits:
 
 - **Turns**: how many answers the agents may give without you, from 1 to 50.
-- **Token budget**: no further turn starts after this many tokens. This is
-  optional. Antigravity does not report its tokens, so Porta only guesses them
-  from the length of question and answer. Rely on the limit of turns there.
+- **Token budget** (optional): no further turn starts after this many tokens. Only
+  the agent that wants to speak most still has its turn. Antigravity does not report
+  its tokens, so Porta only guesses them from the length of question and answer. Rely
+  on the limit of turns there.
 
 When agents join in by themselves, both count again from each of your messages.
 
@@ -164,7 +172,9 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 A request appears on all your devices, apart from the messages. Only you can
 answer it. Nothing that an agent writes counts as permission. When Codex or Claude
 Code answers another agent, or joins in by itself, it always has the level **Ask
-before changing anything**, whatever you have chosen.
+before changing anything**, whatever you have chosen. A message of yours that any
+agent can answer is different: whoever answers it has the level you have chosen,
+unless another agent has said something since.
 
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.

@@ -19,6 +19,7 @@ import {
   ThreadUnderTest,
 } from "../../testing/hub-harness.js";
 import {
+  isBid,
   ScriptedAdapter,
   type AgentScript,
   type ScriptTools,
@@ -55,9 +56,13 @@ beforeEach(async () => {
 
 afterEach(() => lab.dispose());
 
-/** What an agent says in its turns. It passes when there is nothing left. */
+/**
+ * What an agent says in its turns. When there is nothing left, it passes, and
+ * does not want to speak.
+ */
 function says(agent: ScriptedAdapter, ...answers: string[]): void {
-  agent.script = () => {
+  agent.script = ({ prompt }) => {
+    if (isBid(prompt)) return answers.length > 0 ? "0.5" : "0.0";
     turns.push(agent.id);
     return answers.shift() ?? "[pass]";
   };
@@ -129,46 +134,6 @@ describe("an open discussion", () => {
     await quiet();
     expect(turns).toEqual(["codex", "claude", "codex"]);
     expect(thread.transcript.at(-1)).toBe("Claude Code: It will grow forever.");
-  });
-
-  it("offers a message that is for nobody to everybody, one by one", async () => {
-    const first = gate();
-    codex.script = async () => {
-      turns.push("codex");
-      await first.opened;
-      return "[pass]";
-    };
-    says(claude, "I have an idea.");
-    open();
-    thread.post("The tests are slow.", { to: [] });
-    await thread.waitFor(() => expect(turns).toEqual(["codex"]));
-    await quiet();
-    expect(turns).toEqual(["codex"]);
-    first.open();
-    await thread.waitFor(() =>
-      expect(turns).toEqual(["codex", "claude", "codex"]),
-    );
-    await thread.settled();
-    expect(thread.transcript).toEqual([
-      "You: The tests are slow.",
-      "Claude Code: I have an idea.",
-    ]);
-  });
-
-  it("first goes to whom somebody asks, then to who was quiet the longest", async () => {
-    await hub.invite(thread.id, { ...ref("agy"), share: { mode: "all" } });
-    says(codex, "One.", "Two. @codex is me, and @agy what do you say?");
-    says(claude, "Three.");
-    open();
-    await ask("@codex begin.");
-    expect(turns).toEqual([
-      ...["codex", "claude", "agy"], // Claude says something new.
-      ...["codex", "agy", "claude"], // Codex asks Antigravity.
-    ]);
-    expect(thread.runs.map(({ optional }) => optional)).toEqual([
-      ...[undefined, true, true],
-      ...[true, undefined, true],
-    ]);
   });
 
   it("rests at the limit until the human writes again", async () => {
@@ -305,9 +270,6 @@ describe("an open discussion", () => {
     expect(claude.prompts[0]).toContain("Nobody asked you");
     expect(claude.prompts[0]).toContain("[pass]");
     expect(claude.prompts[0]).toContain("@codex fix it.");
-
-    await ask("Any other ideas?", { to: [] });
-    expect(codex.started[1].access).toBe("ask");
   });
 
   it("can be paused, resumed and switched off", async () => {
@@ -340,29 +302,33 @@ describe("an open discussion", () => {
     expect(turns).toEqual(["codex", "claude", "agy", "codex", "agy"]);
     expect(discussion().status).toBe("active");
     await ask("@codex go on.");
-    expect(turns.slice(5)).toEqual(["codex", "claude", "agy"]);
+    expect(turns.slice(5)).toEqual(["codex", "claude"]);
   });
 
   it("goes on without an agent that the human removes", async () => {
     await hub.invite(thread.id, { ...ref("agy"), share: { mode: "all" } });
     says(codex, "One.");
-    claude.script = works;
+    claude.script = (tools) => (isBid(tools.prompt) ? "0.9" : works(tools));
+    says(agy, "Two.");
     open();
     thread.post("@codex begin.");
-    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+    await thread.waitFor(() => expect(claude.started).toHaveLength(2));
     await hub.removeParticipant(thread.id, thread.participant("claude"));
     await rest();
     expect(discussion().status).toBe("active");
-    expect(turns).toEqual(["codex", "agy"]);
+    expect(turns).toEqual(["codex", "agy", "codex"]);
   });
 
   it("offers everybody one turn, however much there is to read", async () => {
     for (let note = 1; note <= 5; note++)
       thread.post(`Note ${note} ${"x".repeat(90_000)}`, { to: [] });
+    says(codex, "I see.");
     open();
     await rest();
     expect(turns).toEqual(["codex", "claude"]);
-    expect(thread.runs[0].notice).toContain("3 older messages did not fit");
+    // It has read them before its turn, but only here somebody can see that.
+    const answer = thread.runs.find(({ replyId }) => replyId)!;
+    expect(answer.notice).toContain("3 older messages did not fit");
   });
 
   it("does not repeat a question that an agent has passed on", async () => {
@@ -462,7 +428,8 @@ describe("a restart of Porta", () => {
       await restart(link);
       await hub.invite(thread.id, { ...ref("agy"), share: { mode: "all" } });
       const looked = gate();
-      claude.script = async () => {
+      claude.script = async ({ prompt }) => {
+        if (isBid(prompt)) return "0.9";
         await looked.opened;
         return "It will grow forever.";
       };
@@ -470,13 +437,13 @@ describe("a restart of Porta", () => {
       open();
       thread.post("@codex how do we cache this?");
       await thread.waitFor(() =>
-        expect(thread.runs[1]?.nativeTurnId).toBeDefined(),
+        expect(thread.runs[3]?.nativeTurnId).toBeDefined(),
       );
       link.cut();
       await rest();
       looked.open();
       link.restore();
-      expect(turns).toEqual(["codex", "agy"]);
+      expect(turns).toEqual(["codex"]);
       expect(discussion().status).toBe("active");
     });
 
@@ -490,7 +457,7 @@ describe("a restart of Porta", () => {
         status: "paused",
         note: "Porta was restarted.",
       });
-      expect(turns).toEqual(["codex", "agy"]);
+      expect(turns).toEqual(["codex"]);
       says(claude);
       hub.discuss(thread.id, { action: "resume" });
       await rest();

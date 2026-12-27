@@ -238,6 +238,11 @@ button.quote {
   align-self: flex-start;
 }
 
+/* In line with the header and the outcome */
+.message > .hint {
+  padding: 0 2px;
+}
+
 .text-btn:focus-visible,
 .quote:focus-visible {
   outline: 2px solid var(--accent);

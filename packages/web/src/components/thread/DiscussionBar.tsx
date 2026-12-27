@@ -16,8 +16,8 @@ interface Props {
   openQuestion?: { from: string; to: string };
   /** An agent works, or is about to. */
   isWorking: boolean;
-  /** The agent that reads the newest messages, when nobody else works. */
-  listener?: string;
+  /** The agents that read the newest messages, when nobody else works. */
+  listeners: string[];
   /** Agents that Porta cannot tell to ask before they change something. */
   withoutLevels: string[];
   /** Antigravity is there. It does not report its tokens. */
@@ -30,7 +30,7 @@ export function DiscussionBar({
   discussion,
   openQuestion,
   isWorking,
-  listener,
+  listeners,
   withoutLevels,
   hasAntigravity,
 }: Props) {
@@ -103,7 +103,7 @@ export function DiscussionBar({
             {discussion.status === "paused"
               ? `Paused. ${discussion.note ?? ""}`
               : isWorking
-                ? workOf(discussion, listener)
+                ? workOf(discussion, listeners)
                 : restOf(discussion)}{" "}
             <span className="hint">{progressOf(discussion)}</span>
           </span>
@@ -134,14 +134,15 @@ export function DiscussionBar({
           )}
           {open && (
             <span className="hint">
-              This goes on until you stop it, and the turns count again from
-              each of your messages. Agents with nothing to add stay silent, but
-              reading along uses their quota as well.
+              The agents say how much they want to speak, from 0 to 1, and the
+              highest number goes first. This goes on until you stop it, and the
+              turns count again from each of your messages. Agents with nothing
+              to add stay silent, but reading along uses their quota as well.
             </span>
           )}
           <span className="hint">
-            On a turn like this, agents ask you before they change files, unless
-            their own settings allow it.{" "}
+            When they answer each other, agents ask you before they change
+            files, unless their own settings allow it.{" "}
             {withoutLevels.length > 0 && warningOf(withoutLevels)}
           </span>
           <div className="dialog-actions">
@@ -185,11 +186,10 @@ const warningOf = (names: string[]): string =>
     ? `${names[0]} only goes by its own settings, so it may change files without asking you.`
     : `${joinNames(names)} only go by their own settings, so they may change files without asking you.`;
 
-function workOf({ open }: Discussion, listener: string | undefined): string {
+function workOf({ open }: Discussion, listeners: string[]): string {
   if (!open) return "The agents answer each other.";
-  return listener
-    ? `${listener} is reading along.`
-    : "The agents talk to each other.";
+  if (listeners.length === 0) return "The agents talk to each other.";
+  return `${joinNames(listeners)} ${listeners.length === 1 ? "is" : "are"} reading along.`;
 }
 
 /** Why nobody works. Only a message of the human changes that. */

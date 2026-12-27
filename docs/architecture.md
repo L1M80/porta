@@ -60,7 +60,10 @@ the user or goes on in the background.
 - **A message names its readers** (`audience`). An agent gets no message that does
   not name it.
 - **An agent may be offered a turn that nobody asked for** (`Run.optional`). When it
-  has nothing to add, it answers `[pass]`, and the thread gets no message.
+  has nothing to add, it answers `[pass]`, and the thread gets no message. When
+  several agents could have one, each first gets a turn in which it only says how much
+  it wants to speak (`Run.bid`). Who goes first is worked out from these turns, and
+  not stored.
 - **A thread stores a picture once**, under a name made from its content. Messages
   hold only this name. `hub/images.ts` decides which pictures go along with a prompt.
 - **An adapter never guesses.** If it cannot tell whether a message arrived or how a
@@ -69,9 +72,12 @@ the user or goes on in the background.
 - **An approval is not a message.** It has its own endpoint, which only the user's
   client calls. Text in a thread cannot answer one.
 - **A turn that the user did not ask for runs with the access level `ask`**, whatever
-  the user has chosen. An agent without the capability `accessLevels` decides by
-  its own settings instead, and the web app says so. When another Codex window
-  answers for Porta, the settings of that window apply, so Porta asks the user first.
+  the user has chosen. While agents join in by themselves, a message of the user
+  without recipients asks any of them (`Message.toAnybody`). Whoever answers it has
+  the chosen level, unless another agent has said something since. An agent without
+  the capability `accessLevels` decides by its own settings instead, and the web app
+  says so. When another Codex window answers for Porta, the settings of that window
+  apply, so Porta asks the user first.
 - **A session has one original.** Porta never copies it to get around another client
   that has it open. The adapter lets that client answer, or reports `session_busy`,
   and the hub tries again. When two clients went on after the same message,

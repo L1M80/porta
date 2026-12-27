@@ -8,10 +8,14 @@ import { once } from "node:events";
 import { getAllowedOrigins } from "../origins.js";
 import { discovery } from "../routing.js";
 import { createPortaServer } from "../server.js";
-import { ScriptedAdapter, type AgentScript } from "./scripted-adapter.js";
+import {
+  isBid,
+  ScriptedAdapter,
+  type AgentScript,
+} from "./scripted-adapter.js";
 
 /** Porta offers the turn, and nobody waits for an answer. */
-const isOffer = (prompt: string) => prompt.includes("Nobody asked you");
+const isOffer = (prompt: string) => prompt.includes("reply only with [pass]");
 const PASS = "[pass]";
 
 const codexScript: AgentScript = async ({
@@ -24,6 +28,7 @@ const codexScript: AgentScript = async ({
 }) => {
   const says = (text: string) => prompt.includes(text);
 
+  if (isBid(prompt)) return "Confidence: 0.2";
   if (isOffer(prompt)) return PASS;
   if (images.length > 0) {
     return `I see: ${images.map(({ mimeType }) => mimeType).join(", ")}`;
@@ -64,6 +69,9 @@ const codexScript: AgentScript = async ({
 };
 
 const claudeScript: AgentScript = ({ prompt }) => {
+  if (isBid(prompt)) return "Confidence: 0.9";
+  // It has read the question before, so only its turn is in here.
+  if (prompt.includes("You want to speak most")) return "It has no limit.";
   if (isOffer(prompt)) {
     return prompt.includes("two tests")
       ? "Neither of them covers a full cache."

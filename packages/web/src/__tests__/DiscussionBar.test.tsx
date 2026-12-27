@@ -29,6 +29,7 @@ const show = (
       threadId="th_1"
       discussion={discussion}
       isWorking={isWorking}
+      listeners={[]}
       withoutLevels={[]}
       hasAntigravity={false}
       {...more}
@@ -72,11 +73,11 @@ describe("DiscussionBar", () => {
   it("lets agents join in by themselves when the human wants that", async () => {
     show();
     await click("Let them discuss");
-    expect(bar()).not.toHaveTextContent("stay silent");
+    expect(bar()).not.toHaveTextContent("how much they want to speak");
     await userEvent.click(
       screen.getByRole("radio", { name: "also join in by themselves" }),
     );
-    expect(bar()).toHaveTextContent("stay silent");
+    expect(bar()).toHaveTextContent("how much they want to speak");
     await userEvent.clear(screen.getByLabelText("Turns per message"));
     await userEvent.type(screen.getByLabelText("Turns per message"), "8");
     await click("Start");
@@ -164,9 +165,12 @@ describe("DiscussionBar", () => {
     },
   );
 
-  it("names the agent that reads along and may stay silent", () => {
-    show({ ...active, open: true }, true, { listener: "Codex" });
-    expect(bar()).toHaveTextContent("Codex is reading along. 2 of 6 turns");
+  it.each([
+    [["Codex"], "Codex is reading along. 2 of 6 turns"],
+    [["Codex", "Claude Code"], "Codex and Claude Code are reading along."],
+  ])("names %j, who read along and may stay silent", (listeners, text) => {
+    show({ ...active, open: true }, true, { listeners });
+    expect(bar()).toHaveTextContent(text);
   });
 
   it("pauses, resumes and stops", async () => {
