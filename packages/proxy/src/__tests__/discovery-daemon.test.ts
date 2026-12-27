@@ -58,6 +58,7 @@ async function closeServer(server: Server): Promise<void> {
 async function writeDaemonFile(
   port: number,
   fileName = "ls_fake.json",
+  ports = { httpsPort: port, httpPort: 0 },
 ): Promise<void> {
   const daemonDir = join(state.tempHome, ".gemini", "antigravity", "daemon");
   await mkdir(daemonDir, { recursive: true });
@@ -65,8 +66,7 @@ async function writeDaemonFile(
     join(daemonDir, fileName),
     JSON.stringify({
       pid: 999999,
-      httpsPort: port,
-      httpPort: 0,
+      ...ports,
       lspPort: 0,
       csrfToken: "fake-token",
     }),
@@ -156,6 +156,28 @@ describe("daemon discovery validation", () => {
         },
       ]);
       expect(receivedCsrfToken).toBe("fake-token");
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("discovers hubs that have only an HTTP port, as since Antigravity 2.43", async () => {
+    const { server, port } = await listen(
+      200,
+      JSON.stringify({
+        homeDirUri: "file:///home/user",
+        workspaceInfos: [{ workspaceUri: "file:///work/app" }],
+      }),
+      "application/json",
+    );
+    try {
+      const ports = { httpsPort: 0, httpPort: port };
+      await writeDaemonFile(port, `hub_${port}.json`, ports);
+      const { discoverInstances } = await import("../discovery.js");
+
+      await expect(discoverInstances()).resolves.toMatchObject([
+        { httpsPort: port, workspaceId: "file_work_app", isHub: true },
+      ]);
     } finally {
       await closeServer(server);
     }

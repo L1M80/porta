@@ -185,6 +185,11 @@ export async function rpcForConversation<T>(
   return result.data;
 }
 
+/** A window serves its own project. A hub, or an LS without one, serves all. */
+export function servesAllProjects({ isHub, workspaceId }: LSInstance): boolean {
+  return isHub || !workspaceId;
+}
+
 /** The LS status that indicates the agent is actively executing. */
 const RUNNING_STATUS = "CASCADE_RUN_STATUS_RUNNING";
 
@@ -277,12 +282,12 @@ export async function discoverOwnerInstance(
       return wsOwners[0].inst;
     }
 
-    // Antigravity 2.x can expose a standalone hub LS without a workspaceId.
+    // Antigravity 2.x can expose a standalone hub LS that serves all projects.
     // When exactly one unscoped LS reports this workspace-backed conversation,
     // that LS is the only concrete owner signal available and is safe for both
     // reads and writes. If multiple unscoped LSes report it, only reads may use
     // the heuristic ranking below; writes stay conservative.
-    const unscopedOwners = candidates.filter((c) => !c.inst.workspaceId);
+    const unscopedOwners = candidates.filter((c) => servesAllProjects(c.inst));
     if (unscopedOwners.length === 1) {
       conversationInstanceAffinity.set(cascadeId, unscopedOwners[0].inst);
       return unscopedOwners[0].inst;

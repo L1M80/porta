@@ -25,11 +25,15 @@ import { ensureStandaloneCore } from "./core-manager.js";
 
 export interface LSInstance {
   pid: number;
+  /** Where Porta sends its requests, over HTTP if HTTPS does not work there. */
   httpsPort: number;
   httpPort: number;
   lspPort: number;
   csrfToken: string;
+  /** The project that is open in it. */
   workspaceId?: string;
+  /** It serves conversations of every project, whatever `workspaceId` says. */
+  isHub?: boolean;
   appDataDir?: string;
   /** Derived from discovery source */
   source: "daemon" | "process";
@@ -70,15 +74,18 @@ async function discoverFromDaemon(): Promise<LSInstance[]> {
           const raw = await readFile(join(daemonDir, file), "utf-8");
           const data = JSON.parse(raw);
 
-          if (!data.pid || !data.httpsPort || !data.csrfToken) continue;
+          // Since Antigravity 2.43, a hub has no port for HTTPS.
+          const rpcPort = data.httpsPort || data.httpPort;
+          if (!data.pid || !rpcPort || !data.csrfToken) continue;
           if (!(await platformAdapter.isPidAlive(data.pid))) continue;
 
           instances.push({
             pid: data.pid,
-            httpsPort: data.httpsPort,
+            httpsPort: rpcPort,
             httpPort: data.httpPort ?? 0,
             lspPort: data.lspPort ?? 0,
             csrfToken: data.csrfToken,
+            isHub: file.startsWith("hub_"),
             appDataDir,
             source: "daemon",
           });
