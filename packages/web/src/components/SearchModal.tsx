@@ -1,72 +1,74 @@
 import { useState } from "react";
 import type { NativeSession } from "../contract";
-import { useSearch, type SearchResult } from "../hooks/useSearch";
+import { useSearch } from "../hooks/useSearch";
+import type { SidebarEntry } from "../transforms/sidebarEntries";
+import { hideKeyboard } from "../utils/hideKeyboard";
+import { EntryText } from "./EntryText";
 import { IconSearch, IconX } from "./Icons";
+import { Spinner } from "./ui/Busy";
+import { Modal } from "./ui/Dialog";
+import { TextField } from "./ui/Field";
+import { IconButton } from "./ui/IconButton";
 
 interface Props {
+  /** What the list has. */
+  entries: SidebarEntry[];
   nameOf: (session: NativeSession) => string;
-  onOpen: (target: SearchResult["target"]) => void;
+  onOpen: (entry: SidebarEntry) => void;
   onClose: () => void;
 }
 
 /** Finds conversations, threads and sessions by title and text. */
-export function SearchModal({ nameOf, onOpen, onClose }: Props) {
+export function SearchModal({ entries, nameOf, onOpen, onClose }: Props) {
   const [query, setQuery] = useState("");
-  const { results, missing, searching } = useSearch(query.trim(), nameOf);
+  const text = query.trim();
+  const { results, missing, searching } = useSearch(text, entries, nameOf);
 
   return (
-    <div className="search-modal-overlay" onClick={onClose}>
-      <div
-        className="search-modal"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
-        }}
-      >
-        <div className="search-modal-header">
-          <IconSearch size={16} className="search-modal-icon" />
-          <input
-            className="search-modal-input"
-            type="text"
-            placeholder="Search conversations..."
+    <Modal className="search" label="Search" onClose={onClose}>
+      <div className="search-content">
+        <header className="search-header">
+          <IconSearch size={16} />
+          <TextField
+            label="Search"
+            placeholder="Search conversations…"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoFocus
+            onChange={({ target }) => setQuery(target.value)}
           />
-          <button className="search-modal-close" onClick={onClose}>
-            <IconX size={13} />
-          </button>
-        </div>
-        <div className="search-modal-results">
-          {results.map(({ key, title, snippets, detail, target }) => (
+          <IconButton
+            icon={<IconX size={14} />}
+            label="Close"
+            onClick={onClose}
+          />
+        </header>
+        <div className="search-results" onTouchMove={hideKeyboard}>
+          {results.map(({ entry, project, snippets }) => (
             <button
-              key={key}
-              className="search-result-item"
+              key={entry.key}
+              type="button"
+              className="search-result"
               onClick={() => {
-                onOpen(target);
+                onOpen(entry);
                 onClose();
               }}
             >
-              <div className="search-result-title">{title}</div>
-              <div className="search-result-snippets">
-                {snippets.map((s, i) => (
-                  <div key={i} className="search-result-snippet">
-                    {s}
-                  </div>
-                ))}
-              </div>
-              <div className="search-result-meta">{detail}</div>
+              <EntryText entry={entry} project={project} />
+              {snippets.map((snippet, i) => (
+                <span key={i} className="search-snippet one-line">
+                  {snippet}
+                </span>
+              ))}
             </button>
           ))}
           {searching ? (
-            <div className="search-modal-status">
-              <div className="loading-spinner" />
+            <div className="list-state">
+              <Spinner />
             </div>
           ) : (
             results.length === 0 && (
-              <div className="search-modal-status">
-                {query.trim()
-                  ? `No results for "${query}"`
+              <div className="list-state">
+                {text
+                  ? `No results for “${text}”`
                   : "Type to search across all conversations"}
               </div>
             )
@@ -76,6 +78,6 @@ export function SearchModal({ nameOf, onOpen, onClose }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

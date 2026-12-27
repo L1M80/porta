@@ -7,12 +7,11 @@
 
 import { useState, useEffect, useCallback } from "react";
 import type { ClientSettings } from "../types";
-import { DEFAULT_MODEL } from "../constants";
 
 const STORAGE_KEY = "porta:settings";
 
 const DEFAULT_SETTINGS: ClientSettings = {
-  defaultModel: DEFAULT_MODEL,
+  defaultModel: null,
   defaultPlannerType: "conversational",
   browserNotificationsEnabled: false,
 };

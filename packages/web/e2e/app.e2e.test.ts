@@ -38,12 +38,11 @@ describe("web e2e", () => {
     await page!.waitForPath("/porta");
     await page!.waitForText("Start a conversation");
     await page!.waitFor(
-      `Boolean(document.querySelector('button[title="Select workspace"]'))`,
-      { timeoutMs: 10_000, description: "workspace selector to appear" },
+      `document.querySelector('select[aria-label="Folder"]')?.value === "/tmp/porta"`,
+      { timeoutMs: 10_000, description: "the folder of the workspace" },
     );
 
     expect(await page!.path()).toBe("/porta");
-    expect(await page!.exists('button[title="Select workspace"]')).toBe(true);
     expect(await page!.bodyText()).toContain("New Chat");
   });
 
@@ -78,14 +77,14 @@ describe("web e2e", () => {
 
     expect(await page!.count(".message.user")).toBe(1);
     expect(await page!.count(".message.assistant")).toBe(1);
-    expect(await page!.count(".implementation-plan-block")).toBe(1);
+    expect(await page!.count(".step-card")).toBe(1);
+    expect(await page!.exists(".step-details")).toBe(false);
 
-    await page!.click(".implementation-plan-header");
+    await page!.click(".step-line");
     await page!.waitFor(
-      `Boolean(document.querySelector(".implementation-plan-block[open]"))`,
+      `document.querySelector(".step-details")?.innerText.trim() === "Inspecting mock conversation state."`,
       { timeoutMs: 5_000, description: "implementation plan to expand" },
     );
-    expect(await page!.bodyText()).toContain("Inspecting mock conversation state.");
   });
 
   it("keeps a message that fails while something else is open", async () => {
@@ -118,8 +117,7 @@ describe("web e2e", () => {
     const open = async (button: string, title: string) => {
       await page!.click(button);
       await page!.waitFor(
-        `[...document.querySelectorAll(".main-header-title, .settings-title")]
-          .some(({ textContent }) => textContent === ${JSON.stringify(title)})`,
+        `document.querySelector(".main-header-title")?.textContent === ${JSON.stringify(title)}`,
         { timeoutMs: 10_000, description: `page ${title}` },
       );
     };
@@ -127,12 +125,45 @@ describe("web e2e", () => {
     await page!.evaluate("window.breakLine()");
     await open(".sidebar-item", "Another chat");
     await open(newChat, "New Chat");
-    await page!.waitForText("Failed to send: offline");
+    await page!.waitForText("Not sent. offline");
     expect(await page!.bodyText()).toContain("Do not lose me");
 
-    // Now that somebody has seen it, the page can start anew.
-    await page!.click(newChat);
-    await page!.waitForText("Start a conversation");
+    // It stays until somebody has decided about it, also after a reload.
+    await page!.navigate(app.url("/porta"));
+    await page!.waitForText("Do not lose me");
+    await page!.clickText("button", "Edit");
+    await page!.waitFor(
+      `document.querySelector(".chat-input").value === "Do not lose me"`,
+      { description: "the message in the composer" },
+    );
+    expect(await page!.bodyText()).not.toContain("Not sent.");
+  });
+
+  it("lets a finger open the list, and delete a chat there", async () => {
+    const app = harness!;
+    app.api.createConversation("conv-old", { summary: "An old chat" });
+    await page!.becomePhone();
+    await page!.navigate(app.url("/porta/conv-old"));
+    await page!.waitForText("No messages yet");
+
+    await page!.tap(".mobile-menu-btn");
+    await page!.tap(".sidebar-item-menu-btn");
+    // A tap next to the menu shuts it, and does nothing else.
+    await page!.waitFor(`Boolean(document.querySelector(".menu"))`);
+    await page!.tap(".sidebar-action-btn");
+    await page!.waitFor(`!document.querySelector(".menu")`);
+    await delay(200);
+    expect(await page!.path()).toBe("/porta/conv-old");
+
+    await page!.tap(".sidebar-item-menu-btn");
+    await page!.tap(".menu-item");
+    await page!.waitForText("Delete “An old chat”?");
+    await page!.tap("dialog .btn.danger");
+    await page!.waitForPath("/porta");
+    await page!.waitFor(
+      `!document.querySelector("dialog, .sidebar-item")`,
+      { description: "the chat to be gone" },
+    );
   });
 
   const TASK: TranscriptItem = { kind: "user_message", text: "Run the tests" };
@@ -147,8 +178,8 @@ describe("web e2e", () => {
       title: "Run this command?",
       subject: "pnpm test",
       options: [
-        { id: "deny", intent: "deny", label: "Reject" },
-        { id: "allow", intent: "allow", label: "Approve" },
+        { id: "deny", intent: "deny", label: "Deny" },
+        { id: "allow", intent: "allow", label: "Allow" },
       ],
     },
   };
@@ -160,17 +191,17 @@ describe("web e2e", () => {
     });
 
     await page!.navigate(app.url("/porta/conv-approval"));
-    await page!.waitForText("Waiting for approval");
-    await page!.click(".command-action-btn.approve");
+    await page!.waitForText("Run this command?");
+    await page!.clickText(".request button", "Allow");
     await page!.waitFor(
-      `Boolean(document.querySelector(".command-card.cmd-ok"))`,
+      `document.querySelector(".step-card:not(.request)")?.innerText.trim() === "pnpm test"`,
       { timeoutMs: 5_000, description: "the command to finish" },
     );
 
     expect(app.api.answers).toEqual([
       { approvalId: "command-1", response: { optionId: "allow" } },
     ]);
-    expect(await page!.bodyText()).not.toContain("Waiting for approval");
+    expect(await page!.exists(".request")).toBe(false);
   });
 
   it("closes a request that somebody else has answered", async () => {
@@ -180,19 +211,16 @@ describe("web e2e", () => {
     });
 
     await page!.navigate(app.url("/porta/conv-answered"));
-    await page!.waitForText("Waiting for approval");
+    await page!.waitForText("Run this command?");
     app.api.setConversationItems("conv-answered", [
       TASK,
       { kind: "command", status: "canceled", command: "pnpm test" },
     ]);
-    await page!.click(".command-action-btn.approve");
-    await page!.waitFor(
-      `Boolean(document.querySelector(".command-card:not(.cmd-wait)"))`,
-      { description: "the canceled command" },
-    );
+    await page!.clickText(".request button", "Allow");
+    await page!.waitForText("Canceled");
 
     expect(app.api.answers).toEqual([]);
-    expect(await page!.bodyText()).not.toContain("Waiting for approval");
+    expect(await page!.exists(".request")).toBe(false);
   });
 
   it("keeps a card in its place that opens at the end", async () => {
@@ -203,7 +231,7 @@ describe("web e2e", () => {
       { kind: "agent_message", text: "My plan", reasoning: plan.join("\n") },
     ];
     app.api.createConversation("conv-plan", { items });
-    const HEADER = ".implementation-plan-header";
+    const HEADER = ".step-line";
     const placeOf = (selector: string) =>
       page!.evaluate<number>(
         `[...document.querySelectorAll("${selector}")].at(-1).getBoundingClientRect().top`,
@@ -214,7 +242,7 @@ describe("web e2e", () => {
     const place = await placeOf(HEADER);
     await page!.click(HEADER);
     await page!.waitFor(
-      `Boolean(document.querySelector(".implementation-plan-block[open]"))`,
+      `Boolean(document.querySelector(".step-details"))`,
       { description: "the plan to open" },
     );
     await delay(200);
@@ -231,6 +259,25 @@ describe("web e2e", () => {
     await page!.waitForText("Message 47");
     expect(await placeOf(".message")).toBeLessThan(
       await page!.evaluate<number>("innerHeight"),
+    );
+  });
+
+  it("keeps the end in sight while the composer takes more room", async () => {
+    const app = harness!;
+    app.api.createConversation("conv-end", {
+      items: Array.from({ length: 40 }, (_, index) => message(index)),
+    });
+    const area = `document.querySelector(".chat-area")`;
+    const height = () => page!.evaluate<number>(`${area}.clientHeight`);
+
+    await page!.navigate(app.url("/porta/conv-end"));
+    await page!.waitForText("Message 39");
+    const before = await height();
+    await page!.fill(".chat-input", "One\nTwo\nThree\nFour");
+    await page!.waitFor(`${area}.clientHeight < ${before}`);
+    await page!.waitFor(
+      `${area}.scrollHeight - ${area}.scrollTop - ${area}.clientHeight < 2`,
+      { description: "the end of the chat" },
     );
   });
 

@@ -24,8 +24,8 @@ const WAITING_COMMAND: TranscriptItem = {
     title: "Run this command?",
     subject: "pnpm test",
     options: [
-      { id: "deny", intent: "deny", label: "Reject" },
-      { id: "allow", intent: "allow", label: "Approve" },
+      { id: "deny", intent: "deny", label: "Deny" },
+      { id: "allow", intent: "allow", label: "Allow" },
     ],
   },
 };
@@ -127,7 +127,7 @@ describe("browser notifications", () => {
 
     expect(
       await page!.evaluate<string>(
-        `document.querySelector(".settings-permission-status")?.textContent ?? ""`,
+        `document.querySelector(".settings-row-control:has(.settings-switch)")?.textContent ?? ""`,
       ),
     ).toBe("On");
   });

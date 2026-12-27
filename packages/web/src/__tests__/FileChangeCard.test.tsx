@@ -22,17 +22,16 @@ describe("FileChangeCard", () => {
   it("shows the file, the description and the size of the change", () => {
     render(<FileChangeCard item={change} />);
 
-    expect(screen.getByText("main.ts")).toBeInTheDocument();
-    expect(screen.getByText("Rename the helper")).toBeInTheDocument();
-    expect(screen.getByText("+2")).toBeInTheDocument();
-    expect(screen.getByText("-1")).toBeInTheDocument();
+    expect(screen.getByRole("button")).toHaveTextContent(
+      "main.ts +2 −1 Rename the helper",
+    );
   });
 
   it("opens the diff under the full path", async () => {
     const { container } = render(<FileChangeCard item={change} />);
     expect(screen.queryByText("renamed();")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByTitle("Toggle diff"));
+    await userEvent.click(screen.getByRole("button"));
 
     expect(screen.getByText("/work/porta/src/main.ts")).toBeInTheDocument();
     expect(
@@ -49,15 +48,22 @@ describe("FileChangeCard", () => {
     ]);
   });
 
-  it("has nothing to open without a diff", async () => {
+  it("does not count lines that it does not know", async () => {
+    render(<FileChangeCard item={{ ...change, diff: undefined }} />);
+    expect(screen.queryByText("+0")).not.toBeInTheDocument();
+
+    // Two files can have the same name.
+    await userEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("/work/porta/src/main.ts")).toBeInTheDocument();
+  });
+
+  it("has nothing to open when there is no more to see", () => {
     render(
       <FileChangeCard item={{ kind: "file_change", description: "Move" }} />,
     );
 
-    await userEvent.click(screen.getByRole("button"));
-
-    expect(screen.queryByTitle("Toggle diff")).not.toBeInTheDocument();
-    expect(screen.getByText("+0")).toBeInTheDocument();
+    expect(screen.getByText("Move")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it.each([

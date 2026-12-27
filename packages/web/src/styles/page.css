@@ -1,0 +1,117 @@
+/* ── The page next to the sidebar ── */
+
+.main-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-primary);
+}
+
+/* ── Header: what is open, and below it who takes part ── */
+
+.main-header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  height: var(--header-height);
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Only where the sidebar lies above the page */
+.mobile-menu-btn {
+  display: none;
+}
+
+.main-header-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.main-header-title {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* It fades out where it is longer than the room. The rest can be pulled in. */
+.main-header-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to left, transparent, #000000 20px);
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.main-header-line > .agent-name {
+  flex-shrink: 0;
+}
+
+.main-header-project {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  padding-right: 20px;
+  white-space: nowrap;
+}
+
+.main-header-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+/* ── New chat: whom to ask, and where ── */
+
+.new-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(100% - 40px, 320px);
+  margin: 0 auto;
+  padding: clamp(16px, 10vh, 96px) 0 24px;
+  color: var(--text-tertiary);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.new-chat > p:not(.hint) {
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.new-chat > .folder-select,
+.new-chat .select {
+  width: 100%;
+}
+
+/* ── Phones ── */
+
+@media (max-width: 480px) {
+  .main-header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+
+  /* Three names do not fit. Whoever works keeps the name, and says at what. */
+  .main-header-line:has(.agent-name:nth-child(3))
+    > .agent-name:not(:has(.agent-state)) {
+    gap: 0;
+    font-size: 0;
+  }
+}

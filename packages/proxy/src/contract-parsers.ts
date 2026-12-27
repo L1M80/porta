@@ -143,6 +143,7 @@ const agentMessage: Parser<Omit<AgentMessageItem, "kind">> = object({
   reasoning: optional(text),
   reasoningDuration: optional(text),
   plan: optional(text),
+  error: optional(text),
 });
 
 const diffLine: Parser<DiffLine> = object({

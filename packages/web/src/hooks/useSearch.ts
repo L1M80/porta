@@ -1,84 +1,67 @@
 import { useEffect, useState } from "react";
 import { api, ContractMismatchError } from "../api/client";
 import { agentsApi, threadsApi } from "../api/threads";
-import type { NativeSession, ProjectRef, SessionRef } from "../contract";
-import { isSameAgent, LOCAL_ANTIGRAVITY, sessionKey } from "../utils/agents";
+import type { NativeSession } from "../contract";
+import {
+  chatEntry,
+  findEntry,
+  NO_PROJECT,
+  sessionEntry,
+  threadEntry,
+  type SidebarEntry,
+} from "../transforms/sidebarEntries";
 import { describeError } from "../utils/describeError";
 import { notSearched } from "../utils/notSearched";
 
 const TYPING_PAUSE_MS = 400;
 
-export interface SearchResult {
-  key: string;
-  title: string;
+interface Hit {
+  entry: SidebarEntry;
+  /** The places in the text. */
   snippets: string[];
-  /** Number of matches, or whose session it is and in which project. */
-  detail: string;
-  target:
-    | { kind: "conversation"; id: string }
-    | { kind: "thread"; id: string }
-    | { kind: "session"; session: SessionRef };
+}
+
+export interface SearchResult extends Hit {
+  /** Its name, or that there is none. Missing while nobody knows. */
+  project?: string;
 }
 
 /** What one place knows about a text. */
 interface Found {
-  results: SearchResult[];
+  hits: Hit[];
   /** What it could not search, in sentences. */
   missing?: string[];
 }
 
 const snippetsOf = (snippet?: string) => (snippet ? [snippet] : []);
 
-const inProject = (what: string, project?: ProjectRef) =>
-  project ? `${what} · ${project.name}` : what;
-
-/** A session that continues in a thread, or has its own page, opens there. */
-function targetOf(session: NativeSession): SearchResult["target"] {
-  if (session.threadId) return { kind: "thread", id: session.threadId };
-  return isSameAgent(session, LOCAL_ANTIGRAVITY)
-    ? { kind: "conversation", id: session.nativeSessionId }
-    : { kind: "session", session };
-}
-
 /** Every place to look in. Results appear in this order, each one once. */
 const sources = (nameOf: (session: NativeSession) => string) => [
   async (text: string): Promise<Found> => {
     const { threads } = await threadsApi.search(text);
     return {
-      results: threads.map(({ id, title, project, snippet }) => ({
-        key: id,
-        title,
-        snippets: snippetsOf(snippet),
-        detail: inProject("Thread", project),
-        target: { kind: "thread", id },
+      hits: threads.map((thread) => ({
+        entry: threadEntry(thread),
+        snippets: snippetsOf(thread.snippet),
       })),
     };
   },
   async (text: string): Promise<Found> => {
     const { results } = await api.search(text);
     return {
-      results: results.map(({ id, title, snippets, matchCount }) => ({
-        key: id,
-        title,
+      hits: results.map(({ id, title, snippets }) => ({
+        entry: chatEntry(id, title),
         snippets,
-        detail: `${matchCount} match${matchCount === 1 ? "" : "es"}`,
-        target: { kind: "conversation", id },
       })),
     };
   },
   async (text: string): Promise<Found> => {
     const response = await agentsApi.sessions({ q: text });
     return {
-      results: response.sessions.map((session) => {
-        const target = targetOf(session);
-        return {
-          key: target.kind === "session" ? sessionKey(session) : target.id,
-          title: session.title,
-          snippets: snippetsOf(session.snippet),
-          detail: inProject(nameOf(session), session.project),
-          target,
-        };
-      }),
+      hits: response.sessions.map((session) => ({
+        entry: sessionEntry(session, nameOf),
+        snippets: snippetsOf(session.snippet),
+      })),
       missing: notSearched(response, "Older sessions can be missing here."),
     };
   },
@@ -87,7 +70,23 @@ const sources = (nameOf: (session: NativeSession) => string) => [
 function nothingFound(err: unknown): Found {
   // A server without Antigravity or shared threads lacks some of the places.
   const isAbsent = err instanceof ContractMismatchError;
-  return { results: [], missing: isAbsent ? [] : [describeError(err)] };
+  return { hits: [], missing: isAbsent ? [] : [describeError(err)] };
+}
+
+/** Takes the entry of the list, if it has one. So the two never disagree. */
+function toResult(
+  { entry, snippets }: Hit,
+  list: SidebarEntry[],
+): SearchResult {
+  const listed = findEntry(list, entry.key);
+  const { kind, project } = listed ?? entry;
+  // The search in the chats with Antigravity does not tell their projects.
+  const isKnown = listed || kind !== "conversation";
+  return {
+    entry: listed ?? entry,
+    snippets,
+    project: project ?? (isKnown ? NO_PROJECT : undefined),
+  };
 }
 
 interface UseSearchResult {
@@ -100,6 +99,7 @@ interface UseSearchResult {
 /** Searches everywhere at once. Slow places add their results later. */
 export function useSearch(
   text: string,
+  list: SidebarEntry[],
   nameOf: (session: NativeSession) => string,
 ): UseSearchResult {
   const [state, setState] = useState<{
@@ -130,8 +130,9 @@ export function useSearch(
 
   const found = state.text === text ? state.found : [];
   const byKey = new Map<string, SearchResult>();
-  for (const result of found.flatMap((place) => place?.results ?? [])) {
-    if (!byKey.has(result.key)) byKey.set(result.key, result);
+  for (const hit of found.flatMap((place) => place?.hits ?? [])) {
+    const result = toResult(hit, list);
+    if (!byKey.has(result.entry.key)) byKey.set(result.entry.key, result);
   }
   return {
     results: [...byKey.values()],

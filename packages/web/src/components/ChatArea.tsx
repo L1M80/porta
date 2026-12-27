@@ -7,8 +7,9 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { hideKeyboard } from "../utils/hideKeyboard";
 import { Lightbox } from "./Lightbox";
+import { Spinner } from "./ui/Busy";
 
 interface Props {
   /** How many entries are shown. A reader at the end follows new ones. */
@@ -96,7 +97,8 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
     isNearBottom.current = isAtEnd(el);
   }, [olderLoad]);
 
-  // Keep scroll at bottom if content resizes (e.g., images loading, markdown expanding)
+  // Keep scroll at bottom if content resizes (e.g., images loading, markdown
+  // expanding), or if the composer takes more room
   useLayoutEffect(() => {
     const innerEl = innerRef.current;
     const scrollEl = scrollRef.current;
@@ -113,6 +115,7 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
     });
 
     observer.observe(innerEl);
+    observer.observe(scrollEl);
     return () => observer.disconnect();
   }, []);
 
@@ -229,22 +232,13 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
       className="chat-area"
       ref={scrollRef}
       onScroll={handleScroll}
-      onTouchMove={() => {
-        // Dismiss iOS keyboard when scrolling chat area
-        const el = document.activeElement;
-        if (
-          el instanceof HTMLTextAreaElement ||
-          el instanceof HTMLInputElement
-        ) {
-          el.blur();
-        }
-      }}
+      onTouchMove={hideKeyboard}
     >
       <div className="chat-area-inner" ref={innerRef} onClick={handleClick}>
         {/* The spinner has its own place: nothing moves when it appears. */}
         {hasMore && (
           <div className="loading-older">
-            {olderLoad.isRunning && <div className="loading-spinner" />}
+            {olderLoad.isRunning && <Spinner />}
           </div>
         )}
         {children}
@@ -258,11 +252,9 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
           ↓
         </button>
       )}
-      {lightboxSrc &&
-        createPortal(
-          <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />,
-          document.body,
-        )}
+      {lightboxSrc && (
+        <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+      )}
     </div>
   );
 }

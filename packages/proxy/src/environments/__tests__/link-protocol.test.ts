@@ -54,6 +54,7 @@ const message: Required<AgentMessageItem> = {
   reasoning: "Let me see.",
   reasoningDuration: "4.7s",
   plan: "1. Read",
+  error: "The model is overloaded.",
 };
 
 const command: Required<CommandItem> = {

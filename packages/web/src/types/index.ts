@@ -1,11 +1,13 @@
 import type {
+  AgentMessageItem,
   AgentRef,
   ApprovalItem,
   Attachment,
   CommandItem,
+  ErrorItem,
   FileChangeItem,
   SubagentItem,
-  ToolCategory,
+  ToolItem,
 } from "../contract";
 
 export interface ConversationSummary {
@@ -19,11 +21,6 @@ export interface ConversationSummary {
   lastUserInputTime?: string;
   lastUserInputStepIndex?: number;
   projectName?: string;
-}
-
-export interface MediaAttachment {
-  mimeType: string;
-  inlineData: string; // base64 encoded
 }
 
 export interface Workspace {
@@ -59,30 +56,56 @@ export type ConversationStatus =
   | "CASCADE_RUN_STATUS_RUNNING"
   | "CASCADE_RUN_STATUS_ERROR";
 
-/** An item that has a card of its own. */
-export type CardItem =
-  ApprovalItem | CommandItem | FileChangeItem | SubagentItem;
-
-/** Normalized message for display */
-export interface ChatMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
-  /** Position in the whole transcript. Negative when only this app has it. */
-  stepIndex: number;
-  /** Shown as a card in place of `content`. */
-  item?: CardItem;
-  attachments?: Attachment[];
-  /** Extended thinking / chain-of-thought content */
-  thinking?: string;
-  /** Duration string e.g. "4.739s" */
-  thinkingDuration?: string;
-  /** Icon of a one-line system message */
-  icon?: ToolCategory | "alert";
-  /** Stable client-side identity for optimistic messages */
-  optimisticId?: string;
-  /** Local-only optimistic lifecycle state */
-  optimisticState?: "unconfirmed" | "failed";
+/** Calls of tools with nothing in between. They share a card. */
+export interface ToolCalls {
+  kind: "tools";
+  calls: ToolItem[];
 }
+
+/** What stands between the messages. Of a message, that is its reasoning. */
+export type CardItem =
+  | AgentMessageItem
+  | ApprovalItem
+  | CommandItem
+  | ErrorItem
+  | FileChangeItem
+  | SubagentItem
+  | ToolCalls;
+
+interface EntryBase {
+  /** Position in the whole transcript. */
+  stepIndex: number;
+  /** ISO 8601. */
+  createdAt?: string;
+}
+
+/** What the human or the agent said. */
+export interface ChatMessage extends EntryBase {
+  role: "user" | "assistant";
+  /** Markdown. */
+  content: string;
+  attachments?: Attachment[];
+}
+
+/** What the agent did, or asks for. */
+export interface ChatStep extends EntryBase {
+  role: "system";
+  item: CardItem;
+}
+
+export type ChatEntry = ChatMessage | ChatStep;
+
+/** A model of Antigravity. */
+export interface ModelInfo {
+  label: string;
+  modelOrAlias: { model: string };
+  supportsImages: boolean;
+  isRecommended: boolean;
+  quotaInfo?: { remainingFraction: number };
+}
+
+/** "planning" makes Antigravity plan its work before it begins. */
+export type PlannerType = "conversational" | "planning";
 
 // ── Client Settings ──
 
@@ -90,7 +113,7 @@ export interface ClientSettings {
   /** Model ID used when the user hasn't explicitly picked one per-message. */
   defaultModel: string | null;
   /** Planner type used when the user hasn't explicitly picked one per-message. */
-  defaultPlannerType: "conversational" | "planning";
+  defaultPlannerType: PlannerType;
   /** Enables browser notifications for run completion and approval requests. */
   browserNotificationsEnabled: boolean;
   /** Agent for new chats. Without one, the first that is ready. */

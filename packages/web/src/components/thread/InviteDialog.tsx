@@ -11,13 +11,17 @@ import { useAction } from "../../hooks/useAction";
 import type { AgentDirectory } from "../../hooks/useAgentDirectory";
 import { useIsMounted } from "../../hooks/useIsMounted";
 import { foldersOn } from "../../transforms/projectFolders";
+import { NO_PROJECT } from "../../transforms/sidebarEntries";
 import type { ThreadState } from "../../transforms/threadState";
 import { findAgent, isSameAgent, sessionKey } from "../../utils/agents";
 import { AccessSelect } from "../AccessSelect";
 import { AgentSelect } from "../AgentSelect";
-import { Dialog } from "../Dialog";
 import { FolderSelect } from "../FolderSelect";
 import { MoreAgentsHint } from "../MoreAgentsHint";
+import { Dialog } from "../ui/Dialog";
+import { Field, TextField } from "../ui/Field";
+import { Problem } from "../ui/Problem";
+import { Select } from "../ui/Select";
 import { ShareChoice } from "./ShareChoice";
 
 interface Props {
@@ -96,29 +100,24 @@ export function InviteDialog({
     });
   };
 
-  const sessionOptions = (label: string, options: typeof sessions) =>
-    options.length > 0 && (
-      <optgroup label={label}>
-        {options.map(({ nativeSessionId, title }) => (
-          <option key={nativeSessionId} value={nativeSessionId}>
-            {title}
-          </option>
-        ))}
-      </optgroup>
-    );
+  const optionsOf = (some: NativeSession[], group: string) =>
+    some.map(({ nativeSessionId, title }) => ({
+      value: nativeSessionId,
+      label: title,
+      group,
+    }));
 
   return (
     <Dialog title="Invite an agent" onClose={onClose}>
       <form className="dialog-form" onSubmit={invite}>
-        <div className="field">
-          <span>Agent</span>
+        <Field label="Agent">
           <AgentSelect
             environments={environments}
             value={agent}
             onChange={choose}
           />
           <MoreAgentsHint environments={environments} />
-        </div>
+        </Field>
         {agent && (
           <>
             {state.messages.length > 0 && (
@@ -131,73 +130,63 @@ export function InviteDialog({
                 onLoadOlder={onLoadOlder}
               />
             )}
-            <div className="field">
-              <span>Session</span>
-              <select
-                className="settings-select"
-                aria-label="Session"
+            <Field label="Session">
+              <Select
+                label="Session"
+                options={[
+                  { value: "", label: "New session" },
+                  ...optionsOf(inProject, project ? `In ${project.name}` : NO_PROJECT),
+                  ...optionsOf(elsewhere, "Other projects"),
+                ]}
                 value={session?.nativeSessionId ?? ""}
-                onChange={({ target }) =>
-                  setSession(
-                    free.find((one) => one.nativeSessionId === target.value),
-                  )
+                onChange={(id) =>
+                  setSession(free.find((one) => one.nativeSessionId === id))
                 }
-              >
-                <option value="">New session</option>
-                {sessionOptions(
-                  `In ${project?.name ?? "no project"}`,
-                  inProject,
-                )}
-                {sessionOptions("Other projects", elsewhere)}
-              </select>
+              />
               {session && (
-                <p className="thread-hint">
+                <p className="hint">
                   The agent goes on from this session. What the session already
                   contains does not appear in the thread.
                 </p>
               )}
-            </div>
+            </Field>
             {!session && (
-              <div className="field">
-                <span>Folder</span>
+              <Field label="Folder">
                 <FolderSelect
                   key={agent.environmentId}
                   folders={folders}
                   value={folder}
                   onChange={setFolder}
                 />
-              </div>
+              </Field>
             )}
-            <div className="field">
-              <span>Access</span>
+            <Field label="Access">
               <AccessSelect
                 agent={findAgent(environments, agent)?.agent}
                 value={access}
                 onChange={setAccess}
               />
-            </div>
-            <label className="field">
-              Model
-              <input
-                type="text"
-                className="text-field"
+            </Field>
+            <Field label="Model">
+              <TextField
+                label="Model"
                 placeholder="The agent's default"
                 spellCheck={false}
                 autoCapitalize="off"
                 value={model}
                 onChange={({ target }) => setModel(target.value)}
               />
-            </label>
+            </Field>
           </>
         )}
-        {problem && <div role="alert">{problem}</div>}
+        {problem && <Problem>{problem}</Problem>}
         <div className="dialog-actions">
-          <button type="button" className="thread-btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
           <button
             type="submit"
-            className="thread-btn primary"
+            className="btn primary"
             disabled={!agent || busy || (!session && !folder.trim())}
           >
             {busy ? "Inviting…" : "Invite"}

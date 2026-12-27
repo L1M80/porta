@@ -2,6 +2,8 @@ import { useState } from "react";
 import { threadsApi } from "../../api/threads";
 import type { Run, RunActivity, ThreadApproval } from "../../contract";
 import { useAction } from "../../hooks/useAction";
+import { Chevron } from "../ui/Chevron";
+import { Problem } from "../ui/Problem";
 import { ActivityList } from "./ActivityList";
 
 interface Props {
@@ -29,24 +31,26 @@ export function RunDetails({ threadId, run, approvals, machine }: Props) {
   };
 
   return (
-    <div className="run-details">
+    <>
       <button
         type="button"
-        className="run-details-toggle"
+        className="text-btn"
         aria-expanded={open}
         onClick={toggle}
       >
         {steps === 0 ? "Requests" : steps === 1 ? "1 step" : `${steps} steps`}
-        <span className={`step-card-chevron ${open ? "open" : ""}`}>▾</span>
+        <Chevron />
       </button>
-      {open && problem && <div role="alert">{problem}</div>}
+      {open && problem && <Problem>{problem}</Problem>}
       {open && (
         <ActivityList
-          activity={activity ?? []}
+          activity={activity ?? NO_ACTIVITY}
           approvals={approvals}
           machine={machine}
         />
       )}
-    </div>
+    </>
   );
 }
+
+const NO_ACTIVITY: RunActivity[] = [];

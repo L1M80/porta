@@ -177,10 +177,9 @@ describe("InviteDialog", () => {
     }));
     open({ environments: [{ ...machine, agents: withoutLevels }] });
     await chooseAgent();
-    expect(screen.queryByRole("combobox", { name: "Access" })).toBeNull();
-    expect(
-      screen.getByText("The settings of claude decide when it asks you."),
-    ).toBeVisible();
+    const access = screen.getByRole("combobox", { name: "Access" });
+    expect(access).toBeDisabled();
+    expect(access).toHaveDisplayValue("As set in claude");
   });
 
   it("changes nothing in the thread view after it was closed", async () => {

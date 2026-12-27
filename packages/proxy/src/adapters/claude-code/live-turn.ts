@@ -31,6 +31,9 @@ interface LiveTurnOptions {
   followUpMs: number;
 }
 
+/** The human sees a question itself. The other one looks up its own tools. */
+const NOT_SHOWN: unknown[] = ["AskUserQuestion", "ToolSearch"];
+
 /** Reports what Claude Code prints while it works on one prompt. */
 export class LiveTurn {
   /** How the turn went, as far as Claude Code has said. */
@@ -242,13 +245,8 @@ export class LiveTurn {
   // ── Tools ──
 
   private startTool({ id, name, input }: Json): void {
-    // The human sees the question itself.
-    if (name === "AskUserQuestion") return;
-    const item = toolItem(
-      asText(name),
-      asRecord(input),
-      this.options.launch.cwd,
-    );
+    if (NOT_SHOWN.includes(name)) return;
+    const item = toolItem(asText(name), asRecord(input));
     this.setItem(asText(id), { ...item, status: "running" });
   }
 
@@ -302,7 +300,7 @@ export class LiveTurn {
     this.setStatus(asText(request.tool_use_id), "waiting");
     this.options.emitter.emit({
       type: "approval",
-      request: approvalFor(id, request, this.options.launch.cwd),
+      request: approvalFor(id, request),
     });
   }
 

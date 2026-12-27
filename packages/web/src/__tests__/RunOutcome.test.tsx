@@ -75,6 +75,6 @@ describe("RunOutcome", () => {
 
   it("says nothing about an ordinary answer", () => {
     renderOutcome({ status: "completed", replyId: "m2" });
-    expect(document.querySelector(".run-outcome")).toBeNull();
+    expect(document.querySelector(".outcome")).toBeNull();
   });
 });

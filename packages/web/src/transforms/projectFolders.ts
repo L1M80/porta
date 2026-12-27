@@ -1,11 +1,14 @@
 /** Finds folders where a new session can start. */
 
 import type { NativeSession, ProjectRef, Thread } from "../contract";
+import { lastPathSegment } from "../utils/workspaceNames";
 
 export interface ProjectFolder {
   name: string;
   /** Absolute path on the machine. */
   path: string;
+  /** What Antigravity calls it, if the folder is open there. */
+  uri?: string;
 }
 
 interface Sources {
@@ -59,3 +62,20 @@ export function foldersOn(
   }
   return [...folders.values()];
 }
+
+/** The folders that Antigravity can begin a chat in. */
+export const foldersInAntigravity = (
+  workspaces: Sources["workspaces"],
+): ProjectFolder[] =>
+  workspaces.map(({ uri, name }) => ({ name, path: pathFromUri(uri), uri }));
+
+/**
+ * The folder of a project. Copies of it, such as worktrees, have its name too,
+ * so the name of the folder itself counts more.
+ */
+export const folderOf = (
+  project: string,
+  folders: ProjectFolder[],
+): ProjectFolder | undefined =>
+  folders.find(({ path }) => lastPathSegment(path) === project) ??
+  folders.find(({ name }) => name === project);

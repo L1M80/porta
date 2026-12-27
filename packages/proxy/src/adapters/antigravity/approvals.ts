@@ -37,8 +37,8 @@ type ApprovalTarget = ExpectedAnswer & {
 
 const FILE_OPTIONS: ApprovalOption[] = [
   { id: "deny", intent: "deny", label: "Deny" },
-  { id: "once", intent: "allow", label: "Allow Once" },
-  { id: "conversation", intent: "allow", label: "Allow This Conversation" },
+  { id: "conversation", intent: "allow", label: "Allow for this conversation" },
+  { id: "once", intent: "allow", label: "Allow once" },
 ];
 
 /** Values of the Language Server's permission scope, by option ID. */
@@ -48,14 +48,10 @@ const FILE_SCOPES: Record<string, number> = {
   conversation: 2,
 };
 
+/** For a command as well as for a tool. */
 const TOOL_OPTIONS: ApprovalOption[] = [
   { id: "deny", intent: "deny", label: "Deny" },
   { id: "allow", intent: "allow", label: "Allow" },
-];
-
-const COMMAND_OPTIONS: ApprovalOption[] = [
-  { id: "deny", intent: "deny", label: "Reject" },
-  { id: "allow", intent: "allow", label: "Approve" },
 ];
 
 const QUESTION_OPTIONS: ApprovalOption[] = [
@@ -96,7 +92,7 @@ export function commandApproval(
       title: "Run this command?",
       subject: command,
       cwd: step.runCommand?.cwd,
-      options: COMMAND_OPTIONS,
+      options: TOOL_OPTIONS,
     },
   );
 }

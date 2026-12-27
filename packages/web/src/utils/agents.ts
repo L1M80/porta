@@ -13,6 +13,9 @@ export const LOCAL_ANTIGRAVITY: AgentRef = {
   adapterId: "antigravity",
 };
 
+/** Its name, also with a server that lists no agents. */
+export const ANTIGRAVITY = "Antigravity";
+
 export const agentKey = ({ environmentId, adapterId }: AgentRef): string =>
   `${environmentId}/${adapterId}`;
 
@@ -37,6 +40,22 @@ export function findAgent(
   );
   return environment && agent && { environment, agent };
 }
+
+/** Everybody but the Antigravity next to the server. */
+const otherAgents = (environments: EnvironmentInfo[]): AgentRef[] =>
+  environments
+    .flatMap(({ id: environmentId, agents }) =>
+      agents.map(({ adapterId }) => ({ environmentId, adapterId })),
+    )
+    .filter((ref) => !isSameAgent(ref, LOCAL_ANTIGRAVITY));
+
+/** Whether there is a choice besides Antigravity next to the server. */
+export const hasOtherAgents = (environments: EnvironmentInfo[]): boolean =>
+  otherAgents(environments).length > 0;
+
+/** Whether one of them could answer right now. */
+export const canAskOthers = (environments: EnvironmentInfo[]): boolean =>
+  otherAgents(environments).some((ref) => !whyUnavailable(environments, ref));
 
 /** The name of an agent's machine, unless it is the one of the server. */
 export function otherMachine(

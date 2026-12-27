@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { threadsApi } from "../../api/threads";
 import type {
@@ -8,25 +8,23 @@ import type {
   ThreadApproval,
 } from "../../contract";
 import { useAction } from "../../hooks/useAction";
-import { renderMarkdown } from "../../utils/markdown";
+import { isHeldUp, STOPPING } from "../../transforms/agentState";
 import { ApprovalCard } from "../ApprovalCard";
-import { MarkdownContent } from "../MarkdownContent";
+import { AtWork } from "../AtWork";
+import { Bubble } from "../Message";
+import { Outcome } from "../Outcome";
+import { Problem } from "../ui/Problem";
 import { ActivityList } from "./ActivityList";
-import { AuthorLabel } from "./AuthorLabel";
 
 /** Steps to show before the reader asks for all of them. */
 const PREVIEW_STEPS = 3;
-
-const STATUS: Partial<Record<Run["status"], string>> = {
-  queued: "answers this next",
-  running: "is working",
-  waiting: "needs your answer",
-};
 
 interface Props {
   threadId: string;
   run: Run;
   participant: Participant;
+  /** What the agent does right now. */
+  state: string;
   /** Name of the agent's machine, unless it is the one of the server. */
   machine?: string;
   activity?: RunActivity[];
@@ -35,6 +33,8 @@ interface Props {
   draft?: string;
   /** Address of the page where the human is alone with the agent. */
   ownChat?: string;
+  /** Others work as well, and the button below the messages stops them all. */
+  isOneOfMany: boolean;
 }
 
 /** An agent at work: what it does, what it writes and what it asks. */
@@ -42,102 +42,99 @@ export function LiveRun({
   threadId,
   run,
   participant,
+  state,
   machine,
   activity = [],
   approvals,
   draft = "",
   ownChat,
+  isOneOfMany,
 }: Props) {
-  const [showAll, setShowAll] = useState(false);
+  /** From this step on, all stay where the reader has found them. */
+  const [firstShown, setFirstShown] = useState(Infinity);
   const [stopping, setStopping] = useState(false);
   const { problem, run: act } = useAction();
-  const html = useMemo(
-    () => (draft ? renderMarkdown(draft, machine) : ""),
-    [draft, machine],
-  );
   const pending = approvals.filter(({ status }) => status === "pending");
-  const hidden = showAll ? 0 : Math.max(0, activity.length - PREVIEW_STEPS);
+  // A request says all that there is to say about the step that asks.
+  const steps =
+    pending.length > 0
+      ? activity.filter(({ item }) => item.status !== "waiting")
+      : activity;
+  const hidden = Math.min(
+    firstShown,
+    Math.max(0, steps.length - PREVIEW_STEPS),
+  );
 
   // It can have been stopped on another device.
   const isStopping = stopping || (!!run.stopRequestedAt && !problem);
-  const isWaiting = run.hint !== undefined && !run.nativeTurnId;
-  const status = isWaiting ? "is waiting" : STATUS[run.status];
-
   const stop = async () => {
     setStopping(true);
     setStopping(await act(() => threadsApi.cancelRun(threadId, run.id)));
   };
 
   return (
-    <section
-      className="message assistant thread-message"
-      aria-label={`${participant.name} ${status}`}
-    >
-      <header className="thread-message-header">
-        <AuthorLabel participant={participant} />
-        <span>{isStopping ? "is stopping" : status}</span>
-        {run.automatic && <span>automatic turn</span>}
-        {!isStopping && (
-          <button
-            type="button"
-            className="thread-btn thread-stop-btn"
-            onClick={() => void stop()}
-          >
-            Stop
-          </button>
-        )}
-      </header>
-      {problem && <div role="alert">{problem}</div>}
-      {run.hint && (
-        <div className="run-outcome">
-          <div className="run-outcome-text">{run.hint}</div>
-          {isWaiting && ownChat && (
-            <Link className="thread-btn" to={ownChat}>
-              Open its own chat
-            </Link>
+    <AtWork
+      name={participant.name}
+      adapterId={participant.agent?.adapterId}
+      state={isStopping ? STOPPING : state}
+      notes={
+        <>
+          {run.automatic && <span>automatic turn</span>}
+          {isOneOfMany && !isStopping && (
+            <button
+              type="button"
+              className="btn small stop-btn"
+              onClick={() => void stop()}
+            >
+              Stop
+            </button>
           )}
-        </div>
+        </>
+      }
+    >
+      {problem && <Problem>{problem}</Problem>}
+      {run.hint && (
+        <Outcome
+          text={run.hint}
+          actions={
+            isHeldUp(run) &&
+            ownChat && (
+              <Link className="btn small" to={ownChat}>
+                Open its own chat
+              </Link>
+            )
+          }
+        />
       )}
       {hidden > 0 && (
         <button
           type="button"
-          className="run-details-toggle"
-          onClick={() => setShowAll(true)}
+          className="text-btn"
+          onClick={() => setFirstShown(0)}
         >
           Show {hidden} earlier {hidden === 1 ? "step" : "steps"}
         </button>
       )}
-      {activity.length > 0 && (
+      {/* Whoever opens a step wants to read it. */}
+      <div className="steps" onClick={() => setFirstShown(hidden)}>
         <ActivityList
-          activity={activity.slice(hidden)}
+          activity={steps.slice(hidden)}
           approvals={[]}
           machine={machine}
         />
-      )}
-      {draft && (
-        <div className="chat-block message-body">
-          <MarkdownContent html={html} />
-        </div>
-      )}
+      </div>
+      {draft && <Bubble text={draft} machine={machine} />}
       {pending.map(({ id, request }) => (
         <ApprovalCard
           key={id}
           request={request}
-          waiting
+          status="waiting"
+          machine={machine}
           onRespond={async (response) => {
             await threadsApi.respond(threadId, id, response);
           }}
         />
       ))}
-      {!draft && pending.length === 0 && (
-        <div className="message-body thread-typing">
-          <div className="typing-indicator">
-            <span />
-            <span />
-            <span />
-          </div>
-        </div>
-      )}
-    </section>
+    </AtWork>
   );
 }

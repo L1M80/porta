@@ -1,13 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../api/client";
 import { ApprovalCard } from "../components/ApprovalCard";
 import type {
   ApprovalOption,
   ApprovalQuestion,
   ApprovalRequest,
+  ItemStatus,
 } from "../contract";
+import { aSecondLater } from "../test/time";
 
 const deny: ApprovalOption = { id: "deny", intent: "deny", label: "Deny" };
 const allow: ApprovalOption = { id: "allow", intent: "allow", label: "Allow" };
@@ -20,8 +22,12 @@ const fileRequest: ApprovalRequest = {
   detail: "outside workspace",
   options: [
     deny,
-    { id: "once", intent: "allow", label: "Allow Once" },
-    { id: "conversation", intent: "allow", label: "Allow This Conversation" },
+    {
+      id: "conversation",
+      intent: "allow",
+      label: "Allow for this conversation",
+    },
+    { id: "once", intent: "allow", label: "Allow once" },
   ],
 };
 
@@ -81,32 +87,44 @@ function questionRequest(...questions: ApprovalQuestion[]): ApprovalRequest {
   };
 }
 
-function renderCard(request: ApprovalRequest, waiting = true) {
+/** `update` shows the card with what the server says next. */
+function renderCard(request: ApprovalRequest, status: ItemStatus = "waiting") {
   const onRespond = vi.fn().mockResolvedValue(undefined);
-  const { container } = render(
-    <ApprovalCard request={request} waiting={waiting} onRespond={onRespond} />,
+  const card = (next: ApprovalRequest, nextStatus: ItemStatus) => (
+    <ApprovalCard request={next} status={nextStatus} onRespond={onRespond} />
   );
-  return { onRespond, card: container.firstElementChild! };
+  const { rerender } = render(card(request, status));
+  return {
+    onRespond,
+    update: (next: ApprovalRequest, nextStatus: ItemStatus = "waiting") =>
+      rerender(card(next, nextStatus)),
+  };
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
 const textField = () =>
   screen.queryByRole("textbox", { name: "Custom answer" });
 
+beforeEach(aSecondLater);
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("ApprovalCard for permissions", () => {
   it("shows what is asked, for what, where and why", () => {
     renderCard({ ...commandRequest, detail: "Needs network access" });
 
-    expect(screen.getByText("Run this command?")).toBeInTheDocument();
-    expect(screen.getByText("git push")).toBeInTheDocument();
-    expect(screen.getByText("/work/porta")).toBeInTheDocument();
-    expect(screen.getByText("Needs network access")).toBeInTheDocument();
+    const card = screen.getByRole("group", { name: "Run this command?" });
+    expect(card).toHaveTextContent("Run this command?");
+    expect(card).toHaveTextContent("git push");
+    expect(card).toHaveTextContent("/work/porta");
+    expect(card).toHaveTextContent("Needs network access");
   });
 
   it.each([
     [fileRequest, "Deny", "deny"],
-    [fileRequest, "Allow Once", "once"],
-    [fileRequest, "Allow This Conversation", "conversation"],
+    [fileRequest, "Allow for this conversation", "conversation"],
+    [fileRequest, "Allow once", "once"],
     [toolRequest, "Deny", "deny"],
     [toolRequest, "Allow", "allow"],
     [commandRequest, "Allow", "allow"],
@@ -118,17 +136,20 @@ describe("ApprovalCard for permissions", () => {
 
     expect(onRespond).toHaveBeenCalledExactlyOnceWith({ optionId });
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText(`You chose “${label}”.`)).toBeInTheDocument();
   });
 
   it("keeps the server's order and marks the last option that allows", () => {
     renderCard(fileRequest);
 
     expect(
-      screen.getAllByRole("button").map(({ className }) => className),
+      screen
+        .getAllByRole("button")
+        .map(({ className, textContent }) => [textContent, className.trim()]),
     ).toEqual([
-      "approve-btn file-permission-btn deny",
-      "approve-btn file-permission-btn allow-once",
-      "approve-btn file-permission-btn allow-conversation",
+      ["Deny", "btn danger"],
+      ["Allow for this conversation", "btn"],
+      ["Allow once", "btn primary"],
     ]);
   });
 
@@ -144,49 +165,66 @@ describe("ApprovalCard for permissions", () => {
 
   it("keeps the lines of a change that somebody has to approve", () => {
     const detail = "  import x;\n- old();\n+ renamed();";
-    const { card } = renderCard({ ...changeRequest, detail });
+    renderCard({ ...changeRequest, detail });
 
-    expect(card.querySelector("pre")?.textContent).toBe(detail);
+    expect(document.querySelector("pre")?.textContent).toBe(detail);
   });
 
-  it("shows that access to a file was answered, also once the agent goes on", async () => {
-    const onRespond = vi.fn().mockResolvedValue(undefined);
-    const { container, rerender } = render(
-      <ApprovalCard request={fileRequest} waiting onRespond={onRespond} />,
-    );
-    expect(container.firstElementChild).toHaveClass("cmd-wait");
+  it("says what the reader has chosen only until the agent goes on", async () => {
+    const { update } = renderCard(fileRequest);
+    await userEvent.click(button("Allow once"));
 
-    await userEvent.click(button("Allow Once"));
-    rerender(
-      <ApprovalCard
-        request={{ ...fileRequest, options: [] }}
-        waiting={false}
-        onRespond={onRespond}
-      />,
-    );
+    update(fileRequest);
+    expect(screen.getByText("You chose “Allow once”.")).toBeInTheDocument();
 
-    expect(container.firstElementChild).toHaveClass("cmd-ok");
+    update({ ...fileRequest, options: [] }, "done");
+    expect(screen.queryByText(/You chose/)).not.toBeInTheDocument();
+  });
+
+  it("says how a request ended that nobody could answer", () => {
+    renderCard({ ...toolRequest, options: [] }, "canceled");
+
+    expect(screen.getByRole("group")).toHaveTextContent("Canceled");
   });
 
   it("offers buttons again for the next request on the same card", async () => {
-    const onRespond = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(
-      <ApprovalCard request={toolRequest} waiting onRespond={onRespond} />,
-    );
+    const { onRespond, update } = renderCard(toolRequest);
     await userEvent.click(button("Allow"));
 
-    const next = { ...toolRequest, id: "tool-2", subject: "example.org" };
-    rerender(<ApprovalCard request={next} waiting onRespond={onRespond} />);
+    aSecondLater();
+    update({ ...toolRequest, id: "tool-2", subject: "example.org" });
     await userEvent.click(button("Deny"));
 
     expect(onRespond).toHaveBeenLastCalledWith({ optionId: "deny" });
+  });
+
+  it("does not take a double tap for an answer to the next request as well", async () => {
+    const { onRespond, update } = renderCard(toolRequest);
+    await userEvent.click(button("Allow"));
+    update(commandRequest);
+    await userEvent.click(button("Allow"));
+
+    expect(onRespond).toHaveBeenCalledOnce();
+    aSecondLater();
+    await userEvent.click(button("Allow"));
+    expect(onRespond).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again when the answer had no effect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    renderCard(toolRequest);
+    await act(async () => button("Allow").click());
+    const buttons = () => screen.queryAllByRole("button");
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(buttons()).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(buttons()).toHaveLength(2);
   });
 });
 
 describe("ApprovalCard for questions", () => {
   it("sends the chosen option", async () => {
-    const { onRespond, card } = renderCard(questionRequest(question()));
-    expect(card).toHaveClass("cmd-wait");
+    const { onRespond } = renderCard(questionRequest(question()));
 
     await userEvent.click(screen.getByText("Alpha"));
     await userEvent.click(screen.getByText("Beta"));
@@ -195,8 +233,17 @@ describe("ApprovalCard for questions", () => {
     expect(onRespond).toHaveBeenCalledExactlyOnceWith({
       answers: [{ questionId: "0", optionIds: ["b"] }],
     });
-    expect(card).toHaveClass("cmd-ok");
     expect(screen.queryByText("Submit")).not.toBeInTheDocument();
+    expect(screen.getByText("You answered.")).toBeInTheDocument();
+    // The answer stays, but nobody can change it any more.
+    expect(button("Beta")).toBeDisabled();
+    expect(button("Beta")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("reads the question as formatted text", () => {
+    renderCard(questionRequest(question({ text: "Keep `cache.ts`?" })));
+
+    expect(screen.getByText("cache.ts").localName).toBe("code");
   });
 
   it("skips", async () => {
@@ -303,6 +350,8 @@ describe("ApprovalCard for questions", () => {
     expect(onRespond).toHaveBeenCalledExactlyOnceWith({
       answers: [{ questionId: "0", optionIds: [], text: "Neither" }],
     });
+    expect(textField()).toHaveValue("Neither");
+    expect(textField()).toBeDisabled();
   });
 
   it("explains options and shows the answer that was given", () => {
@@ -313,16 +362,19 @@ describe("ApprovalCard for questions", () => {
             options: [
               { id: "a", label: "Alpha", description: "The first one" },
             ],
+            allowsText: true,
           }),
         ),
         detail: "Answered: Alpha",
         options: [],
       },
-      false,
+      "done",
     );
 
     expect(screen.getByText("The first one")).toBeInTheDocument();
     expect(screen.getByText("Answered: Alpha")).toBeInTheDocument();
+    // An empty field would look as if the agent still waits.
+    expect(textField()).not.toBeInTheDocument();
   });
 });
 
@@ -334,7 +386,7 @@ describe("ApprovalCard for every kind", () => {
   it.each(requests)(
     "lets the reader try again after a failed answer to $kind",
     async (request) => {
-      const { onRespond, card } = renderCard(request);
+      const { onRespond } = renderCard(request);
       onRespond.mockRejectedValueOnce(
         new HttpError(409, "This request is no longer open."),
       );
@@ -343,7 +395,7 @@ describe("ApprovalCard for every kind", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Could not send your answer. This request is no longer open.",
       );
-      expect(card).toHaveClass("cmd-wait");
+      expect(screen.queryByText(/^You /)).not.toBeInTheDocument();
 
       await userEvent.click(denial(request));
       expect(onRespond).toHaveBeenCalledTimes(2);
@@ -366,20 +418,25 @@ describe("ApprovalCard for every kind", () => {
   it.each(requests)(
     "takes no answer to $kind once it is settled",
     (request) => {
-      const { card } = renderCard(request, false);
+      renderCard(request, "done");
 
       for (const control of screen.queryAllByRole("button")) {
         expect(control).toBeDisabled();
       }
-      expect(card).not.toHaveClass("cmd-wait");
     },
   );
 
-  it.each(requests)("offers nothing for $kind without options", (request) => {
-    renderCard({ ...request, options: [] });
+  it.each(requests)(
+    "says where to answer $kind when Porta cannot do it",
+    (request) => {
+      renderCard({ ...request, options: [] });
 
-    for (const control of screen.queryAllByRole("button")) {
-      expect(control).toBeDisabled();
-    }
-  });
+      for (const control of screen.queryAllByRole("button")) {
+        expect(control).toBeDisabled();
+      }
+      expect(
+        screen.getByText("Answer this in the agent's own app."),
+      ).toBeInTheDocument();
+    },
+  );
 });

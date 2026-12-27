@@ -7,14 +7,11 @@ import {
 } from "../api/client";
 import { CONTRACT_VERSION } from "../contract";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
+import { describeRetry, retryPause } from "../utils/retry";
 import { useAppResume } from "./useAppResume";
 
 /** How many items to fetch on initial load and each lazy-load page. */
 const PAGE_SIZE = 100;
-
-/** How long to wait after a failure. Loading waits longer each time. */
-const RETRY_MS = 2000;
-const MAX_RETRY_MS = 15_000;
 
 /** Items without a gap, so that each one has its position in the transcript. */
 interface ItemWindow {
@@ -97,7 +94,8 @@ function applyPage(
   return { offset, items: [...items, ...later] };
 }
 
-interface UseTranscriptStreamResult {
+/** What a chat with Antigravity contains, and how it gets more of it. */
+export interface TranscriptStream {
   /** All loaded items (ordered oldest → newest). */
   items: TranscriptItem[];
   /** Position of the first loaded item in the whole transcript. */
@@ -105,6 +103,8 @@ interface UseTranscriptStreamResult {
   loading: boolean;
   /** The items could not be loaded. The next try is on its way. */
   loadFailed: boolean;
+  /** Why they could not, and that Porta tries again. */
+  problem?: string;
   /** What to do when the server has no transcript that this app can read. */
   versionProblem: string | null;
   /** Whether older items exist above the currently loaded window. */
@@ -139,10 +139,10 @@ export function useTranscriptStream(
   totalStepCount?: number,
   onIdleTransition?: () => void,
   keepAliveWhenHidden = false,
-): UseTranscriptStreamResult {
+): TranscriptStream {
   const [loaded, setLoaded] = useState(() => readCachedWindow(cascadeId));
   const [loading, setLoading] = useState(loaded.items.length === 0);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [problem, setProblem] = useState<string>();
   const [versionProblem, setVersionProblem] = useState<string | null>(null);
   const [wsRunning, setWsRunning] = useState(false);
   const wsRunningRef = useRef(false);
@@ -150,6 +150,8 @@ export function useTranscriptStream(
   const mountedRef = useRef(true);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** How many tries have failed since the last connection. */
+  const failedRef = useRef(0);
   const loadedRef = useRef(loaded);
   /** Where each frame began that has changed the items. */
   const frameOffsetsRef = useRef<number[]>([]);
@@ -200,7 +202,7 @@ export function useTranscriptStream(
 
   /** Tries again after a pause, unless the app is asleep or connected by then. */
   const retryLater = useCallback(
-    (retry: () => void, pause = RETRY_MS) => {
+    (retry: () => void) => {
       const gen = genRef.current;
       const isAsleep = () => document.hidden && !keepAliveWhenHidden;
       if (isAsleep()) return;
@@ -210,7 +212,8 @@ export function useTranscriptStream(
         reconnectTimerRef.current = null;
         if (!mountedRef.current || gen !== genRef.current) return;
         if (!isAsleep() && !isAlive(wsRef.current)) retry();
-      }, pause);
+      }, retryPause(failedRef.current));
+      failedRef.current += 1;
     },
     [clearReconnectTimer, keepAliveWhenHidden],
   );
@@ -222,6 +225,7 @@ export function useTranscriptStream(
       err instanceof AntigravityOffError
     ) {
       setVersionProblem(err.message);
+      setProblem(undefined);
       return false;
     }
     console.error(message, err);
@@ -239,7 +243,7 @@ export function useTranscriptStream(
 
   // ── WS: connect for deltas ──
   const connectWs = useCallback(
-    function connect() {
+    function connect(loadAgain: () => void) {
       if (!mountedRef.current) return;
       clearReconnectTimer();
 
@@ -263,6 +267,7 @@ export function useTranscriptStream(
         `/api/conversations/${cascadeId}/ws?contract=${CONTRACT_VERSION}`,
       );
       const gen = genRef.current;
+      let accepted = false;
 
       try {
         const ws = new WebSocket(url);
@@ -290,10 +295,12 @@ export function useTranscriptStream(
           ) {
             return;
           }
+          accepted = true;
           try {
             const frame = JSON.parse(event.data) as TranscriptFrame;
 
             if (frame.type === "ready") {
+              failedRef.current = 0;
               // We already have initial data from HTTP. Only the version
               // matters: a reconnect can reach a server that was replaced.
               if (frame.contractVersion !== CONTRACT_VERSION) {
@@ -341,7 +348,9 @@ export function useTranscriptStream(
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
-          if (!isAlive(wsRef.current)) retryLater(connect);
+          if (isAlive(wsRef.current)) return;
+          // A browser hides why a connection was refused. The server tells.
+          retryLater(accepted ? () => connect(loadAgain) : loadAgain);
         };
 
         ws.onerror = () => {
@@ -368,7 +377,6 @@ export function useTranscriptStream(
       total: number,
       /** Whether items before and after the page stay. */
       keepsLoaded = false,
-      pause = RETRY_MS,
     ): Promise<void> {
       const gen = genRef.current;
       console.debug(
@@ -389,10 +397,10 @@ export function useTranscriptStream(
           keepsLoaded ? applyPage(loadedRef.current, page, changedFrom) : page,
         );
         setLoading(false);
-        setLoadFailed(false);
+        setProblem(undefined);
         setVersionProblem(null);
 
-        connectWs();
+        connectWs(() => void load(totalRef.current, true));
       } catch (err) {
         if (!mountedRef.current || gen !== genRef.current) return;
         const canRetry = reportFailure("Failed to load the conversation:", err);
@@ -400,9 +408,13 @@ export function useTranscriptStream(
         // A living socket brings everything that is new.
         if (!canRetry || isAlive(wsRef.current)) return;
 
-        setLoadFailed(true);
-        const nextPause = Math.min(2 * pause, MAX_RETRY_MS);
-        retryLater(() => void load(total, keepsLoaded, nextPause), pause);
+        // An app that wakes up can be faster than the network, so one failure
+        // means nothing while there is something to read. What fails while
+        // nobody looks can be over at the next look.
+        const isEmpty = loadedRef.current.items.length === 0;
+        if (isEmpty || (failedRef.current > 0 && !document.hidden))
+          setProblem(describeRetry(err));
+        retryLater(() => void load(total, keepsLoaded));
       }
     },
     [cascadeId, connectWs, fetchLatest, reportFailure, retryLater, saveWindow],
@@ -413,7 +425,7 @@ export function useTranscriptStream(
     mountedRef.current = true;
     bumpGeneration();
     setLoading(loadedRef.current.items.length === 0);
-    setLoadFailed(false);
+    setProblem(undefined);
     setVersionProblem(null);
 
     void load(totalRef.current);
@@ -430,6 +442,8 @@ export function useTranscriptStream(
 
     const onVisibilityChange = () => {
       if (!document.hidden) return;
+      // After the break, nobody knows yet whether the line is still down.
+      if (loadedRef.current.items.length > 0) setProblem(undefined);
       if (keepAliveWhenHidden) return;
 
       reportRunning(false);
@@ -480,14 +494,18 @@ export function useTranscriptStream(
   // Even while idle we keep a WS open so the proxy can detect
   // externally-started runs. If the tab was backgrounded, always restore
   // that channel on resume instead of waiting for the next mutation.
-  useAppResume(refresh);
+  const resume = useCallback(() => {
+    failedRef.current = 0;
+    refresh();
+  }, [refresh]);
+  useAppResume(resume);
 
   // ── Hard refresh: full nuke-and-reload (for revert/stop) ──
   const hardRefresh = useCallback(() => {
     bumpGeneration();
     saveWindow({ offset: 0, items: [] });
     setLoading(true);
-    setLoadFailed(false);
+    setProblem(undefined);
     setVersionProblem(null);
     closeSocket();
 
@@ -499,7 +517,8 @@ export function useTranscriptStream(
     ...loaded,
     hasMore: loaded.offset > 0,
     loading,
-    loadFailed,
+    loadFailed: problem !== undefined,
+    problem,
     versionProblem,
     wsRunning,
     loadOlder,

@@ -1,85 +1,81 @@
 import type { CommandItem, TranscriptItem } from "../contract";
-import type { ChatMessage } from "../types";
+import type { CardItem, ChatEntry, ChatStep } from "../types";
 
 /**
- * Turns a window of an agent's transcript into chat messages. `offset` is the
- * position of the first item in the whole transcript.
+ * Turns a window of an agent's transcript into the entries of a chat. `offset`
+ * is the position of the first item in the whole transcript.
  */
 export function itemsToMessages(
   items: TranscriptItem[],
   offset: number,
-): ChatMessage[] {
-  const messages: ChatMessage[] = [];
-  const commands = new Map<string, ChatMessage & { item: CommandItem }>();
+): ChatEntry[] {
+  const entries: ChatEntry[] = [];
+  const commands = new Map<string, ChatStep & { item: CommandItem }>();
+
+  /** The agent goes on, so the error before has not ended its turn. */
+  const forgetError = () => {
+    const last = entries.at(-1);
+    if (last?.role === "system" && last.item.kind === "error") entries.pop();
+  };
 
   items.forEach((item, index) => {
-    const stepIndex = offset + index;
+    const place = { stepIndex: offset + index, createdAt: item.createdAt };
+    const show = <T extends CardItem>(card: T) => {
+      forgetError();
+      const step = { ...place, role: "system" as const, item: card };
+      entries.push(step);
+      return step;
+    };
 
     switch (item.kind) {
-      case "user_message":
-        if (item.text.trim() || item.attachments?.length) {
-          messages.push({
-            role: "user",
-            content: item.text,
-            stepIndex,
-            attachments: item.attachments,
-            optimisticId: item.clientMessageId,
-          });
+      case "user_message": {
+        const { text: content, attachments } = item;
+        if (content.trim() || attachments?.length) {
+          entries.push({ ...place, role: "user", content, attachments });
         }
         break;
+      }
 
       case "agent_message":
-        if (item.text.trim() || item.reasoning?.trim()) {
-          messages.push({
-            role: "assistant",
-            content: item.text,
-            stepIndex,
-            thinking: item.reasoning,
-            thinkingDuration: item.reasoningDuration,
-          });
+        if (item.reasoning?.trim()) show(item);
+        if (item.text.trim()) {
+          forgetError();
+          entries.push({ ...place, role: "assistant", content: item.text });
         }
+        if (item.error) show({ kind: "error", message: item.error });
         break;
 
       case "tool": {
-        const previous = messages.at(-1);
-        if (previous?.role === "system" && !previous.item) {
-          previous.content += `\n${item.summary}`;
+        forgetError();
+        const last = entries.at(-1);
+        if (last?.role === "system" && last.item.kind === "tools") {
+          last.item.calls.push(item);
         } else {
-          messages.push({
-            role: "system",
-            content: item.summary,
-            stepIndex,
-            icon: item.category,
-          });
+          show({ kind: "tools", calls: [item] });
         }
         break;
       }
 
       case "command": {
-        const message = {
-          role: "system" as const,
-          content: "",
-          stepIndex,
-          item,
-        };
-        messages.push(message);
-        if (item.commandId) commands.set(item.commandId, message);
+        const step = show(item);
+        if (item.commandId) commands.set(item.commandId, step);
         break;
       }
 
       case "command_output": {
-        const command = commands.get(item.commandId);
-        if (command) command.item = { ...command.item, output: item.output };
+        const step = commands.get(item.commandId);
+        if (step) step.item = { ...step.item, output: item.output };
         break;
       }
 
       case "approval":
+      case "error":
       case "file_change":
       case "subagent":
-        messages.push({ role: "system", content: "", stepIndex, item });
+        show(item);
         break;
     }
   });
 
-  return messages;
+  return entries;
 }

@@ -1,93 +1,132 @@
 import { useState } from "react";
-import { IconLock, IconMessageCircle } from "./Icons";
-import {
-  useApprovalResponse,
-  type RespondHandler,
-} from "../hooks/useApprovalResponse";
 import type {
   ApprovalAnswer,
   ApprovalOption,
   ApprovalQuestion,
   ApprovalRequest,
+  ItemStatus,
 } from "../contract";
+import {
+  useApprovalResponse,
+  type RespondHandler,
+} from "../hooks/useApprovalResponse";
+import { wordOf } from "../transforms/stepWord";
+import { IconCheck, IconLock, IconMessageCircle } from "./Icons";
+import { MarkdownContent } from "./MarkdownContent";
+import { StepLine } from "./StepCard";
+import { Problem } from "./ui/Problem";
 
-interface ApprovalCardProps {
+interface Props {
   request: ApprovalRequest;
-  waiting: boolean;
-  onRespond: RespondHandler;
+  /** How far the step is that asks. It takes an answer only while it waits. */
+  status?: ItemStatus;
+  /** Name of the agent's machine, unless it is the one of the server. */
+  machine?: string;
+  /** Leave it out where nobody can answer. */
+  onRespond?: RespondHandler;
 }
 
-export function ApprovalCard(props: ApprovalCardProps) {
+/** What an agent asks the human, whatever it is about. */
+export function ApprovalCard(props: Props) {
   // One card can get a second request, which starts out unanswered.
-  const key = props.request.id;
-  return props.request.kind === "question" ? (
-    <QuestionCard key={key} {...props} />
-  ) : (
-    <PermissionCard key={key} {...props} />
-  );
+  return <Request key={props.request.id} {...props} />;
 }
 
-// ── Permission: choose one of the options ──
-
-function PermissionCard({ request, waiting, onRespond }: ApprovalCardProps) {
-  const { responded, error, respond } = useApprovalResponse(onRespond);
-  const { title, subject, detail, cwd, options } = request;
-  const statusClass =
-    request.kind === "file_access" && responded
-      ? "cmd-ok"
-      : waiting
-        ? "cmd-wait"
-        : "";
+function Request({ request, status, machine, onRespond }: Props) {
+  const { said, error, respond } = useApprovalResponse(request.id, onRespond);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const { title, subject, cwd, detail, options, questions = [] } = request;
+  const isQuestion = request.kind === "question";
+  const isWaiting = status === "waiting";
+  const canAnswer = isWaiting && !said && !!onRespond && options.length > 0;
+  const word = wordOf({ kind: "approval", request, status });
 
   const lastAllow = options.filter(({ intent }) => intent === "allow").at(-1);
-  const optionClass = (option: ApprovalOption) => {
-    if (option.intent === "deny") return "deny";
-    return option === lastAllow ? "allow-conversation" : "allow-once";
+  const lookOf = (option: ApprovalOption) => {
+    if (option.intent === "deny") return "danger";
+    return option === lastAllow ? "primary" : "";
   };
+  const draftOf = ({ id }: ApprovalQuestion) => drafts[id] ?? EMPTY_DRAFT;
+  const answers = questions.map((question) =>
+    toAnswer(question, draftOf(question)),
+  );
+  const isComplete = answers.every(
+    ({ optionIds, text }) => optionIds.length > 0 || !!text,
+  );
 
   return (
     <div
-      className={`chat-block step-card file-permission-card permission-card ${statusClass}`}
+      className={`chat-block step-card request ${isWaiting ? "waiting" : (word?.tone ?? "")}`}
+      role="group"
+      aria-label={title}
     >
-      <div className="step-card-header">
-        <span className="step-card-icon">
-          <IconLock size={12} />
-        </span>
-        <span className="step-card-desc">
-          {title} {subject && <code className="step-card-file">{subject}</code>}
-        </span>
+      <div className="step-line">
+        <StepLine icon={isQuestion ? IconMessageCircle : IconLock} word={word}>
+          {title}
+        </StepLine>
       </div>
-      {cwd && <div className="step-card-cwd">{cwd}</div>}
-      {detail &&
-        // More than a short reason, such as a diff, a plan or JSON
-        (detail.includes("\n") ? (
-          <pre className="step-card-output">{detail}</pre>
-        ) : (
-          <div className="step-card-cwd">{detail}</div>
+      <div className="request-body">
+        {subject && <code className="request-subject">{subject}</code>}
+        {cwd && <div className="step-path">{cwd}</div>}
+        {questions.map((question) => (
+          <Question
+            key={question.id}
+            question={question}
+            machine={machine}
+            draft={draftOf(question)}
+            disabled={!canAnswer}
+            onChange={(draft) =>
+              setDrafts((known) => ({ ...known, [question.id]: draft }))
+            }
+          />
         ))}
-      {waiting && error && (
-        <div className="step-card-cwd" role="alert">
-          {error}
-        </div>
-      )}
-      {waiting && !responded && options.length > 0 && (
-        <div className="step-card-actions file-permission-actions">
-          {options.map((option) => (
-            <button
-              key={option.id}
-              className={`approve-btn file-permission-btn ${optionClass(option)}`}
-              onClick={() => void respond({ optionId: option.id })}
-            >
-              {option.label}
-            </button>
+        {detail &&
+          // More than a short reason, such as a diff, a plan or JSON
+          (detail.includes("\n") ? (
+            <pre className="step-output">{detail}</pre>
+          ) : (
+            <div>{detail}</div>
           ))}
+        {isWaiting && error && <Problem>{error}</Problem>}
+      </div>
+      {isWaiting && (
+        <div className="request-bar">
+          {!canAnswer && (
+            <span>{said ?? "Answer this in the agent's own app."}</span>
+          )}
+          {canAnswer &&
+            options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={`btn ${lookOf(option)}`}
+                onClick={() =>
+                  void respond(
+                    { optionId: option.id },
+                    `You chose “${option.label}”.`,
+                  )
+                }
+              >
+                {option.label}
+              </button>
+            ))}
+          {canAnswer && isQuestion && (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!isComplete}
+              onClick={() => void respond({ answers }, "You answered.")}
+            >
+              Submit
+            </button>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-// ── Question: choose, write or skip ──
+// ── Questions: choose, or write ──
 
 interface Draft {
   optionIds: string[];
@@ -126,125 +165,71 @@ function toAnswer(question: ApprovalQuestion, draft: Draft): ApprovalAnswer {
   };
 }
 
-function QuestionCard({ request, waiting, onRespond }: ApprovalCardProps) {
-  const { responded, error, respond } = useApprovalResponse(onRespond);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const { title, detail, options, questions = [] } = request;
-  const canRespond = waiting && !responded && options.length > 0;
+interface QuestionProps {
+  question: ApprovalQuestion;
+  machine?: string;
+  draft: Draft;
+  disabled: boolean;
+  onChange: (draft: Draft) => void;
+}
 
-  const draftOf = ({ id }: ApprovalQuestion) => drafts[id] ?? EMPTY_DRAFT;
-  const answers = questions.map((question) =>
-    toAnswer(question, draftOf(question)),
-  );
-  const complete = answers.every(
-    ({ optionIds, text }) => optionIds.length > 0 || !!text,
-  );
-
+function Question({
+  question,
+  machine,
+  draft,
+  disabled,
+  onChange,
+}: QuestionProps) {
+  const { text, options, allowsText } = question;
+  const { optionIds } = draft;
   return (
-    <div
-      className={`chat-block step-card ask-question-card ${responded ? "cmd-ok" : waiting ? "cmd-wait" : ""}`}
-    >
-      <div className="step-card-header ask-question-header">
-        <span className="step-card-icon">
-          <IconMessageCircle size={12} />
-        </span>
-        <span className="step-card-desc">{title}</span>
-      </div>
-      <div className="ask-question-body">
-        {questions.map((question) => {
-          const draft = draftOf(question);
-          const updateDraft = (change: Partial<Draft>) =>
-            setDrafts((previous) => ({
-              ...previous,
-              [question.id]: { ...draft, ...change },
-            }));
-
-          return (
-            <div className="ask-question" key={question.id}>
-              {question.text && (
-                <div className="ask-question-text">{question.text}</div>
-              )}
-              {question.options.length > 0 && (
-                <div className="ask-question-options">
-                  {question.options.map(({ id, label, description }, index) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`ask-question-option ${draft.optionIds.includes(id) ? "active" : ""}`}
-                      disabled={!canRespond}
-                      onClick={() =>
-                        updateDraft({
-                          optionIds: toggleOption(
-                            question,
-                            draft.optionIds,
-                            id,
-                          ),
-                        })
-                      }
-                    >
-                      <span className="ask-question-option-index">
-                        {index + 1}
-                      </span>
-                      <span className="ask-question-option-text">
-                        {label}
-                        {description && (
-                          <span className="ask-question-option-description">
-                            {description}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {takesText(question, draft) && (
-                <textarea
-                  className="ask-question-write-in"
-                  aria-label="Custom answer"
-                  placeholder={
-                    question.options.length > 0 && question.allowsText
-                      ? "Or write your own answer"
-                      : undefined
-                  }
-                  value={draft.text}
-                  disabled={!canRespond}
-                  onChange={(event) =>
-                    updateDraft({ text: event.target.value })
-                  }
-                  rows={2}
-                />
-              )}
-            </div>
-          );
-        })}
-        {detail && <div className="ask-question-text">{detail}</div>}
-      </div>
-      {waiting && error && (
-        <div className="step-card-cwd" role="alert">
-          {error}
+    <div className="question">
+      {text && (
+        <div className="message-body">
+          <MarkdownContent text={text} machine={machine} />
         </div>
       )}
-      {canRespond && (
-        <div className="step-card-actions ask-question-actions">
-          {options.map(({ id, label }) => (
-            <button
-              key={id}
-              className="approve-btn ask-question-btn skip"
-              type="button"
-              onClick={() => void respond({ optionId: id })}
-            >
-              {label}
-            </button>
-          ))}
+      {options.map(({ id, label, description }, index) => {
+        const isChosen = optionIds.includes(id);
+        return (
           <button
-            className="approve-btn ask-question-btn submit"
+            key={id}
             type="button"
-            disabled={!complete}
-            onClick={() => void respond({ answers })}
+            className="question-option"
+            aria-pressed={isChosen}
+            disabled={disabled}
+            onClick={() =>
+              onChange({
+                ...draft,
+                optionIds: toggleOption(question, optionIds, id),
+              })
+            }
           >
-            Submit
+            <span className="question-mark" aria-hidden="true">
+              {isChosen ? <IconCheck size={13} /> : index + 1}
+            </span>
+            <span>
+              {label}
+              {description && <span className="hint">{description}</span>}
+            </span>
           </button>
-        </div>
+        );
+      })}
+      {/* An empty field would look as if the agent still waits for a text. */}
+      {takesText(question, draft) && (!disabled || draft.text) && (
+        <textarea
+          className="question-text"
+          aria-label="Custom answer"
+          placeholder={
+            options.length > 0 && allowsText
+              ? "Or write your own answer"
+              : undefined
+          }
+          value={draft.text}
+          disabled={disabled}
+          onChange={({ target }) => onChange({ ...draft, text: target.value })}
+          rows={2}
+        />
       )}
     </div>
   );

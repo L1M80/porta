@@ -1,36 +1,29 @@
-/**
- * Settings panel — global client configuration.
- *
- * Currently supports:
- *   - Default model selection
- *   - Default planner type (Fast / Plan)
- *
- * Settings are stored client-side in localStorage.
- */
+/** Settings of this browser, kept in its storage, and the machines of Porta. */
 
 import { useState, useEffect, useCallback } from "react";
-import { IconChevronLeft, IconCheck } from "./Icons";
-import { MachinesSettings } from "./MachinesSettings";
-import { api } from "../api/client";
+import type { ModelList } from "../hooks/useModels";
+import type { ClientSettings } from "../types";
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
   type BrowserNotificationPermission,
 } from "../utils/browserNotifications";
-import type { ClientSettings } from "../types";
-import type { PlannerType } from "./ChatInput";
+import { IconCheck } from "./Icons";
+import { MachinesSettings } from "./MachinesSettings";
+import { ModelSelect, ModeSelect } from "./ModelSelect";
+import { PageHeader } from "./PageHeader";
+import { SettingsRow, SettingsSection } from "./SettingsRow";
+import { ConfirmDialog } from "./ui/Dialog";
 
-interface ModelConfig {
-  label: string;
-  modelOrAlias: { model: string };
-  supportsImages: boolean;
-  isRecommended: boolean;
-  quotaInfo?: { remainingFraction: number };
-}
+/** How long the page says that something was saved. */
+const SAVED_MS = 1500;
 
 interface Props {
   settings: ClientSettings;
   onUpdate: (patch: Partial<ClientSettings>) => void;
+  /** What Antigravity has. */
+  models: ModelList;
+  onMenuToggle: () => void;
   onBack: () => void;
   /** False for a server that knows no other agents. */
   hasMachines?: boolean;
@@ -39,36 +32,17 @@ interface Props {
 export function SettingsPanel({
   settings,
   onUpdate,
+  models,
+  onMenuToggle,
   onBack,
   hasMachines = false,
 }: Props) {
-  const [models, setModels] = useState<ModelConfig[]>([]);
-  const [fetchError, setFetchError] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [notificationPermission, setNotificationPermission] =
     useState<BrowserNotificationPermission>(
       getBrowserNotificationPermission,
     );
-
-  const fetchModels = useCallback(async (retries = 3) => {
-    for (let i = 0; i < retries; i++) {
-      try {
-        const data = await api.models();
-        setModels(data.clientModelConfigs ?? []);
-        setFetchError(false);
-        return;
-      } catch {
-        if (i < retries - 1) {
-          await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
-        }
-      }
-    }
-    setFetchError(true);
-  }, []);
-
-  useEffect(() => {
-    fetchModels();
-  }, [fetchModels]);
 
   useEffect(() => {
     const syncPermission = () => {
@@ -88,54 +62,21 @@ export function SettingsPanel({
     }
   }, [notificationPermission, onUpdate, settings.browserNotificationsEnabled]);
 
-  const flashSaved = useCallback(() => {
-    setSavedFlash(true);
-    const timer = setTimeout(() => setSavedFlash(false), 1500);
-    return () => clearTimeout(timer);
-  }, []);
-
-  const handleModelChange = useCallback(
-    (modelId: string) => {
-      const value = modelId === "__none__" ? null : modelId;
-      onUpdate({ defaultModel: value });
-      flashSaved();
+  const save = useCallback(
+    (patch: Partial<ClientSettings>) => {
+      onUpdate(patch);
+      setSavedFlash(true);
+      setTimeout(() => setSavedFlash(false), SAVED_MS);
     },
-    [onUpdate, flashSaved],
+    [onUpdate],
   );
 
-  const handlePlannerChange = useCallback(
-    (value: string) => {
-      onUpdate({ defaultPlannerType: value as PlannerType });
-      flashSaved();
-    },
-    [onUpdate, flashSaved],
-  );
-
-  const handleNotificationsChange = useCallback(
-    async (checked: boolean) => {
-      if (!checked) {
-        onUpdate({ browserNotificationsEnabled: false });
-        flashSaved();
-        return;
-      }
-
-      const permission = await requestBrowserNotificationPermission();
-      setNotificationPermission(permission);
-      onUpdate({ browserNotificationsEnabled: permission === "granted" });
-      flashSaved();
-    },
-    [onUpdate, flashSaved],
-  );
-
-  const handleReset = useCallback(() => {
-    onUpdate({
-      defaultModel: null,
-      defaultPlannerType: "conversational",
-      browserNotificationsEnabled: false,
-      newChatAgent: undefined,
-    });
-    flashSaved();
-  }, [onUpdate, flashSaved]);
+  const handleNotificationsChange = async (checked: boolean) => {
+    if (!checked) return save({ browserNotificationsEnabled: false });
+    const permission = await requestBrowserNotificationPermission();
+    setNotificationPermission(permission);
+    save({ browserNotificationsEnabled: permission === "granted" });
+  };
 
   const notificationsChecked =
     settings.browserNotificationsEnabled &&
@@ -151,89 +92,48 @@ export function SettingsPanel({
           : "Off";
 
   return (
-    <div className="settings-panel">
-      <div className="settings-header">
-        <button
-          className="settings-back-btn"
-          onClick={onBack}
-          title="Back to chat"
-        >
-          <IconChevronLeft size={18} />
-        </button>
-        <h1 className="settings-title">Settings</h1>
+    <>
+      <PageHeader
+        title="Settings"
+        onMenuToggle={onMenuToggle}
+        onBack={onBack}
+      >
         <span className={`settings-saved-badge ${savedFlash ? "visible" : ""}`}>
           <IconCheck size={12} /> Saved
         </span>
-      </div>
+      </PageHeader>
 
-      <div className="settings-body">
-        {/* ── Model ── */}
-        <div className="settings-section">
-          <h2 className="settings-section-title">Model</h2>
-          <div className="settings-row">
-            <div className="settings-row-info">
-              <span className="settings-row-label">Default Model</span>
-              <span className="settings-row-desc">
-                The model used when you haven't explicitly selected one
-                per-message. Changes apply to new messages only.
-              </span>
-            </div>
-            <select
-              className="settings-select"
-              value={settings.defaultModel ?? "__none__"}
-              onChange={(e) => handleModelChange(e.target.value)}
+      <div className="settings-panel">
+        <div className="settings-body">
+          <SettingsSection title="Antigravity">
+            <SettingsRow
+              label="Default model"
+              description="For messages where you do not choose another one."
             >
-              <option value="__none__">Server default</option>
-              {fetchError && (
-                <option disabled>⚠ Failed to load models</option>
-              )}
-              {models.map((m) => (
-                <option key={m.modelOrAlias.model} value={m.modelOrAlias.model}>
-                  {m.label}
-                  {m.supportsImages ? " [Vision]" : ""}
-                  {m.isRecommended ? " (Recommended)" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* ── Planner ── */}
-        <div className="settings-section">
-          <h2 className="settings-section-title">Planner</h2>
-          <div className="settings-row">
-            <div className="settings-row-info">
-              <span className="settings-row-label">Default Mode</span>
-              <span className="settings-row-desc">
-                Fast gives direct single-step responses. Plan uses a
-                multi-step structured approach for complex tasks.
-              </span>
-            </div>
-            <select
-              className="settings-select"
-              value={settings.defaultPlannerType}
-              onChange={(e) => handlePlannerChange(e.target.value)}
+              <ModelSelect
+                allowsUsual
+                list={models}
+                value={settings.defaultModel}
+                onChange={(defaultModel) => save({ defaultModel })}
+              />
+            </SettingsRow>
+            <SettingsRow
+              label="Default mode"
+              description="Fast answers in one step. Plan works out the steps of a complex task first."
             >
-              <option value="conversational">Fast</option>
-              <option value="planning">Plan</option>
-            </select>
-          </div>
-        </div>
+              <ModeSelect
+                value={settings.defaultPlannerType}
+                onChange={(defaultPlannerType) => save({ defaultPlannerType })}
+              />
+            </SettingsRow>
+          </SettingsSection>
 
-        {/* Notifications */}
-        <div className="settings-section">
-          <h2 className="settings-section-title">Notifications</h2>
-          <div className="settings-row">
-            <div className="settings-row-info">
-              <span className="settings-row-label">Browser Notifications</span>
-              <span className="settings-row-desc">
-                Run completion and approval requests.
-              </span>
-            </div>
-            <div className="settings-notification-control">
-              <span className="settings-permission-status">
-                {notificationStatus}
-              </span>
+          <SettingsSection title="Notifications">
+            <SettingsRow
+              label="Browser Notifications"
+              description="Run completion and approval requests."
+            >
+              <span className="hint">{notificationStatus}</span>
               <label className="settings-switch">
                 <input
                   type="checkbox"
@@ -246,17 +146,38 @@ export function SettingsPanel({
                 />
                 <span className="settings-switch-track" />
               </label>
-            </div>
-          </div>
+            </SettingsRow>
+          </SettingsSection>
+
+          {hasMachines && <MachinesSettings />}
+
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() => setResetting(true)}
+          >
+            Reset all settings to defaults
+          </button>
         </div>
-
-        {hasMachines && <MachinesSettings />}
-
-        {/* ── Reset ── */}
-        <button className="settings-reset-btn" onClick={handleReset}>
-          Reset all settings to defaults
-        </button>
       </div>
-    </div>
+
+      {resetting && (
+        <ConfirmDialog
+          question="Reset all settings?"
+          action="Reset"
+          onConfirm={async () =>
+            save({
+              defaultModel: null,
+              defaultPlannerType: "conversational",
+              browserNotificationsEnabled: false,
+              newChatAgent: undefined,
+            })
+          }
+          onClose={() => setResetting(false)}
+        >
+          Only the settings of this browser. Chats and machines stay.
+        </ConfirmDialog>
+      )}
+    </>
   );
 }

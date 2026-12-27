@@ -2,11 +2,20 @@
 
 import type { NativeSession, SessionRef, ThreadSummary } from "../contract";
 import type { ConversationEntry } from "../hooks/useConversations";
-import { isSameAgent, LOCAL_ANTIGRAVITY, sessionKey } from "../utils/agents";
+import {
+  ANTIGRAVITY,
+  isSameAgent,
+  LOCAL_ANTIGRAVITY,
+  sessionKey,
+} from "../utils/agents";
 import { workspaceNameFromMetadata } from "../utils/workspaceNames";
+import { NEEDS_ANSWER } from "./agentState";
 import { activeAgents } from "./threadTimeline";
 
-const NO_PROJECT = "No Workspace";
+/** What the screen says where a project is missing. */
+export const NO_PROJECT = "No project";
+/** A chat gets its title once Antigravity has read the first message. */
+export const UNTITLED = "Chat";
 
 export interface SidebarEntry {
   /** Unique in the list. */
@@ -19,39 +28,100 @@ export interface SidebarEntry {
   /** ID of the conversation, thread or session. */
   id: string;
   title: string;
-  project: string;
+  /** Names of the agents that take part. */
+  agents: string[];
+  /** Missing when it belongs to none. */
+  project?: string;
   /** Empty when nobody knows. */
   updatedAt: string;
   status: "idle" | "running" | "waiting";
   /** Not in use any more. Shown less prominently. */
   dimmed: boolean;
-  /** Cannot be read. To delete it would destroy what somebody can repair. */
-  damaged?: boolean;
-  /** What stands below the title, next to the time. */
-  detail: string;
+  /** Why nobody can read it. To delete it would destroy what can be repaired. */
+  damaged?: string;
+  /** Keys of the sessions that go on in this thread. */
+  sessions?: string[];
   /** The session to open. Only for kind "session". */
   session?: SessionRef;
 }
 
 export interface ProjectGroup {
-  name: string;
+  /** Missing for what belongs to none. */
+  project?: string;
   entries: SidebarEntry[];
 }
+
+type NameOf = (session: NativeSession) => string;
 
 interface Sources {
   conversations: ConversationEntry[];
   threads: ThreadSummary[];
   sessions: NativeSession[];
-  nameOf: (session: NativeSession) => string;
+  nameOf: NameOf;
 }
 
-function projectOf({ summary }: ConversationEntry): string | undefined {
-  if (summary.projectName) return summary.projectName;
-  const name = workspaceNameFromMetadata(summary.workspaces?.[0], {
+const projectOf = ({ summary }: ConversationEntry): string | undefined =>
+  summary.projectName ||
+  workspaceNameFromMetadata(summary.workspaces?.[0], {
     collapseAntigravityPlayground: true,
   });
-  return name === "Others" ? undefined : name;
+
+/** A chat with Antigravity. The search knows no more than its title. */
+export const chatEntry = (
+  id: string,
+  title: string,
+  more: Partial<SidebarEntry> = {},
+): SidebarEntry => ({
+  key: sessionKey({ ...LOCAL_ANTIGRAVITY, nativeSessionId: id }),
+  kind: "conversation",
+  id,
+  title,
+  agents: [ANTIGRAVITY],
+  updatedAt: "",
+  status: "idle",
+  dimmed: false,
+  ...more,
+});
+
+export function sessionEntry(
+  session: NativeSession,
+  nameOf: NameOf,
+): SidebarEntry {
+  const { nativeSessionId: id, title, updatedAt } = session;
+  const status = session.activity === "running" ? "running" : "idle";
+  const known = { project: session.project?.name, updatedAt, status } as const;
+  if (isSameAgent(session, LOCAL_ANTIGRAVITY))
+    return chatEntry(id, title, known);
+  return {
+    key: sessionKey(session),
+    kind: "session",
+    id,
+    title,
+    agents: [nameOf(session)],
+    dimmed: false,
+    session,
+    ...known,
+  };
 }
+
+/** `chat` is the one that the thread was made from, if there is one. */
+export const threadEntry = (
+  thread: ThreadSummary,
+  chat?: ConversationEntry,
+): SidebarEntry => ({
+  key: thread.id,
+  kind: "thread",
+  id: thread.id,
+  title: thread.title,
+  agents: activeAgents(thread.participants).map(({ name }) => name),
+  // It stays where the chat was, whatever the folder is called.
+  project: (chat && projectOf(chat)) ?? thread.project?.name,
+  updatedAt: thread.updatedAt,
+  status: thread.status,
+  dimmed: !!thread.damaged,
+  damaged: thread.damaged,
+  sessions: thread.sessions.map(sessionKey),
+});
 
 /** The chat that a thread was made from, as long as it is in the list. */
 function chatOf(
@@ -70,76 +140,70 @@ export function toSidebarEntries({
   sessions,
   nameOf,
 }: Sources): SidebarEntry[] {
+  const fromThreads = threads.map((thread) =>
+    threadEntry(thread, chatOf(thread, conversations)),
+  );
+  const fromConversations = conversations.map((conversation) => {
+    const { id, summary } = conversation;
+    const isRunning = summary.status === "CASCADE_RUN_STATUS_RUNNING";
+    return chatEntry(id, summary.summary || UNTITLED, {
+      project: projectOf(conversation),
+      updatedAt: summary.lastModifiedTime,
+      status: isRunning ? "running" : "idle",
+      dimmed: summary.status === "CASCADE_RUN_STATUS_UNLOADED",
+    });
+  });
+  const fromSessions = sessions
+    // Its chats have a list of their own. What that leaves out is deleted.
+    .filter((session) => !isSameAgent(session, LOCAL_ANTIGRAVITY))
+    .filter(({ threadId }) => !threadId)
+    .map((session) => sessionEntry(session, nameOf));
+
   // What continues in a thread is in the list once, as the thread.
   const inThread = new Set(
-    threads.flatMap((thread) => thread.sessions.map(sessionKey)),
+    threads.flatMap(({ sessions }) => sessions.map(sessionKey)),
   );
+  return [
+    ...fromThreads,
+    ...[...fromConversations, ...fromSessions].filter(
+      ({ key }) => !inThread.has(key),
+    ),
+  ];
+}
 
-  const fromConversations = conversations.flatMap((entry): SidebarEntry[] => {
-    const { id, summary } = entry;
-    const key = `local/antigravity/${id}`;
-    if (inThread.has(key)) return [];
-    return [
-      {
-        key,
-        kind: "conversation",
-        id,
-        title: summary.summary,
-        project: projectOf(entry) ?? NO_PROJECT,
-        updatedAt: summary.lastModifiedTime,
-        status:
-          summary.status === "CASCADE_RUN_STATUS_RUNNING" ? "running" : "idle",
-        dimmed: summary.status === "CASCADE_RUN_STATUS_UNLOADED",
-        detail: `${summary.stepCount} steps`,
-      },
-    ];
-  });
+/** The entry that leads to something. A session can go on in a thread. */
+export const findEntry = (
+  entries: SidebarEntry[],
+  key: string,
+): SidebarEntry | undefined =>
+  entries.find((entry) => entry.key === key || entry.sessions?.includes(key));
 
-  const fromThreads = threads.map((thread): SidebarEntry => {
-    const agents = activeAgents(thread.participants);
-    const chat = chatOf(thread, conversations);
-    return {
-      key: thread.id,
-      kind: "thread",
-      id: thread.id,
-      title: thread.title,
-      // It stays where the chat was, whatever the folder is called.
-      project: (chat && projectOf(chat)) ?? thread.project?.name ?? NO_PROJECT,
-      updatedAt: thread.updatedAt,
-      status: thread.status,
-      dimmed: !!thread.damaged,
-      damaged: !!thread.damaged,
-      detail: thread.damaged ?? agents.map(({ name }) => name).join(", "),
-    };
-  });
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
 
-  const fromSessions = sessions.flatMap((session): SidebarEntry[] => {
-    // Its chats have a list of their own. What that leaves out is deleted, or
-    // belongs to another app than the chosen one.
-    if (isSameAgent(session, LOCAL_ANTIGRAVITY)) return [];
-    const key = sessionKey(session);
-    if (session.threadId || inThread.has(key)) return [];
-    return [
-      {
-        key,
-        kind: "session",
-        id: session.nativeSessionId,
-        title: session.title,
-        project: session.project?.name ?? NO_PROJECT,
-        updatedAt: session.updatedAt,
-        status: session.activity === "running" ? "running" : "idle",
-        dimmed: false,
-        detail: nameOf(session),
-        session: {
-          environmentId: session.environmentId,
-          adapterId: session.adapterId,
-          nativeSessionId: session.nativeSessionId,
-        },
-      },
-    ];
-  });
-
-  return [...fromThreads, ...fromConversations, ...fromSessions];
+/**
+ * What stands below a title: when, and who. The list has the project above its
+ * entries, so only the search names it here.
+ */
+export function describeEntry(
+  { damaged, status, updatedAt, agents }: SidebarEntry,
+  project?: string,
+): string {
+  if (damaged) return damaged;
+  const when = {
+    waiting: NEEDS_ANSWER,
+    running: "Working…",
+    idle: updatedAt && relativeTime(updatedAt),
+  }[status];
+  return [when, agents.join(", "), project].filter(Boolean).join(" · ");
 }
 
 const URGENCY = { waiting: 0, running: 1, idle: 2 };
@@ -152,19 +216,22 @@ const byUrgency = (a: SidebarEntry, b: SidebarEntry) =>
 
 /** Groups by project. Whatever needs attention comes first. */
 export function groupByProject(entries: SidebarEntry[]): ProjectGroup[] {
-  const groups = new Map<string, SidebarEntry[]>();
+  const groups = new Map<string | undefined, SidebarEntry[]>();
   for (const entry of entries) {
     groups.set(entry.project, [...(groups.get(entry.project) ?? []), entry]);
   }
 
-  const rank = ({ name, entries }: ProjectGroup) => [
-    name === NO_PROJECT ? 1 : 0,
+  const rank = ({ project, entries }: ProjectGroup) => [
+    project === undefined ? 1 : 0,
     entries.every(({ dimmed }) => dimmed) ? 1 : 0,
     URGENCY[entries[0].status],
     -Math.max(...entries.map(timeOf)),
   ];
   return [...groups]
-    .map(([name, entries]) => ({ name, entries: entries.sort(byUrgency) }))
+    .map(([project, entries]) => ({
+      project,
+      entries: entries.sort(byUrgency),
+    }))
     .sort((a, b) => {
       const other = rank(b);
       const differences = rank(a).map((value, i) => value - other[i]);

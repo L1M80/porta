@@ -5,6 +5,7 @@ import type {
   Participant,
   Run,
 } from "../../contract";
+import { stateOfRun } from "../../transforms/agentState";
 import { isReadingAlong } from "../../transforms/discussion";
 import type { ThreadState } from "../../transforms/threadState";
 import { liveRuns } from "../../transforms/threadTimeline";
@@ -24,7 +25,8 @@ interface Props {
 export function Timeline({ state, environments, onReply, onShare }: Props) {
   const { thread, messages, runs, activity, drafts } = state;
   const { approvals: approvalsById } = state;
-  const shown = liveRuns(runs).filter((run) => !isReadingAlong(state, run));
+  const working = liveRuns(runs);
+  const shown = working.filter((run) => !isReadingAlong(state, run));
   const { id: threadId, participants } = thread;
   const agentOf = (run: Run) =>
     participants.find(({ id }) => id === run.participantId)!;
@@ -50,11 +52,13 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
           threadId={threadId}
           run={run}
           participant={agentOf(run)}
+          state={stateOfRun(state, run)}
           machine={otherMachine(environments, agentOf(run).agent!)}
           activity={activity[run.id]}
           approvals={approvals.filter(({ runId }) => runId === run.id)}
           draft={drafts[run.id]}
           ownChat={ownChatUrl(thread, agentOf(run).agent!)}
+          isOneOfMany={working.length > 1}
         />
       ))}
     </>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +54,19 @@ describe("DiscussionBar", () => {
       maxTurns: 4,
       tokenBudget: 20_000,
     });
+  });
+
+  it("offers the way back first, and the main button last", async () => {
+    show();
+    await click("Let them discuss");
+    const buttons = within(bar()).getAllByRole("button");
+    expect(buttons.map(({ textContent }) => textContent)).toEqual([
+      "Cancel",
+      "Start",
+    ]);
+    await click("Cancel");
+    expect(screen.getByRole("button")).toHaveTextContent("Let them discuss");
+    expect(threadsApi.discuss).not.toHaveBeenCalled();
   });
 
   it("lets agents join in by themselves when the human wants that", async () => {

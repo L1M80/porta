@@ -25,6 +25,8 @@ export interface ImagePicker {
   /** Takes the pictures of a message that was sent, however many there are. */
   putBack: (files: File[]) => void;
   remove: (images: PickedImage[]) => void;
+  /** Takes the pictures along to a chat that has none yet. */
+  moveTo: (chatId: string) => void;
   /** Makes the pictures ready to be sent. Undefined when that fails. */
   prepare: (options?: PrepareOptions) => Promise<Attachment[] | undefined>;
 }
@@ -80,6 +82,12 @@ export function useImagePicker(chatId: string | null): ImagePicker {
     for (const { url } of gone) URL.revokeObjectURL(url);
   };
 
+  const moveTo = (other: string) =>
+    setByChat(({ [key]: moved = NO_IMAGES, ...others }) => ({
+      ...others,
+      [other]: moved,
+    }));
+
   const prepare = async (options?: PrepareOptions) => {
     if (images.length > MAX_IMAGES) {
       report(`${TOO_MANY} Remove some of them.`);
@@ -91,10 +99,7 @@ export function useImagePicker(chatId: string | null): ImagePicker {
         images.map(({ file }) => file),
         options,
       );
-      return prepared.map(({ mimeType, inlineData }) => ({
-        mimeType,
-        data: inlineData,
-      }));
+      return prepared.map(({ mimeType, data }) => ({ mimeType, data }));
     } catch (err) {
       report(
         err instanceof Error ? err.message : "Failed to process attachments",
@@ -105,5 +110,14 @@ export function useImagePicker(chatId: string | null): ImagePicker {
     }
   };
 
-  return { images, problem, isPreparing, add, putBack, remove, prepare };
+  return {
+    images,
+    problem,
+    isPreparing,
+    add,
+    putBack,
+    remove,
+    moveTo,
+    prepare,
+  };
 }

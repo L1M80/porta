@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentsApi } from "../api/threads";
 import { MachinesSettings } from "../components/MachinesSettings";
 import { environment } from "../test/threads";
@@ -9,13 +9,12 @@ vi.mock("../api/threads");
 
 const api = vi.mocked(agentsApi);
 const laptop = environment({ id: "env_1", name: "laptop", kind: "remote" });
+const nameField = () =>
+  screen.getByRole("textbox", { name: "Name of the machine" });
 
 beforeEach(() => {
   vi.resetAllMocks();
   api.environments.mockResolvedValue({ environments: [environment(), laptop] });
-});
-afterEach(() => {
-  vi.restoreAllMocks();
 });
 
 describe("MachinesSettings", () => {
@@ -25,17 +24,14 @@ describe("MachinesSettings", () => {
       token: "secret-token",
     });
     render(<MachinesSettings />);
-    await userEvent.type(
-      screen.getByLabelText("Add a machine"),
-      "laptop{Enter}",
-    );
+    await userEvent.type(nameField(), "laptop{Enter}");
 
     expect(api.addEnvironment).toHaveBeenCalledWith({ name: "laptop" });
     expect(
       await screen.findByText(/PORTA_CONNECT_TOKEN=secret-token/),
     ).toBeVisible();
     expect(screen.getByText("pnpm connect")).toBeVisible();
-    expect(screen.getByLabelText("Add a machine")).toHaveValue("");
+    expect(nameField()).toHaveValue("");
   });
 
   it("says why an agent cannot be used", async () => {
@@ -94,19 +90,28 @@ describe("MachinesSettings", () => {
   });
 
   it("removes a machine only after a confirmation, and never this one", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<MachinesSettings />);
     // The machine next to the server has no such button.
     const remove = await screen.findByRole("button", { name: "Remove" });
-    await userEvent.click(remove);
-    expect(confirm).toHaveBeenCalledWith(
-      "Remove laptop? Its token stops working. Its agents can no longer answer in their threads, even if you add the machine again. You then have to invite them again.",
-    );
+    const answer = async (name: string) => {
+      await userEvent.click(remove);
+      const dialog = screen.getByRole("dialog", { name: "Remove laptop?" });
+      expect(dialog).toHaveTextContent(
+        "Its token stops working. Its agents can no longer answer in their threads, even if you add the machine again. You then have to invite them again.",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name }));
+    };
+    await answer("Cancel");
     expect(api.removeEnvironment).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
-    await userEvent.click(remove);
+    api.removeEnvironment.mockRejectedValueOnce(new Error("No answer"));
+    await answer("Remove");
     expect(api.removeEnvironment).toHaveBeenCalledWith("env_1");
+    expect(screen.getByRole("alert")).toHaveTextContent("No answer");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await answer("Remove");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says why machines are missing", async () => {
@@ -123,10 +128,7 @@ describe("MachinesSettings", () => {
   it("says when a machine could not be added", async () => {
     api.addEnvironment.mockRejectedValue(new Error("This name is taken."));
     render(<MachinesSettings />);
-    await userEvent.type(
-      screen.getByLabelText("Add a machine"),
-      "laptop{Enter}",
-    );
+    await userEvent.type(nameField(), "laptop{Enter}");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This name is taken.",

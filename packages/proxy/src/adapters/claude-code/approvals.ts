@@ -8,8 +8,8 @@ import type {
   ApprovalResponse,
   DiffLine,
 } from "../../contract/index.js";
+import { limitText } from "../text.js";
 import { asRecord, asRecords, asText, type Json } from "./json.js";
-import { limitText } from "./text.js";
 import { fileChange, shellCommand, toolLabel } from "./tool-items.js";
 
 const DENY: ApprovalOption = { id: "deny", intent: "deny", label: "Deny" };
@@ -32,11 +32,7 @@ const DIFF_PREFIX: Record<DiffLine["type"], string> = {
 type Question = Pick<ApprovalRequest, "kind" | "title" | "subject" | "detail">;
 
 /** `request` is the body of a "can_use_tool" control request. */
-export function approvalFor(
-  id: string,
-  request: Json,
-  cwd: string,
-): ApprovalRequest {
+export function approvalFor(id: string, request: Json): ApprovalRequest {
   const tool = asText(request.tool_name);
   const input = asRecord(request.input);
   if (tool === "AskUserQuestion") {
@@ -62,7 +58,7 @@ export function approvalFor(
   }
 
   const rules = sessionRules(request);
-  const { detail, ...question } = questionFor(tool, input, cwd);
+  const { detail, ...question } = questionFor(tool, input);
   const details = [
     detail,
     asText(request.decision_reason),
@@ -79,7 +75,7 @@ export function approvalFor(
   };
 }
 
-function questionFor(tool: string, input: Json, cwd: string): Question {
+function questionFor(tool: string, input: Json): Question {
   const command = shellCommand(tool, input);
   if (command) {
     return {
@@ -91,7 +87,7 @@ function questionFor(tool: string, input: Json, cwd: string): Question {
       detail: asText(input.description),
     };
   }
-  const change = fileChange(tool, input, cwd);
+  const change = fileChange(tool, input);
   if (change) {
     const path = change.path ?? "";
     const replaces = tool === "Write" && existsSync(path);

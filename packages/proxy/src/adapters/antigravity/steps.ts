@@ -9,6 +9,13 @@ export const WAITING = "CORTEX_STEP_STATUS_WAITING";
 export const DONE = "CORTEX_STEP_STATUS_DONE";
 export const CANCELED = "CORTEX_STEP_STATUS_CANCELED";
 export const FAILED = "CORTEX_STEP_STATUS_ERROR";
+const ENDS = [
+  DONE,
+  CANCELED,
+  FAILED,
+  "CORTEX_STEP_STATUS_INTERRUPTED",
+  "CORTEX_STEP_STATUS_INVALID",
+];
 
 export interface NativeToolCall {
   name?: string;
@@ -68,6 +75,8 @@ export interface NativeStep {
   clientMessageId?: string;
   /** Added by Porta where the Language Server cannot send the step, or its end. */
   _corrupted?: boolean;
+  /** Why it cannot. Nobody knows then what kind of step this is. */
+  _corruptedReason?: string;
   metadata?: {
     createdAt?: string;
     toolCall?: NativeToolCall;
@@ -97,10 +106,18 @@ export interface NativeStep {
   commandStatus?: { commandId?: string; status?: string; combined?: string };
   sendCommandInput?: { terminate?: boolean };
   codeAction?: {
+    /** Only in older conversations. */
     description?: string;
+    /** What the agent wants to do. */
+    actionSpec?: {
+      command?: { file?: { absoluteUri?: string } };
+      createFile?: { path?: { absoluteUri?: string }; overwrite?: boolean };
+    };
     actionResult?: {
       edit?: {
         absoluteUri?: string;
+        /** Set when there was no such file before. */
+        createFile?: boolean;
         diff?: { unifiedDiff?: { lines?: NativeDiffLine[] } };
       };
     };
@@ -114,8 +131,11 @@ export interface NativeStep {
   };
   viewFile?: {
     absolutePathUri?: string;
+    /** The lines that were read, counted from 0. */
     startLine?: number;
     endLine?: number;
+    /** All lines of the file. */
+    numLines?: number;
     filePermissionRequest?: NativeFilePermission;
   };
   viewFileOutline?: {
@@ -133,7 +153,19 @@ export interface NativeStep {
     filePermissionRequest?: NativeFilePermission;
   };
   find?: { pattern?: string; results?: unknown[] };
-  generic?: { args?: Record<string, unknown> };
+  searchWeb?: { query?: string };
+  generic?: {
+    args?: Record<string, unknown>;
+    result?: {
+      payload?: { recipientName?: string };
+      /** How Antigravity itself shows the step. */
+      stepRenderInfo?: {
+        hidden?: boolean;
+        titlePrefix?: string;
+        titleParts?: NativeText[];
+      };
+    };
+  };
   errorMessage?: { error?: NativeError };
   error?: NativeError;
   invokeSubagent?: {
@@ -183,9 +215,12 @@ export function keepSeen(read: NativeStep[], seen: NativeStep[]): NativeStep[] {
 
 /** Nobody can tell any more how a step went on that was not done yet. */
 export function asLastSeen(step: NativeStep): NativeStep {
-  const isOver = [DONE, FAILED, CANCELED].includes(step.status ?? "");
-  return isOver ? step : { ...step, status: DONE, _corrupted: true };
+  return isOver(step) ? step : { ...step, status: DONE, _corrupted: true };
 }
+
+/** Nothing more happens in this step. */
+export const isOver = ({ status = "" }: NativeStep): boolean =>
+  ENDS.includes(status);
 
 /** What the agent says about its own tool call. */
 export function toolSummary({

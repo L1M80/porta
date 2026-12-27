@@ -150,10 +150,12 @@ export const IconCopy = ({ size = 16, className }: IconProps) =>
 export const IconCheck = ({ size = 16, className }: IconProps) =>
   d(size, className, "M20 6 9 17l-5-5");
 
-export const IconUndo = ({ size = 16, className }: IconProps) =>
+/** Goes back in time. An arrow alone would look like the one for a reply. */
+export const IconHistory = ({ size = 16, className }: IconProps) =>
   m(size, className, [
-    "M3 7v6h6",
-    "M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6.69 3L3 13",
+    "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
+    "M3 3v5h5",
+    "M12 7v5l4 2",
   ]);
 
 export const IconPaperclip = ({ size = 16, className }: IconProps) =>
@@ -264,3 +266,28 @@ export const IconEyeOff = ({ size = 16, className }: IconProps) =>
     "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z",
     "M3 3l18 18",
   ]);
+
+/** Greets on the page for a new chat, in the colors of the logo. */
+export const IconNewChat = ({ size = 16, className }: IconProps) => {
+  const bubble =
+    "M12 2C6.48 2 2 5.92 2 10.67c0 2.72 1.47 5.15 3.78 6.73L4.5 21.5l4.33-2.17c1.02.28 2.09.43 3.17.43 5.52 0 10-3.92 10-8.76S17.52 2 12 2z";
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+    >
+      <defs>
+        <linearGradient id="chatGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="var(--accent)" />
+          <stop offset="50%" stopColor="#a78bfa" />
+          <stop offset="100%" stopColor="#f472b6" />
+        </linearGradient>
+      </defs>
+      <path d={bubble} fill="url(#chatGrad)" opacity="0.25" />
+      <path d={bubble} stroke="url(#chatGrad)" strokeWidth="1.5" />
+    </svg>
+  );
+};

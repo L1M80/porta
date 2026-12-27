@@ -11,11 +11,10 @@ import {
   fromSnapshot,
   type ThreadState,
 } from "../transforms/threadState";
-import { describeError } from "../utils/describeError";
+import { describeRetry, retryPause } from "../utils/retry";
 import { ContractMismatchError, HttpError, webSocketUrl } from "./client";
 import { threadsApi } from "./threads";
 
-const RETRY_MS = [1_000, 2_000, 5_000, 10_000];
 /** Frames that arrive together are shown together. */
 const FLUSH_MS = 16;
 
@@ -54,6 +53,8 @@ export class ThreadFeed {
   /** Connects, or connects again: a socket can be dead without knowing it. */
   readonly start = (): void => {
     if (this.view.ended) return;
+    // After a break, nobody knows yet whether the line is still down.
+    if (!this.active && this.view.problem) this.show({ problem: null });
     this.stop();
     this.active = true;
     this.attempts = 0;
@@ -107,7 +108,7 @@ export class ThreadFeed {
         this.show({ problem: err.message, ended: true });
         return;
       }
-      this.show({ problem: `${describeError(err)} Trying again…` });
+      this.show({ problem: describeRetry(err) });
       this.retry(() => void this.load());
     }
   }
@@ -171,9 +172,8 @@ export class ThreadFeed {
   private retry(work: () => void): void {
     if (!this.active) return;
     clearTimeout(this.retryTimer);
-    const delay = RETRY_MS[Math.min(this.attempts, RETRY_MS.length - 1)];
+    this.retryTimer = setTimeout(work, retryPause(this.attempts));
     this.attempts += 1;
-    this.retryTimer = setTimeout(work, delay);
   }
 
   private closeSocket(): void {

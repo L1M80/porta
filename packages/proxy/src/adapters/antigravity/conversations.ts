@@ -327,7 +327,13 @@ export async function sendMessage(
   cascadeId: string,
   message: OutgoingMessage,
 ): Promise<unknown> {
-  const send = await prepareMessage(cascadeId, message);
+  const { clientMessageId } = message;
+  // A client sends a message again when the answer to the first try got lost.
+  if (clientMessageId && messageTracker.hasMessage(cascadeId, clientMessageId))
+    return {};
+  const model =
+    message.model ?? (await findModel(cascadeId).catch(() => undefined));
+  const send = await prepareMessage(cascadeId, { ...message, model });
   return send();
 }
 

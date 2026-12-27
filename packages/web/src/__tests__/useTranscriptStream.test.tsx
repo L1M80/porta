@@ -92,8 +92,15 @@ function receive(frame: TranscriptFrame) {
   });
 }
 
-function stream(total = 0, onIdle?: () => void) {
-  return renderHook(() => useTranscriptStream("cascade-1", total, onIdle));
+function stream(
+  total = 0,
+  onIdle?: () => void,
+  /** Notifications are on. */
+  keepAliveWhenHidden = false,
+) {
+  return renderHook(() =>
+    useTranscriptStream("cascade-1", total, onIdle, keepAliveWhenHidden),
+  );
 }
 
 /** Renders the hook and waits until its socket has sent the first message. */
@@ -103,6 +110,11 @@ async function connected(...args: Parameters<typeof stream>) {
     expect(MockWebSocket.instances.at(-1)?.sent).toHaveLength(1);
   });
   return hook;
+}
+
+/** The line breaks, or a new connection is refused. */
+function drop() {
+  act(() => MockWebSocket.instances.at(-1)!.close());
 }
 
 /** Where the last socket was last asked to follow on from. */
@@ -213,25 +225,29 @@ describe("useTranscriptStream", () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       const getItems = vi
         .spyOn(api, "getItems")
-        .mockRejectedValue(new Error("offline"));
+        .mockRejectedValue(new TypeError("Failed to fetch"));
 
       const { result } = stream();
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(result.current).toMatchObject({
         loading: false,
         loadFailed: true,
+        problem: "Porta cannot be reached. Trying again…",
         versionProblem: null,
       });
       expect(log).toHaveBeenCalledOnce();
 
-      await act(() => vi.advanceTimersByTimeAsync(2000 + 4000 + 8000));
+      await act(() => vi.advanceTimersByTimeAsync(1000 + 2000 + 5000));
       expect(getItems).toHaveBeenCalledTimes(4);
       await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(getItems).toHaveBeenCalledTimes(8);
+      expect(getItems).toHaveBeenCalledTimes(10);
 
       getItems.mockResolvedValue(page(0, range(0, 2)));
-      await act(() => vi.advanceTimersByTimeAsync(15_000));
-      expect(result.current.loadFailed).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(result.current).toMatchObject({
+        loadFailed: false,
+        problem: undefined,
+      });
       expect(texts(result.current.items)).toEqual(["0", "1"]);
       expect(lastSync()).toEqual({ type: "sync", fromOffset: 2 });
     });
@@ -567,6 +583,54 @@ describe("useTranscriptStream", () => {
       );
     });
 
+    it("follows on from the last item after a drop, without a word", async () => {
+      const getItems = vi
+        .spyOn(api, "getItems")
+        .mockResolvedValue(page(0, range(0, 3)));
+      const { result } = await connected(3);
+      receive({ type: "items", offset: 3, items: range(3, 5) });
+
+      vi.useFakeTimers();
+      drop();
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+
+      expect(MockWebSocket.instances).toHaveLength(2);
+      expect(lastSync()).toEqual({ type: "sync", fromOffset: 5 });
+      expect(getItems).toHaveBeenCalledOnce();
+      expect(result.current.loadFailed).toBe(false);
+    });
+
+    it("says that the line is down once the server does not answer either", async () => {
+      const getItems = vi
+        .spyOn(api, "getItems")
+        .mockResolvedValue(page(0, range(0, 2)));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result } = await connected(2);
+      receive({
+        type: "ready",
+        contractVersion: CONTRACT_VERSION,
+        stepCount: 2,
+      });
+
+      vi.useFakeTimers();
+      getItems.mockRejectedValue(new TypeError("Failed to fetch"));
+      drop();
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      drop();
+      expect(result.current.loadFailed).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(result.current).toMatchObject({
+        loadFailed: true,
+        problem: "Porta cannot be reached. Trying again…",
+      });
+      expect(texts(result.current.items)).toEqual(["0", "1"]);
+
+      getItems.mockResolvedValue(page(0, range(0, 3)));
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.loadFailed).toBe(false);
+      expect(texts(result.current.items)).toEqual(["0", "1", "2"]);
+    });
+
     it("tries again when it cannot load on resume, but not while hidden", async () => {
       const getItems = vi
         .spyOn(api, "getItems")
@@ -579,34 +643,47 @@ describe("useTranscriptStream", () => {
       getItems.mockRejectedValue(new Error("offline"));
       changeVisibility(false);
       await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(getItems).toHaveBeenCalledTimes(2);
+      // The app can be awake before the network is.
+      expect(result.current.loadFailed).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(getItems).toHaveBeenCalledTimes(3);
       expect(result.current.loadFailed).toBe(true);
       expect(texts(result.current.items)).toEqual(["0", "1"]);
 
       changeVisibility(true);
       await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(getItems).toHaveBeenCalledTimes(2);
+      expect(getItems).toHaveBeenCalledTimes(3);
 
       changeVisibility(false);
       await act(() => vi.advanceTimersByTimeAsync(0));
-      expect(getItems).toHaveBeenCalledTimes(3);
-      getItems.mockResolvedValue(page(0, range(0, 3)));
-      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(getItems).toHaveBeenCalledTimes(4);
       expect(result.current.loadFailed).toBe(false);
+      getItems.mockResolvedValue(page(0, range(0, 3)));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(texts(result.current.items)).toEqual(["0", "1", "2"]);
       expect(MockWebSocket.instances).toHaveLength(2);
     });
 
-    it("reconnects after a drop and follows on from the last item", async () => {
-      vi.spyOn(api, "getItems").mockResolvedValue(page(0, range(0, 3)));
-      await connected(3);
-      receive({ type: "items", offset: 3, items: range(3, 5) });
+    it("does not say on resume what went wrong while nobody looked", async () => {
+      const getItems = vi
+        .spyOn(api, "getItems")
+        .mockResolvedValue(page(0, range(0, 2)));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result } = await connected(2, undefined, true);
 
       vi.useFakeTimers();
-      act(() => MockWebSocket.instances[0].close());
-      await act(() => vi.advanceTimersByTimeAsync(2000));
+      getItems.mockRejectedValue(new Error("offline"));
+      changeVisibility(true);
+      drop();
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(getItems.mock.calls.length).toBeGreaterThan(3);
 
-      expect(MockWebSocket.instances).toHaveLength(2);
-      expect(lastSync()).toEqual({ type: "sync", fromOffset: 5 });
+      getItems.mockResolvedValue(page(0, range(0, 3)));
+      changeVisibility(false);
+      expect(result.current.loadFailed).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(texts(result.current.items)).toEqual(["0", "1", "2"]);
     });
   });
 

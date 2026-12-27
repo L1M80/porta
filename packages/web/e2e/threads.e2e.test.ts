@@ -26,12 +26,12 @@ afterAll(async () => {
 /** Who said what, as the page shows it. */
 const transcriptOn = (page: Page) =>
   page.evaluate<string[]>(
-    `[...document.querySelectorAll(".thread-message > .message-body")].map(
+    `[...document.querySelectorAll("article.message > .bubble")].map(
       (element) => {
-        const author = element.parentElement.querySelector(".thread-author");
+        const author = element.parentElement.querySelector(".agent-name");
         const body = element.cloneNode(true);
         body
-          .querySelectorAll(".msg-actions, .thread-reply-link")
+          .querySelectorAll(".msg-actions, .quote")
           .forEach((control) => control.remove());
         const text = body.textContent.trim().split(/\\s+/).join(" ");
         return (author?.innerText ?? "You") + ": " + text;
@@ -87,16 +87,16 @@ describe("a shared thread", () => {
     await desktop.select("dialog select", "Claude Code");
     await desktop.clickText("dialog label", "Selected");
     await desktop.waitFor(
-      `document.querySelectorAll(".share-item").length === 2`,
+      `document.querySelectorAll(".share-list .choice").length === 2`,
     );
     await desktop.evaluate(
-      `document.querySelectorAll(".share-item input")[1].click()`,
+      `document.querySelectorAll(".share-list .choice input")[1].click()`,
     );
     await desktop.clickText("dialog button", "Invite");
     await desktop.waitFor(`!document.querySelector("dialog")`);
 
     await phone.waitForText("Share with Claude Code");
-    expect(await phone.count(".thread-share-btn")).toBe(1);
+    expect(await phone.count(".msg-actions .text-btn")).toBe(1);
 
     await send(desktop, "Challenge this design.");
     transcript.push(
@@ -152,7 +152,7 @@ describe("a shared thread", () => {
     await phone.clickText("button", "Allow");
     transcript.push("You: @codex Run the tests", "Codex: All 12 tests pass.");
     await expectTranscript(transcript);
-    expect(await desktop.exists(".permission-card")).toBe(false);
+    expect(await desktop.exists(".request")).toBe(false);
   });
 
   it("hands a picture to an agent and shows it on every client", async () => {
@@ -176,12 +176,12 @@ describe("a shared thread", () => {
     transcript.push("You: ", "Codex: I see: image/webp");
     await expectTranscript(transcript);
     expect(await desktop.exists(".attachment-thumb")).toBe(false);
-    expect(await desktop.count(".thread-message .message-media-thumb")).toBe(1);
+    expect(await desktop.count(".message .message-media-thumb")).toBe(1);
     // The page on top. The browser loads no pictures for one that is covered.
     await phone.waitFor(
-      `document.querySelector(".thread-message .message-media-thumb")?.naturalWidth === 1024`,
+      `document.querySelector(".message .message-media-thumb")?.naturalWidth === 1024`,
     );
-    await phone.click(".thread-message .message-media-thumb");
+    await phone.click(".message .message-media-thumb");
     await phone.waitFor(
       `document.querySelector(".lightbox-img")?.naturalHeight === 512`,
     );

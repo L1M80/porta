@@ -1,11 +1,18 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
+import { chatOutbox, threadOutbox } from "../api/outboxes";
+import { threadsApi } from "../api/threads";
 import { Sidebar } from "../components/Sidebar";
 import type { NativeSession, ThreadSummary } from "../contract";
 import type { ConversationEntry } from "../hooks/useConversations";
 import { agent, at, human } from "../test/threads";
-import { groupByProject, toSidebarEntries } from "../transforms/sidebarEntries";
+import {
+  describeEntry,
+  groupByProject,
+  toSidebarEntries,
+} from "../transforms/sidebarEntries";
 import { LOCAL_ANTIGRAVITY } from "../utils/agents";
 
 const project = { name: "porta", path: "/work/porta" };
@@ -91,6 +98,14 @@ describe("toSidebarEntries", () => {
     ]);
   });
 
+  it("has a name for a chat without a title", () => {
+    const untitled = conversation("c1");
+    untitled.summary.summary = "";
+    expect(entriesOf({ conversations: [untitled] })).toMatchObject([
+      { title: "Chat" },
+    ]);
+  });
+
   it("leaves the local chats with Antigravity to their own list", () => {
     // Deleted a moment ago, or from another app than the chosen one.
     const chat = session("c1", { adapterId: "antigravity" });
@@ -113,10 +128,10 @@ describe("toSidebarEntries", () => {
         ],
       }),
     );
-    expect(groups.map(({ name }) => name)).toEqual([
+    expect(groups.map(({ project }) => project)).toEqual([
       "porta",
       "website",
-      "No Workspace",
+      undefined,
     ]);
     expect(groups[0].entries.map(({ id }) => id)).toEqual([
       "th_waiting",
@@ -191,26 +206,75 @@ describe("toSidebarEntries", () => {
   });
 });
 
+describe("describeEntry", () => {
+  beforeEach(() => void vi.setSystemTime(new Date(at(10))));
+  afterEach(() => void vi.useRealTimers());
+
+  const describeAll = (...sources: Parameters<typeof entriesOf>) =>
+    entriesOf(...sources).map((entry) => describeEntry(entry));
+
+  it("says when, and who, whatever kind it is", () => {
+    const gone = agent("gemini", { leftAt: at(2) });
+    expect(
+      describeAll({
+        conversations: [conversation("c1")],
+        sessions: [session("s1")],
+        threads: [
+          thread("th_1", {
+            participants: [human, agent("codex"), gone, agent("claude")],
+          }),
+        ],
+      }),
+    ).toEqual([
+      "7m ago · codex, claude",
+      "9m ago · Antigravity",
+      "8m ago · Codex",
+    ]);
+  });
+
+  it("says in place of the time what goes on right now", () => {
+    expect(
+      describeAll({
+        conversations: [conversation("c1", "RUNNING")],
+        sessions: [session("s1", { activity: "running" })],
+        threads: [
+          thread("th_1", { status: "running" }),
+          thread("th_2", { status: "waiting" }),
+        ],
+      }),
+    ).toEqual([
+      "Working… · codex, claude",
+      "Needs your answer · codex, claude",
+      "Working… · Antigravity",
+      "Working… · Codex",
+    ]);
+  });
+
+  it("names the project only where it is asked to", () => {
+    const [entry] = entriesOf({ sessions: [session("s1")] });
+    expect(describeEntry(entry, "porta")).toBe("8m ago · Codex · porta");
+  });
+});
+
 describe("Sidebar", () => {
   beforeEach(() => localStorage.clear());
 
   const show = (
     entries: ReturnType<typeof toSidebarEntries>,
     activeId: string | null = null,
-    error: string | null = null,
+    problem?: string,
   ) => {
     const props = {
       entries,
       onOpen: vi.fn(),
       onNew: vi.fn(),
+      onSearch: vi.fn(),
       onDelete: vi.fn(),
       onSettings: vi.fn(),
       onToggle: vi.fn(),
-      nameOf: () => "Codex",
+      problem,
       missing: [],
       loading: false,
-      error,
-      connected: true,
       isOpen: true,
     };
     const { rerender } = render(<Sidebar {...props} activeId={activeId} />);
@@ -223,37 +287,81 @@ describe("Sidebar", () => {
         rerender(<Sidebar {...props} entries={entries} activeId={activeId} />),
     };
   };
-  const item = (title: string) =>
-    screen.getByText(title).closest<HTMLElement>(".sidebar-item")!;
+  const row = (title: string) =>
+    screen.getByText(title).closest<HTMLElement>(".sidebar-row")!;
+  const buttonsOf = (title: string) =>
+    within(row(title)).getAllByRole("button");
 
-  it("offers to delete threads, but not the sessions of an agent", async () => {
+  it("offers to delete chats and threads, but not the sessions of an agent", async () => {
     const entries = entriesOf({
-      threads: [thread("th_1", { status: "waiting" })],
+      conversations: [conversation("c1")],
+      threads: [thread("th_1")],
       sessions: [session("s1")],
     });
     const { onDelete, onOpen } = show(entries);
-    expect(item("Thread th_1")).toHaveTextContent("Needs your answer");
-    expect(within(item("Session s1")).queryByRole("button")).toBeNull();
+    expect(buttonsOf("Session s1")).toHaveLength(1);
 
-    await userEvent.click(
-      within(item("Thread th_1")).getByTitle("More options"),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(onDelete).toHaveBeenCalledWith(entries[0]);
-
-    await userEvent.click(item("Session s1"));
-    expect(onOpen.mock.calls).toEqual([[entries[1]]]);
+    for (const title of ["Thread th_1", "Conversation c1"]) {
+      const [text, menu] = buttonsOf(title);
+      expect(text).toHaveTextContent(title);
+      expect(menu).toHaveAccessibleName("More options");
+      await userEvent.click(menu);
+      await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    expect(onDelete.mock.calls.map(([{ id }]) => id)).toEqual(["th_1", "c1"]);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("says why it is empty, but keeps what it has when one request fails", () => {
-    const reason = "API 401: Porta asks for its access token here.";
-    show([], null, reason);
-    expect(screen.getByRole("alert")).toHaveTextContent(reason);
-    cleanup();
+  it("opens an entry of any kind", async () => {
+    const entries = entriesOf({
+      conversations: [conversation("c1")],
+      threads: [thread("th_1")],
+      sessions: [session("s1")],
+    });
+    const { onOpen } = show(entries, "c1");
+    expect(buttonsOf("Conversation c1")[0]).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    for (const { title } of entries) {
+      await userEvent.click(buttonsOf(title)[0]);
+    }
+    expect(onOpen.mock.calls).toEqual(entries.map((entry) => [entry]));
+  });
 
+  it("says where a message was not sent, as long as nobody has seen to it", async () => {
+    vi.spyOn(api, "sendMessage").mockRejectedValue(new Error("No quota"));
+    vi.spyOn(threadsApi, "post").mockRejectedValue(new Error("offline"));
+    const message = { clientMessageId: "m1", text: "Go" };
+    show(
+      entriesOf({
+        conversations: [conversation("c1"), conversation("c2")],
+        threads: [thread("th_1")],
+      }),
+    );
+    const unsent = () =>
+      [...document.querySelectorAll(".sidebar-row")]
+        .filter((entry) => entry.textContent?.includes("Not sent · "))
+        .map((entry) => entry.querySelector(".entry-title")?.textContent);
+    expect(unsent()).toEqual([]);
+    await act(async () => {
+      await chatOutbox.send("c1", { ...message, plannerType: "planning" });
+      await threadOutbox.send("th_1", { ...message, to: [] });
+    });
+    expect(unsent()).toEqual(["Thread th_1", "Conversation c1"]);
+    act(() => {
+      chatOutbox.discard("c1", "m1");
+      threadOutbox.discard("th_1", "m1");
+    });
+    expect(unsent()).toEqual([]);
+  });
+
+  it("says what is wrong above the entries that it has", () => {
+    const reason = "Porta cannot be reached.";
     show(entriesOf({ conversations: [conversation("c1")] }), null, reason);
+    expect(screen.getByRole("alert")).toHaveTextContent(reason);
     expect(screen.getByText("Conversation c1")).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says what is wrong with a thread in place of its age", () => {
@@ -268,13 +376,32 @@ describe("Sidebar", () => {
         ],
       }),
     );
-    expect(
-      item("Thread th_bad").querySelector(".sidebar-item-meta"),
-    ).toHaveTextContent(/^It is damaged at line 4\.$/);
+    expect(row("Thread th_bad").querySelector(".entry-line")).toHaveTextContent(
+      /^It is damaged at line 4\.$/,
+    );
     // Somebody may still want to repair it.
-    expect(
-      within(item("Thread th_bad")).queryByTitle("More options"),
-    ).toBeNull();
+    expect(buttonsOf("Thread th_bad")).toHaveLength(1);
+  });
+
+  it("opens and shuts a project, and says which one it is", async () => {
+    show(
+      entriesOf({
+        threads: [1, 2, 3, 4].map((n) =>
+          thread(`th_${n}`, { project: undefined, updatedAt: at(9 - n) }),
+        ),
+        sessions: [session("s1")],
+      }),
+    );
+    const header = screen.getByRole("button", { name: /^No project/ });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByText("Thread th_4")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Show all (4)" }));
+    expect(screen.getByText("Thread th_4")).toBeVisible();
+
+    await userEvent.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Thread th_1")).toBeNull();
+    expect(screen.getByText("Session s1")).toBeVisible();
   });
 
   it("marks what has changed since it was open", () => {
@@ -286,7 +413,7 @@ describe("Sidebar", () => {
         thread("th_2", { updatedAt: at(5) }),
       ],
     });
-    const dot = (title: string) => item(title).querySelector(".item-dot");
+    const dot = (title: string) => row(title).querySelector(".item-dot");
 
     update(changed, "th_1");
     expect(dot("Thread th_1")).toBeNull();

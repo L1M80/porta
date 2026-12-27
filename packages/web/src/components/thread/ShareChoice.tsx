@@ -1,5 +1,6 @@
 import type { Message, Participant, ShareSelection } from "../../contract";
 import { messagePreview } from "../../utils/messagePreview";
+import { Choice, Field } from "../ui/Field";
 
 interface Props {
   value: ShareSelection;
@@ -31,20 +32,18 @@ export function ShareChoice({
         : [...selected, id],
     });
   const option = (choice: ShareSelection, label: string) => (
-    <label className="choice">
-      <input
-        type="radio"
-        name="share"
-        checked={value.mode === choice.mode}
-        onChange={() => onChange(choice)}
-      />
+    <Choice
+      type="radio"
+      name="share"
+      checked={value.mode === choice.mode}
+      onChange={() => onChange(choice)}
+    >
       {label}
-    </label>
+    </Choice>
   );
 
   return (
-    <fieldset className="field">
-      <legend>Earlier messages to share</legend>
+    <Field label="Earlier messages to share">
       {option({ mode: "none" }, "None")}
       {option({ mode: "all" }, "All")}
       {option(
@@ -54,25 +53,23 @@ export function ShareChoice({
       {value.mode === "selected" && (
         <div className="share-list">
           {hasMore && (
-            <button type="button" className="thread-btn" onClick={onLoadOlder}>
+            <button type="button" className="btn small" onClick={onLoadOlder}>
               Show older messages
             </button>
           )}
           {messages.map((message) => (
-            <label key={message.id} className="share-item">
-              <input
-                type="checkbox"
-                checked={selected.includes(message.id)}
-                onChange={() => toggle(message.id)}
-              />
-              <span className="share-item-text">
-                <strong>{nameOf(message.authorId)}</strong>{" "}
-                {messagePreview(message)}
-              </span>
-            </label>
+            <Choice
+              key={message.id}
+              type="checkbox"
+              checked={selected.includes(message.id)}
+              onChange={() => toggle(message.id)}
+            >
+              <strong>{nameOf(message.authorId)}</strong>{" "}
+              {messagePreview(message)}
+            </Choice>
           ))}
         </div>
       )}
-    </fieldset>
+    </Field>
   );
 }

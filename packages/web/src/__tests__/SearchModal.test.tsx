@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ContractMismatchError, HttpError } from "../api/client";
 import { agentsApi, threadsApi } from "../api/threads";
 import { SearchModal } from "../components/SearchModal";
@@ -10,15 +10,26 @@ import type {
   ThreadSummary,
 } from "../contract";
 import { at, snapshot } from "../test/threads";
+import { chatEntry, threadEntry } from "../transforms/sidebarEntries";
 
 vi.mock("../api/threads");
 
 const thread: ThreadSummary = {
   ...snapshot().thread,
+  updatedAt: at(7),
   status: "idle",
-  sessions: [],
+  sessions: [
+    { environmentId: "local", adapterId: "codex", nativeSessionId: "s1" },
+    { environmentId: "local", adapterId: "antigravity", nativeSessionId: "c1" },
+  ],
   snippet: "a needle in a thread",
 };
+
+/** What the list has. */
+const listed = [
+  threadEntry(thread),
+  chatEntry("c2", "Fix the login", { project: "porta", status: "running" }),
+];
 
 const session = (
   adapterId: string,
@@ -36,6 +47,7 @@ const session = (
 });
 
 const onOpen = vi.fn();
+const onClose = vi.fn();
 
 /** Answers every search, or fails like a server that lacks something. */
 function setUp(
@@ -86,61 +98,87 @@ function setUp(
   );
   render(
     <SearchModal
+      entries={listed}
       nameOf={({ adapterId }) => adapterId}
       onOpen={onOpen}
-      onClose={() => {}}
+      onClose={onClose}
     />,
   );
-  return userEvent.type(screen.getByRole("textbox"), "needle");
+  return userEvent.type(
+    screen.getByRole("textbox", { name: "Search" }),
+    "needle",
+  );
 }
+
+const allAnswered = () =>
+  vi.waitFor(() =>
+    expect(document.querySelector(".loading-spinner")).toBeNull(),
+  );
+
+/** Title and line of each result. */
+const results = () =>
+  screen
+    .queryAllByRole("button")
+    .filter((button) => button.matches(".search-result"))
+    .map((button) =>
+      [".entry-title", ".entry-line"].map(
+        (part) => button.querySelector(part)?.textContent,
+      ),
+    );
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.setSystemTime(new Date(at(10)));
 });
+afterEach(() => void vi.useRealTimers());
 
 describe("SearchModal", () => {
-  it("shows each result once, whoever found it", async () => {
+  it("shows each result once, and as the list does if that has it", async () => {
     await setUp({
       threads: [thread],
-      conversations: ["c1"],
+      conversations: ["c1", "c2", "c3"],
       sessions: {
         sessions: [
           session("codex", "s1", { threadId: thread.id }),
-          session("antigravity", "c1"),
           session("antigravity", "c2"),
+          session("antigravity", "c3"),
           session("antigravity", "c2", { environmentId: "env_1" }),
-          session("claude-code", "s2", { threadId: "th_2" }),
-          session("codex", "s3"),
+          session("codex", "s2", { project: undefined }),
         ],
       },
     });
-    await screen.findByText("Session s3");
-    const results = [
-      ...document.querySelectorAll<HTMLElement>(".search-result-item"),
-    ];
-    expect(
-      results.map((result) => [
-        result.querySelector(".search-result-title")?.textContent,
-        result.querySelector(".search-result-meta")?.textContent,
-      ]),
-    ).toEqual([
-      ["Cache", "Thread · porta"],
-      ["Chat c1", "2 matches"],
-      ["Session c2", "antigravity · website"],
-      ["Session c2", "antigravity · website"],
-      ["Session s2", "claude-code · website"],
-      ["Session s3", "codex · website"],
+    await screen.findByText("Session s2");
+    expect(results()).toEqual([
+      ["Cache", "3m ago · codex, claude · porta"],
+      ["Fix the login", "Working… · Antigravity · porta"],
+      // Nobody has told the project of this one, or whether it has one.
+      ["Chat c3", "Antigravity"],
+      ["Session c2", "9m ago · antigravity · website"],
+      ["Session s2", "9m ago · codex · No project"],
     ]);
 
-    for (const result of results) await userEvent.click(result);
+    for (const [title] of results()) {
+      await userEvent.click(screen.getByText(title!));
+    }
     expect(onOpen.mock.calls).toMatchObject([
       [{ kind: "thread", id: "th_1" }],
-      [{ kind: "conversation", id: "c1" }],
       [{ kind: "conversation", id: "c2" }],
+      [{ kind: "conversation", id: "c3" }],
       [{ kind: "session", session: { environmentId: "env_1" } }],
-      [{ kind: "thread", id: "th_2" }],
-      [{ kind: "session", session: { nativeSessionId: "s3" } }],
+      [{ kind: "session", session: { nativeSessionId: "s2" } }],
     ]);
+    expect(onClose).toHaveBeenCalledTimes(5);
+  });
+
+  it("opens the thread in which a chat or a session goes on", async () => {
+    await setUp({
+      conversations: ["c1"],
+      sessions: { sessions: [session("codex", "s1")] },
+    });
+    await allAnswered();
+    expect(results()).toEqual([["Cache", "3m ago · codex, claude · porta"]]);
+    await userEvent.click(screen.getByText("Cache"));
+    expect(onOpen).toHaveBeenCalledWith(listed[0]);
   });
 
   it("says what it could not search", async () => {
@@ -157,7 +195,7 @@ describe("SearchModal", () => {
         truncated: true,
       },
     });
-    expect(await screen.findByText('No results for "needle"')).toBeVisible();
+    expect(await screen.findByText("No results for “needle”")).toBeVisible();
     expect(
       screen.getByText(`${message} Older sessions can be missing here.`),
     ).toBeVisible();
@@ -180,11 +218,9 @@ describe("SearchModal", () => {
   });
 
   it("does without what an older server lacks", async () => {
-    await setUp({ conversations: ["c1"] });
-    expect(await screen.findByText("Chat c1")).toBeVisible();
-    await vi.waitFor(() =>
-      expect(document.querySelector(".loading-spinner")).toBeNull(),
-    );
+    await setUp({ conversations: ["c3"] });
+    expect(await screen.findByText("Chat c3")).toBeVisible();
+    await allAnswered();
     expect(document.querySelector(".list-note")).toBeNull();
   });
 });

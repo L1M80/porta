@@ -56,9 +56,9 @@ export function useWorkspaces(
 
     for (const conv of conversations) {
       const ws = conv.summary.workspaces?.[0];
-      if (!ws?.workspaceFolderAbsoluteUri) continue;
-      const uri = ws.workspaceFolderAbsoluteUri;
+      const uri = ws?.workspaceFolderAbsoluteUri;
       const name = workspaceNameFromMetadata(ws);
+      if (!uri || !name) continue;
       fromConvs.set(uri, name);
 
       const time = conv.summary.lastModifiedTime
@@ -111,7 +111,8 @@ export function useWorkspaces(
           return timeB - timeA;
         });
         setWorkspaces(list);
-        setIsLoaded(true);
+        // Without any, a chat would begin outside of its project.
+        setIsLoaded(list.length > 0);
       });
   }, [conversations]);
 

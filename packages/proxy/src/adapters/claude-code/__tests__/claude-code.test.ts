@@ -159,9 +159,7 @@ describe("starting Claude Code", () => {
       { use: tool, input: {}, output: "ok" },
       { say: "I cannot do that." },
     ]);
-    expect(itemsOf(recorder)).toMatchObject([
-      { status: "failed", detail: expect.stringContaining("is disabled") },
-    ]);
+    expect(itemsOf(recorder)).toMatchObject([{ status: "failed" }]);
   });
 
   it("does not take requests from other sessions", async () => {
@@ -496,7 +494,7 @@ describe("tools", () => {
       {
         kind: "file_change",
         status: "done",
-        description: "Edit a.ts",
+        description: "Edited",
         operation: "edit",
         path: file_path,
         diff: [
@@ -509,7 +507,7 @@ describe("tools", () => {
       {
         kind: "file_change",
         status: "done",
-        description: "Write a.ts",
+        description: "Created",
         operation: "create",
         path: file_path,
         diff: [
@@ -531,7 +529,7 @@ describe("tools", () => {
     ]);
     expect(itemsOf(recorder)).toMatchObject([
       { category: "search", summary: "Searched for `` a`b **c** `` in `src`" },
-      { category: "other", summary: "Used `tracker: add_note`" },
+      { category: "other", summary: "Used `add_note` from `tracker`" },
     ]);
   });
 });

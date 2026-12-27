@@ -74,8 +74,8 @@ const freeText = { question: "What else?" };
 describe("answers to a permission", () => {
   it.each([
     ["Deny", { allow: false, scope: 0 }],
-    ["Allow Once", { allow: true, scope: 1 }],
-    ["Allow This Conversation", { allow: true, scope: 2 }],
+    ["Allow for this conversation", { allow: true, scope: 2 }],
+    ["Allow once", { allow: true, scope: 1 }],
   ])("passes on %s for file access", (label, answer) => {
     expect(choose(fileAccess, label)).toEqual({
       ...TARGET,
@@ -85,7 +85,7 @@ describe("answers to a permission", () => {
 
   it.each([
     ["web access", webAccess(), "Allow", "Deny"],
-    ["a command", command, "Approve", "Reject"],
+    ["a command", command, "Allow", "Deny"],
     [
       "file access without a scope",
       {

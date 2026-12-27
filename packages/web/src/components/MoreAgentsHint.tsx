@@ -17,7 +17,7 @@ export function MoreAgentsHint({ environments }: Props) {
   const names = machine.agentsOff.map(({ name }) => name);
   const ids = machine.agentsOff.map(({ adapterId }) => adapterId);
   return (
-    <p className="thread-hint">
+    <p className="hint">
       {new Intl.ListFormat("en").format(names)} are off. To use them, add{" "}
       <code>{agentsSetting(machine, ...ids)}</code> to the .env file of Porta on
       their machine, and restart it.

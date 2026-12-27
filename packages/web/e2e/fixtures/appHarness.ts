@@ -297,6 +297,46 @@ class CdpPage {
     await this.evaluate(`${find}.click()`);
   }
 
+  /** From now on, the page is on a phone. */
+  async becomePhone() {
+    await this.connection.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+      this.sessionId,
+    );
+    await this.connection.send(
+      "Emulation.setTouchEmulationEnabled",
+      { enabled: true },
+      this.sessionId,
+    );
+  }
+
+  /** Touches the screen where the first match is, as soon as one can see it. */
+  async tap(selector: string) {
+    const find = `document.querySelector(${JSON.stringify(selector)})`;
+    await this.waitFor(
+      `${find}?.checkVisibility({ checkOpacity: true }) &&
+        !document.getAnimations().some((one) => one instanceof CSSTransition)`,
+      { description: `${selector} to be visible` },
+    );
+    const middle = await this.evaluate<{ x: number; y: number }>(
+      `(() => {
+        const { x, y, width, height } = ${find}.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`,
+    );
+    for (const [type, touchPoints] of [
+      ["touchStart", [middle]],
+      ["touchEnd", []],
+    ]) {
+      await this.connection.send(
+        "Input.dispatchTouchEvent",
+        { type, touchPoints },
+        this.sessionId,
+      );
+    }
+  }
+
   async select(selector: string, label: string) {
     await this.evaluate(
       `(() => {

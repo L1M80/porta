@@ -5,7 +5,11 @@ import { RPCError } from "../rpc.js";
 import { conversationSignals } from "../signals.js";
 import { messageTracker } from "../message-tracker.js";
 import { stepsToItems } from "../adapters/antigravity/items.js";
-import type { ApprovalResponse, TranscriptPage } from "../contract/index.js";
+import type {
+  ApprovalResponse,
+  TranscriptItem,
+  TranscriptPage,
+} from "../contract/index.js";
 
 const mockGetInstances = vi.fn<() => Promise<LSInstance[]>>();
 const mockRpcCall = vi.fn<
@@ -822,6 +826,10 @@ describe("GET /api/conversations/:id/items", () => {
     expect(stepCount).toBe(total);
   });
 
+  /** What the human wrote, or in brackets what stands in for a step. */
+  const wordsOf = (item: TranscriptItem) =>
+    item.kind === "tool" ? `(${item.summary})` : item.kind === "user_message" && item.text;
+
   it("keeps the place of steps that cannot be read", async () => {
     const steps = Array.from({ length: 8 }, (_, index) => userInput(`${index}`));
     const tooLarge = (offset: number) =>
@@ -837,13 +845,13 @@ describe("GET /api/conversations/:id/items", () => {
     const log = vi.spyOn(console, "log").mockImplementationOnce(() => {});
 
     const { items } = await getItems();
-    expect(items.map((item) => item.kind === "user_message" && item.text)).toEqual([
-      "_(Language Server: step exceeds 4MB protobuf limit)_",
+    expect(items.map(wordsOf)).toEqual([
+      "(Language Server: step exceeds 4MB protobuf limit)",
       "1",
-      "_(Language Server: step exceeds 4MB protobuf limit)_",
-      "_(Language Server: step exceeds 4MB protobuf limit)_",
-      "_(Language Server: invalid UTF-8 in step data)_",
-      "_(Language Server: invalid UTF-8 in step data)_",
+      "(Language Server: step exceeds 4MB protobuf limit)",
+      "(Language Server: step exceeds 4MB protobuf limit)",
+      "(Language Server: invalid UTF-8 in step data)",
+      "(Language Server: invalid UTF-8 in step data)",
       "6",
       "7",
     ]);
@@ -867,13 +875,13 @@ describe("GET /api/conversations/:id/items", () => {
       .mockImplementationOnce(() => {});
 
     const { items } = await getItems();
-    expect(items.map((item) => item.kind === "user_message" && item.text)).toEqual([
+    expect(items.map(wordsOf)).toEqual([
       "0",
-      "_(Language Server: invalid UTF-8 in step data)_",
+      "(Language Server: invalid UTF-8 in step data)",
       "2",
       "3",
       "4",
-      "_(Language Server: invalid UTF-8 in step data)_",
+      "(Language Server: invalid UTF-8 in step data)",
     ]);
     expect(mockGetStepCount.mock.calls).toEqual([["c-1", undefined, true]]);
     // From then on, the reads go to the Language Server that gave the length.
@@ -948,6 +956,10 @@ describe("POST /api/conversations/:id/messages", () => {
   });
 
   const items = [{ text: "Go" }];
+  const sentMessages = () =>
+    mockRpcForConversation.mock.calls.filter(
+      ([method]) => method === "SendUserCascadeMessage",
+    );
 
   it("sends the text to the Language Server that has the conversation", async () => {
     const res = await post("/api/conversations/c-1/messages", { items });
@@ -955,7 +967,7 @@ describe("POST /api/conversations/:id/messages", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     expect(mockGetStepCount.mock.calls).toEqual([["c-1"]]);
-    expect(mockRpcForConversation.mock.calls).toEqual([
+    expect(sentMessages()).toEqual([
       [
         "SendUserCascadeMessage",
         "c-1",
@@ -1014,9 +1026,33 @@ describe("POST /api/conversations/:id/messages", () => {
   ])("builds the planner settings for %j", async (options, plannerConfig) => {
     await post("/api/conversations/c-1/messages", { items, ...options });
 
-    const [, , request] = mockRpcForConversation.mock.calls[0];
+    const [[, , request]] = sentMessages();
     expect(request.cascadeConfig?.plannerConfig).toEqual(plannerConfig);
     expect(request).not.toHaveProperty("media");
+  });
+
+  it("takes the model that Antigravity starts with, if the client names none", async () => {
+    mockRpcForConversation.mockImplementation(async (method) =>
+      method === "GetCascadeModelConfigData"
+        ? { defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_9" } } }
+        : {},
+    );
+    await post("/api/conversations/c-1/messages", { items });
+    await post("/api/conversations/c-1/messages", { items, model: "MODEL_1" });
+
+    expect(
+      sentMessages().map(
+        ([, , { cascadeConfig }]) => cascadeConfig.plannerConfig.requestedModel,
+      ),
+    ).toEqual([{ model: "MODEL_9" }, { model: "MODEL_1" }]);
+  });
+
+  it("sends the message even if nobody knows the models", async () => {
+    mockRpcForConversation.mockRejectedValueOnce(new RPCError("no", "unavailable"));
+    const res = await post("/api/conversations/c-1/messages", { items });
+
+    expect(res.status).toBe(200);
+    expect(sentMessages()).toHaveLength(1);
   });
 
   it("wakes the streams before it sends", async () => {
@@ -1026,7 +1062,7 @@ describe("POST /api/conversations/:id/messages", () => {
       events.push(method);
       return {};
     });
-    await post("/api/conversations/c-1/messages", { items });
+    await post("/api/conversations/c-1/messages", { items, model: "MODEL_1" });
 
     expect(events).toEqual(["activate c-1", "SendUserCascadeMessage"]);
   });
@@ -1062,6 +1098,39 @@ describe("POST /api/conversations/:id/messages", () => {
     expect(step).toMatchObject({ clientMessageId: "opt-2" });
   });
 
+  it.each([
+    ["while the first one is on its way", false],
+    ["after the conversation shows it", true],
+  ])("takes the same message only once, %s", async (_name, isShown) => {
+    const message = { items, clientMessageId: "opt-1" };
+    const first = post("/api/conversations/c-1/messages", message);
+    if (isShown) {
+      await first;
+      serveSteps(["1", "2", "3", "4", "Go"].map(userInput));
+      await app().request("/api/conversations/c-1/items");
+    }
+    const second = post("/api/conversations/c-1/messages", message);
+
+    expect([(await first).status, (await second).status]).toEqual([200, 200]);
+    expect(sentMessages()).toHaveLength(1);
+
+    await post("/api/conversations/c-1/messages", { ...message, clientMessageId: "opt-2" });
+    expect(sentMessages()).toHaveLength(2);
+  });
+
+  it("takes a message again that did not go out", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    mockRpcForConversation.mockRejectedValueOnce(new RPCError("no", "unavailable"));
+    const message = { items, model: "MODEL_1", clientMessageId: "opt-1" };
+    const answers = [
+      await post("/api/conversations/c-1/messages", message),
+      await post("/api/conversations/c-1/messages", message),
+    ];
+
+    expect(answers.map((answer) => answer.ok)).toEqual([false, true]);
+    expect(mockRpcForConversation).toHaveBeenCalledTimes(2);
+  });
+
   it("sends one message after the other", async () => {
     const sent: string[] = [];
     let finishFirst = () => {};
@@ -1073,7 +1142,7 @@ describe("POST /api/conversations/:id/messages", () => {
     });
 
     const requests = ["one", "two"].map((text) =>
-      post("/api/conversations/c-1/messages", { items: [{ text }] }),
+      post("/api/conversations/c-1/messages", { items: [{ text }], model: "MODEL_1" }),
     );
     await vi.waitFor(() => expect(sent).toEqual(["one"]));
     finishFirst();

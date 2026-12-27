@@ -4,6 +4,8 @@ import type { Discussion, DiscussionRequest } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import { usedUp } from "../../transforms/discussion";
 import { joinNames } from "../../utils/agents";
+import { Choice, TextField } from "../ui/Field";
+import { Problem } from "../ui/Problem";
 
 const DEFAULT_TURNS = 6;
 
@@ -55,7 +57,7 @@ export function DiscussionBar({
   const button = (label: string, action: "pause" | "resume" | "stop") => (
     <button
       type="button"
-      className={`thread-btn ${action === "resume" ? "primary" : ""}`}
+      className={`btn small ${action === "resume" ? "primary" : ""}`}
       disabled={busy}
       onClick={() => void act({ action })}
     >
@@ -64,14 +66,31 @@ export function DiscussionBar({
   );
 
   const way = (isThisWay: boolean, label: string) => (
-    <label>
-      <input
-        type="radio"
-        name="discussion"
-        checked={open === isThisWay}
-        onChange={() => setOpen(isThisWay)}
-      />
+    <Choice
+      type="radio"
+      name="discussion"
+      checked={open === isThisWay}
+      onChange={() => setOpen(isThisWay)}
+    >
       {label}
+    </Choice>
+  );
+  const limit = (
+    label: string,
+    value: string,
+    onChange: (value: string) => void,
+    more: { max?: number; required?: boolean; placeholder?: string },
+  ) => (
+    <label className="discussion-limit">
+      {label}
+      <TextField
+        label={label}
+        type="number"
+        min={1}
+        value={value}
+        onChange={({ target }) => onChange(target.value)}
+        {...more}
+      />
     </label>
   );
 
@@ -86,7 +105,7 @@ export function DiscussionBar({
               : isWorking
                 ? workOf(discussion, listener)
                 : restOf(discussion)}{" "}
-            <span className="thread-hint">{progressOf(discussion)}</span>
+            <span className="hint">{progressOf(discussion)}</span>
           </span>
           {discussion.status === "active"
             ? button("Pause", "pause")
@@ -100,57 +119,43 @@ export function DiscussionBar({
             {way(false, "answer when another agent speaks to them")}
             {way(true, "also join in by themselves")}
           </fieldset>
-          <label>
-            {open ? "Turns per message" : "Turns"}
-            <input
-              type="number"
-              className="text-field"
-              min={1}
-              max={50}
-              required
-              value={turns}
-              onChange={({ target }) => setTurns(target.value)}
-            />
-          </label>
-          <label>
-            Token budget
-            <input
-              type="number"
-              className="text-field"
-              min={1}
-              placeholder="No limit"
-              value={budget}
-              onChange={({ target }) => setBudget(target.value)}
-            />
-          </label>
-          <button type="submit" className="thread-btn primary" disabled={busy}>
-            Start
-          </button>
-          <button
-            type="button"
-            className="thread-btn"
-            onClick={() => setChoosing(false)}
-          >
-            Cancel
-          </button>
+          {limit(open ? "Turns per message" : "Turns", turns, setTurns, {
+            max: 50,
+            required: true,
+          })}
+          {limit("Token budget", budget, setBudget, {
+            placeholder: "No limit",
+          })}
           {hasAntigravity && (
-            <span className="thread-hint">
+            <span className="hint">
               Antigravity does not report its tokens. Porta can only guess them,
               so rely on the turns.
             </span>
           )}
           {open && (
-            <span className="thread-hint">
+            <span className="hint">
               This goes on until you stop it, and the turns count again from
               each of your messages. Agents with nothing to add stay silent, but
               reading along uses their quota as well.
             </span>
           )}
-          <span className="thread-hint">
+          <span className="hint">
             On a turn like this, agents ask you before they change files, unless
             their own settings allow it.{" "}
             {withoutLevels.length > 0 && warningOf(withoutLevels)}
           </span>
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setChoosing(false)}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn primary" disabled={busy}>
+              Start
+            </button>
+          </div>
         </form>
       ) : (
         <>
@@ -163,18 +168,14 @@ export function DiscussionBar({
           </span>
           <button
             type="button"
-            className={`thread-btn ${openQuestion ? "primary" : ""}`}
+            className={`btn small ${openQuestion ? "primary" : ""}`}
             onClick={() => setChoosing(true)}
           >
             Let them discuss
           </button>
         </>
       )}
-      {problem && (
-        <div className="discussion-problem" role="alert">
-          {problem}
-        </div>
-      )}
+      {problem && <Problem>{problem}</Problem>}
     </div>
   );
 }

@@ -11,7 +11,7 @@ import { cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
 import { otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
-import { AuthorLabel } from "./AuthorLabel";
+import { MessageFrame, MessageHeader } from "../Message";
 import { RunDetails } from "./RunDetails";
 import { RunOutcome } from "./RunOutcome";
 import { ThreadMessage } from "./ThreadMessage";
@@ -78,14 +78,18 @@ export const History = memo(function History({
   return timeline.map((entry, index) => {
     if (entry.kind === "run") {
       const { run } = entry;
+      const { name, agent } = people.get(run.participantId)!;
       return (
-        <section key={run.id} className="message assistant thread-message">
-          <header className="thread-message-header">
-            <AuthorLabel participant={people.get(run.participantId)!} />
+        <MessageFrame key={run.id}>
+          <MessageHeader
+            name={name}
+            adapterId={agent!.adapterId}
+            time={run.finishedAt}
+          >
             {run.automatic && <span>automatic turn</span>}
-          </header>
+          </MessageHeader>
           {ending(run)}
-        </section>
+        </MessageFrame>
       );
     }
 

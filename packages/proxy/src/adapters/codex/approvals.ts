@@ -14,7 +14,8 @@ import type {
   RequestedPermissions,
   ServerRequest,
 } from "./protocol.js";
-import { limitText, withoutShell } from "./text.js";
+import { limitText } from "../text.js";
+import { withoutShell } from "./text.js";
 
 export interface PendingApproval {
   request: Omit<ApprovalRequest, "id">;

@@ -1,13 +1,12 @@
-import { useMemo, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { threadsApi } from "../../api/threads";
 import type { Message, Participant } from "../../contract";
-import { renderMarkdown } from "../../utils/markdown";
 import { messagePreview } from "../../utils/messagePreview";
-import { IconChat, IconCheck, IconCopy, IconEyeOff, IconReply } from "../Icons";
-import { MarkdownContent } from "../MarkdownContent";
-import { Thumbnails } from "../Thumbnails";
-import { AuthorLabel } from "./AuthorLabel";
-import { QuotedText } from "./QuotedText";
+import { IconEyeOff, IconReply } from "../Icons";
+import { Bubble, MessageFrame, MessageHeader } from "../Message";
+import { Quote } from "../Quote";
+import { CopyButton } from "../ui/CopyButton";
+import { IconButton } from "../ui/IconButton";
 
 interface Props {
   threadId: string;
@@ -30,16 +29,6 @@ interface Props {
   children?: ReactNode;
 }
 
-function timeOf(iso: string): string {
-  const date = new Date(iso);
-  const isToday = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString(undefined, {
-    ...(isToday ? {} : { month: "short", day: "numeric" }),
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 function selectedText(messageId: string): string | undefined {
   const selection = window.getSelection();
   const isInside = document
@@ -56,6 +45,10 @@ function showMessage(messageId: string): void {
   requestAnimationFrame(() => element?.classList.add("found"));
 }
 
+/** Pictures that the agent's session had, but that Porta could not get. */
+const missingPictures = (count: number): string =>
+  `Porta could not copy ${count === 1 ? "a picture" : `${count} pictures`} of this message.`;
+
 export function ThreadMessage({
   threadId,
   message,
@@ -69,105 +62,74 @@ export function ThreadMessage({
   onShare,
   children,
 }: Props) {
-  const html = useMemo(
-    () => renderMarkdown(message.text, machine),
-    [message.text, machine],
-  );
-  const [copied, setCopied] = useState(false);
+  const { id, text, images, missingImages, createdAt, status } = message;
   const isHuman = author.kind === "human";
   const quote = message.replyTo?.quote;
 
-  const copy = async () => {
-    await navigator.clipboard.writeText(message.text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
   return (
-    <article
-      id={message.id}
-      className={`message ${isHuman ? "user" : "assistant"} thread-message`}
-    >
-      <header className="thread-message-header">
-        {!isHuman && <AuthorLabel participant={author} />}
-        {askedAgents && <span>{askedAgents}</span>}
-        <time dateTime={message.createdAt}>{timeOf(message.createdAt)}</time>
+    <MessageFrame id={id} isOwn={isHuman}>
+      <MessageHeader
+        name={isHuman ? undefined : author.name}
+        adapterId={author.agent?.adapterId}
+        to={askedAgents}
+        time={createdAt}
+      >
         {automatic && <span>automatic turn</span>}
-        {message.status === "interrupted" && <span>not finished</span>}
-      </header>
-      <div className="chat-block message-body">
-        {answers && (
-          <button
-            type="button"
-            className="thread-reply-link"
-            onClick={() => showMessage(answers.message.id)}
-          >
-            <IconReply size={12} />
-            <strong>{answers.author.name}</strong>
-            {/* An agent writes what it quotes in the message itself. */}
-            {(isHuman || !quote) && (
-              <span className="thread-reply-preview">
-                {quote ?? messagePreview(answers.message)}
-              </span>
+        {status === "interrupted" && <span>not finished</span>}
+      </MessageHeader>
+      <Bubble
+        quote={
+          answers ? (
+            <Quote
+              author={answers.author.name}
+              // An agent writes what it quotes in the message itself.
+              text={
+                isHuman || !quote
+                  ? (quote ?? messagePreview(answers.message))
+                  : undefined
+              }
+              onClick={() => showMessage(answers.message.id)}
+            />
+          ) : (
+            isHuman && quote && <Quote text={quote} />
+          )
+        }
+        pictures={images?.map((image) =>
+          threadsApi.imageUrl(threadId, image.id),
+        )}
+        notice={missingImages ? missingPictures(missingImages) : undefined}
+        text={text}
+        machine={machine}
+        actions={
+          <>
+            {hiddenFrom.length > 0 && (
+              <div className="share-actions">
+                {hiddenFrom.map((participant) => (
+                  <button
+                    key={participant.id}
+                    type="button"
+                    className="text-btn"
+                    title={`${participant.name} has not seen this message.`}
+                    onClick={() => onShare(participant, message)}
+                  >
+                    <IconEyeOff size={12} /> Share with {participant.name}
+                  </button>
+                ))}
+              </div>
             )}
-          </button>
-        )}
-        {!answers && isHuman && quote && <QuotedText text={quote} />}
-        {message.images && (
-          <Thumbnails
-            lazy
-            urls={message.images.map(({ id }) =>
-              threadsApi.imageUrl(threadId, id),
-            )}
-          />
-        )}
-        {!!message.missingImages && (
-          <p className="thread-missing-images">
-            Porta could not copy{" "}
-            {message.missingImages === 1
-              ? "a picture"
-              : `${message.missingImages} pictures`}{" "}
-            of this message.
-          </p>
-        )}
-        {message.text && <MarkdownContent html={html} />}
-        <div className="msg-actions">
-          {hiddenFrom.map((participant) => (
-            <button
-              key={participant.id}
-              type="button"
-              className="thread-share-btn"
-              title={`${participant.name} has not seen this message.`}
-              onClick={() => onShare(participant, message)}
-            >
-              <IconEyeOff size={12} /> Share with {participant.name}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="msg-action-btn"
-            title="Reply. Select text first to quote it."
-            aria-label="Reply"
-            // Keeps the selection that is about to be quoted.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onReply(message, selectedText(message.id))}
-          >
-            <IconChat size={13} />
-          </button>
-          {message.text && (
-            <button
-              type="button"
-              className="msg-action-btn"
-              title="Copy"
-              aria-label="Copy"
-              onClick={() => void copy()}
-            >
-              {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
-            </button>
-          )}
-        </div>
-      </div>
+            <IconButton
+              icon={<IconReply size={14} />}
+              label="Reply"
+              title="Reply. Select text first to quote it."
+              // Keeps the selection that is about to be quoted.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onReply(message, selectedText(id))}
+            />
+            {text && <CopyButton text={text} />}
+          </>
+        }
+      />
       {children}
-    </article>
+    </MessageFrame>
   );
 }

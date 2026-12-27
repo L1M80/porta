@@ -7,9 +7,17 @@ import type {
   FileOperation,
   ItemStatus,
   SubagentItem,
-  ToolCategory,
+  ToolItem,
 } from "../../contract/index.js";
-import { compare, limitDiff, linesOf, patchLines } from "./diffs.js";
+import {
+  code,
+  fileWord,
+  line,
+  subagentTitle,
+  toolLine,
+} from "../step-words.js";
+import { limitDiff, limitText } from "../text.js";
+import { compare, linesOf, patchLines } from "./diffs.js";
 import {
   asNumber,
   asRecords,
@@ -18,9 +26,7 @@ import {
   textOf,
   type Json,
 } from "./json.js";
-import { limitText, oneLine } from "./text.js";
 
-const MAX_SUMMARY_CHARS = 200;
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
 /** The command a tool gives to a shell. Empty when it gives none. */
@@ -28,25 +34,25 @@ export const shellCommand = (tool: string, input: Json): string =>
   SHELL_TOOLS.has(tool) ? asText(input.command) : "";
 
 /** Tools of an MCP server are called "mcp__server__tool". */
-export function toolLabel(tool: string): string {
+function nameParts(tool: string): { name: string; server?: string } {
   const [prefix, server, ...name] = tool.split("__");
   return prefix === "mcp" && name.length > 0
-    ? `${server}: ${name.join("__")}`
-    : tool;
+    ? { name: name.join("__"), server }
+    : { name: tool };
+}
+
+export function toolLabel(tool: string): string {
+  const { name, server } = nameParts(tool);
+  return server ? `${server}: ${name}` : name;
 }
 
 // ── Calls ──
 
-export function toolItem(tool: string, input: Json, cwd: string): ActivityItem {
+export function toolItem(tool: string, input: Json): ActivityItem {
   const command = shellCommand(tool, input);
   if (command) return { kind: "command", command };
   if (tool === "Task" || tool === "Agent") return subagent(input);
-  return (
-    fileChange(tool, input, cwd) ?? {
-      kind: "tool",
-      ...describeCall(tool, input, cwd),
-    }
-  );
+  return fileChange(tool, input) ?? otherCall(tool, input);
 }
 
 function subagent(input: Json): SubagentItem {
@@ -54,7 +60,7 @@ function subagent(input: Json): SubagentItem {
   return {
     kind: "subagent",
     action: "invoke",
-    title: "Subagent",
+    title: subagentTitle.started(),
     description: description || undefined,
     agents: [
       {
@@ -78,120 +84,70 @@ const NOTEBOOK_ACTIONS: Record<string, string> = {
 export function fileChange(
   tool: string,
   input: Json,
-  cwd: string,
 ): FileChangeItem | undefined {
   const change = (
-    verb: string,
-    operation: FileOperation | undefined,
-    path: string,
+    path: unknown,
     diff: DiffLine[],
+    operation?: FileOperation,
   ): FileChangeItem => ({
     kind: "file_change",
-    description: `${verb} ${pathInProject(path, cwd)}`,
+    description: fileWord(operation),
     operation,
-    path,
+    path: asText(path),
     diff: limitDiff(diff),
   });
 
   switch (tool) {
     case "Write":
-      return change(
-        "Write",
-        undefined,
-        asText(input.file_path),
-        linesOf(asText(input.content), "add"),
-      );
+      // Only its result tells whether the file is a new one.
+      return change(input.file_path, linesOf(asText(input.content), "add"));
     case "Edit":
-      return change("Edit", "edit", asText(input.file_path), compare(input));
-    case "MultiEdit":
-      return change(
-        "Edit",
-        "edit",
-        asText(input.file_path),
-        asRecords(input.edits).flatMap((edit, index) => [
-          { type: "hunk" as const, text: ` Change ${index + 1}` },
-          ...compare(edit),
-        ]),
-      );
+      return change(input.file_path, compare(input), "edit");
+    case "MultiEdit": {
+      const diff = asRecords(input.edits).flatMap((edit, index) => [
+        { type: "hunk" as const, text: ` Change ${index + 1}` },
+        ...compare(edit),
+      ]);
+      return change(input.file_path, diff, "edit");
+    }
     case "NotebookEdit": {
       const action =
         NOTEBOOK_ACTIONS[asText(input.edit_mode)] ?? "Replace cell";
-      return change("Edit", "edit", asText(input.notebook_path), [
+      const diff: DiffLine[] = [
         { type: "hunk", text: ` ${action} ${asText(input.cell_id)}` },
         ...linesOf(asText(input.new_source), "add"),
-      ]);
+      ];
+      return change(input.notebook_path, diff, "edit");
     }
     default:
       return undefined;
   }
 }
 
-function describeCall(
-  tool: string,
-  input: Json,
-  cwd: string,
-): { category: ToolCategory; summary: string } {
-  const code = (key: string) => codeSpan(asText(input[key]));
-  const place = asText(input.path);
-  const inPlace =
-    place && place !== cwd ? ` in ${codeSpan(pathInProject(place, cwd))}` : "";
+function otherCall(tool: string, input: Json): ToolItem {
+  const text = (key: string) => asText(input[key]);
   switch (tool) {
-    case "Read":
-      return {
-        category: "read",
-        summary: `Read ${codeSpan(pathInProject(asText(input.file_path), cwd))}${lineRange(input)}`,
-      };
+    case "Read": {
+      const first = asNumber(input.offset) || 1;
+      const amount = asNumber(input.limit);
+      const last = amount ? first + amount - 1 : undefined;
+      return toolLine.read(text("file_path"), first, last);
+    }
     case "Grep":
-      return {
-        category: "search",
-        summary: `Searched for ${code("pattern")}${inPlace}`,
-      };
+      return toolLine.search(text("pattern"), { place: text("path") });
     case "Glob":
-      return {
-        category: "search",
-        summary: `Looked for ${code("pattern")}${inPlace}`,
-      };
+      return toolLine.findFiles(text("pattern"), { place: text("path") });
     case "WebFetch":
-      return { category: "web", summary: `Opened ${code("url")}` };
+      return toolLine.open(text("url"));
     case "WebSearch":
-      return {
-        category: "web",
-        summary: `Searched the web for ${code("query")}`,
-      };
+      return toolLine.searchWeb(text("query"));
     case "Skill":
-      return { category: "other", summary: `Used the skill ${code("skill")}` };
-    default:
-      return {
-        category: "other",
-        summary: `Used ${codeSpan(toolLabel(tool))}`,
-      };
+      return line("other", `Used the skill ${code(text("skill"))}`);
+    default: {
+      const { name, server } = nameParts(tool);
+      return toolLine.use(name, server);
+    }
   }
-}
-
-function lineRange({ offset, limit }: Json): string {
-  const first = asNumber(offset) || 1;
-  const count = asNumber(limit);
-  if (count) return `, lines ${first} to ${first + count - 1}`;
-  return first > 1 ? `, from line ${first}` : "";
-}
-
-function pathInProject(path: string, cwd: string): string {
-  const separator = path[cwd.length];
-  return path.startsWith(cwd) && (separator === "/" || separator === "\\")
-    ? path.slice(cwd.length + 1)
-    : path;
-}
-
-/** Markdown that shows any text unchanged, on one line. */
-function codeSpan(text: string): string {
-  const shown = oneLine(text, MAX_SUMMARY_CHARS);
-  const longest = Math.max(
-    0,
-    ...(shown.match(/`+/g) ?? []).map((run) => run.length),
-  );
-  const fence = "`".repeat(longest + 1);
-  const space = longest > 0 ? " " : "";
-  return `${fence}${space}${shown || " "}${space}${fence}`;
 }
 
 // ── Results ──
@@ -215,11 +171,13 @@ export function withResult(
     case "command":
       return { ...item, status, ...commandResult(answer, failed, result) };
     case "file_change": {
+      const operation = item.operation ?? operationOf(result);
       const patch = patchLines(result.structuredPatch);
       return {
         ...item,
         status,
-        operation: item.operation ?? operationOf(result),
+        description: fileWord(operation),
+        operation,
         ...(patch.length > 0 ? { diff: limitDiff(patch) } : {}),
       };
     }
@@ -229,15 +187,6 @@ export function withResult(
         status,
         textOf(asRecords(result.content)) || answer,
       );
-    case "tool":
-      return {
-        ...item,
-        status,
-        // The file that was read is on the disk. No need to keep a copy.
-        ...(item.category === "read" && !failed
-          ? {}
-          : { detail: limitText(answer) }),
-      };
     default:
       return { ...item, status };
   }

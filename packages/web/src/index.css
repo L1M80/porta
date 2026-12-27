@@ -1,13 +1,10 @@
-/* Import order preserves the original cascade. */
+/* What comes later wins. */
 @import "./styles/foundation.css";
+@import "./styles/controls.css";
+@import "./styles/page.css";
 @import "./styles/sidebar.css";
 @import "./styles/chat.css";
-@import "./styles/input.css";
-@import "./styles/workspace.css";
-@import "./styles/chat-states.css";
 @import "./styles/step-cards.css";
-@import "./styles/overlays.css";
-@import "./styles/interaction.css";
-@import "./styles/settings.css";
 @import "./styles/thread.css";
-@import "./styles/responsive.css";
+@import "./styles/composer.css";
+@import "./styles/settings.css";

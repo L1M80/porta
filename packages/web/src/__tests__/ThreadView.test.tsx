@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,7 +138,7 @@ function openThread(
       notificationsEnabled={false}
       onMenuToggle={() => {}}
       onChanged={() => {}}
-      onDeleted={() => {}}
+      onDelete={() => {}}
     />
   );
   state(first);
@@ -312,9 +319,7 @@ describe("ThreadView", () => {
     const runs = [answered, offer];
     const change = openThread({ ...ANSWER, runs });
     expect(discussion()).toHaveTextContent("claude is reading along.");
-    expect(
-      screen.queryByRole("region", { name: "claude is working" }),
-    ).toBeNull();
+    expect(screen.queryByRole("region", { name: /^claude: / })).toBeNull();
 
     const drafts = [{ runId: "r2", text: "It can be stale." }];
     act(() => change({ ...ANSWER, runs, drafts }));
@@ -578,6 +583,35 @@ describe("ThreadView", () => {
     expect(await failAndEdit()).toEqual({ messageId: "m1" });
   });
 
+  it("still knows whom a message is for after a look at another chat", async () => {
+    const lookElsewhere = () => {
+      cleanup();
+      openThread();
+    };
+    openThread();
+    await write("Then drop the old column");
+    await replyTo("m1");
+    await userEvent.click(recipient("claude"));
+    await userEvent.click(recipient("codex"));
+    lookElsewhere();
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Then drop the old column",
+      to: ["claude"],
+      replyTo: { messageId: "m1" },
+    });
+
+    lookElsewhere();
+    await write("Why?");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Why?",
+      to: ["codex"],
+    });
+  });
+
   it("puts nothing back while pictures are on their way out", async () => {
     post.mockRejectedValueOnce(new Error("It is too long."));
     openThread();
@@ -684,7 +718,9 @@ describe("ThreadView", () => {
     expect(previews()).toHaveLength(7);
 
     for (let i = 0; i < 2; i++)
-      await userEvent.click(screen.getAllByRole("button", { name: "×" })[0]);
+      await userEvent.click(
+        screen.getAllByRole("button", { name: "Remove picture" })[0],
+      );
     await click("Send");
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.lastCall![1].images).toEqual(

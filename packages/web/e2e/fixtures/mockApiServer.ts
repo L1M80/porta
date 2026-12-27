@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { DEFAULT_MODEL } from "../../src/constants";
 import { CONTRACT_VERSION } from "../../src/contract";
 import type {
   RespondToConversationApproval,
@@ -193,13 +192,13 @@ export class MockApiServer {
           clientModelConfigs: [
             {
               label: "Mock Default",
-              modelOrAlias: { model: DEFAULT_MODEL },
+              modelOrAlias: { model: "mock-default" },
               supportsImages: true,
               isRecommended: true,
             },
           ],
           defaultOverrideModelConfig: {
-            modelOrAlias: { model: DEFAULT_MODEL },
+            modelOrAlias: { model: "mock-default" },
           },
         });
         return;
