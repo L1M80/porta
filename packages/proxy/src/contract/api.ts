@@ -113,7 +113,7 @@ export interface CreateThreadResponse {
   created: boolean;
 }
 
-/** GET /api/threads/:id?limit= */
+/** GET /api/threads/:id?limit=&from=<seq> */
 export type ThreadResponse = ThreadSnapshot & { contractVersion: number };
 
 /** GET /api/threads/:id/messages?before=<seq>&limit= */

@@ -10,6 +10,7 @@ import {
   isUnsentOffer,
   listeners,
 } from "../../../proxy/src/hub/listeners.js";
+import { hasRead } from "../../../proxy/src/hub/thread-state.js";
 import type { Discussion, Run, ThreadApproval } from "../contract";
 import type { ThreadState } from "./threadState";
 import { activeAgents, byStart, isOffer } from "./threadTimeline";
@@ -77,10 +78,10 @@ export function openQuestion({
     return undefined;
   const hasHeard = (agentId: string) =>
     Object.values(runs).some(
-      ({ participantId, status, messageIds }) =>
-        participantId === agentId &&
-        status === "completed" &&
-        messageIds.includes(newest.id),
+      (turn) =>
+        turn.participantId === agentId &&
+        turn.status === "completed" &&
+        hasRead(turn, newest),
     );
   const to = newest.to.find((id) => agentIds.includes(id) && !hasHeard(id));
   return to ? { from: newest.authorId, to } : undefined;

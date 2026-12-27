@@ -133,6 +133,18 @@ describe("goesOn", () => {
     expect(after({}, { messages: [asked, own], runs })).toBe(false);
   });
 
+  it("holds again when an answer is completed that somebody has read", () => {
+    const early = { ...read, startedSeq: 7 };
+    expect(after({}, { runs: [answer, early] })).toBe(false);
+    const messages = [asked, { ...said, changedSeq: 8 }];
+    expect(after({}, { messages, runs: [answer, early] })).toBe(true);
+    const late = { ...read, id: "r2", startedSeq: 9 };
+    expect(after({}, { messages, runs: [answer, early, late] })).toBe(false);
+    // Whoever is about to read it gets all of it.
+    const next = run("r2", { messageIds: ["m2"] });
+    expect(after({}, { messages, runs: [answer, early, next] })).toBe(false);
+  });
+
   it("does not wait for an agent that failed since the human wrote", () => {
     const older = run("r1", { status: "completed", messageIds: ["m0"] });
     const failed = run("r2", {

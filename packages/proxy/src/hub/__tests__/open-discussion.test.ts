@@ -1,6 +1,14 @@
 /** Agents that also speak up when nobody asked them. */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import type { AgentAdapter } from "../../adapters/types.js";
 import type { Discussion } from "../../contract/index.js";
 import {
@@ -13,6 +21,7 @@ import {
 import {
   ScriptedAdapter,
   type AgentScript,
+  type ScriptTools,
 } from "../../testing/scripted-adapter.js";
 import type { ThreadHub } from "../thread-hub.js";
 
@@ -75,6 +84,12 @@ const ask = async (text: string, more = {}) => {
   await thread.ask(text, more);
   await rest();
 };
+
+const tokens = (totalTokens: number) => ({
+  inputTokens: totalTokens,
+  outputTokens: 0,
+  totalTokens,
+});
 
 /** Works until it is stopped. */
 const works: AgentScript = ({ signal }) =>
@@ -188,6 +203,96 @@ describe("an open discussion", () => {
     expect(discussion().status).toBe("active");
     await quiet();
     expect(claude.started).toHaveLength(2);
+  });
+
+  it("does not charge a new message for what a turn had used before it", async () => {
+    const more = gate();
+    let work!: ScriptTools;
+    codex.script = () => "@claude have a look.";
+    claude.script = async (tools) => {
+      work = tools;
+      tools.usage(tokens(9_000));
+      await more.opened;
+      return "[pass]";
+    };
+    open({ tokenBudget: 1_000 });
+    thread.post("@codex begin.");
+    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+    says(codex, "I see.");
+    says(claude, "So do I.");
+    thread.post("@codex and you?");
+    work.usage(tokens(9_100));
+    more.open();
+    await rest();
+    // With 9,100 of 1,000 tokens, Claude could not say anything to it.
+    expect(thread.transcript.at(-1)).toBe("Claude Code: So do I.");
+    expect(discussion().tokensUsed).toBeLessThan(1_000);
+  });
+
+  describe("offers an answer that was cut off", () => {
+    /** Claude's answer breaks off, and Codex reads what there is of it. */
+    async function cutOff(before: string, all: string) {
+      hub.stop();
+      const link = new CuttableLink(claude);
+      const started = await lab.start({ local: [codex, link] });
+      ({ hub } = started);
+      thread = new ThreadUnderTest(hub, thread.id);
+      const looked = gate();
+      claude.script = async ({ write }) => {
+        turns.push("claude");
+        write(before);
+        await looked.opened;
+        return all;
+      };
+      open();
+      thread.post("@claude how do we cache this?");
+      await thread.waitFor(() =>
+        expect(thread.snapshot.drafts).toHaveLength(1),
+      );
+      link.cut();
+      await rest();
+      expect(thread.transcript.at(-1)).toBe(`Claude Code: ${before}`);
+      expect(turns).toEqual(["claude", "codex"]);
+      return async () => {
+        looked.open();
+        link.restore();
+        started.directory.announce("local");
+        await thread.waitFor(() =>
+          expect(thread.snapshot.messages.at(-1)).toMatchObject({
+            text: all,
+            status: "complete",
+          }),
+        );
+        await rest();
+      };
+    }
+
+    it.each(["", ", also while the clock is set back"])(
+      "once more when it is complete%s",
+      async (and) => {
+        if (and) {
+          vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+          const clock = setInterval(
+            () => vi.setSystemTime(Date.now() - 1_000),
+            1,
+          );
+          onTestFinished(() => {
+            clearInterval(clock);
+            vi.useRealTimers();
+          });
+        }
+        const complete = await cutOff("It will", "It will grow forever.");
+        await complete();
+        expect(turns).toEqual(["claude", "codex", "codex"]);
+        expect(codex.prompts.at(-1)).toContain("It will grow forever.");
+      },
+    );
+
+    it("not once more when nothing was missing", async () => {
+      const complete = await cutOff("It will grow.", "It will grow.");
+      await complete();
+      expect(turns).toEqual(["claude", "codex"]);
+    });
   });
 
   it("does not let an agent touch anything that nobody asked it for", async () => {

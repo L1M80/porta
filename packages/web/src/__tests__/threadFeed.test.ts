@@ -140,10 +140,14 @@ describe("ThreadFeed", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps the older messages on screen when it loads the thread again", async () => {
-    vi.spyOn(threadsApi, "get")
+  it("reads the whole page again when it cannot follow the changes", async () => {
+    const completed = { ...message(3), text: "The whole answer" };
+    const get = vi
+      .spyOn(threadsApi, "get")
       .mockResolvedValueOnce(response(5, message(5)))
-      .mockResolvedValueOnce(response(6, message(5), message(6)));
+      .mockResolvedValueOnce(
+        response(6, completed, message(4), message(5), message(6)),
+      );
     vi.spyOn(threadsApi, "olderMessages").mockResolvedValue({
       messages: [message(3), message(4)],
       hasMoreMessages: true,
@@ -152,10 +156,14 @@ describe("ThreadFeed", () => {
     });
     feed.start();
     await pass();
+    expect(get).toHaveBeenLastCalledWith("th_1", undefined);
     await feed.loadOlder();
-    socket().close();
-    await pass(1_000);
+    socket().receive({ type: "reset" });
+    await pass(20);
+    expect(get).toHaveBeenLastCalledWith("th_1", 3);
     expect(ids()).toEqual(["m3", "m4", "m5", "m6"]);
+    // It was changed further up, where no page would bring it again.
+    expect(feed.getView().state?.messages[0].text).toBe("The whole answer");
   });
 
   it("stops when the thread is gone or the versions do not match", async () => {

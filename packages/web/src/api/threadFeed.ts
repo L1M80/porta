@@ -8,7 +8,7 @@ import { CONTRACT_VERSION, type ThreadFrame } from "../contract";
 import {
   addOlderPage,
   applyFrame,
-  refresh,
+  fromSnapshot,
   type ThreadState,
 } from "../transforms/threadState";
 import { describeError } from "../utils/describeError";
@@ -86,14 +86,16 @@ export class ThreadFeed {
   private async load(): Promise<void> {
     this.closeSocket();
     const generation = ++this.generation;
+    // Anything on the page can have changed in the meantime.
+    const oldest = this.view.state?.messages[0]?.seq;
     try {
-      const snapshot = await threadsApi.get(this.threadId);
+      const snapshot = await threadsApi.get(this.threadId, oldest);
       if (generation !== this.generation) return;
       if (snapshot.contractVersion !== CONTRACT_VERSION) {
         this.showMismatch(snapshot.contractVersion);
         return;
       }
-      this.show({ state: refresh(this.view.state, snapshot), problem: null });
+      this.show({ state: fromSnapshot(snapshot), problem: null });
       this.connect();
     } catch (err) {
       if (generation !== this.generation) return;

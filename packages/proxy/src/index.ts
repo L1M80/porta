@@ -75,9 +75,11 @@ async function serve(): Promise<() => Promise<void>> {
 
   for (const adapter of adapters) {
     void adapter.status().then(
-      ({ state, version = "", detail }) =>
+      ({ state, version, detail }) =>
         state === "ready"
-          ? console.log(`   ${adapter.name} ${version}: ready`)
+          ? console.log(
+              `   ${[adapter.name, version].filter(Boolean).join(" ")}: ready`,
+            )
           : console.log(`   ${adapter.name}: not available. ${detail ?? ""}`),
       (err: Error) => console.warn(`   ${adapter.name}: ${err.message}`),
     );

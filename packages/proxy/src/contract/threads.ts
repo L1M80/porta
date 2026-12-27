@@ -61,6 +61,8 @@ export interface Message {
   id: string;
   /** Position in the shared order. */
   seq: number;
+  /** Place in that order at which its text changed last, if it ever did. */
+  changedSeq?: number;
   authorId: string;
   /** Markdown. Empty when the message only has pictures. */
   text: string;

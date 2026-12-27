@@ -55,8 +55,6 @@ export class ThreadState {
   readonly approvals = new Map<string, ThreadApproval>();
   private readonly messagePositions = new Map<string, number>();
   private readonly clientMessages = new Map<string, string>();
-  /** Number of the event that last changed a message's text. */
-  private readonly textSavedAt = new Map<string, number>();
   /** Agents that have left once and come back. */
   private readonly returned = new Set<string>();
   private lastActivityAt = "";
@@ -79,9 +77,6 @@ export class ThreadState {
         return;
       }
       case "message.saved":
-        if (this.message(event.message.id)?.text !== event.message.text) {
-          this.textSavedAt.set(event.message.id, event.seq);
-        }
         this.saveMessage(event.message);
         this.noteActivity(event.message.createdAt);
         return;
@@ -107,6 +102,14 @@ export class ThreadState {
         this.discussion = event.discussion;
         return;
     }
+  }
+
+  /** Notes the place in the shared order of a new message, or of a new text. */
+  placed(message: Message, seq: number): Message {
+    const known = this.message(message.id);
+    if (!known) return { ...message, seq };
+    const changedSeq = known.text === message.text ? known.changedSeq : seq;
+    return changedSeq ? { ...message, changedSeq } : message;
   }
 
   private noteActivity(at: string): void {
@@ -224,18 +227,14 @@ export class ThreadState {
 
   /** Whether a run's agent must not get one of the run's messages again. */
   private isSettled(run: Run, messageId: string): boolean {
-    if (run.nativeTurnId) {
-      // A message that changed since then, like an answer that was cut off and
-      // completed later, is new to the agent.
-      return this.textSavedAt.get(messageId)! <= run.startedSeq!;
-    }
+    const message = this.message(messageId);
+    if (!message) return false;
+    if (run.nativeTurnId) return hasRead(run, message);
     // A question that still waits goes out with its own run. Otherwise the
     // human stopped it, or the agent may have received it. Only the human
     // decides whether it is asked again. What was only handed over with the
     // question can still be news.
-    const message = this.message(messageId);
     return (
-      message !== undefined &&
       this.isAskedIn(run, message) &&
       (run.status === "queued" ||
         run.status === "canceled" ||
@@ -353,6 +352,16 @@ export const isOwnMessage = (
 export const mayRead = (message: Message, participantId: string): boolean =>
   isOwnMessage(message, participantId) ||
   message.audience.includes(participantId);
+
+/**
+ * Whether a turn was given a message as it is now. An answer that was cut off
+ * can be completed after others have read its beginning. A turn that has not
+ * started gets the message as it is by then.
+ */
+export const hasRead = (
+  { messageIds, startedSeq = Infinity }: Run,
+  { id, changedSeq = 0 }: Message,
+): boolean => messageIds.includes(id) && changedSeq <= startedSeq;
 
 export function sessionOf(participant: Participant): SessionRef[] {
   const agent = participant.agent;

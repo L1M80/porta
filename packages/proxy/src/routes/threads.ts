@@ -114,9 +114,14 @@ export function threadRoutes(hub: ThreadHub): Hono {
   app.get("/:id", (c) => {
     const id = c.req.param("id");
     const limit = readNumber(c, "limit", { fallback: 100, min: 1, max: 500 });
+    const from = readNumber(c, "from", {
+      fallback: 0,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+    });
     const response: ThreadResponse = {
       contractVersion: CONTRACT_VERSION,
-      ...hub.snapshot(id, limit),
+      ...hub.snapshot(id, limit, from),
     };
     // News from the agents' own clients follow over the WebSocket.
     void hub.refresh(id);

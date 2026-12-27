@@ -558,6 +558,21 @@ describe("several clients", () => {
     expect(older.runs).toHaveLength(2);
   });
 
+  it("read everything again that is on their page", async () => {
+    const thread = await startWithCodex("m1");
+    for (const text of ["m2", "m3"]) await thread.ask(text);
+    const oldest = thread.message("Echo: m2");
+    const since = hub.snapshot(thread.id, 10, oldest.seq);
+    expect(since.messages.map(({ text }) => text)).toEqual([
+      "Echo: m2",
+      "m3",
+      "Echo: m3",
+    ]);
+    expect(since.hasMoreMessages).toBe(true);
+    // There can be more than anybody wants to have at once.
+    expect(hub.snapshot(thread.id, 2, oldest.seq).messages).toHaveLength(2);
+  });
+
   it("learn of each turn that read a message on their page", async () => {
     codex.onStart = () => {
       throw new AdapterError("agent_error", "The model is overloaded.");

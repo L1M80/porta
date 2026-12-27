@@ -425,14 +425,18 @@ export class ThreadHub {
     return this.bindings.get(sessionKey(ref));
   }
 
-  snapshot(threadId: string, limit: number): ThreadSnapshot {
+  /** With the newest messages, at most `limit`, and none before `from`. */
+  snapshot(threadId: string, limit: number, from = 0): ThreadSnapshot {
     const thread = this.require(threadId);
     const { state } = thread;
+    const messages = state.messages
+      .filter(({ seq }) => seq >= from)
+      .slice(-limit);
     return {
       thread: state.thread(),
       seq: state.seq,
-      ...pageOf(state, state.messages.slice(-limit), state.unfinishedRuns()),
-      hasMoreMessages: state.messages.length > limit,
+      ...pageOf(state, messages, state.unfinishedRuns()),
+      hasMoreMessages: state.messages.length > messages.length,
       activity: [...thread.live.values()].flatMap((live) => [
         ...live.activity.values(),
       ]),
@@ -748,6 +752,12 @@ export class ThreadHub {
       clientMessageId: request.clientMessageId,
       status: "complete",
     };
+    // An open discussion counts from here. What the agents at work have used
+    // until now must not count again when their turns end.
+    if (state.discussion?.open) {
+      for (const [runId, live] of thread.live)
+        this.saveUsage(thread, runId, live);
+    }
     const runs = message.to.map((participantId) =>
       this.runForQuestion(thread, participantId, message.id),
     );
@@ -2001,9 +2011,8 @@ export class ThreadHub {
     const at = now();
     const events = bodies.map((body, index): ThreadEvent => {
       const seq = thread.state.seq + index + 1;
-      // The event gives a new message its place in the shared order.
-      return body.type === "message.saved" && body.message.seq === 0
-        ? { ...body, message: { ...body.message, seq }, seq, at }
+      return body.type === "message.saved"
+        ? { ...body, message: thread.state.placed(body.message, seq), seq, at }
         : { ...body, seq, at };
     });
     saved(() => this.store.append(thread.id, events));

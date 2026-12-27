@@ -34,7 +34,11 @@ export const threadsApi = {
     request<ThreadsResponse>(`/api/threads?q=${encodeURIComponent(text)}`),
   create: (body: CreateThreadRequest) =>
     send<CreateThreadResponse>("POST", "/api/threads", body),
-  get: (id: string) => request<ThreadResponse>(path(id)),
+  /** With the newest messages, or with everything since the place `from`. */
+  get: (id: string, from?: number) =>
+    request<ThreadResponse>(
+      path(id, from === undefined ? "" : `?from=${from}&limit=500`),
+    ),
   olderMessages: (id: string, before: number) =>
     request<MessagesPage>(path(id, `/messages?before=${before}`)),
   imageUrl: (id: string, imageId: string) =>

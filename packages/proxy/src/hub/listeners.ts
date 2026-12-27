@@ -9,7 +9,7 @@ import type {
   Participant,
   Run,
 } from "../contract/index.js";
-import { HUMAN_ID, isOwnMessage } from "./thread-state.js";
+import { hasRead, HUMAN_ID, isOwnMessage } from "./thread-state.js";
 
 const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
   "failed",
@@ -66,7 +66,8 @@ export function listeners(
       const hadItsTurn = turns.some(
         (turn) =>
           turn.participantId === participantId &&
-          turn.messageIds.includes(newest?.id ?? ""),
+          newest !== undefined &&
+          hasRead(turn, newest),
       );
       return newest && !hadItsTurn
         ? [{ participantId, messageId: newest.id }]
