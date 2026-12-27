@@ -11,7 +11,6 @@ import type { OutgoingMessage } from "../api/outbox";
 import { chatOutbox, type ChatRequest } from "../api/outboxes";
 import type { ApprovalResponse } from "../contract";
 import { useAction } from "../hooks/useAction";
-import { useChatNotifications } from "../hooks/useChatNotifications";
 import { useDraft } from "../hooks/useDraft";
 import type { ImagePicker } from "../hooks/useImagePicker";
 import type { ModelChoice } from "../hooks/useModelChoice";
@@ -49,7 +48,6 @@ interface Props {
   text: string;
   onTextChange: (text: string) => void;
   picker: ImagePicker;
-  notificationsEnabled: boolean;
   onMenuToggle: () => void;
   /** The list of conversations is out of date. */
   onChanged: () => void;
@@ -67,7 +65,6 @@ export function ConversationPage({
   text,
   onTextChange,
   picker,
-  notificationsEnabled,
   onMenuToggle,
   onChanged,
   children,
@@ -78,18 +75,8 @@ export function ConversationPage({
     conversationId,
     summary?.stepCount,
     onChanged,
-    notificationsEnabled,
   );
-  const { items, loading, wsRunning, refresh, hardRefresh } = transcript;
-  useChatNotifications({
-    cascadeId: conversationId,
-    items,
-    loading,
-    wsRunning,
-    isConversationRunning: isListedAsRunning,
-    enabled: notificationsEnabled,
-    conversationTitle: title,
-  });
+  const { items, wsRunning, refresh, hardRefresh } = transcript;
 
   const draft = useDraft(text, onTextChange, picker);
   const hasArrived = useMemo(() => {

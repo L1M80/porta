@@ -15,6 +15,7 @@ import {
 import { WindowTranslator } from "./adapters/antigravity/transcript.js";
 import type { TranscriptFrame, TranscriptItem } from "./contract/index.js";
 import { CONTRACT_VERSION } from "./contract/version.js";
+import type { Presence } from "./push/presence.js";
 import type { UpgradeHandler } from "./upgrade.js";
 
 /** Transport keepalive interval (ms) for detecting dead idle sockets. */
@@ -38,13 +39,16 @@ export function readConversationRequest({
   return { cascadeId: match[1], contract };
 }
 
-export function createConversationSocket(): UpgradeHandler {
+export function createConversationSocket(presence: Presence): UpgradeHandler {
   const wss = new WebSocketServer({ noServer: true });
 
   return (req, socket, head) => {
     const request = readConversationRequest(req);
     if (!request) return false;
-    wss.handleUpgrade(req, socket, head, (ws) => deliver(ws, request));
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      presence.follow(ws, request.cascadeId);
+      deliver(ws, request);
+    });
     return true;
   };
 }

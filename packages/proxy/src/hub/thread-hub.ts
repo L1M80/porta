@@ -40,6 +40,7 @@ import type {
   RunError,
   SessionRef,
   ShareSelection,
+  Thread,
   ThreadApproval,
   ThreadEvent,
   ThreadEventBody,
@@ -91,6 +92,7 @@ import {
   readableTitle,
   visibleDraft,
 } from "./prompt.js";
+import { lastEnded } from "./run-outcome.js";
 import { RunUsage } from "./run-usage.js";
 import {
   HUMAN_ID,
@@ -153,9 +155,17 @@ const DEFAULT_TIMING: HubTiming = {
 /** Asking the agent itself takes more, so that is done less and less often. */
 const MAX_BUSY_MS = 60_000;
 
+/** What somebody wants to hear about who is not looking at the thread. */
+export type ThreadNews = { thread: Thread } & (
+  | { type: "asked"; approval: ThreadApproval }
+  /** Nobody works any more, and this turn ended last. */
+  | { type: "finished"; run: Run; reply?: Message }
+);
+
 export interface ThreadHubOptions {
   dataFolder: string;
   agents: AgentDirectory;
+  onNews?: (news: ThreadNews) => void;
   timing?: Partial<HubTiming>;
 }
 
@@ -228,6 +238,8 @@ interface LiveThread {
   checkedAt: Map<string, number>;
   /** Runs that were looked up again since their agents were last away. */
   askedAgain: Set<string>;
+  /** Runs that have ended since the last time when nobody worked. */
+  justEnded: Set<string>;
   /** Set while a turn waits because it could not be saved. */
   retryTimer?: ReturnType<typeof setTimeout>;
 }
@@ -241,6 +253,7 @@ export class ThreadHub {
   private readonly store: ThreadStore;
   private readonly lock: DataLock;
   private readonly agents: AgentDirectory;
+  private readonly onNews: ThreadHubOptions["onNews"];
   private readonly timing: HubTiming;
   private readonly threads = new Map<string, LiveThread>();
   private readonly damaged = new Map<string, string>();
@@ -256,6 +269,7 @@ export class ThreadHub {
     this.store = new ThreadStore(join(options.dataFolder, "threads"));
     this.lock = new DataLock(join(options.dataFolder, "server.lock"));
     this.agents = options.agents;
+    this.onNews = options.onNews;
     this.timing = { ...DEFAULT_TIMING, ...options.timing };
   }
 
@@ -286,6 +300,7 @@ export class ThreadHub {
     // Not before nothing is waiting any more: a run that ends starts the next.
     for (const thread of this.threads.values()) {
       for (const run of thread.state.unfinishedRuns()) this.lookUp(thread, run);
+      this.reportRest(thread);
     }
     this.lookUpLostRuns(LOCAL_ENVIRONMENT_ID);
     // The other machines are there already, or follow when they connect.
@@ -962,8 +977,9 @@ export class ThreadHub {
   private advance(thread: LiveThread): void {
     const isCurrent = this.threads.get(thread.id) === thread;
     if (this.stopped || this.problem || !isCurrent) return;
-    if (!this.attempt("start a turn", () => this.startTurns(thread)))
-      this.advanceLater(thread);
+    if (this.attempt("start a turn", () => this.startTurns(thread)))
+      this.reportRest(thread);
+    else this.advanceLater(thread);
   }
 
   /** For turns that could not be saved, most likely because the disk is full. */
@@ -1013,6 +1029,19 @@ export class ThreadHub {
     return thread.state
       .runsOf(participantId)
       .some((other) => other.id !== id && thread.live.has(other.id));
+  }
+
+  /** Tells how it went once nobody works any more, and nobody is next. */
+  private reportRest(thread: LiveThread): void {
+    const { state, justEnded } = thread;
+    if (justEnded.size === 0 || state.unfinishedRuns().length > 0) return;
+    const run = lastEnded(state.messages, [...state.runs.values()]);
+    const isNews = run !== undefined && justEnded.has(run.id);
+    justEnded.clear();
+    // The human knows about the turns that they stopped.
+    if (!isNews || run.status === "canceled") return;
+    const reply = state.message(run.replyId ?? "");
+    this.tell({ type: "finished", thread: state.thread(), run, reply });
   }
 
   /** The agent's run that is not sent yet, or a new one. */
@@ -1517,12 +1546,13 @@ export class ThreadHub {
 
   /** Saves the approval and whether its run still waits for the human. */
   private saveApproval(thread: LiveThread, approval: ThreadApproval): void {
-    const run = thread.state.runs.get(approval.runId)!;
+    const { state } = thread;
+    const run = state.runs.get(approval.runId)!;
+    const live = thread.live.get(run.id);
     const waiting =
       approval.status === "pending" ||
-      thread.state
-        .pendingApprovals(run.id)
-        .some(({ id }) => id !== approval.id);
+      state.pendingApprovals(run.id).some(({ id }) => id !== approval.id);
+    const before = state.approvals.get(approval.id)?.status;
     this.commit(
       thread,
       { type: "approval.saved", approval },
@@ -1531,6 +1561,10 @@ export class ThreadHub {
         run: { ...run, status: waiting ? "waiting" : "running" },
       },
     );
+    // After a restart, Porta closes the requests until the agent repeats them.
+    const isRepeated = before === "expired" && live?.lookedUp && !live.lostAt;
+    if (approval.status === "pending" && before !== "pending" && !isRepeated)
+      this.tell({ type: "asked", thread: state.thread(), approval });
   }
 
   /** Saves what a run has used so far. It would be lost with this process. */
@@ -1642,8 +1676,8 @@ export class ThreadHub {
     const isOldNews = live !== undefined && wasOver(run, live);
     // Nothing has happened since Porta lost it, so the thread must not look
     // like it.
-    if (isOldNews && ended.status === "interrupted")
-      ended.finishedAt = live.lostAt;
+    const isUnchanged = isOldNews && ended.status === "interrupted";
+    if (isUnchanged) ended.finishedAt = live.lostAt;
     const wasStopped = live?.cancelRequested && ended.status === "canceled";
     const discussion = discussionAfterRun(
       state.discussion,
@@ -1667,6 +1701,7 @@ export class ThreadHub {
         ? [{ type: "discussion.saved" as const, discussion }]
         : []),
     );
+    if (isUnfinished(run) && !isUnchanged) thread.justEnded.add(run.id);
   }
 
   // ── Runs that Porta lost track of ──
@@ -2030,6 +2065,10 @@ export class ThreadHub {
     for (const send of thread.subscribers) send(frame);
   }
 
+  private tell(news: ThreadNews): void {
+    this.attempt("pass on what has happened", () => this.onNews?.(news));
+  }
+
   /**
    * For work that no request waits for. A failure there, most likely a full
    * disk, must not take the whole server down.
@@ -2079,6 +2118,7 @@ function newLiveThread(id: string): LiveThread {
     seen: new Map(),
     checkedAt: new Map(),
     askedAgain: new Set(),
+    justEnded: new Set(),
   };
 }
 

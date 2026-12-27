@@ -1,5 +1,6 @@
 /** A whole Porta server, with another machine connected to it. */
 
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
@@ -23,6 +24,12 @@ import {
   type PortaServer,
   type PortaServerOptions,
 } from "../server.js";
+import { ChatFollower } from "../push/chat-follower.js";
+import { Notifier } from "../push/notifier.js";
+import { FakeBrowser } from "../testing/fake-browser.js";
+import { FakeLanguageServer } from "../testing/fake-language-server.js";
+import { FakePushService } from "../testing/fake-push-service.js";
+import { gate } from "../testing/hub-harness.js";
 import { ScriptedAdapter } from "../testing/scripted-adapter.js";
 
 const PROJECT = { name: "porta", path: "/work/porta" };
@@ -302,9 +309,8 @@ describe("Porta server", () => {
     server = await startServer();
     const second = await startServer();
     closing.push(() => second.close());
-    await expect(call("GET", "/api/threads")).rejects.toMatchObject({
-      status: 503,
-    });
+    for (const path of ["/api/threads", "/api/push"])
+      await expect(call("GET", path)).rejects.toMatchObject({ status: 503 });
     await expect(
       call("POST", "/api/environments", { name: "laptop" }),
     ).rejects.toMatchObject({ status: 503 });
@@ -440,7 +446,8 @@ describe("a Porta that asks for its access token", () => {
       { authorization: "Basic a token/1" },
     ] as Record<string, string>[]) {
       headers = wrong;
-      for (const path of ["threads", "sessions", "conversations", "models"]) {
+      const paths = ["threads", "sessions", "conversations", "models", "push"];
+      for (const path of paths) {
         await expect(call("GET", `/api/${path}`)).rejects.toMatchObject({
           status: 401,
         });
@@ -538,6 +545,214 @@ describe("the one-to-one conversations with Antigravity", () => {
       languageServers: [{ pid: 1 }],
     });
     expect(await upgrade("/api/conversations/c-1/ws")).toMatch(/ 101 /);
+  });
+});
+
+describe("notifications", () => {
+  let pushes: FakePushService;
+  let phone: FakeBrowser;
+  let computer: FakeBrowser;
+
+  beforeEach(() => {
+    pushes = new FakePushService();
+    [phone, computer] = [new FakeBrowser(), new FakeBrowser()];
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Switches them on in both browsers, and forgets the first ones. */
+  async function subscribeBoth(): Promise<void> {
+    for (const { subscription } of [phone, computer])
+      await call("POST", "/api/push/subscribe", subscription);
+    pushes.requests.length = 0;
+  }
+
+  /** Somebody at the computer looks at the page with this WebSocket. */
+  async function lookAt(path: string): Promise<void> {
+    const socket = new WebSocket(`ws://${base}${path}`);
+    closing.push(() => socket.terminate());
+    await once(socket, "open");
+    computer.showPage(socket);
+    socket.ping(); // The answer comes after Porta has read all of that.
+    await once(socket, "pong");
+  }
+
+  /** Waits until Porta is done with this many notifications. */
+  const waitForNotices = (count: number) =>
+    vi.waitFor(() => {
+      const lines = vi.mocked(console.log).mock.calls.map(([line]) => line);
+      const done = lines.filter((line) => /^\[push\] porta:.*sent/.test(line));
+      expect(done).toHaveLength(count);
+    }, 5_000);
+
+  it("tell about an agent on another machine wherever nobody sees it", async () => {
+    const claude = new ScriptedAdapter({
+      id: "claude-code",
+      name: "Claude Code",
+      script: async ({ ask }) => {
+        await ask({
+          id: "r1",
+          kind: "command",
+          title: "Run this command?",
+          subject: "pnpm test",
+          options: [{ id: "yes", intent: "allow", label: "Allow" }],
+        });
+        return "All green.";
+      },
+    });
+    server = await startServer();
+    const laptop = await connectMachine("laptop", claude);
+    await subscribeBoth();
+    const { thread } = await call<CreateThreadResponse>(
+      "POST",
+      "/api/threads",
+      {
+        project: PROJECT,
+        agents: [{ environmentId: laptop, adapterId: "claude-code" }],
+      },
+    );
+    await lookAt(`/api/threads/${thread.id}/ws?after=0`);
+
+    const path = `/api/threads/${thread.id}`;
+    const message = { text: "Run the tests.", clientMessageId: "m-1" };
+    const notify = vi.spyOn(Notifier.prototype, "notify");
+    await call("POST", `${path}/messages`, message);
+    await waitForNotices(1);
+    const isStillNews = notify.mock.lastCall![2]!;
+    expect(isStillNews()).toBe(true);
+    const { approvals } = await call<ThreadResponse>("GET", path);
+    const answer = `${path}/approvals/${approvals[0].id}`;
+    await call("POST", answer, { response: { optionId: "yes" } });
+    expect(isStillNews()).toBe(false);
+    await waitForNotices(2);
+
+    const navigate = `https://porta.example/porta/${thread.id}`;
+    expect(pushes.shownBy(phone)).toMatchObject([
+      { title: "Claude Code needs your answer", body: "pnpm test", navigate },
+      { title: "Claude Code · New thread", body: "All green.", navigate },
+    ]);
+    expect(pushes.shownBy(computer)).toEqual([]);
+  });
+
+  async function startLanguageServer(): Promise<FakeLanguageServer> {
+    const languageServer = new FakeLanguageServer();
+    await languageServer.start();
+    closing.push(() => languageServer.stop());
+    vi.mocked(discovery.getInstances).mockResolvedValue([
+      languageServer.instance!,
+    ]);
+    return languageServer;
+  }
+
+  /** The chats that Porta looks at. No page is open there. */
+  const followedIn = (languageServer: FakeLanguageServer) =>
+    languageServer
+      .bodiesOf("GetCascadeTrajectorySteps")
+      .map(({ cascadeId }) => cascadeId);
+
+  const ASKS = {
+    kind: "ask_command",
+    command: "pnpm test",
+    allowed: "Yes.",
+    denied: "No.",
+  } as const;
+
+  it("tell about a one-to-one conversation in the same way", async () => {
+    const languageServer = await startLanguageServer();
+    const { id } = languageServer.addConversation();
+    server = await startServer([antigravity()]);
+    await subscribeBoth();
+    await lookAt(`/api/conversations/${id}/ws`);
+
+    languageServer.next(ASKS);
+    await call("POST", `/api/conversations/${id}/messages`, {
+      items: [{ text: "Run the tests." }],
+      model: "MODEL_LARGE",
+    });
+    await waitForNotices(1);
+    expect(pushes.shownBy(phone)).toMatchObject([
+      { title: "Antigravity needs your answer", body: "pnpm test" },
+    ]);
+    expect(pushes.shownBy(computer)).toEqual([]);
+  });
+
+  it("tell what Antigravity goes on with while Porta starts again", async () => {
+    const languageServer = await startLanguageServer();
+    const alone = languageServer.addConversation();
+    const shared = languageServer.addConversation();
+    const newAdapter = () => {
+      const adapter = antigravity();
+      adapter.addSession({ id: shared.id });
+      return adapter;
+    };
+    server = await startServer([newAdapter()]);
+    await subscribeBoth();
+    const agent = { environmentId: "local", adapterId: "antigravity" };
+    await call("POST", "/api/threads", {
+      agents: [{ ...agent, nativeSessionId: shared.id }],
+    });
+
+    const question = gate();
+    for (const { id } of [alone, shared]) {
+      languageServer.next(async (agent) => {
+        await question.opened;
+        await agent.ask({ metadata: { toolSummary: "Run the tests" } });
+      });
+      languageServer.write(id, "Test it.");
+    }
+    await vi.waitFor(() => {
+      for (const { status } of [alone, shared])
+        expect(status).toBe("CASCADE_RUN_STATUS_RUNNING");
+    });
+    await server.close();
+    server = await startServer([newAdapter()]);
+    const followed = () => followedIn(languageServer);
+    await vi.waitFor(() => expect(followed()).toContain(alone.id));
+    question.open();
+    await waitForNotices(1);
+    expect(pushes.shownBy(phone)).toMatchObject([
+      {
+        title: "Antigravity needs your answer",
+        body: expect.stringMatching(/^Run the tests: /),
+        navigate: `https://porta.example/unknown/${alone.id}`,
+      },
+    ]);
+    // The other one belongs to its thread.
+    expect(followed()).not.toContain(shared.id);
+  });
+
+  it("tell about a chat that was at work before anybody wanted them", async () => {
+    const languageServer = await startLanguageServer();
+    const chat = languageServer.addConversation();
+    const question = gate();
+    languageServer.next(async (agent) => {
+      await question.opened;
+      await agent.ask({ metadata: { toolSummary: "Run the tests" } });
+    });
+    languageServer.write(chat.id, "Test it.");
+    await vi.waitFor(() =>
+      expect(chat.status).toBe("CASCADE_RUN_STATUS_RUNNING"),
+    );
+    server = await startServer([antigravity()]);
+    await subscribeBoth();
+    await vi.waitFor(() =>
+      expect(followedIn(languageServer)).toContain(chat.id),
+    );
+    question.open();
+    await waitForNotices(1);
+    expect(pushes.shownBy(phone)).toHaveLength(1);
+  });
+
+  it("come from the server that has the threads, even without Antigravity", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const resume = vi
+      .spyOn(ChatFollower.prototype, "resume")
+      .mockRejectedValue(new Error("Antigravity is not running."));
+    server = await startServer([antigravity()]);
+    expect(resume).toHaveBeenCalledOnce();
+    const second = await startServer([antigravity()]);
+    closing.push(() => second.close());
+    expect(resume).toHaveBeenCalledOnce();
   });
 });
 

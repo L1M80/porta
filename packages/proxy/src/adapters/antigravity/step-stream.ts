@@ -80,8 +80,11 @@ export interface StepListener {
   onSteps(offset: number, steps: unknown[]): void;
   /** No step before `offset` can be read any more, so none will change. */
   onHidden?(offset: number): void;
-  /** Called as soon as the state is known, and with every change. */
-  onStatus(running: boolean): void;
+  /**
+   * Called as soon as the state is known, and with every change. `runStatus` is
+   * the native one, which also tells about an error.
+   */
+  onStatus(running: boolean, runStatus?: string): void;
 }
 
 export interface StepStream {
@@ -162,6 +165,7 @@ export function followSteps(
   let corrections = 0;
   /** What the listener was told last. */
   let isRunning: boolean | undefined;
+  let runStatus: string | undefined;
   // Once a fetch proves some earlier offset is poison, never overlap before it again.
   let minFetchOffset = 0;
   let stopped = false;
@@ -180,7 +184,7 @@ export function followSteps(
   const reportStatus = (running: boolean) => {
     if (stopped || running === isRunning) return;
     isRunning = running;
-    listener.onStatus(running);
+    listener.onStatus(running, runStatus);
   };
 
   const enterActive = (guard = true) => {
@@ -212,6 +216,12 @@ export function followSteps(
   };
 
   // ── Core: fetch & report ──
+
+  const fetchState = async () => {
+    const state = await fetchTrajectory(cascadeId);
+    runStatus = state.status;
+    return state;
+  };
 
   /** Shows placeholders for the unseen steps before an offset that works. */
   const skipTo = (nextValidOffset: number, reason: string): boolean => {
@@ -298,8 +308,7 @@ export function followSteps(
   /** Is the conversation definitively stopped, and every step reported? */
   const isDefinitelyDone = async (): Promise<boolean> => {
     try {
-      const { status = "", numTotalSteps = 0 } =
-        await fetchTrajectory(cascadeId);
+      const { status = "", numTotalSteps = 0 } = await fetchState();
       await followUndo(numTotalSteps);
       const isTerminal = TERMINAL_STATUSES.has(status);
       // The last words can have come since the look before. And new steps can
@@ -354,7 +363,7 @@ export function followSteps(
       if (stopped || pollState !== "idle") return;
 
       try {
-        const { status, numTotalSteps } = await fetchTrajectory(cascadeId);
+        const { status, numTotalSteps } = await fetchState();
         await followUndo(numTotalSteps);
         if (shouldActivateIdlePolling(lastStepCount, status, numTotalSteps)) {
           // Heartbeat only observes already-visible server state, so it
@@ -382,7 +391,7 @@ export function followSteps(
   conversationSignals.on("activate", onActivate);
 
   const start = async () => {
-    const trajectory = await fetchTrajectory(cascadeId).catch(() => undefined);
+    const trajectory = await fetchState().catch(() => undefined);
     if (stopped) return;
     const { numTotalSteps = 0, status = "" } = trajectory ?? {};
     if (trajectory) {

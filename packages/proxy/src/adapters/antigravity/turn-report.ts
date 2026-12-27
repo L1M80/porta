@@ -191,7 +191,8 @@ function toActivity(
   }
 }
 
-function requestOf(
+/** What a step asks that waits for the human. */
+export function requestOf(
   item: TranscriptItem,
   step: NativeStep,
   position: number,

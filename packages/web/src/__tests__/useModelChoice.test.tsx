@@ -20,7 +20,6 @@ const answer = {
 const settings = (defaultModel: string | null): ClientSettings => ({
   defaultModel,
   defaultPlannerType: "conversational",
-  browserNotificationsEnabled: false,
 });
 const choose = (defaultModel: string | null) =>
   renderHook((usual) => useModelChoice(settings(usual), false), {

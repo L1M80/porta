@@ -19,14 +19,21 @@ import {
   EnvironmentStore,
   LinkServer,
 } from "./environments/index.js";
+import { LOCAL_ENVIRONMENT_ID } from "./environments/types.js";
 import { isLoopbackHost } from "./exposure.js";
 import { ThreadHub } from "./hub/thread-hub.js";
 import { isAllowedHost, isAllowedPage } from "./origins.js";
+import { ChatFollower } from "./push/chat-follower.js";
+import { isStillNews, threadNotice } from "./push/notices.js";
+import { Notifier } from "./push/notifier.js";
+import { Presence } from "./push/presence.js";
+import { PushStore } from "./push/push-store.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { environmentRoutes } from "./routes/environments.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { guardAccess, guardChanges, guardHost } from "./routes/guard.js";
 import { registerModelRoutes } from "./routes/models.js";
+import { pushRoutes } from "./routes/push.js";
 import { registerRpcPassthroughRoutes } from "./routes/rpcPassthrough.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { sessionRoutes } from "./routes/sessions.js";
@@ -91,8 +98,34 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
     store: environments,
     links,
   });
-  const hub = new ThreadHub({ dataFolder, agents });
-  const threadSocket = createThreadSocket(hub);
+  const presence = new Presence();
+  const notifier = new Notifier(new PushStore(dataFolder), presence);
+  const hub = new ThreadHub({
+    dataFolder,
+    agents,
+    onNews: (news) =>
+      void notifier.notify(news.thread.id, threadNotice(news), () =>
+        isStillNews(news, hub),
+      ),
+  });
+  const isShared = (nativeSessionId: string): boolean =>
+    !!hub.threadFor({
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      adapterId: "antigravity",
+      nativeSessionId,
+    });
+  const chatFollower = new ChatFollower(notifier, isShared);
+  /** Nobody has followed the chats yet that began before this moment. */
+  const resumeChats = async () => {
+    if (!hasAntigravity) return;
+    try {
+      hub.assertAvailable(); // Another server has the threads, and does it.
+      await chatFollower.resume();
+    } catch {
+      // Antigravity is not running.
+    }
+  };
+  const threadSocket = createThreadSocket(hub, presence);
 
   const app = new Hono();
   app.use(
@@ -120,7 +153,7 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
   });
 
   if (hasAntigravity) {
-    registerConversationRoutes(app);
+    registerConversationRoutes(app, chatFollower);
     registerModelRoutes(app);
     registerWorkspaceRoutes(app);
     registerSearchRoutes(app);
@@ -130,6 +163,7 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
   app.route("/api/threads", threadRoutes(hub));
   app.route("/api/sessions", sessionRoutes(agents, hub));
   app.route("/api/environments", environmentRoutes(agents, environments, hub));
+  app.route("/api/push", pushRoutes(notifier, hub, resumeChats));
 
   const server = createAdaptorServer({ fetch: app.fetch, port }) as Server;
   handleUpgrades(server, [
@@ -137,7 +171,7 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
     ...(accessToken === undefined ? [] : [refuseUnknown(accessToken)]),
     refuseOtherPages(isOwnPage),
     threadSocket.handleUpgrade,
-    ...(hasAntigravity ? [createConversationSocket()] : []),
+    ...(hasAntigravity ? [createConversationSocket(presence)] : []),
   ]);
   const listeningPort = () => (server.address() as AddressInfo).port;
 
@@ -148,12 +182,14 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
         server.once("error", reject);
         server.listen(port, host, resolve);
       });
+      void resumeChats();
       return listeningPort();
     },
 
     async close() {
       server.close();
       threadSocket.close();
+      chatFollower.close();
       hub.stop();
       // An agent that hangs must not keep Porta from stopping.
       await withTimeout(agents.close(), CLOSE_MS).catch(() => {});

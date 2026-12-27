@@ -13,6 +13,7 @@ import {
 } from "../transforms/threadState";
 import { describeRetry, retryPause } from "../utils/retry";
 import { ContractMismatchError, HttpError, webSocketUrl } from "./client";
+import { reportPresence } from "./presence";
 import { threadsApi } from "./threads";
 
 /** Frames that arrive together are shown together. */
@@ -121,6 +122,7 @@ export class ThreadFeed {
       webSocketUrl(`/api/threads/${this.threadId}/ws?after=${state.seq}`),
     );
     this.socket = socket;
+    reportPresence(socket);
     let accepted = false;
     socket.onmessage = ({ data }) => {
       if (socket !== this.socket) return;

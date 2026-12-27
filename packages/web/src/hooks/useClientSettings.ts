@@ -13,7 +13,6 @@ const STORAGE_KEY = "porta:settings";
 const DEFAULT_SETTINGS: ClientSettings = {
   defaultModel: null,
   defaultPlannerType: "conversational",
-  browserNotificationsEnabled: false,
 };
 
 function readSettings(): ClientSettings {

@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +61,17 @@ function freshPage(): Plugin {
   };
 }
 
+/**
+ * What the service worker imports to show notifications. Browsers may take
+ * such a file from a cache, so a new version has to have a new address.
+ */
+function pushWorker(): string {
+  const name = "push-worker.js";
+  const content = readFileSync(new URL(`public/${name}`, import.meta.url));
+  const version = createHash("sha256").update(content).digest("hex");
+  return `${name}?v=${version.slice(0, 8)}`;
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, repoRoot, "");
@@ -109,6 +121,7 @@ export default defineConfig(({ mode }) => {
           // take effect immediately. Hashed filenames (e.g. index-Ab12Cd.js)
           // guarantee the SW cache entry matches the code version.
           globPatterns: ["**/*.{js,css,ico,png,svg,woff2}"],
+          importScripts: [pushWorker()],
           skipWaiting: true,
           clientsClaim: true,
           // Don't create a NavigationRoute — let navigation requests

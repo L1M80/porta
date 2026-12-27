@@ -4,7 +4,9 @@ import { connect as connectSocket, type AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { Presence } from "../push/presence.js";
 import { conversationSignals } from "../signals.js";
+import { FakeBrowser } from "../testing/fake-browser.js";
 import {
   handleUpgrades,
   refuseOtherPages,
@@ -42,6 +44,7 @@ describe("WS delivery", () => {
   let conversation: { status: string; steps: unknown[] };
   let server: Server | undefined;
   let clients: WebSocket[];
+  const presence = new Presence(300);
 
   const userInput = (text: string) => ({
     type: "CORTEX_STEP_TYPE_USER_INPUT",
@@ -59,7 +62,7 @@ describe("WS delivery", () => {
 
   const conversations = () => [
     refuseOtherPages(({ origin }) => origin !== EVIL),
-    createConversationSocket(),
+    createConversationSocket(presence),
   ];
 
   /** For requests that a WebSocket client would not send. */
@@ -298,6 +301,20 @@ describe("WS delivery", () => {
       offset: 0,
       steps: conversation.steps,
     });
+  });
+
+  it("knows which browser has the conversation in front of somebody", async () => {
+    const browser = new FakeBrowser();
+    const { endpoint } = browser.subscription;
+    const isAt = () => presence.isAt("c-1", endpoint);
+    const { client, nextFrame } = await connect(await listen());
+    expect(await nextFrame()).toEqual({ type: "ready", stepCount: 0 });
+    expect(await isAt()).toBe(false);
+
+    browser.showPage(client);
+    await vi.waitFor(async () => expect(await isAt()).toBe(true));
+    client.terminate();
+    await vi.waitFor(async () => expect(await isAt()).toBe(false));
   });
 
   it("stops following the conversation when the client leaves", async () => {

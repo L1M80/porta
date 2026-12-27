@@ -47,7 +47,7 @@ export function useNewChatAgent({
   );
   const [draftAgent, setDraftAgent] = useState<AgentRef>();
   const agent = draftAgent ?? suggested;
-  // Somebody can be faster than the list of agents.
+  // A draft can be there before the list of agents, also after a reload.
   const keepsAgent = isWriting && environments.length > 0;
   if (keepsAgent !== undefined && keepsAgent !== !!draftAgent) {
     setDraftAgent(keepsAgent ? agent : undefined);

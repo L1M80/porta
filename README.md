@@ -86,7 +86,7 @@ so you get:
 
 - **Near-zero bandwidth**: JSON messages, not video frames
 - **Real-time streaming**: WebSocket push, no polling lag
-- **Native mobile experience**: [installable PWA](docs/pwa.md) with touch-optimized UI
+- **Native mobile experience**: [installable PWA](docs/pwa.md) with touch-optimized UI and [notifications](docs/pwa.md#notifications)
 - **Full privacy**: Porta keeps your code and conversations on your own machines
 - **No vendor lock-in**: self-hosted, MIT-licensed, works with the agents you already have
 

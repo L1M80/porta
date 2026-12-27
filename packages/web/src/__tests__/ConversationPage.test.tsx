@@ -13,7 +13,6 @@ import {
 } from "../hooks/useTranscriptStream";
 
 vi.mock("../hooks/useTranscriptStream");
-vi.mock("../hooks/useChatNotifications");
 
 const sendMessage = vi.spyOn(api, "sendMessage");
 const stop = vi.spyOn(api, "stop");
@@ -71,7 +70,6 @@ function openChat(
         text={text}
         onTextChange={setText}
         picker={useImagePicker(id)}
-        notificationsEnabled={false}
         onMenuToggle={() => {}}
         onChanged={onChanged}
       />

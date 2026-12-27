@@ -14,7 +14,6 @@ import { useDraftText } from "../../hooks/useDraftText";
 import type { ImagePicker } from "../../hooks/useImagePicker";
 import { useOutbox } from "../../hooks/useOutbox";
 import { useThread } from "../../hooks/useThread";
-import { useThreadNotifications } from "../../hooks/useThreadNotifications";
 import { stateOfRun } from "../../transforms/agentState";
 import {
   goesOn,
@@ -45,7 +44,6 @@ interface Props {
   project?: string;
   directory: AgentDirectory;
   picker: ImagePicker;
-  notificationsEnabled: boolean;
   /** Opens the invitation at once, for a chat that becomes a thread. */
   startsWithInvite?: boolean;
   onMenuToggle: () => void;
@@ -63,16 +61,12 @@ export function ThreadView({
   project,
   directory,
   picker,
-  notificationsEnabled,
   startsWithInvite = false,
   onMenuToggle,
   onChanged,
   onDelete,
 }: Props) {
-  const { state, problem, ended, loadOlder } = useThread(
-    threadId,
-    notificationsEnabled,
-  );
+  const { state, problem, ended, loadOlder } = useThread(threadId);
   const { seq, messages = NO_MESSAGES } = state ?? {};
   const hasArrived = useMemo(
     () => (seq === undefined ? undefined : isInThread(messages, seq)),
@@ -87,7 +81,6 @@ export function ThreadView({
   );
   const [{ reply, chosen, invited }, changeAddress] = useAddress(threadId);
   const { problem: actionProblem, run: act } = useAction();
-  useThreadNotifications(state, notificationsEnabled);
 
   const participants = state?.thread.participants;
   const agents = useMemo(
@@ -103,10 +96,13 @@ export function ThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, onChanged]);
 
-  const onReply = useCallback(({ id }: Message, quote?: string) => {
-    changeAddress({ reply: { messageId: id, ...(quote ? { quote } : {}) } });
-    input.current?.focus();
-  }, [input, changeAddress]);
+  const onReply = useCallback(
+    ({ id }: Message, quote?: string) => {
+      changeAddress({ reply: { messageId: id, ...(quote ? { quote } : {}) } });
+      input.current?.focus();
+    },
+    [input, changeAddress],
+  );
   const onShare = useCallback(
     (participant: Participant, { id }: Message) =>
       void act(() => threadsApi.share(threadId, participant.id, [id])),

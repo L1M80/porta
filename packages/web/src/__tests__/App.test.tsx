@@ -13,6 +13,8 @@ import {
 import { image, pick, previews } from "../test/images";
 import { environment, snapshot } from "../test/threads";
 
+vi.mock("../api/presence");
+
 const thread: ThreadSummary = {
   ...snapshot().thread,
   status: "idle",
@@ -183,6 +185,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(navigator, "serviceWorker");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -306,6 +309,73 @@ describe("App", () => {
       await answerSessions(sessions);
       await screen.findByText(session.title);
       expect(window.location.pathname).toBe("/unknown/c1");
+    });
+  });
+
+  it("opens the page of a notification without losing what was written", async () => {
+    const serviceWorker = new EventTarget();
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: serviceWorker,
+    });
+    window.history.replaceState(null, "", "/porta");
+    open();
+    const input = () => screen.getByRole("textbox");
+    await vi.waitFor(() => expect(input()).toBeEnabled());
+    await userEvent.type(input(), "Fix the login");
+
+    const url = `${window.location.origin}/porta/th_1`;
+    const click = new MessageEvent("message", { data: { type: "open", url } });
+    act(() => void serviceWorker.dispatchEvent(click));
+    await screen.findByRole("button", { name: "Invite" });
+    expect(window.location.pathname).toBe("/porta/th_1");
+    await userEvent.click(screen.getByRole("button", { name: /New/ }));
+    expect(input()).toHaveValue("Fix the login");
+  });
+
+  describe("what somebody writes for a new chat", () => {
+    const newChat = async () =>
+      userEvent.click(await screen.findByRole("button", { name: /New/ }));
+    const agents = () => screen.findByRole("combobox", { name: "Agent" });
+    const isForCodex = () =>
+      vi.waitFor(async () => expect(await agents()).toHaveValue("local/codex"));
+    /** An iPhone does that when the human taps on a notification. */
+    const loadAnew = (path: string) => {
+      cleanup();
+      window.history.replaceState(null, "", path);
+      open();
+    };
+
+    beforeEach(() => window.history.replaceState(null, "", "/porta"));
+
+    it.each([
+      ["a notification has opened its page", "/porta/th_1", antigravity],
+      ["Porta has started again", "/porta", antigravity],
+      ["Codex is the only one", "/porta", off(antigravity, "Not running.")],
+    ])("is still there for its agent when %s", async (_, path, other) => {
+      offer(other, codex);
+      open();
+      if (other === antigravity)
+        await userEvent.selectOptions(await agents(), "codex");
+      await isForCodex();
+      await userEvent.type(screen.getByRole("textbox"), "Fix the login");
+
+      loadAnew(path);
+      await newChat();
+      expect(screen.getByRole("textbox")).toHaveValue("Fix the login");
+      await isForCodex();
+    });
+
+    it("does not come back once it is sent", async () => {
+      offer(codex);
+      open();
+      await agents();
+      await send("Fix the login");
+      await screen.findByRole("button", { name: "Invite" });
+
+      loadAnew("/porta");
+      await agents();
+      expect(screen.getByRole("textbox")).toHaveValue("");
     });
   });
 

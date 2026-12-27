@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { NEW_CHAT } from "../api/outboxes";
 
 /** Persist draft text per cascadeId across re-renders, HMR, and page reloads. */
 const DRAFT_PREFIX = "porta:draft:";
@@ -38,20 +39,19 @@ interface UseDraftTextResult {
 /**
  * Manages per-conversation draft text with localStorage persistence.
  * Saves the current draft when switching away, loads the new draft when switching to.
+ * Without an ID, it is the text for a new chat.
  */
 export function useDraftText(activeId: string | null): UseDraftTextResult {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draftKey = activeId ?? "__new__";
-  const draftText = activeId
-    ? (drafts[draftKey] ?? draftStore.get(activeId))
-    : (drafts[draftKey] ?? "");
+  const draftKey = activeId ?? NEW_CHAT;
+  const draftText = drafts[draftKey] ?? draftStore.get(draftKey);
 
   const handleDraftChange = useCallback(
     (text: string) => {
       setDrafts((prev) => ({ ...prev, [draftKey]: text }));
-      if (activeId) draftStore.set(activeId, text);
+      draftStore.set(draftKey, text);
     },
-    [activeId, draftKey],
+    [draftKey],
   );
 
   return { draftText, handleDraftChange };

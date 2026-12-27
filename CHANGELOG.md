@@ -29,8 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the Porta server on another one. (#156)
 - Every agent says what it does right now, such as “Codex Thinking…” or “Claude
   Code Needs your answer”, at the top of a chat and below its messages. (#156)
-- A question from Antigravity now also triggers the optional browser
-  notification. (#156)
+- Notifications reach you while Porta is closed or the phone is locked, also on
+  an iPhone or iPad that has Porta on its home screen. They tell you when an
+  agent asks something or has finished, except on a device where you have that
+  chat in front of you. In a chat with Antigravity alone, they are about what you
+  send or answer through Porta. They replace the browser notifications, which
+  needed an open page, so switch them on again in the settings on each device.
+  See [Notifications](docs/pwa.md#notifications). (#67)
 - A chat with Antigravity says when the connection to Porta is lost, and that it
   tries again. The list says why it may be out of date. (#156)
 - The picture viewer has a button to close it. (#156)

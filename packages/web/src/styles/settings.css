@@ -46,6 +46,10 @@
   margin-top: 8px;
 }
 
+.settings-section > .problem {
+  margin: 8px 0;
+}
+
 .settings-row-info {
   flex: 1 1 220px;
   display: flex;
@@ -92,6 +96,7 @@
 .settings-switch {
   position: relative;
   display: inline-flex;
+  flex-shrink: 0;
   width: 42px;
   height: 24px;
 }
@@ -145,6 +150,15 @@
 
 .settings-switch input:disabled + .settings-switch-track {
   opacity: 0.5;
+}
+
+/* A finger needs more room than the switch takes. */
+@media (pointer: coarse) {
+  .settings-switch::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
 }
 
 /* ── How to add a machine ── */

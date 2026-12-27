@@ -114,8 +114,6 @@ export interface ClientSettings {
   defaultModel: string | null;
   /** Planner type used when the user hasn't explicitly picked one per-message. */
   defaultPlannerType: PlannerType;
-  /** Enables browser notifications for run completion and approval requests. */
-  browserNotificationsEnabled: boolean;
   /** Agent for new chats. Without one, the first that is ready. */
   newChatAgent?: AgentRef;
 }

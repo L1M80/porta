@@ -9,6 +9,7 @@ flowchart LR
 
   subgraph Server ["Porta Server (packages/proxy)"]
     Routes --> Hub --> Directory["Environments"]
+    Hub --> Push
     Directory --> Local["Adapters"]
   end
 
@@ -19,6 +20,7 @@ flowchart LR
   Remote -- "authenticated WebSocket" --> Directory
   Local --> Agents["Antigravity, Codex, Claude Code"]
   Remote --> More["Agents there"]
+  Push -- "encrypted" --> Services["Push services of the browsers"]
 ```
 
 These are parts of one program, not services. `src/index.ts` starts either the
@@ -31,9 +33,14 @@ server or, on another machine, only the adapters.
 | Environments | `environments/`               | Make agents on other machines look like local ones.                                 |
 | Hub          | `hub/`                        | Owns the threads: order, participants, who gets to read what, and whose turn it is. |
 | Routes       | `routes/`, `thread-socket.ts` | Deliver threads to clients and take requests from them.                             |
+| Push         | `push/`                       | Sends a notification to every browser that does not show the news already.          |
 
 `ws.ts` and `routes/conversations.ts` serve a chat with Antigravity alone. They use
-the Antigravity adapter's translation, but not the hub.
+the Antigravity adapter's translation, but not the hub. Notifications about such a chat
+come from `push/chat-follower.ts`. It follows a chat after each message and answer that
+Porta passes on. Chats that are at work already, it finds when the server starts and
+when the first browser subscribes. It stops once the agent rests, and nothing waits for
+the user or goes on in the background.
 
 ## Rules
 
@@ -72,10 +79,15 @@ the Antigravity adapter's translation, but not the hub.
   hands them over with the next prompt.
 - **A native session ID is only unique together with its machine and agent.** Use a
   `SessionRef`.
+- **Porta stores nothing about a notification.** While one waits for another try, only
+  the running server knows it. Each time, Porta looks up who wants it, who has the
+  chat in front, and whether it is still news. The page itself answers whether
+  somebody has it in front, because the connection of a sleeping phone still looks
+  open.
 
 `hub/addressing.ts` and `hub/listeners.ts` also run in the browser, because the web app
-tells the user beforehand what the hub is going to do. Keep Node out of them and of
-what they import.
+tells the user beforehand what the hub is going to do. So does `hub/run-outcome.ts`,
+which says how a turn went. Keep Node out of them and of what they import.
 
 ## Contract version
 

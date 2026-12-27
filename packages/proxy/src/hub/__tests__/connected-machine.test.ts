@@ -23,7 +23,7 @@ import {
   type Turn,
 } from "../../environments/__tests__/link-lab.js";
 import { ThreadUnderTest } from "../../testing/hub-harness.js";
-import { ThreadHub } from "../thread-hub.js";
+import { ThreadHub, type ThreadNews } from "../thread-hub.js";
 
 /** How long a run waits for its machine, for the end of a stop, and for its session. */
 const TIMING = { graceMs: 60, cancelMs: 30, busyMs: 20 };
@@ -33,9 +33,13 @@ let agent: DrivenAgent;
 let laptop: Machine;
 let hub: ThreadHub;
 let thread: ThreadUnderTest;
+let news: ThreadNews[];
 
-beforeEach(async () => {
-  lab = await LinkLab.open({ graceMs: TIMING.graceMs });
+beforeEach(() => open(TIMING.graceMs));
+
+async function open(graceMs: number): Promise<void> {
+  lab = await LinkLab.open({ graceMs });
+  news = [];
   agent = new DrivenAgent({ id: "codex", name: "Codex" });
   laptop = await lab.connectMachine("Laptop", [agent]);
   await startHub();
@@ -43,17 +47,20 @@ beforeEach(async () => {
     agents: [{ environmentId: laptop.id, adapterId: "codex" }],
   });
   thread = new ThreadUnderTest(hub, created.id);
-});
+}
 
-afterEach(async () => {
+afterEach(close);
+
+async function close(): Promise<void> {
   hub.stop();
   await lab.close();
-});
+}
 
 async function startHub(): Promise<void> {
   hub = new ThreadHub({
     dataFolder: join(lab.folder, "threads"),
     agents: lab.directory,
+    onNews: (item) => news.push(item),
     timing: {
       cancelMs: TIMING.cancelMs,
       refreshMs: 0,
@@ -279,6 +286,39 @@ describe("a message that waits for a session", () => {
       expect(session.turns).toHaveLength(1);
     },
   );
+});
+
+describe("a restart of Porta while the agent works", () => {
+  it("is no news, because the machine needs a moment to come back", async () => {
+    await close();
+    await open(60_000);
+    const turn = await loseMachine();
+    await restartPorta();
+    await comeBack();
+    turn.finish("Everything is clean.");
+    await thread.settled();
+    expect(news).toMatchObject([
+      { type: "finished", run: { status: "completed" } },
+    ]);
+  });
+
+  it("is news when the machine stays away", async () => {
+    await loseMachine();
+    await restartPorta();
+    await thread.settled();
+    expect(news).toMatchObject([
+      { type: "finished", run: { status: "interrupted" } },
+    ]);
+  });
+
+  it("does not make new work wait for the machine", async () => {
+    await close();
+    await open(60_000);
+    laptop.network.cut();
+    await restartPorta();
+    await thread.ask("Are you there?");
+    expect(run().error?.code).toBe("environment_offline");
+  });
 });
 
 describe("a machine that Porta does not know any more", () => {

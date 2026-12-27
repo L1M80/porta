@@ -1,193 +1,125 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { TranscriptItem } from "../src/contract";
+/**
+ * Notifications in a real browser. The messages come from the DevTools, and
+ * the browser never subscribes at a real push service.
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AppHarness } from "./fixtures/appHarness";
 
-const ORIGIN = "http://127.0.0.1:4173";
+type Page = Awaited<ReturnType<AppHarness["newPage"]>>;
 
-const USER_MESSAGE: TranscriptItem = {
-  kind: "user_message",
-  text: "Notification check",
-};
+const SWITCH = 'input[aria-label="Notifications on this device"]';
+const ENDPOINT = "https://web.push.apple.com/browser-1";
 
-const AGENT_MESSAGE: TranscriptItem = {
-  kind: "agent_message",
-  text: "I finished the requested notification check.",
-};
-
-const WAITING_COMMAND: TranscriptItem = {
-  kind: "command",
-  status: "waiting",
-  command: "pnpm test",
-  approval: {
-    id: "command-1",
-    kind: "command",
-    title: "Run this command?",
-    subject: "pnpm test",
-    options: [
-      { id: "deny", intent: "deny", label: "Deny" },
-      { id: "allow", intent: "allow", label: "Allow" },
-    ],
-  },
-};
-
-async function installNotificationRecorder(
-  page: Awaited<ReturnType<AppHarness["newPage"]>>,
-) {
-  await page.grantPermissions(["notifications"], ORIGIN);
-  await page.evaluate(`(() => {
-    const NativeNotification = window.Notification;
-    const notifications = [];
-
-    function RecordedNotification(title, options) {
-      notifications.push({
-        title,
-        body: options?.body ?? "",
-        tag: options?.tag ?? "",
-        permission: NativeNotification.permission,
-      });
-      return new NativeNotification(title, options);
-    }
-
-    Object.defineProperty(RecordedNotification, "permission", {
-      get: () => NativeNotification.permission,
-    });
-    RecordedNotification.requestPermission = async (callback) => {
-      const permission = NativeNotification.permission;
-      callback?.(permission);
-      return permission;
+/** Keeps the subscription in the browser, as a push service would. */
+const PUSH_SERVICE = `(() => {
+  const json = {
+    endpoint: "${ENDPOINT}",
+    keys: { p256dh: "key", auth: "secret" },
+  };
+  const find = () => {
+    const key = localStorage.getItem("test:subscribed-for");
+    const base64 = key?.replaceAll("-", "+").replaceAll("_", "/");
+    return key && {
+      ...json,
+      options: {
+        applicationServerKey: Uint8Array.from(atob(base64), (char) =>
+          char.charCodeAt(0),
+        ).buffer,
+      },
+      toJSON: () => json,
+      unsubscribe: async () => localStorage.removeItem("test:subscribed-for"),
     };
+  };
+  PushManager.prototype.getSubscription = async () => find();
+  PushManager.prototype.subscribe = async ({ applicationServerKey }) => {
+    localStorage.setItem("test:subscribed-for", applicationServerKey);
+    return find();
+  };
+})()`;
 
-    Object.defineProperty(window, "__portaNotifications", {
-      configurable: true,
-      value: notifications,
-    });
-    Object.defineProperty(window, "Notification", {
-      configurable: true,
-      value: RecordedNotification,
-    });
-  })()`);
-}
+let harness: AppHarness;
+let page: Page;
 
-async function makePageNeedAttention(
-  page: Awaited<ReturnType<AppHarness["newPage"]>>,
-) {
-  await page.evaluate(`(() => {
-    Object.defineProperty(document, "hasFocus", {
-      configurable: true,
-      value: () => false,
-    });
-  })()`);
-}
+beforeAll(async () => {
+  harness = await AppHarness.start();
+  page = await harness.newPage();
+  await page.prepare(PUSH_SERVICE);
+  await page.grantPermissions(["notifications"], harness.url("/"));
+});
 
-async function triggerResumeRefresh(
-  page: Awaited<ReturnType<AppHarness["newPage"]>>,
-) {
-  await page.evaluate(`window.dispatchEvent(new Event("focus"))`);
-}
+afterAll(async () => {
+  await harness?.stop();
+});
 
-describe("browser notifications", () => {
-  let harness: AppHarness | undefined;
-  let page: Awaited<ReturnType<AppHarness["newPage"]>> | null = null;
+beforeEach(() => harness.api.reset());
 
-  beforeAll(async () => {
-    harness = await AppHarness.start();
-  });
+const status = () =>
+  page.evaluate<string>(
+    `document.querySelector(".settings-row-control:has(.settings-switch)")?.textContent`,
+  );
+const shown = () =>
+  page.evaluate<object[]>(
+    `navigator.serviceWorker.ready
+      .then((worker) => worker.getNotifications())
+      .then((all) => all.map(({ title, body }) => ({ title, body })))`,
+  );
 
-  afterAll(async () => {
-    await harness?.stop();
-  });
-
-  beforeEach(async () => {
-    harness!.api.reset();
-    page = await harness!.newPage();
-    await page.navigate(harness!.url("/"));
-    await page.evaluate(`localStorage.removeItem("porta:settings")`);
-  });
-
-  afterEach(async () => {
-    await page?.close();
-    page = null;
-  });
-
-  it("enables browser notifications from Settings", async () => {
-    const app = harness!;
-
-    await page!.navigate(app.url("/porta/settings"));
-    await installNotificationRecorder(page!);
-
-    await page!.click('input[aria-label="Browser Notifications"]');
-
-    await page!.waitFor(
-      `(() => {
-        const raw = localStorage.getItem("porta:settings");
-        return Boolean(raw && JSON.parse(raw).browserNotificationsEnabled === true);
-      })()`,
-      { timeoutMs: 5_000, description: "browser notification setting to save" },
+describe("notifications", () => {
+  it("are switched on and off in the settings", async () => {
+    await page.navigate(harness.url("/porta/settings"));
+    await page.waitFor(
+      `document.querySelector('${SWITCH}')?.disabled === false`,
     );
+    expect(await status()).toBe("Off");
+    await page.click(SWITCH);
+    await expect.poll(status).toBe("On");
+    const subscriber = {
+      endpoint: ENDPOINT,
+      keys: { p256dh: "key", auth: "secret" },
+      page: harness.url("/"),
+    };
+    expect(harness.api.subscribers).toEqual([subscriber]);
 
-    expect(
-      await page!.evaluate<string>(
-        `document.querySelector(".settings-row-control:has(.settings-switch)")?.textContent ?? ""`,
-      ),
-    ).toBe("On");
+    // The server may have lost it. The next visit tells it again.
+    harness.api.subscribers = [];
+    await page.navigate(harness.url("/porta/settings"));
+    await expect.poll(status).toBe("On");
+    expect(harness.api.subscribers).toContainEqual(subscriber);
+
+    await page.click(SWITCH);
+    await expect.poll(status).toBe("Off");
   });
 
-  it("fires a browser notification for new command approval requests", async () => {
-    const app = harness!;
-    app.api.createConversation("conv-notify", {
-      summary: "Notification test",
-      items: [USER_MESSAGE],
+  it("show what the server sends, and lead to its page", async () => {
+    harness.api.createConversation("conv-1", {
+      summary: "Tests",
+      items: [{ kind: "agent_message", text: "All tests pass." }],
     });
+    await page.navigate(harness.url("/porta/settings"));
+    await page.evaluate("window.hasStayed = true");
+    const notification = {
+      title: "Antigravity · Tests",
+      body: "All tests pass.",
+      tag: "porta:conv-1:finished",
+      navigate: harness.url("/porta/conv-1"),
+    };
+    await page.deliverPush({ web_push: 8030, notification });
+    expect(await shown()).toEqual([
+      { title: "Antigravity · Tests", body: "All tests pass." },
+    ]);
 
-    await page!.navigate(app.url("/porta/settings"));
-    await installNotificationRecorder(page!);
-    await page!.click('input[aria-label="Browser Notifications"]');
-
-    await page!.navigate(app.url("/porta/conv-notify"));
-    await installNotificationRecorder(page!);
-    await page!.waitForText("Notification check");
-    await makePageNeedAttention(page!);
-
-    app.api.setConversationItems("conv-notify", [USER_MESSAGE, WAITING_COMMAND]);
-    await triggerResumeRefresh(page!);
-
-    await page!.waitFor(
-      `window.__portaNotifications?.some((notification) =>
-        notification.title === "Porta needs approval" &&
-        notification.body === "pnpm test" &&
-        notification.permission === "granted"
-      )`,
-      { timeoutMs: 10_000, description: "approval notification to fire" },
-    );
-  });
-
-  it("fires a browser notification when a running conversation becomes idle", async () => {
-    const app = harness!;
-    app.api.createConversation("conv-run", {
-      summary: "Run finished test",
-      status: "CASCADE_RUN_STATUS_RUNNING",
-      items: [USER_MESSAGE, AGENT_MESSAGE],
-    });
-
-    await page!.navigate(app.url("/porta/settings"));
-    await installNotificationRecorder(page!);
-    await page!.click('input[aria-label="Browser Notifications"]');
-
-    await page!.navigate(app.url("/porta/conv-run"));
-    await installNotificationRecorder(page!);
-    await page!.waitForText("Notification check");
-    await makePageNeedAttention(page!);
-
-    app.api.setConversationStatus("conv-run", "CASCADE_RUN_STATUS_IDLE");
-    await triggerResumeRefresh(page!);
-
-    await page!.waitFor(
-      `window.__portaNotifications?.some((notification) =>
-        notification.title === "Porta job finished" &&
-        notification.body === "I finished the requested notification check." &&
-        notification.permission === "granted"
-      )`,
-      { timeoutMs: 10_000, description: "run-finished notification to fire" },
-    );
+    const worker = await page.serviceWorker();
+    await worker.evaluate(`(async () => {
+      const [notification] = await registration.getNotifications();
+      const click = new NotificationEvent("notificationclick", { notification });
+      // Only a real click gives more time, and may bring a window to the front.
+      click.waitUntil = (work) => work.catch(() => {});
+      dispatchEvent(click);
+    })()`);
+    await page.waitForPath("/porta/conv-1");
+    await page.waitForText("All tests pass.");
+    expect(await page.evaluate("window.hasStayed")).toBe(true);
+    await expect.poll(shown).toEqual([]);
   });
 });

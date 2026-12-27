@@ -135,7 +135,6 @@ function openThread(
       threadId="th_1"
       directory={{ ...directory, environments }}
       picker={useImagePicker("th_1")}
-      notificationsEnabled={false}
       onMenuToggle={() => {}}
       onChanged={() => {}}
       onDelete={() => {}}

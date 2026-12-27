@@ -1,9 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AntigravityOffError, api, ContractMismatchError } from "../api/client";
+import { reportPresence } from "../api/presence";
 import { CONTRACT_VERSION } from "../contract";
 import { useTranscriptStream } from "../hooks/useTranscriptStream";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
+
+vi.mock("../api/presence");
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -92,15 +95,8 @@ function receive(frame: TranscriptFrame) {
   });
 }
 
-function stream(
-  total = 0,
-  onIdle?: () => void,
-  /** Notifications are on. */
-  keepAliveWhenHidden = false,
-) {
-  return renderHook(() =>
-    useTranscriptStream("cascade-1", total, onIdle, keepAliveWhenHidden),
-  );
+function stream(total = 0, onIdle?: () => void) {
+  return renderHook(() => useTranscriptStream("cascade-1", total, onIdle));
 }
 
 /** Renders the hook and waits until its socket has sent the first message. */
@@ -568,6 +564,19 @@ describe("useTranscriptStream", () => {
       expect(MockWebSocket.instances[0].url.endsWith(path)).toBe(true);
     });
 
+    it("tells the server on each connection whether somebody looks", async () => {
+      vi.spyOn(api, "getItems").mockResolvedValue(page(0, []));
+      await connected();
+      const [first] = MockWebSocket.instances;
+      expect(reportPresence).toHaveBeenLastCalledWith(first);
+
+      changeVisibility(true);
+      changeVisibility(false);
+      await waitFor(() => expect(MockWebSocket.instances).toHaveLength(2));
+      const [, second] = MockWebSocket.instances;
+      expect(reportPresence).toHaveBeenLastCalledWith(second);
+    });
+
     it("reconnects on resume even when the conversation is idle", async () => {
       const getItems = vi.spyOn(api, "getItems").mockResolvedValue(page(0, []));
       await connected();
@@ -663,27 +672,6 @@ describe("useTranscriptStream", () => {
       await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(texts(result.current.items)).toEqual(["0", "1", "2"]);
       expect(MockWebSocket.instances).toHaveLength(2);
-    });
-
-    it("does not say on resume what went wrong while nobody looked", async () => {
-      const getItems = vi
-        .spyOn(api, "getItems")
-        .mockResolvedValue(page(0, range(0, 2)));
-      vi.spyOn(console, "error").mockImplementation(() => {});
-      const { result } = await connected(2, undefined, true);
-
-      vi.useFakeTimers();
-      getItems.mockRejectedValue(new Error("offline"));
-      changeVisibility(true);
-      drop();
-      await act(() => vi.advanceTimersByTimeAsync(20_000));
-      expect(getItems.mock.calls.length).toBeGreaterThan(3);
-
-      getItems.mockResolvedValue(page(0, range(0, 3)));
-      changeVisibility(false);
-      expect(result.current.loadFailed).toBe(false);
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      expect(texts(result.current.items)).toEqual(["0", "1", "2"]);
     });
   });
 

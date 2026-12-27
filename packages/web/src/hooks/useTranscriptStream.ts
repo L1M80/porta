@@ -5,6 +5,7 @@ import {
   ContractMismatchError,
   webSocketUrl,
 } from "../api/client";
+import { reportPresence } from "../api/presence";
 import { CONTRACT_VERSION } from "../contract";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
 import { describeRetry, retryPause } from "../utils/retry";
@@ -138,7 +139,6 @@ export function useTranscriptStream(
   cascadeId: string,
   totalStepCount?: number,
   onIdleTransition?: () => void,
-  keepAliveWhenHidden = false,
 ): TranscriptStream {
   const [loaded, setLoaded] = useState(() => readCachedWindow(cascadeId));
   const [loading, setLoading] = useState(loaded.items.length === 0);
@@ -204,18 +204,17 @@ export function useTranscriptStream(
   const retryLater = useCallback(
     (retry: () => void) => {
       const gen = genRef.current;
-      const isAsleep = () => document.hidden && !keepAliveWhenHidden;
-      if (isAsleep()) return;
+      if (document.hidden) return;
 
       clearReconnectTimer();
       reconnectTimerRef.current = setTimeout(() => {
         reconnectTimerRef.current = null;
         if (!mountedRef.current || gen !== genRef.current) return;
-        if (!isAsleep() && !isAlive(wsRef.current)) retry();
+        if (!document.hidden && !isAlive(wsRef.current)) retry();
       }, retryPause(failedRef.current));
       failedRef.current += 1;
     },
-    [clearReconnectTimer, keepAliveWhenHidden],
+    [clearReconnectTimer],
   );
 
   /** Returns whether another try can help. */
@@ -272,6 +271,7 @@ export function useTranscriptStream(
       try {
         const ws = new WebSocket(url);
         wsRef.current = ws;
+        reportPresence(ws);
 
         ws.onopen = () => {
           if (
@@ -444,7 +444,6 @@ export function useTranscriptStream(
       if (!document.hidden) return;
       // After the break, nobody knows yet whether the line is still down.
       if (loadedRef.current.items.length > 0) setProblem(undefined);
-      if (keepAliveWhenHidden) return;
 
       reportRunning(false);
       closeSocket();
@@ -454,7 +453,7 @@ export function useTranscriptStream(
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [closeSocket, keepAliveWhenHidden, reportRunning]);
+  }, [closeSocket, reportRunning]);
 
   // ── Lazy load older items ──
   const loadOlder = useCallback(async (): Promise<number> => {

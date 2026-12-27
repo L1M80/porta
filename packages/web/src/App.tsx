@@ -25,6 +25,7 @@ import { useImagePicker } from "./hooks/useImagePicker";
 import { useClientSettings } from "./hooks/useClientSettings";
 import { useModelChoice } from "./hooks/useModelChoice";
 import { useNewChatAgent } from "./hooks/useNewChatAgent";
+import { useNotificationClicks } from "./hooks/useNotificationClicks";
 import { api } from "./api/client";
 import {
   chatOutbox,
@@ -52,6 +53,7 @@ import type { NativeSession, ThreadSummary } from "./contract";
 import type { HealthResponse } from "./types";
 
 export default function App() {
+  useNotificationClicks();
   return (
     <Routes>
       <Route path="/" element={<ChatView />} />
@@ -325,7 +327,6 @@ function ChatView() {
 
   // ── The open page ──
   const onMenuToggle = () => setSidebarOpen(true);
-  const notificationsEnabled = settings.browserNotificationsEnabled;
 
   /** The way to the other agents. */
   const headerButton = (conversationId: string) => {
@@ -378,7 +379,6 @@ function ChatView() {
           project={openProject}
           directory={directory}
           picker={picker}
-          notificationsEnabled={notificationsEnabled}
           startsWithInvite={startsWithInvite}
           onMenuToggle={onMenuToggle}
           onChanged={refreshThreads}
@@ -413,7 +413,6 @@ function ChatView() {
           project={openProject}
           unavailable={antigravityProblem}
           {...composer}
-          notificationsEnabled={notificationsEnabled}
           onMenuToggle={onMenuToggle}
           onChanged={refresh}
         >
