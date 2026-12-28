@@ -132,6 +132,27 @@ describe("ConversationMessageTracker", () => {
     expect(idAfter(72)).toBeUndefined();
   });
 
+  it("knows a message until its day is over, or it is undone", () => {
+    const tracker = new ConversationMessageTracker();
+    const DAY = 24 * 60 * 60 * 1000;
+    const knows = (id: string, now: number) =>
+      tracker.hasMessage("conv-1", id, now);
+    expect(knows("opt-1", 0)).toBe(false);
+
+    tracker.trackPendingMessage("conv-1", "opt-1", 5, 0);
+    expect(knows("opt-1", 0)).toBe(true);
+    expect(knows("opt-2", 0)).toBe(false);
+    expect(tracker.hasMessage("conv-2", "opt-1", 0)).toBe(false);
+    expect(knows("opt-1", DAY)).toBe(false);
+
+    tracker.trackPendingMessage("conv-1", "opt-2", 5, DAY);
+    const step = { type: "CORTEX_STEP_TYPE_USER_INPUT" };
+    tracker.annotateSteps("conv-1", 5, [step], DAY + 1);
+    expect(knows("opt-2", DAY + 1)).toBe(true);
+    tracker.expectMessage("conv-1", 5, DAY + 2);
+    expect(knows("opt-2", DAY + 2)).toBe(false);
+  });
+
   it("does not annotate corrupted placeholder user steps", () => {
     const tracker = new ConversationMessageTracker();
     tracker.trackPendingMessage("conv-1", "opt-1", 7, 1_000);

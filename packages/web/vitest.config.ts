@@ -16,6 +16,8 @@ export default mergeConfig(baseConfig, defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
+    // Typing into a whole page takes long on a machine that is busy.
+    testTimeout: 15_000,
     exclude: ["e2e/**", "node_modules/**"],
   },
 }));

@@ -263,6 +263,65 @@ describe("accessGate", () => {
     expect(downstream).not.toHaveBeenCalled();
   });
 
+  it("leaves the check of another machine's token to the proxy", () => {
+    const { httpServer } = configureGate({ enabled: true, token: "secret" });
+    const downstream = vi.fn<UpgradeListener>();
+    httpServer.on("upgrade", downstream);
+
+    const machine = socket();
+    httpServer.emit(
+      "upgrade",
+      request("/api/environments/connect?name=laptop"),
+      machine.value,
+    );
+    expect(machine.write).not.toHaveBeenCalled();
+    expect(downstream).toHaveBeenCalledOnce();
+    downstream.mockClear();
+
+    for (const url of [
+      "/api/environments/connect/",
+      "/api/environments/connect/../../stream",
+      "/api/environments",
+      "/api/stream?/api/environments/connect",
+      "//api/environments/connect",
+    ]) {
+      const other = socket();
+      httpServer.emit("upgrade", request(url), other.value);
+      expect(other.write).toHaveBeenCalledWith(
+        "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n",
+      );
+      expect(other.destroy).toHaveBeenCalledOnce();
+    }
+    expect(downstream).not.toHaveBeenCalled();
+  });
+
+  it("lets a machine use its address only for the connection itself", () => {
+    const { getMiddleware } = configureGate({ enabled: true, token: "secret" });
+    const { res } = response();
+    const next = vi.fn();
+
+    getMiddleware()(request("/api/environments/connect"), res, next);
+
+    expect(res.statusCode).toBe(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("refuses machines too while no token is configured", () => {
+    const { httpServer } = configureGate({ enabled: true, token: "" });
+    const downstream = vi.fn<UpgradeListener>();
+    httpServer.on("upgrade", downstream);
+    const machine = socket();
+
+    httpServer.emit(
+      "upgrade",
+      request("/api/environments/connect"),
+      machine.value,
+    );
+
+    expect(machine.destroy).toHaveBeenCalledOnce();
+    expect(downstream).not.toHaveBeenCalled();
+  });
+
   it("rejects a malformed cookie during a raw WebSocket upgrade without throwing", () => {
     const { httpServer } = configureGate({
       enabled: true,

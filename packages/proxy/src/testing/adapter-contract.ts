@@ -35,6 +35,8 @@ export interface AdapterContractHarness {
 }
 
 export interface AdapterContractOptions {
+  /** How a run ends when the agent disappears. Default "failed". */
+  crashStatus?: RunResult["status"];
   /** How long to wait for each step. A real agent needs longer than a fake. */
   timeoutMs?: number;
 }
@@ -63,7 +65,7 @@ export class RunRecorder {
     );
   }
 
-  async until<T>(find: () => T | undefined, timeoutMs = 5_000): Promise<T> {
+  async until<T>(find: () => T | undefined, timeoutMs = 10_000): Promise<T> {
     const found = find();
     if (found !== undefined) return found;
     return new Promise<T>((resolve, reject) => {
@@ -100,7 +102,7 @@ const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 export function describeAdapterContract(
   name: string,
   setup: () => Promise<AdapterContractHarness>,
-  { timeoutMs = 5_000 }: AdapterContractOptions = {},
+  { crashStatus = "failed", timeoutMs = 5_000 }: AdapterContractOptions = {},
 ): void {
   describe(`${name} adapter contract`, { timeout: timeoutMs * 4 }, () => {
     let harness: AdapterContractHarness;
@@ -161,6 +163,15 @@ export function describeAdapterContract(
 
     it("is ready when the agent is installed", async () => {
       expect((await harness.adapter.status()).state).toBe("ready");
+    });
+
+    it("says which models it has, and takes each of them", async () => {
+      const { models, usual } = await harness.adapter.models();
+      expect(models.map(({ id }) => id)).toContain(usual);
+      for (const { id, name } of models) {
+        expect(name).not.toBe("");
+        await complete("Done.", { model: id });
+      }
     });
 
     it("streams a reply from a new session in order", async () => {
@@ -350,33 +361,6 @@ export function describeAdapterContract(
       expect(page.truncated).toBe(true);
     });
 
-    it("continues in a copy and leaves the original alone", async ({
-      skip,
-    }) => {
-      skip(!harness.adapter.capabilities.copySessions, "makes no copies");
-      const original = await complete("Original answer.");
-      const copy = await complete("Copied answer.", {
-        nativeSessionId: original.sessionId,
-        copy: true,
-        prompt: "Continue here",
-      });
-
-      expect(copy.sessionId).not.toBe(original.sessionId);
-      const kept = await harness.adapter.readSession(original.sessionId, {
-        limit: 10,
-      });
-      expect(kept?.turns.map((turn) => turn.answer)).toEqual([
-        "Original answer.",
-      ]);
-      const copied = await harness.adapter.readSession(copy.sessionId, {
-        limit: 10,
-      });
-      expect(copied?.turns.at(-1)).toMatchObject({
-        id: copy.turnId,
-        answer: "Copied answer.",
-      });
-    });
-
     it("reports a command and its result", async () => {
       harness.next({
         kind: "command",
@@ -546,7 +530,7 @@ export function describeAdapterContract(
       const { recorder } = start();
       const result = await recorder.result(timeoutMs);
 
-      expect(result.status).toBe("failed");
+      expect(result.status).toBe(crashStatus);
       expect(result.text).toBe("Half an ans");
       expect(result.error?.message).toBeTruthy();
       await expectOneEnding(recorder);

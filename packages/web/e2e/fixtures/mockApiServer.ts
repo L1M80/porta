@@ -1,10 +1,10 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { DEFAULT_MODEL } from "../../src/constants";
 import { CONTRACT_VERSION } from "../../src/contract";
 import type {
   RespondToConversationApproval,
+  SubscribeRequest,
   TranscriptItem,
   TranscriptPage,
 } from "../../src/contract";
@@ -18,6 +18,9 @@ interface ConversationState {
   workspaceUri: string;
   items: TranscriptItem[];
 }
+
+/** Browsers subscribe for it. Nobody has the other half. */
+const PUSH_KEY = `B${"-_".repeat(42)}wA`;
 
 function nowIso() {
   return new Date().toISOString();
@@ -47,6 +50,8 @@ function sendJson(
 export class MockApiServer {
   /** The answers to requests that the app has sent. */
   answers: RespondToConversationApproval[] = [];
+  /** The browsers that want notifications, each time they say so. */
+  subscribers: SubscribeRequest[] = [];
   /** False makes this a server from before the contract. */
   servesItems = true;
   private readonly server;
@@ -86,6 +91,7 @@ export class MockApiServer {
 
   reset() {
     this.answers = [];
+    this.subscribers = [];
     this.servesItems = true;
     this.conversations.clear();
     this.nextConversationNumber = 1;
@@ -193,15 +199,35 @@ export class MockApiServer {
           clientModelConfigs: [
             {
               label: "Mock Default",
-              modelOrAlias: { model: DEFAULT_MODEL },
+              modelOrAlias: { model: "mock-default" },
               supportsImages: true,
               isRecommended: true,
             },
           ],
           defaultOverrideModelConfig: {
-            modelOrAlias: { model: DEFAULT_MODEL },
+            modelOrAlias: { model: "mock-default" },
           },
         });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/push") {
+        sendJson(res, 200, { publicKey: PUSH_KEY });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/unsubscribe") {
+        const { endpoint } = await readJson<{ endpoint: string }>(req);
+        this.subscribers = this.subscribers.filter(
+          (one) => one.endpoint !== endpoint,
+        );
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/subscribe") {
+        this.subscribers.push(await readJson<SubscribeRequest>(req));
+        sendJson(res, 200, { ok: true });
         return;
       }
 
@@ -248,7 +274,13 @@ export class MockApiServer {
       }
 
       const itemsMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/items$/);
-      if (method === "GET" && itemsMatch && this.servesItems) {
+      if (method === "GET" && itemsMatch && !this.servesItems) {
+        // A server that does not know the path answers in plain text.
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("404 Not Found");
+        return;
+      }
+      if (method === "GET" && itemsMatch) {
         const conversation = this.conversations.get(itemsMatch[1]);
         if (!conversation) {
           sendJson(res, 404, { error: "Conversation not found" });

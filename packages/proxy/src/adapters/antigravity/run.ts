@@ -29,7 +29,12 @@ import {
   prepareMessage,
   startConversation,
 } from "./conversations.js";
-import { explain, isUnreachable, stillWorking } from "./errors.js";
+import {
+  connectionLost,
+  explain,
+  isUnreachable,
+  stillWorking,
+} from "./errors.js";
 import { readSession, readSteps } from "./sessions.js";
 import {
   followSteps,
@@ -146,12 +151,6 @@ export class AntigravityRun implements AdapterRun {
 
   private async send(request: RunRequest): Promise<void> {
     if (this.emitter.finished) return;
-    if (request.copy) {
-      throw new AdapterError(
-        "agent_error",
-        "Antigravity cannot continue in a copy of a conversation. Start a new one.",
-      );
-    }
     const { nativeSessionId, cwd: folder } = request;
     const id = nativeSessionId ?? (await startIn(folder));
 
@@ -383,7 +382,7 @@ export class AntigravityRun implements AdapterRun {
           await this.interrupt(outcome.status === "running");
         return;
       }
-      this.report.update(turn);
+      this.report.update(turn, outcome.status === "completed");
       this.finish(this.resultOf(outcome));
     } finally {
       this.isChecking = false;
@@ -475,11 +474,17 @@ export class AntigravityRun implements AdapterRun {
 
   private fail(err: unknown): void {
     if (this.isCanceled && this.turnId) return this.giveUp();
-    this.finish({
-      status: "failed",
-      text: this.emitter.draft,
-      error: toRunError(explain(err)),
-    });
+    const text = this.emitter.draft;
+    const error = toRunError(explain(err));
+    // Without the Language Server of the agent, another one may still answer.
+    // It does not know the conversation.
+    const isAway =
+      error.code === "agent_unavailable" || error.code === "session_not_found";
+    if (this.turnId && isAway) {
+      const lost = toRunError(connectionLost());
+      return this.finish({ status: "interrupted", text, error: lost });
+    }
+    this.finish({ status: "failed", text, error });
   }
 
   /** The agent was told to stop, but it may go on all the same. */

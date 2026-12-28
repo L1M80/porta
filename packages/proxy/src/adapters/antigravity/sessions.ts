@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import type { ProjectRef } from "../../contract/index.js";
-import { getPrimaryWorkspaceUri } from "../../metadata.js";
+import { KNOWN_APP_DATA_DIRS, getPrimaryWorkspaceUri } from "../../metadata.js";
 import {
   discovery,
   normalizeWorkspaceId,
@@ -30,8 +30,13 @@ import {
   fetchTrajectory,
   useOwnWindow,
 } from "./conversations.js";
-import { MAX_CONVERSATIONS, findOnDisk, loadFromDisk } from "./disk.js";
-import { NOT_RUNNING, noAnswer, sessionGone } from "./errors.js";
+import {
+  MAX_CONVERSATIONS,
+  findOnDisk,
+  isLoading,
+  loadFromDisk,
+} from "./disk.js";
+import { NOT_RUNNING, appClosed, noAnswer, sessionGone } from "./errors.js";
 import { projectFromUri } from "./folders.js";
 import type { NativeStep } from "./steps.js";
 import { readStepPage } from "./transcript.js";
@@ -86,7 +91,8 @@ export async function listSessions({
 }: SessionQuery): Promise<SessionPage> {
   const wanted = text?.trim() ?? "";
   let loaded = await fetchLoaded();
-  if (await loadRecent(loaded)) loaded = await fetchLoaded();
+  const { hasNew, leftOut } = await loadRecent(loaded);
+  if (hasNew) loaded = await fetchLoaded();
   const sessions = [...loaded]
     .filter(([, { summary, isOpen }]) => isOpen && !isBlank(summary))
     .map(([id, { summary }]) => toSession(id, summary))
@@ -96,33 +102,48 @@ export async function listSessions({
         hasInName(session, wanted),
     )
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // A plain list does not say this, because no search finds them either.
+  const isIncomplete = !!wanted && leftOut.some((id) => !loaded.has(id));
   return {
     sessions: sessions.slice(0, limit),
-    truncated: sessions.length > limit,
+    truncated: sessions.length > limit || isIncomplete,
   };
 }
 
-/** Loads the latest conversations that are only on disk. */
-async function loadRecent(loaded: Map<string, Loaded>): Promise<boolean> {
+/**
+ * Loads the latest conversations that are only on disk. Leaves out older ones,
+ * and those that take too long.
+ */
+async function loadRecent(
+  loaded: Map<string, Loaded>,
+): Promise<{ hasNew: boolean; leftOut: string[] }> {
   const instances = await discovery.getInstances();
   const onDisk = await findOnDisk(instances.map((one) => one.appDataDir));
   const times = new Map(onDisk.map(({ id, mtime }) => [id, mtime]));
   for (const [id, { summary }] of loaded) {
     times.set(id, isoTime(summary.lastModifiedTime) ?? "");
   }
-  const missing = [...times]
+  const ids = [...times]
     .sort(([, a], [, b]) => b.localeCompare(a))
-    .slice(0, MAX_CONVERSATIONS)
-    .flatMap(([id]) => (loaded.has(id) ? [] : [id]));
-  const work = loadFromDisk(missing, instances);
-  return (await withTimeout(work, LOADING_MS).catch(() => 1)) > 0;
+    .map(([id]) => id);
+  const isMissing = (id: string) => !loaded.has(id);
+  const recent = ids.slice(0, MAX_CONVERSATIONS).filter(isMissing);
+  const older = ids.slice(MAX_CONVERSATIONS).filter(isMissing);
+  const work = loadFromDisk(recent, instances);
+  const added = await withTimeout(work, LOADING_MS).catch(() => 1);
+  return {
+    hasNew: added > 0,
+    leftOut: [...recent.filter(isLoading), ...older],
+  };
 }
 
 /**
  * What the Language Servers have in memory, by conversation ID. Several can
  * know the same conversation, and the one with the most steps is up to date.
  */
-async function fetchLoaded(isRetry = false): Promise<Map<string, Loaded>> {
+export async function fetchLoaded(
+  isRetry = false,
+): Promise<Map<string, Loaded>> {
   const instances = await discovery.getInstances();
   if (instances.length === 0) {
     throw new AdapterError("agent_unavailable", NOT_RUNNING);
@@ -164,6 +185,21 @@ async function fetchLoaded(isRetry = false): Promise<Map<string, Loaded>> {
     return fetchLoaded(true);
   }
   return merged;
+}
+
+/** Undefined when no Language Server has the conversation in memory. */
+export async function findSummary(
+  id: string,
+): Promise<AdapterSession | undefined> {
+  const loaded = (await fetchLoaded()).get(id);
+  return loaded && toSession(id, loaded.summary);
+}
+
+/** The conversations in which an agent is at work right now. */
+export async function findRunning(): Promise<string[]> {
+  return [...(await fetchLoaded())].flatMap(([id, { summary }]) =>
+    summary.status === RUN_STATUS.RUNNING ? [id] : [],
+  );
 }
 
 /** Without a title and without steps, there is nothing to recognize or continue. */
@@ -245,6 +281,7 @@ export async function readSession(
     },
     turns: limitImages(turns, withImages),
     truncated: all.length > limit,
+    ...(isAtWork ? { isInUse: true } : {}),
     revision,
   };
 }
@@ -277,7 +314,17 @@ async function loadConversation(
   const loaded = (await fetchLoaded()).get(id);
   if (loaded) return loaded;
   if (trajectory?.numTotalSteps) return { summary: {} };
-  throw sessionGone();
+  throw (await isInClosedApp(id)) ? appClosed() : sessionGone();
+}
+
+/** Antigravity and Antigravity IDE cannot read each other's conversations. */
+async function isInClosedApp(id: string): Promise<boolean> {
+  const instances = await discovery.getInstances();
+  const running = new Set(instances.map(({ appDataDir }) => appDataDir));
+  const closed = KNOWN_APP_DATA_DIRS.filter((app) => !running.has(app));
+  // Without a name, the running one can be any of them.
+  if (running.has(undefined) || closed.length === 0) return false;
+  return (await findOnDisk(closed)).some((one) => one.id === id);
 }
 
 /** The steps from `start` up to `end`, or fewer when some were undone. */

@@ -134,7 +134,7 @@ describe("starting a conversation", () => {
   });
 
   it("never grants access to files in advance", async () => {
-    expect(porta.adapter.capabilities.accessLevels).toBe(false);
+    expect(porta.adapter.capabilities.accessLevels).toEqual([]);
     await play(reply("Done."), { access: "edit" });
     for (const method of ["StartCascade", "SendUserCascadeMessage"]) {
       expect(bodyOf(method).metadata).toEqual({
@@ -143,6 +143,16 @@ describe("starting a conversation", () => {
         extensionVersion: expect.any(String),
       });
     }
+  });
+
+  it("lists the models by the names that Antigravity shows", async () => {
+    expect(await porta.adapter.models()).toEqual({
+      models: [
+        { id: "Small", name: "Small" },
+        { id: "Large", name: "Large" },
+      ],
+      usual: "Large",
+    });
   });
 
   it.each([
@@ -197,13 +207,6 @@ describe("starting a conversation", () => {
     );
     const { recorder } = start({ nativeSessionId: randomUUID() });
     expect((await recorder.result()).error).toEqual(reason);
-  });
-
-  it("does not make copies", async () => {
-    const { nativeSessionId } = await play(reply("One."));
-    const { recorder } = start({ nativeSessionId, copy: true });
-    expect((await recorder.result()).error?.message).toContain("copy");
-    expect(porta.prompts()).toHaveLength(1);
   });
 
   it("can be canceled before anything was sent", async () => {
@@ -289,6 +292,9 @@ describe("a message that is canceled before it goes out", () => {
 });
 
 describe("a conversation that is in use", () => {
+  const isInUse = async (nativeSessionId: string) =>
+    (await porta.adapter.readSession(nativeSessionId, { limit: 1 }))!.isInUse;
+
   it("is left alone while the agent works for somebody else", async () => {
     const { nativeSessionId } = await play(reply("One."));
     porta.next(hang("Working"));
@@ -299,6 +305,7 @@ describe("a conversation that is in use", () => {
     const { recorder } = start({ nativeSessionId });
     expect((await recorder.result()).error?.code).toBe("session_busy");
     expect(porta.prompts()).toHaveLength(2);
+    expect(await isInUse(nativeSessionId)).toBe(true);
   });
 
   it("is left alone while it waits for the human there", async () => {
@@ -311,6 +318,7 @@ describe("a conversation that is in use", () => {
     );
     const { recorder } = start({ nativeSessionId });
     expect((await recorder.result()).error?.code).toBe("session_busy");
+    expect(await isInUse(nativeSessionId)).toBe(true);
   });
 
   it("is left alone right after somebody wrote there", async () => {
@@ -324,6 +332,8 @@ describe("a conversation that is in use", () => {
       limit: 1,
     });
     expect(history?.turns[0].status).toBe("running");
+    // Only the time ends that. So nobody may wait for news of it.
+    expect(history?.isInUse).toBeUndefined();
   });
 
   it("takes only one of two messages that come at the same time", async () => {
@@ -548,12 +558,51 @@ describe("the window of the project", () => {
     ]);
   });
 
+  it("has to be open in the app that has the conversation", async () => {
+    // Antigravity IDE cannot read what the hub of Antigravity has.
+    const ide = await porta.addServer("/work/docs", {
+      appDataDir: "antigravity-ide",
+    });
+    const hub = await porta.addServer("/work/site", { isHub: true });
+    const { id } = ide.addConversation(inApp());
+    const { recorder } = start({ nativeSessionId: id });
+    expect((await recorder.result()).error).toMatchObject({
+      message: expect.stringContaining("Open the project in Antigravity"),
+    });
+    expect([...ide.prompts, ...hub.prompts]).toEqual([]);
+  });
+
+  it("cannot be found while the app that has the conversation is closed", async () => {
+    await porta.addServer("/work/site", { isHub: true });
+    const goOn = async (app: string) => {
+      const { id } = porta.putOnDisk(inApp(), app);
+      return (await start({ nativeSessionId: id }).recorder.result()).error;
+    };
+    expect(await goOn("antigravity-ide")).toMatchObject({
+      code: "agent_unavailable",
+      message: expect.stringContaining("is not running on this machine"),
+    });
+    // The hub is running, so this one is damaged.
+    expect(await goOn("antigravity")).toMatchObject({
+      code: "session_not_found",
+    });
+  });
+
   it("starts a conversation even if there are several hubs", async () => {
     await porta.addServer("/work/site", { isHub: true });
     const own = await porta.addServer("/work/app", { isHub: true });
     const { recorder } = start({ cwd: "/work/app" });
     expect((await recorder.result()).status).toBe("completed");
     expect(own.prompts).toHaveLength(1);
+  });
+
+  it("starts a conversation in the hub, not in a window without a project", async () => {
+    const window = await porta.addServer("/work/docs", { workspaceUris: [] });
+    const hub = await porta.addServer("/work/site", { isHub: true });
+    const { recorder } = start({ cwd: "/work/app" });
+    expect((await recorder.result()).status).toBe("completed");
+    expect(hub.prompts).toHaveLength(1);
+    expect(window.prompts).toEqual([]);
   });
 
   it("is the one that has the conversation when there are two", async () => {
@@ -579,6 +628,7 @@ describe("the work of the agent", () => {
         plannerResponse: {
           modifiedResponse: "I look at the file first.",
           thinking: "Where is it?",
+          thinkingDuration: "1.5s",
         },
       });
       await agent.pause();
@@ -625,9 +675,11 @@ describe("the work of the agent", () => {
           kind: "agent_message",
           text: "I look at the file first.",
           reasoning: "Where is it?",
+          reasoningDuration: "1.5s",
+          plan: "Where is it?",
         },
       ],
-      ["step-2", { kind: "tool", summary: "Viewed **a.ts**" }],
+      ["step-2", { kind: "tool", summary: "Viewed **a\\.ts**" }],
       ["step-3", { kind: "tool", summary: "Searched the docs" }],
       ["step-4", { kind: "command", command: "make", status: "done" }],
     ]);
@@ -685,6 +737,73 @@ describe("the work of the agent", () => {
     ]);
   });
 
+  /** Words that come with a tool, or before one. */
+  const interim = (text: string, name = "run_command"): NativeStep => ({
+    ...answer(text),
+    plannerResponse: { modifiedResponse: text, toolCalls: [{ name }] },
+  });
+
+  it("has what the agent writes on the way as a step, not as its answer", async () => {
+    porta.next(async (agent) => {
+      const write = agent.add({
+        ...interim("I look "),
+        status: STATUS.generating,
+      });
+      await writing(recorder, "I look ");
+      write(answer("I look first."));
+      await writing(recorder, "I look first.");
+      const update = agent.add({
+        type: STEP.command,
+        status: STATUS.running,
+        runCommand: { commandLine: "ls" },
+      });
+      await writing(recorder, "");
+      update({ status: STATUS.done });
+      await agent.say("It is fine.");
+    });
+    const { recorder } = start();
+    expect((await recorder.result()).text).toBe("It is fine.");
+    expect(recorder.of("activity").map(({ id, item }) => [id, item])).toEqual([
+      ["step-1", expect.objectContaining({ text: "I look first." })],
+      ["step-2", expect.objectContaining({ status: "running" })],
+      ["step-2", expect.objectContaining({ status: "done" })],
+    ]);
+  });
+
+  it("does not make an answer of it when somebody stops the agent", async () => {
+    porta.next(async (agent) => {
+      agent.add(interim("I look first."));
+      await agent.pause(60_000);
+    });
+    const { run, recorder } = start();
+    await recorder.until(() => recorder.of("activity")[0]);
+    await run.cancel();
+    expect(await recorder.result()).toEqual({ status: "canceled", text: "" });
+  });
+
+  it("keeps the last words as the answer, even if they came with a tool", async () => {
+    const { result } = await play(async (agent) => {
+      agent.add(interim("It is fine.", "update_steps"));
+      agent.add({ type: STEP.response, status: STATUS.done });
+    });
+    expect(result).toEqual({ status: "completed", text: "It is fine." });
+  });
+
+  it("does not take away the answer when nothing to show follows, or an error", async () => {
+    const { recorder, result } = await play(async (agent) => {
+      agent.add(answer("It is fine."));
+      agent.add({ type: "CORTEX_STEP_TYPE_CHECKPOINT", status: STATUS.done });
+      await agent.pause();
+      agent.add({
+        type: "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+        status: STATUS.done,
+        errorMessage: { error: { userErrorMessage: "Overloaded" } },
+      });
+    });
+    expect(result).toMatchObject({ status: "failed", text: "It is fine." });
+    expect(recorder.of("draft")).toHaveLength(1);
+  });
+
   it("is followed over more steps than one look at them shows", async () => {
     const { recorder, result } = await play(async (agent) => {
       for (let count = 0; count < 60; count++) {
@@ -702,7 +821,7 @@ describe("the work of the agent", () => {
       .of("activity")
       .map(({ item }) => (item.kind === "tool" ? item.summary : ""));
     expect(shown).toEqual(
-      Array.from({ length: 60 }, (_, count) => `Viewed **${count}.ts**`),
+      Array.from({ length: 60 }, (_, count) => `Viewed **${count}\\.ts**`),
     );
   });
 
@@ -836,7 +955,17 @@ describe("a request of the agent", () => {
   });
 
   it("closes with the answer that arrived although its receipt was lost", async () => {
-    porta.next(askCommand);
+    let goOn = () => {};
+    const waiting = new Promise<void>((resolve) => (goOn = resolve));
+    porta.next(async (agent) => {
+      const { update } = await agent.ask({
+        type: STEP.command,
+        runCommand: { proposedCommandLine: "make" },
+      });
+      update({ status: STATUS.done });
+      await waiting;
+      await agent.say("Built it.");
+    });
     const { run, recorder } = start();
     const { id } = await recorder.approval();
     const conversation = conversationOf(recorder);
@@ -852,6 +981,7 @@ describe("a request of the agent", () => {
     await expect(run.respond(id, { optionId: "allow" })).rejects.toMatchObject({
       code: "agent_unavailable",
     });
+    goOn();
     expect((await recorder.result()).text).toBe("Built it.");
     expect(recorder.of("approval_closed")).toEqual([
       {
@@ -1013,8 +1143,8 @@ describe("a request of the agent", () => {
     });
     const { recorder } = start();
     expect(await recorder.approval()).toMatchObject({
+      title: "Antigravity is waiting for your answer:",
       subject,
-      detail: expect.stringContaining("Give it in Antigravity."),
       options: [],
     });
     porta.server.answer(conversationOf(recorder).id, {});
@@ -1356,6 +1486,28 @@ describe("the end of a run", () => {
     });
     expect(result.status).toBe("failed");
     expect(result.error?.message).toContain(message);
+  });
+
+  it("says once why an answer breaks off, and keeps what there is", async () => {
+    const { recorder, result } = await play(async (agent) => {
+      agent.add({
+        type: STEP.response,
+        status: STATUS.failed,
+        plannerResponse: {
+          modifiedResponse: "Half an ans",
+          thinking: "Let me see.",
+        },
+        error: { userErrorMessage: "Overloaded" },
+      });
+    });
+    expect(result).toEqual({
+      status: "failed",
+      text: "Half an ans",
+      error: { code: "agent_error", message: "Overloaded" },
+    });
+    expect(recorder.of("activity").map(({ item }) => item)).toEqual([
+      expect.not.objectContaining({ error: expect.anything() }),
+    ]);
   });
 
   it("goes on after a tool that failed", async () => {
@@ -1712,10 +1864,30 @@ describe("a Language Server that goes away", () => {
     const { recorder } = start();
     await recorder.until(() => recorder.of("activity")[0]);
     await porta.server.stop();
-    expect((await recorder.result()).status).toBe("failed");
+    expect((await recorder.result()).status).toBe("interrupted");
     expect(recorder.of("activity").at(-1)?.item).toMatchObject({
       command: "make",
       status: "interrupted",
+    });
+  });
+
+  it.each([
+    ["no other one", false],
+    ["another one, which does not know the conversation", true],
+  ])("leaves open how the turn ended (%s)", async (_case, hasOther) => {
+    if (hasOther) await porta.addServer("/work/app");
+    porta.next(hang("Half an ans"));
+    const { recorder } = start();
+    await writing(recorder, "Half an ans");
+    await porta.server.stop();
+    expect(await recorder.result()).toEqual({
+      status: "interrupted",
+      text: "Half an ans",
+      error: {
+        code: "connection_lost",
+        message:
+          "Porta lost the connection to Antigravity while it was working. Check what it did before you try again.",
+      },
     });
   });
 
@@ -2008,6 +2180,59 @@ describe("listing conversations", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
     expect(await titles()).toEqual(["Opened"]);
     expect(attempts()).toBe(2);
+  });
+
+  describe("that are too old or too slow to load", () => {
+    const search = (text: string) =>
+      porta.adapter.listSessions({ limit: 20, text });
+    const putOnDisk = (title: string, day = 1) =>
+      porta.putOnDisk({
+        title,
+        steps: [user("Hello")],
+        lastModifiedTime: new Date(Date.UTC(2026, 0, day)).toISOString(),
+      });
+
+    it("says that it did not search the oldest ones", async () => {
+      for (let day = 2; day <= 101; day++) putOnDisk(`Day ${day}.`, day);
+      expect(await search("day 2.")).toMatchObject({
+        sessions: [{ title: "Day 2." }],
+        truncated: false,
+      });
+      putOnDisk("Day 1.", 1);
+      expect(await search("day 1.")).toEqual({ sessions: [], truncated: true });
+      // Who reads a plain list would search for it, also in vain.
+      const all = await porta.adapter.listSessions({ limit: 200 });
+      expect([all.sessions.length, all.truncated]).toEqual([100, false]);
+    });
+
+    it("says so of one that is still being loaded", async () => {
+      putOnDisk("Slow");
+      let goOn = () => {};
+      const waiting = new Promise<void>((resolve) => (goOn = resolve));
+      porta.server.intercept = async (method) => {
+        if (method === "GetCascadeTrajectorySteps") await waiting;
+        return undefined;
+      };
+      const first = search("slow");
+      await vi.waitFor(() =>
+        expect(porta.server.bodiesOf("GetCascadeTrajectorySteps")).toHaveLength(
+          1,
+        ),
+      );
+      expect(await search("slow")).toEqual({ sessions: [], truncated: true });
+      goOn();
+      const found = { sessions: [{ title: "Slow" }], truncated: false };
+      expect(await first).toMatchObject(found);
+      expect(await search("slow")).toMatchObject(found);
+    });
+
+    it("says nothing of one that nobody can load", async () => {
+      porta.server.conversations.delete(putOnDisk("Damaged").id);
+      expect(await search("damaged")).toEqual({
+        sessions: [],
+        truncated: false,
+      });
+    });
   });
 
   it("takes the longest version when two windows know a conversation", async () => {

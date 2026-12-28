@@ -4,7 +4,9 @@ import { connect as connectSocket, type AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { Presence } from "../push/presence.js";
 import { conversationSignals } from "../signals.js";
+import { FakeBrowser } from "../testing/fake-browser.js";
 import {
   handleUpgrades,
   refuseOtherPages,
@@ -22,35 +24,14 @@ vi.mock("../routing.js", async (importOriginal) => ({
 describe("a request for the WebSocket of a conversation", () => {
   it("names the conversation", () => {
     const url = "/api/conversations/abc123/ws";
-    expect(readConversationRequest({ url, headers: {} })).toEqual({
+    expect(readConversationRequest({ url })).toEqual({
       cascadeId: "abc123",
     });
-  });
-
-  it("keeps the selected target", () => {
-    const url = "/api/conversations/abc123/ws?targetApp=antigravity-ide";
-    expect(readConversationRequest({ url, headers: {} })).toEqual({
-      cascadeId: "abc123",
-      targetApp: "antigravity-ide",
-    });
-  });
-
-  it.each([
-    ["", "antigravity", "antigravity"],
-    ["", ["antigravity", "other"], "antigravity"],
-    ["?targetApp=antigravity-ide", "antigravity", "antigravity-ide"],
-  ])("takes the target from the URL %j before the header %j", (query, header, targetApp) => {
-    expect(
-      readConversationRequest({
-        url: `/api/conversations/abc123/ws${query}`,
-        headers: { "x-porta-target-app": header },
-      }),
-    ).toEqual({ cascadeId: "abc123", targetApp });
   });
 
   it("has a path of its own", () => {
     const url = "/api/conversations/abc123/stream";
-    expect(readConversationRequest({ url, headers: {} })).toBeUndefined();
+    expect(readConversationRequest({ url })).toBeUndefined();
   });
 });
 
@@ -63,6 +44,7 @@ describe("WS delivery", () => {
   let conversation: { status: string; steps: unknown[] };
   let server: Server | undefined;
   let clients: WebSocket[];
+  const presence = new Presence(300);
 
   const userInput = (text: string) => ({
     type: "CORTEX_STEP_TYPE_USER_INPUT",
@@ -80,7 +62,7 @@ describe("WS delivery", () => {
 
   const conversations = () => [
     refuseOtherPages(({ origin }) => origin !== EVIL),
-    createConversationSocket(),
+    createConversationSocket(presence),
   ];
 
   /** For requests that a WebSocket client would not send. */
@@ -260,27 +242,6 @@ describe("WS delivery", () => {
     });
   });
 
-  it("asks only the chosen app, also for the steps before a window", async () => {
-    conversation = { status: RUNNING, steps: [announcement, marker, ...userInputs(19)] };
-    const { nextFrame, sync } = await connect(
-      await listen(),
-      `${PATH}?contract=1&targetApp=antigravity-ide`,
-    );
-    await nextFrame();
-    await nextFrame();
-    sync(21);
-
-    expect(await nextFrame()).toMatchObject({
-      offset: 1,
-      items: expect.arrayContaining([
-        expect.objectContaining({ agents: [expect.objectContaining({ role: "Reviewer" })] }),
-      ]),
-    });
-    for (const call of rpcForConversation.mock.calls) {
-      expect(call[5]).toBe("antigravity-ide");
-    }
-  });
-
   it("keeps frames in order while one waits for the steps before it", async () => {
     conversation.steps = [...userInputs(9), announcement, marker, ...userInputs(19)];
 
@@ -340,6 +301,20 @@ describe("WS delivery", () => {
       offset: 0,
       steps: conversation.steps,
     });
+  });
+
+  it("knows which browser has the conversation in front of somebody", async () => {
+    const browser = new FakeBrowser();
+    const { endpoint } = browser.subscription;
+    const isAt = () => presence.isAt("c-1", endpoint);
+    const { client, nextFrame } = await connect(await listen());
+    expect(await nextFrame()).toEqual({ type: "ready", stepCount: 0 });
+    expect(await isAt()).toBe(false);
+
+    browser.showPage(client);
+    await vi.waitFor(async () => expect(await isAt()).toBe(true));
+    client.terminate();
+    await vi.waitFor(async () => expect(await isAt()).toBe(false));
   });
 
   it("stops following the conversation when the client leaves", async () => {

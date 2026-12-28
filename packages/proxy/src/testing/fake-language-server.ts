@@ -47,6 +47,8 @@ export interface FakeLanguageServerOptions {
   workspaceUris?: string[];
   /** Serves conversations of all projects, whatever is open. */
   isHub?: boolean;
+  /** The app that it belongs to: "antigravity" or "antigravity-ide". */
+  appDataDir?: string;
   /** The status that Antigravity shows while it waits for the human. */
   waitingStatus?: string;
   /** How long the agent takes to start after a message has shown up. */
@@ -231,6 +233,7 @@ export class FakeLanguageServer {
   private readonly queue: FakeWork[] = [];
   private readonly workspaceUris: string[];
   private readonly isHub: boolean;
+  private readonly appDataDir: string;
   private readonly waitingStatus: string;
   private readonly startMs: number;
   private readonly models: Record<string, string>;
@@ -240,6 +243,7 @@ export class FakeLanguageServer {
   constructor(options: FakeLanguageServerOptions = {}) {
     this.workspaceUris = options.workspaceUris ?? [];
     this.isHub = options.isHub ?? false;
+    this.appDataDir = options.appDataDir ?? "antigravity";
     this.waitingStatus = options.waitingStatus ?? RUN.idle;
     this.startMs = options.startMs ?? MOMENT_MS;
     this.models = options.models ?? {
@@ -261,7 +265,7 @@ export class FakeLanguageServer {
       csrfToken: this.csrfToken,
       workspaceId: uri && uriToWorkspaceId(uri),
       isHub: this.isHub,
-      appDataDir: "antigravity",
+      appDataDir: this.appDataDir,
       source: "process",
     };
   }
