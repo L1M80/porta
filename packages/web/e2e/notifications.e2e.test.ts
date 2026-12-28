@@ -1,37 +1,34 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { TranscriptItem } from "../src/contract";
 import { AppHarness } from "./fixtures/appHarness";
 
 const ORIGIN = "http://127.0.0.1:4173";
 
-const USER_STEP = {
-  type: "CORTEX_STEP_TYPE_USER_INPUT",
-  userInput: {
-    items: [{ text: "Notification check" }],
-  },
+const USER_MESSAGE: TranscriptItem = {
+  kind: "user_message",
+  text: "Notification check",
 };
 
-const ASSISTANT_STEP = {
-  type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-  plannerResponse: {
-    modifiedResponse: "I finished the requested notification check.",
-  },
+const AGENT_MESSAGE: TranscriptItem = {
+  kind: "agent_message",
+  text: "I finished the requested notification check.",
 };
 
-function waitingCommandStep(command: string) {
-  return {
-    type: "CORTEX_STEP_TYPE_RUN_COMMAND",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-notify",
-        stepIndex: 2,
-      },
-    },
-    runCommand: {
-      proposedCommandLine: command,
-    },
-  };
-}
+const waitingCommand = (command: string): TranscriptItem => ({
+  kind: "command",
+  command,
+  status: "waiting",
+  approval: {
+    id: "command-1",
+    kind: "command",
+    title: "Run this command?",
+    subject: command,
+    options: [
+      { id: "deny", intent: "deny", label: "Reject" },
+      { id: "allow", intent: "allow", label: "Approve" },
+    ],
+  },
+});
 
 async function installNotificationRecorder(
   page: Awaited<ReturnType<AppHarness["newPage"]>>,
@@ -139,7 +136,7 @@ describe("browser notifications", () => {
     const app = harness!;
     app.api.createConversation("conv-notify", {
       summary: "Notification test",
-      steps: [USER_STEP],
+      items: [USER_MESSAGE],
     });
 
     await page!.navigate(app.url("/porta/settings"));
@@ -151,9 +148,9 @@ describe("browser notifications", () => {
     await page!.waitForText("Notification check");
     await makePageNeedAttention(page!);
 
-    app.api.setConversationSteps("conv-notify", [
-      USER_STEP,
-      waitingCommandStep("pnpm test"),
+    app.api.setConversationItems("conv-notify", [
+      USER_MESSAGE,
+      waitingCommand("pnpm test"),
     ]);
     await triggerResumeRefresh(page!);
 
@@ -172,7 +169,7 @@ describe("browser notifications", () => {
     app.api.createConversation("conv-run", {
       summary: "Run finished test",
       status: "CASCADE_RUN_STATUS_RUNNING",
-      steps: [USER_STEP, ASSISTANT_STEP],
+      items: [USER_MESSAGE, AGENT_MESSAGE],
     });
 
     await page!.navigate(app.url("/porta/settings"));

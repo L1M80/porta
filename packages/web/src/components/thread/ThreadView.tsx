@@ -1,0 +1,391 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { discussionAccess } from "../../../../proxy/src/access-options.js";
+import { isInThread, threadOutbox } from "../../api/outboxes";
+import { threadsApi } from "../../api/threads";
+import type {
+  Message,
+  Participant,
+  PostMessageRequest,
+  UpdateParticipantRequest,
+} from "../../contract";
+import { useAction } from "../../hooks/useAction";
+import { useAddress } from "../../hooks/useAddress";
+import type { AgentDirectory } from "../../hooks/useAgentDirectory";
+import { useChatNotifications } from "../../hooks/useChatNotifications";
+import { useDraft } from "../../hooks/useDraft";
+import { useDraftText } from "../../hooks/useDraftText";
+import type { ImagePicker } from "../../hooks/useImagePicker";
+import { useOutbox } from "../../hooks/useOutbox";
+import { useThread } from "../../hooks/useThread";
+import { stateOfRun } from "../../transforms/agentState";
+import { newsOfThread } from "../../transforms/chatNews";
+import {
+  allBelowMinimum,
+  goesOn,
+  isReadingAlong,
+  openQuestion,
+} from "../../transforms/discussion";
+import { mentionedIn, suggestRecipients } from "../../transforms/recipients";
+import { activeAgents, liveRuns } from "../../transforms/threadTimeline";
+import { findAgent, LOCAL_ANTIGRAVITY } from "../../utils/agents";
+import { messagePreview } from "../../utils/messagePreview";
+import { AccessSelect } from "../AccessSelect";
+import { ChatArea } from "../ChatArea";
+import { Composer } from "../Composer";
+import { IconPlus, IconUsers } from "../Icons";
+import { AgentModelSelect } from "../ModelSelect";
+import { OutgoingMessages } from "../OutgoingMessages";
+import { PageHeader } from "../PageHeader";
+import { IconButton } from "../ui/IconButton";
+import { PageState } from "../ui/PageState";
+import { Problem } from "../ui/Problem";
+import { DiscussionBar } from "./DiscussionBar";
+import { InviteDialog } from "./InviteDialog";
+import { Recipients } from "./Recipients";
+import { ThreadDetails } from "./ThreadDetails";
+import { Timeline } from "./Timeline";
+
+interface Props {
+  threadId: string;
+  /** The project in the address of the page. */
+  project?: string;
+  directory: AgentDirectory;
+  browserNotificationsEnabled: boolean;
+  picker: ImagePicker;
+  /** Opens the invitation at once, for a chat that becomes a thread. */
+  startsWithInvite?: boolean;
+  onMenuToggle: () => void;
+  /** The list of threads is out of date. */
+  onChanged: () => void;
+  /** Asks first. */
+  onDelete: (title: string) => void;
+}
+
+const NO_MESSAGES: Message[] = [];
+
+/** One shared thread: what was said, who takes part, and a place to write. */
+export function ThreadView({
+  threadId,
+  project,
+  directory,
+  browserNotificationsEnabled,
+  picker,
+  startsWithInvite = false,
+  onMenuToggle,
+  onChanged,
+  onDelete,
+}: Props) {
+  const { state, problem, ended, loadOlder } = useThread(
+    threadId,
+    browserNotificationsEnabled,
+  );
+  const { seq, messages = NO_MESSAGES } = state ?? {};
+  const hasArrived = useMemo(
+    () => (seq === undefined ? undefined : isInThread(messages, seq)),
+    [messages, seq],
+  );
+  const outgoing = useOutbox(threadOutbox, threadId, hasArrived);
+  const { draftText, handleDraftChange } = useDraftText(threadId);
+  const draft = useDraft(draftText, handleDraftChange, picker);
+  const { input } = draft;
+  const [dialog, setDialog] = useState<"invite" | "details" | null>(
+    startsWithInvite ? "invite" : null,
+  );
+  const [{ reply, chosen }, changeAddress] = useAddress(
+    threadId,
+    draftText !== "" || picker.images.length > 0,
+  );
+  const { problem: actionProblem, run: act } = useAction();
+
+  /** The thread can hear of a new agent a moment after the dialog. */
+  const [invited, setInvited] = useState<Participant>();
+  const known = state?.thread.participants;
+  const participants = useMemo(() => {
+    const isKnown = known?.some(({ id }) => id === invited?.id);
+    return [...(known ?? []), ...(invited && !isKnown ? [invited] : [])];
+  }, [known, invited]);
+  const agents = useMemo(() => activeAgents(participants), [participants]);
+  const working = useMemo(() => liveRuns(state?.runs ?? {}), [state?.runs]);
+  const isWorking = working.length > 0 || (!!state && goesOn(state));
+  const news = useMemo(
+    () => (state ? newsOfThread(state) : undefined),
+    [state],
+  );
+  useChatNotifications({
+    id: threadId,
+    news,
+    isRunning: isWorking,
+    enabled: browserNotificationsEnabled,
+  });
+
+  const status = [state?.thread.title, working.map((run) => run.status)].join();
+  useEffect(() => {
+    if (state) onChanged();
+    // Only what the list of threads shows matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, onChanged]);
+
+  const onReply = useCallback(
+    ({ id }: Message, quote?: string) => {
+      changeAddress({ reply: { messageId: id, ...(quote ? { quote } : {}) } });
+      input.current?.focus();
+    },
+    [input, changeAddress],
+  );
+  const onShare = useCallback(
+    (participant: Participant, { id }: Message) =>
+      void act(() => threadsApi.share(threadId, participant.id, [id])),
+    [act, threadId],
+  );
+
+  if (!state || ended) {
+    return (
+      <>
+        <PageHeader
+          title={state?.thread.title ?? "Thread"}
+          // The address of a thread that does not exist can name any project.
+          project={ended ? undefined : project}
+          onMenuToggle={onMenuToggle}
+        />
+        <PageState
+          kind={problem ? "problem" : "loading"}
+          text={problem ?? undefined}
+        />
+      </>
+    );
+  }
+
+  const nameOf = (id: string) =>
+    participants.find((person) => person.id === id)?.name ?? "";
+  const hasLeft = (id: string) =>
+    participants.some((person) => person.id === id && person.leftAt);
+  const repliedTo = messages.find(({ id }) => id === reply?.messageId);
+  const choice = chosen?.filter((id) => !hasLeft(id)) ?? [];
+  const { discussion } = state.thread;
+  const isOpen = discussion?.open && discussion.status === "active";
+  const suggested = suggestRecipients(draftText, agents, messages, {
+    repliedTo,
+    openSince: isOpen ? discussion.startedAt : undefined,
+  });
+  // Nobody is a choice too, but only where the human can see it.
+  const asksNobody = chosen?.length === 0 && agents.length > 1;
+  const recipients = choice.length > 0 || asksNobody ? choice : suggested;
+  /**
+   * Where any agent can answer, to choose nobody is no choice. Else nobody would
+   * answer once the discussion pauses or ends.
+   */
+  const asChoice = (ids: string[]) =>
+    ids.length === 0 && suggested.length === 0 ? undefined : ids;
+  const isReading =
+    working.length > 0 && working.every((run) => isReadingAlong(state, run));
+  const withoutLevels: string[] = [];
+  const autoReviewers: string[] = [];
+  for (const { agent, name } of agents) {
+    const found = findAgent(directory.environments, agent!);
+    const levels = found?.agent.capabilities.accessLevels;
+    if (levels?.length === 0) withoutLevels.push(name);
+    if (discussionAccess(agent!.access, levels) === "auto")
+      autoReviewers.push(name);
+  }
+  const question = working.length === 0 ? openQuestion(state) : undefined;
+
+  const stateOf = (agent: Participant) => {
+    const run = working.find(({ participantId }) => participantId === agent.id);
+    return run && stateOfRun(state, run);
+  };
+
+  const write = (text: string) => {
+    if (chosen) {
+      const before = new Set([...chosen, ...mentionedIn(draftText, agents)]);
+      const added = mentionedIn(text, agents).filter((id) => !before.has(id));
+      if (added.length > 0) changeAddress({ chosen: [...chosen, ...added] });
+    }
+    handleDraftChange(text);
+  };
+  const send = () =>
+    draft.send(
+      (message) => {
+        void threadOutbox.send(threadId, {
+          ...message,
+          to: recipients,
+          ...(reply ? { replyTo: reply } : {}),
+        });
+        changeAddress({ reply: undefined, chosen: undefined });
+      },
+      { asPixels: true },
+    );
+  const edit = (request: PostMessageRequest) => {
+    draft.putBack(request);
+    changeAddress({
+      reply: request.replyTo ?? reply,
+      chosen: request.to && asChoice(request.to),
+    });
+  };
+
+  const only = agents.length === 1 ? agents[0] : undefined;
+  const change = (request: UpdateParticipantRequest) =>
+    void act(() => threadsApi.updateParticipant(threadId, only!.id, request));
+
+  const warning = problem ?? actionProblem;
+  return (
+    <>
+      <PageHeader
+        title={state.thread.title}
+        agents={agents.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+          adapterId: participant.agent!.adapterId,
+          state: stateOf(participant),
+        }))}
+        project={project}
+        onMenuToggle={onMenuToggle}
+      >
+        <IconButton
+          className="sidebar-icon-btn"
+          icon={<IconUsers size={16} />}
+          label="Participants and settings"
+          onClick={() => setDialog("details")}
+        />
+        <button
+          type="button"
+          className="main-header-btn"
+          onClick={() => setDialog("invite")}
+        >
+          <IconPlus size={12} /> Invite
+        </button>
+      </PageHeader>
+      <ChatArea
+        count={
+          messages.length + Object.keys(state.runs).length + outgoing.length
+        }
+        hasMore={state.hasMoreMessages}
+        loadOlder={loadOlder}
+      >
+        <Timeline
+          state={state}
+          environments={directory.environments}
+          onReply={onReply}
+          onShare={onShare}
+        />
+        <OutgoingMessages
+          messages={outgoing}
+          onSendAgain={(request) => void threadOutbox.send(threadId, request)}
+          // Pictures on their way out leave the composer as a whole.
+          onEdit={picker.isPreparing ? undefined : edit}
+          onDiscard={({ clientMessageId }) =>
+            threadOutbox.discard(threadId, clientMessageId)
+          }
+        />
+      </ChatArea>
+      <Composer
+        draft={{ ...draft, setText: write }}
+        onSend={send}
+        placeholder={
+          agents.length === 0
+            ? "No agent is in this thread. Write a note, or invite one."
+            : undefined
+        }
+        above={
+          <>
+            {warning && <Problem>{warning}</Problem>}
+            {agents.length > 1 && (
+              <DiscussionBar
+                threadId={threadId}
+                discussion={discussion}
+                openQuestion={
+                  question && {
+                    from: nameOf(question.from),
+                    to: nameOf(question.to),
+                  }
+                }
+                isWorking={isWorking}
+                belowMinimum={allBelowMinimum(state)}
+                listeners={
+                  isReading
+                    ? working.map(({ participantId }) => nameOf(participantId))
+                    : []
+                }
+                withoutLevels={withoutLevels}
+                autoReviewers={autoReviewers}
+                hasAntigravity={agents.some(
+                  ({ agent }) =>
+                    agent!.adapterId === LOCAL_ANTIGRAVITY.adapterId,
+                )}
+              />
+            )}
+          </>
+        }
+        reply={
+          // A quote goes out even if its message is not on the page.
+          reply && {
+            author: repliedTo
+              ? nameOf(repliedTo.authorId)
+              : "An earlier message",
+            preview:
+              reply.quote ?? (repliedTo ? messagePreview(repliedTo) : ""),
+          }
+        }
+        onCancelReply={() => changeAddress({ reply: undefined })}
+        onStop={
+          working.length > 0
+            ? () =>
+                void act(() =>
+                  Promise.all(
+                    working.map(({ id }) => threadsApi.cancelRun(threadId, id)),
+                  ),
+                )
+            : undefined
+        }
+      >
+        {only ? (
+          <>
+            <AgentModelSelect
+              agent={only.agent!}
+              value={only.agent!.model}
+              onChange={(model) => change({ model })}
+              isGoingOn={!!only.agent!.joinedAfterTurn}
+            />
+            <AccessSelect
+              agent={findAgent(directory.environments, only.agent!)?.agent}
+              value={only.agent!.access}
+              onChange={(access) => change({ access })}
+            />
+          </>
+        ) : (
+          <Recipients
+            agents={agents}
+            value={recipients}
+            onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
+            isOpen={isOpen}
+          />
+        )}
+      </Composer>
+      {dialog === "invite" && (
+        <InviteDialog
+          directory={directory}
+          project={state.thread.project?.name}
+          others={participants.flatMap(({ agent }) => agent ?? [])}
+          history={{ state, onLoadOlder: () => void act(loadOlder) }}
+          onInvite={async (invite, share) => {
+            const { participant } = await threadsApi.invite(threadId, {
+              ...invite,
+              share,
+            });
+            setInvited(participant);
+            changeAddress({ chosen: undefined });
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "details" && (
+        <ThreadDetails
+          thread={state.thread}
+          environments={directory.environments}
+          onInvite={() => setDialog("invite")}
+          onDelete={() => onDelete(state.thread.title)}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </>
+  );
+}

@@ -2,12 +2,14 @@
 
 [![CI](https://github.com/L1M80/porta/actions/workflows/ci.yml/badge.svg)](https://github.com/L1M80/porta/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.17.0-green)
+![Version](https://img.shields.io/badge/version-1.0.0-green)
 
-Remote web interface for [Antigravity](https://antigravity.google/) Agent Manager.  
-Access your local Antigravity sessions from your phone, tablet, or any remote browser through a lightweight LSP bridge.
+Porta is a self-hosted chat interface for [Antigravity](https://antigravity.google/),
+Codex and Claude Code. Continue a session on your phone or bring several agents
+into [one shared thread](docs/threads.md).
 
-Porta is a two-part system: a **proxy** that bridges your local Antigravity Language Server to the network, and a **web UI** (installable PWA) that gives you a mobile-friendly chat interface.
+The **server** talks to agents on your computer or on machines you connect.
+The **web app** runs in a browser and can be [installed as a PWA](docs/pwa.md).
 
 <p align="center">
   <img src="docs/screenshot.png" alt="Porta — desktop and mobile" width="720">
@@ -17,14 +19,21 @@ Porta is a two-part system: a **proxy** that bridges your local Antigravity Lang
   <img src="docs/demo.gif" alt="Porta mobile demo" width="360">
 </p>
 
+**Upgrading from 0.x?** Update the web app and proxy together. The new web app
+expects the versioned chat API. The target selector is gone: Porta shows both
+Antigravity apps together. Antigravity is still the default. See
+[agent setup](docs/threads.md#what-you-need) to enable Codex or Claude Code.
+
 ## Quick start
 
-**Prerequisites**: a current patch release of [Node.js](https://nodejs.org/) 22 or 24,
-[pnpm](https://pnpm.io/) 10, and a running
-[Antigravity](https://antigravity.google/) instance.
+Use a current patch release of **[Node.js](https://nodejs.org/) 22 or 24**
+and **[pnpm](https://pnpm.io/) 10**.
+Choose at least one agent:
 
-> **Warning:** Porta is a bridge to Antigravity. If Antigravity is not
-> running, the proxy will start but cannot connect to any session.
+- **Antigravity** (the default): start Antigravity on the machine running Porta.
+- **Codex or Claude Code**: install the CLI and sign in. Before starting Porta,
+  set `PORTA_AGENTS=codex,claude-code` in `.env` (or name just one). Neither
+  requires Antigravity. To use all three, include `antigravity` in the list.
 
 ```bash
 git clone https://github.com/L1M80/porta.git
@@ -34,7 +43,10 @@ cp .env.example .env   # edit if needed — see comments inside
 pnpm dev               # proxy (:3170) + web (:3070)
 ```
 
-Open `http://localhost:3070` in your browser.
+Open [the web app](http://localhost:3070). To start in an existing folder,
+choose **Add project** in the sidebar. You browse the server's folders, not
+your phone's. Use **+** beside a saved project to start another thread there.
+Removing the shortcut does not delete the folder or chats.
 
 ### LAN access
 
@@ -63,23 +75,44 @@ For a local name such as `desktop.local`, also set `PORTA_ALLOWED_HOSTS` to that
 name. The proxy rejects public IPs and requires `PORTA_ALLOW_WILDCARD=1` for
 wildcard binds (`0.0.0.0`, `::`). Prefer a specific address.
 
-## How Porta works
+## Why Porta?
 
-Porta sends messages, agent activity and attachments rather than streaming
-a desktop. Open chats use WebSockets for live updates. The sidebar refreshes
-periodically. Large histories and images still use bandwidth.
+Porta sends messages, agent activity and attachments instead of streaming a
+desktop. Open chats use WebSockets for live updates. The sidebar and workspace
+list refresh periodically. Large histories and images still use bandwidth.
 
-Porta is self-hosted, not offline. Your browser receives the chat contents.
-Antigravity and the providers and tools it uses may receive prompts, code or
-files. In the Cloudflare setup below, traffic passes through Cloudflare.
+### Where your data goes
+
+- Shared threads and their pictures are stored on the server (by default in
+  `~/.porta`). Agents also keep their own sessions. The browser can store drafts
+  and unsent messages on each device.
+- Devices viewing a thread receive its contents. In the Cloudflare setup below,
+  traffic passes through Cloudflare. Connected machines, agent providers and
+  tools such as MCP servers may receive prompts, code, files or tool inputs.
+- [Phone notifications](docs/pwa.md#notifications) are optional. Their encrypted
+  payloads travel through the browser's push service. A device may display a
+  message preview on its lock screen.
+
+## Shared threads
+
+One topic can stay in one thread, even when the participants change. Discuss a
+design with Codex, invite Claude Code to challenge it, choose which earlier
+messages it gets to read, and let the two answer each other within a limit that
+you set. You see the same thread on all your devices, also after a restart.
+
+[Shared threads](docs/threads.md) explains how this works, what the agents are
+allowed to do, and how to use the agents on your other machines.
 
 ## Limitations
 
-- **One trusted user.** Porta does not isolate users. Anyone you admit can
-  see conversations and act as you.
-- **Antigravity must be running.** Porta shows what Antigravity exposes.
-- **No built-in editor or terminal.** Antigravity can still read files,
-  edit code and run commands with the permissions you give it.
+- **One trusted user.** Porta does not isolate users or give them separate
+  accounts. Anyone you admit can see conversations and act as you.
+- **No built-in editor or terminal.** Agents can still read files, edit code
+  and run commands with the permissions you give them. Projects select a
+  working folder, not a filesystem sandbox. Only open folders you trust.
+- **Agent-specific capabilities.** [Permissions](docs/threads.md#permissions)
+  depend on the agent. **Auto** delegates review to the agent; it is not
+  blanket permission for every action or MCP call.
 
 ### Platform support
 
@@ -93,7 +126,8 @@ files. In the Cloudflare setup below, traffic passes through Cloudflare.
 > Antigravity runs on your Windows host, run Porta from PowerShell / cmd,
 > **not** from inside WSL2. Conversely, if Antigravity runs inside WSL2,
 > run Porta from WSL2, **not** from Windows. The two environments cannot
-> see each other's processes.
+> see each other's processes. For agents on both sides, run Porta on both and
+> [connect them](docs/threads.md#agents-on-other-machines).
 
 When running the proxy in a container that does not expose standard Docker,
 Podman, Kubernetes, or containerd markers, set `PORTA_CONTAINER=1` so the proxy
@@ -108,7 +142,7 @@ flowchart LR
   Pages -- service token --> API["Access: API policy"]
   API --> Tunnel --> Proxy["Porta server :3170"]
   Browser -. local dev .-> Vite["Web app :3070"] --> Proxy
-  Proxy --> Agent["Antigravity"]
+  Proxy --> Agents["Antigravity, Codex, Claude Code"]
 ```
 
 The quick start does not require Cloudflare. For remote use, a tunnel connects
@@ -241,7 +275,7 @@ without credentials:
 
 ```bash
 curl -I https://<YOUR_PAGES_DOMAIN>/
-curl -I https://<YOUR_PAGES_DOMAIN>/api/conversations
+curl -I https://<YOUR_PAGES_DOMAIN>/api/threads
 curl -I https://<YOUR_API_SUBDOMAIN>/api/health
 ```
 

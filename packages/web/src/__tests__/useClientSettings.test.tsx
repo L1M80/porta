@@ -7,16 +7,34 @@ describe("useClientSettings", () => {
     localStorage.clear();
   });
 
-  it("restores the selected target engine after a reload", () => {
+  it("restores the settings after a reload", () => {
     const first = renderHook(() => useClientSettings());
 
     act(() => {
-      first.result.current.updateSettings({ targetApp: "antigravity-ide" });
+      first.result.current.updateSettings({ defaultPlannerType: "planning" });
     });
     first.unmount();
 
     const reloaded = renderHook(() => useClientSettings());
 
-    expect(reloaded.result.current.settings.targetApp).toBe("antigravity-ide");
+    expect(reloaded.result.current.settings.defaultPlannerType).toBe(
+      "planning",
+    );
+  });
+
+  it("follows other tabs", () => {
+    const { result } = renderHook(() => useClientSettings());
+
+    localStorage.setItem(
+      "porta:settings",
+      JSON.stringify({ defaultPlannerType: "planning" }),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: "porta:settings" }),
+      );
+    });
+
+    expect(result.current.settings.defaultPlannerType).toBe("planning");
   });
 });

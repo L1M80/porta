@@ -1,11 +1,12 @@
 {
   "name": "porta",
-  "version": "0.17.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:cloud": "node scripts/dev-cloud.mjs",
     "dev:tailscale": "node scripts/dev-tailscale.mjs",
+    "connect": "pnpm --filter @porta/proxy build && pnpm --filter @porta/proxy start connect",
     "build": "pnpm -r build",
     "build:web": "pnpm --filter @porta/web build",
     "deploy": "node scripts/deploy.mjs",

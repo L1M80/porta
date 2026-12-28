@@ -3,15 +3,24 @@
  */
 
 import type { Hono } from "hono";
-import { discovery, rpc, extractTargetAppDataDir } from "../routing.js";
+import { discovery, rpc } from "../routing.js";
 import { handleRPCError } from "../errors.js";
 import { extractConversationWorkspaces } from "../metadata.js";
 
 export function registerWorkspaceRoutes(app: Hono): void {
   app.get("/api/workspaces", async (c) => {
     try {
-      const targetApp = extractTargetAppDataDir(c);
-      const instances = await discovery.getInstances(false, targetApp);
+      const instances = await discovery.getInstances();
+      /**
+       * The start page opens the first project, so the answers have to be in
+       * the order of the Language Servers, whoever is faster.
+       */
+      const askAll = <T>(method: string): Promise<(T | undefined)[]> =>
+        Promise.all(
+          instances.map((instance) =>
+            rpc.call<T>(method, {}, instance).catch(() => undefined),
+          ),
+        );
       const workspaceMap = new Map<
         string,
         { workspaceUri: string; gitRootUri?: string }
@@ -19,48 +28,37 @@ export function registerWorkspaceRoutes(app: Hono): void {
       let homeDirPath = "";
       let homeDirUri = "";
 
-      await Promise.allSettled(
-        instances.map(async (inst) => {
-          try {
-            const data = (await rpc.call("GetWorkspaceInfos", {}, inst)) as {
-              homeDirPath?: string;
-              homeDirUri?: string;
-              workspaceInfos?: { workspaceUri: string; gitRootUri?: string }[];
-            };
-            if (data.homeDirPath) homeDirPath = data.homeDirPath;
-            if (data.homeDirUri) homeDirUri = data.homeDirUri;
-            for (const info of data.workspaceInfos ?? []) {
-              workspaceMap.set(info.workspaceUri, info);
-            }
-          } catch {
-            // Skip unreachable instances
-          }
-        }),
-      );
+      const infos = await askAll<{
+        homeDirPath?: string;
+        homeDirUri?: string;
+        workspaceInfos?: { workspaceUri: string; gitRootUri?: string }[];
+      }>("GetWorkspaceInfos");
+      for (const data of infos) {
+        if (data?.homeDirPath) homeDirPath = data.homeDirPath;
+        if (data?.homeDirUri) homeDirUri = data.homeDirUri;
+        for (const info of data?.workspaceInfos ?? []) {
+          workspaceMap.set(info.workspaceUri, info);
+        }
+      }
 
-      await Promise.allSettled(
-        instances.map(async (inst) => {
-          try {
-            const data = await rpc.call<{
-              trajectorySummaries?: Record<string, Record<string, unknown>>;
-            }>("GetAllCascadeTrajectories", {}, inst);
-            for (const summary of Object.values(data.trajectorySummaries ?? {})) {
-              for (const workspace of extractConversationWorkspaces(summary)) {
-                const workspaceUri = workspace.workspaceFolderAbsoluteUri;
-                if (!workspaceUri || workspaceMap.has(workspaceUri)) continue;
-                workspaceMap.set(workspaceUri, {
-                  workspaceUri,
-                  ...(workspace.gitRootAbsoluteUri
-                    ? { gitRootUri: workspace.gitRootAbsoluteUri }
-                    : {}),
-                });
-              }
-            }
-          } catch {
-            // Conversation summaries are a fallback for Antigravity 2.x hub LS.
-          }
-        }),
-      );
+      // A hub of Antigravity 2.x only knows its projects from its conversations.
+      const conversations = await askAll<{
+        trajectorySummaries?: Record<string, Record<string, unknown>>;
+      }>("GetAllCascadeTrajectories");
+      for (const summary of conversations.flatMap((data) =>
+        Object.values(data?.trajectorySummaries ?? {}),
+      )) {
+        for (const workspace of extractConversationWorkspaces(summary)) {
+          const workspaceUri = workspace.workspaceFolderAbsoluteUri;
+          if (!workspaceUri || workspaceMap.has(workspaceUri)) continue;
+          workspaceMap.set(workspaceUri, {
+            workspaceUri,
+            ...(workspace.gitRootAbsoluteUri
+              ? { gitRootUri: workspace.gitRootAbsoluteUri }
+              : {}),
+          });
+        }
+      }
 
       return c.json({
         homeDirPath,

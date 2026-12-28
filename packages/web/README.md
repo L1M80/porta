@@ -5,7 +5,7 @@ React SPA frontend for Porta. Built with Vite + TypeScript, deployed as static f
 ## Development
 
 ```bash
-pnpm dev        # Start Vite dev server (http://localhost:5173)
+pnpm dev        # Start Vite dev server (http://localhost:3070)
 pnpm build      # Production build → dist/
 pnpm lint       # ESLint
 pnpm test       # Vitest
@@ -18,6 +18,7 @@ pnpm test       # Vitest
 - **Styling:** Vanilla CSS with CSS custom properties.
 - **PWA:** `vite-plugin-pwa` with `autoUpdate` strategy.
 - **Markdown:** `marked` for rendering assistant responses.
+- **Server contract:** `src/contract.ts` re-exports the types from `packages/proxy/src/contract`. Import them only from there. It also states the contract version this app understands.
 
 ## Build-time environment
 

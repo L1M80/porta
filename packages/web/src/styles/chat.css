@@ -36,23 +36,27 @@
   flex-shrink: 0;
 }
 
-.app-target-dropdown {
+.main-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 3px 8px;
+  font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  outline: none;
   transition: all var(--transition-fast);
 }
 
-.app-target-dropdown:hover {
+.main-header-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
-  border-color: var(--border-hover);
+  border-color: var(--border-default);
 }
 
 .main-header-project {

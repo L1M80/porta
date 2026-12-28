@@ -8,7 +8,9 @@ import { ACCESS_COOKIE, knowsToken } from "../proxy/src/access.ts";
  * ("vite") as well as for the built app ("vite preview").
  *
  * When enabled, EVERY request (page, /api, and WebSocket upgrades) must present a
- * valid access token — otherwise it is rejected. This is the first line of defence
+ * valid access token — otherwise it is rejected. The one exception is another
+ * machine that offers its agents: it presents a token of its own, which the proxy
+ * checks before anything else. The gate is the first line of defence
  * for a Porta instance exposed to the public internet via a tunnel. It is designed
  * to compose with Cloudflare Access (edge auth); it is not a replacement for it.
  * The proxy asks for the same token, because it has a port of its own.
@@ -23,6 +25,8 @@ import { ACCESS_COOKIE, knowsToken } from "../proxy/src/access.ts";
  * Fail-closed: if `enabled` is true but no token is configured, everything is denied.
  */
 
+/** `CONNECT_PATH` of the proxy, which refuses a machine without a valid token. */
+const MACHINE_PATH = "/api/environments/connect";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
 /** An IP address, a single word, or an ending that no public website has. */
 const PRIVATE_HOST =
@@ -93,7 +97,9 @@ export function accessGate(opts: { enabled: boolean; token: string }): Plugin {
           if (eventName === "upgrade") {
             const req = args[0] as IncomingMessage;
             const socket = args[1] as Duplex;
-            if (!knowsToken(opts.token, req)) {
+            const isMachine =
+              opts.token !== "" && req.url?.split("?", 1)[0] === MACHINE_PATH;
+            if (!isMachine && !knowsToken(opts.token, req)) {
               socket.write(
                 "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n",
               );
