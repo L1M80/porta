@@ -1,12 +1,13 @@
 /** Passes on what Codex says about one turn, and remembers the answer. */
 
-import type { ActivityItem } from "../../contract/index.js";
+import type { ActivityItem, TokenUsage } from "../../contract/index.js";
 import type { RunEmitter } from "../run-emitter.js";
 import { toActivity, type Activity } from "./items.js";
 import { answerOf } from "./messages.js";
 import type { ThreadItem, TokenCount } from "./protocol.js";
 
 type AgentMessage = Extract<ThreadItem, { type: "agentMessage" }>;
+type Usage = Omit<TokenUsage, "estimated">;
 
 export class TurnReport {
   private readonly items = new Map<string, ThreadItem>();
@@ -15,10 +16,7 @@ export class TurnReport {
   /** The newest message. It is the answer, unless another one follows. */
   private newest: { message: AgentMessage; done: boolean } | undefined;
   /** By session, because a subagent has one of its own. */
-  private readonly usage = new Map<
-    string,
-    { before: TokenCount; used: TokenCount }
-  >();
+  private readonly usage = new Map<string, { before: Usage; used: Usage }>();
 
   constructor(
     private readonly emitter: RunEmitter,
@@ -41,8 +39,32 @@ export class TurnReport {
         this.show(earlier.message, true);
     }
     this.newest = { message: item, done };
-    this.emitter.setDraft(item.text);
-    if (done && item.phase === "commentary") this.show(item, true);
+    const isStep = done && item.phase === "commentary";
+    this.emitter.setDraft(isStep ? "" : item.text);
+    if (isStep) this.show(item, true);
+  }
+
+  /** Codex tells about a step before it asks whether it may take it. */
+  setWaiting(itemId: string, isWaiting: boolean): void {
+    const status = isWaiting ? "waiting" : "running";
+    for (const [id, item] of this.running) {
+      // A change has a step for each of its files.
+      if (id === itemId || id.startsWith(`${itemId}/`))
+        this.emitter.emit({ type: "activity", id, item: { ...item, status } });
+    }
+  }
+
+  /** The item of a call that has no result yet. */
+  openCall(server: string, tool: string): string | undefined {
+    for (const item of this.items.values()) {
+      if (
+        item.type === "mcpToolCall" &&
+        item.status === "inProgress" &&
+        item.server === server &&
+        item.tool === tool
+      )
+        return item.id;
+    }
   }
 
   write(itemId: string, text: string): void {
@@ -55,9 +77,10 @@ export class TurnReport {
 
   /** Codex counts all that a session ever used, also before this turn. */
   use(threadId: string, total: TokenCount, lastRequest: TokenCount): void {
+    const usage = usageOf(total);
     const before =
-      this.usage.get(threadId)?.before ?? subtract(total, lastRequest);
-    this.usage.set(threadId, { before, used: subtract(total, before) });
+      this.usage.get(threadId)?.before ?? subtract(usage, usageOf(lastRequest));
+    this.usage.set(threadId, { before, used: subtract(usage, before) });
     this.emitter.emit({
       type: "usage",
       usage: {
@@ -104,8 +127,15 @@ export class TurnReport {
   }
 }
 
-function sum(counts: TokenCount[]): TokenCount {
-  const all = (key: keyof TokenCount) =>
+/** Codex shows this as the total in its own clients. */
+function usageOf(count: TokenCount): Usage {
+  const { cachedInputTokens, outputTokens } = count;
+  const inputTokens = count.inputTokens - cachedInputTokens;
+  return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens };
+}
+
+function sum(counts: Usage[]): Usage {
+  const all = (key: keyof Usage) =>
     counts.reduce((total, count) => total + count[key], 0);
   return {
     inputTokens: all("inputTokens"),
@@ -114,8 +144,8 @@ function sum(counts: TokenCount[]): TokenCount {
   };
 }
 
-function subtract(a: TokenCount, b: TokenCount): TokenCount {
-  const rest = (key: keyof TokenCount) => Math.max(0, a[key] - b[key]);
+function subtract(a: Usage, b: Usage): Usage {
+  const rest = (key: keyof Usage) => Math.max(0, a[key] - b[key]);
   return {
     inputTokens: rest("inputTokens"),
     outputTokens: rest("outputTokens"),

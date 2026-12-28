@@ -382,7 +382,7 @@ export class AntigravityRun implements AdapterRun {
           await this.interrupt(outcome.status === "running");
         return;
       }
-      this.report.update(turn);
+      this.report.update(turn, outcome.status === "completed");
       this.finish(this.resultOf(outcome));
     } finally {
       this.isChecking = false;

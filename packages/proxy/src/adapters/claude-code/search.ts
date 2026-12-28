@@ -1,7 +1,7 @@
+import { oneLine } from "../text.js";
 import { linesBackwards } from "./backward-lines.js";
 import { additionOf, promptOf } from "./entries.js";
 import { asRecord, contentBlocks, parseLine, textOf } from "./json.js";
-import { oneLine } from "./text.js";
 
 const CHARS_AROUND_MATCH = 80;
 

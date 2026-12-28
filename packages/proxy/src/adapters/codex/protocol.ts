@@ -164,10 +164,19 @@ export interface FileChange {
   diff: string;
 }
 
+export interface Model {
+  model: string;
+  displayName: string;
+  description: string;
+  /** Codex uses it when the user's settings name none. */
+  isDefault: boolean;
+}
+
 export interface TokenCount {
+  /** Includes what came from the cache. */
   inputTokens: number;
+  cachedInputTokens: number;
   outputTokens: number;
-  totalTokens: number;
 }
 
 // ── What the server sends ──
@@ -205,7 +214,7 @@ export type Notification =
 export type ServerRequest = { id: RequestId } & (
   | {
       method: "item/commandExecution/requestApproval";
-      params: InThread & {
+      params: ForItem & {
         kind?: string;
         command?: string | null;
         cwd?: string | null;
@@ -218,8 +227,7 @@ export type ServerRequest = { id: RequestId } & (
     }
   | {
       method: "item/fileChange/requestApproval";
-      params: InThread & {
-        itemId: string;
+      params: ForItem & {
         reason?: string | null;
         /** A folder to open for writing for the rest of the session. */
         grantRoot?: string | null;
@@ -227,7 +235,7 @@ export type ServerRequest = { id: RequestId } & (
     }
   | {
       method: "item/permissions/requestApproval";
-      params: InThread & {
+      params: ForItem & {
         cwd: string;
         reason: string | null;
         permissions: RequestedPermissions;
@@ -235,7 +243,7 @@ export type ServerRequest = { id: RequestId } & (
     }
   | {
       method: "item/tool/requestUserInput";
-      params: InThread & {
+      params: ForItem & {
         questions: {
           id: string;
           question: string;
@@ -257,6 +265,11 @@ interface InThread {
   threadId: string;
 }
 
+/** Codex has told about this item before it asks. */
+interface ForItem extends InThread {
+  itemId: string;
+}
+
 export interface RequestedPermissions {
   network: { enabled: boolean | null } | null;
   fileSystem: {
@@ -271,6 +284,7 @@ export interface RequestedPermissions {
 }
 
 export interface Elicitation {
+  serverName: string;
   mode: string;
   message: string;
   /** For mode "url". */

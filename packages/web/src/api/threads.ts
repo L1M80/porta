@@ -1,13 +1,18 @@
 /** REST calls for shared threads, agents and machines. */
 
+import { accessOptions } from "../../../proxy/src/access-options.js";
 import type {
   AddEnvironmentRequest,
   AddEnvironmentResponse,
+  AgentModelsResponse,
+  AgentRef,
   ApprovalResponse,
   CreateThreadRequest,
   CreateThreadResponse,
   DiscussionRequest,
   EnvironmentsResponse,
+  FolderListing,
+  FolderProject,
   InviteRequest,
   MessagesPage,
   ParticipantResponse,
@@ -28,13 +33,26 @@ const send = <T = unknown>(method: string, path: string, body: unknown = {}) =>
 const path = (threadId: string, rest = "") =>
   `/api/threads/${encodeURIComponent(threadId)}${rest}`;
 
+export const projectsApi = {
+  browse: (path: string) =>
+    send<FolderListing>("POST", "/api/projects/browse", { path }),
+  add: (path: string) =>
+    send<FolderProject>("POST", "/api/projects", { path }),
+  remove: (id: string) =>
+    request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
+
 export const threadsApi = {
   list: () => request<ThreadsResponse>("/api/threads"),
   search: (text: string) =>
     request<ThreadsResponse>(`/api/threads?q=${encodeURIComponent(text)}`),
   create: (body: CreateThreadRequest) =>
     send<CreateThreadResponse>("POST", "/api/threads", body),
-  get: (id: string) => request<ThreadResponse>(path(id)),
+  /** With the newest messages, or with everything since the place `from`. */
+  get: (id: string, from?: number) =>
+    request<ThreadResponse>(
+      path(id, from === undefined ? "" : `?from=${from}&limit=500`),
+    ),
   olderMessages: (id: string, before: number) =>
     request<MessagesPage>(path(id, `/messages?before=${before}`)),
   imageUrl: (id: string, imageId: string) =>
@@ -76,13 +94,23 @@ export const threadsApi = {
 };
 
 export const agentsApi = {
-  environments: () => request<EnvironmentsResponse>("/api/environments"),
+  environments: async () => {
+    const response = await request<EnvironmentsResponse>("/api/environments");
+    for (const { agents } of response.environments)
+      for (const { capabilities } of agents)
+        capabilities.accessLevels = accessOptions(capabilities.accessLevels);
+    return response;
+  },
   addEnvironment: (body: AddEnvironmentRequest) =>
     send<AddEnvironmentResponse>("POST", "/api/environments", body),
   removeEnvironment: (id: string) =>
     request(`/api/environments/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  models: ({ environmentId, adapterId }: AgentRef) =>
+    request<AgentModelsResponse>(
+      `/api/environments/${encodeURIComponent(environmentId)}/agents/${encodeURIComponent(adapterId)}/models`,
+    ),
   sessions: (query: Record<string, string> = {}) =>
     request<SessionsResponse>(`/api/sessions?${new URLSearchParams(query)}`),
 };

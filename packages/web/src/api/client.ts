@@ -178,10 +178,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  revert: (cascadeId: string, stepIndex: number, model?: string) =>
+  revert: (cascadeId: string, stepIndex: number) =>
     request(`/api/conversations/${cascadeId}/revert`, {
       method: "POST",
-      body: JSON.stringify({ stepIndex, model }),
+      body: JSON.stringify({ stepIndex }),
     }),
 
   deleteConversation: (cascadeId: string) =>
@@ -189,14 +189,11 @@ export const api = {
 
   models: () =>
     request<{
-      clientModelConfigs: Array<{
-        label: string;
-        modelOrAlias: { model: string };
-        supportsImages: boolean;
-        isRecommended: boolean;
-        quotaInfo?: { remainingFraction: number };
-      }>;
-      defaultOverrideModelConfig?: { modelOrAlias: { model: string } };
+      clientModelConfigs?: import("../types").ModelInfo[];
+      defaultOverrideModelConfig?: Pick<
+        import("../types").ModelInfo,
+        "modelOrAlias"
+      >;
     }>("/api/models"),
 
   rpc: (method: string, body: Record<string, unknown> = {}) =>

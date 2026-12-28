@@ -64,6 +64,29 @@ describe("a thread with one agent", () => {
     });
   });
 
+  it("works in the folder that the agent has found", async () => {
+    codex.checkFolder = async (path) => path.replace("~", "/home/dev");
+    const { thread } = await hub.create({
+      agents: [{ ...CODEX, cwd: "~/porta" }],
+      message: { text: "Hello", clientMessageId: randomUUID() },
+    });
+    expect(thread.project).toEqual({ name: "porta", path: "/home/dev/porta" });
+    await new ThreadUnderTest(hub, thread.id).settled();
+    expect(codex.started[0].cwd).toBe("/home/dev/porta");
+  });
+
+  it("does not begin in a folder that is not there", async () => {
+    const problem = "There is no folder /work/prota on this machine.";
+    codex.checkFolder = () =>
+      Promise.reject(new AdapterError("agent_error", problem));
+    const agents = [{ ...CODEX, cwd: "/work/prota" }];
+    await expect(hub.create({ agents })).rejects.toMatchObject({
+      status: 409,
+      message: problem,
+    });
+    expect(hub.list()).toEqual([]);
+  });
+
   it.each(["completed", "failed", "canceled"] as const)(
     "shows what the agent has to say about work that is %s",
     async (status) => {
@@ -148,6 +171,46 @@ describe("a thread with one agent", () => {
       "not in this thread",
     );
     expect(thread.transcript).toHaveLength(2);
+  });
+});
+
+describe("a thread that begins with several agents", () => {
+  const begin = async (text: string, to?: string[]) => {
+    const { thread } = await hub.create({
+      agents: [
+        { ...CODEX, cwd: "/work/porta" },
+        { ...CLAUDE, cwd: "/work/porta" },
+      ],
+      message: { text, clientMessageId: randomUUID(), ...(to ? { to } : {}) },
+    });
+    const under = new ThreadUnderTest(hub, thread.id);
+    await under.settled();
+    return under;
+  };
+
+  it("asks all of them", async () => {
+    codex.script = () => "A map.";
+    claude.script = () => "A table.";
+    const thread = await begin("Which one?");
+    expect(thread.transcript).toEqual([
+      "You: Which one?",
+      "Codex: A map.",
+      "Claude Code: A table.",
+    ]);
+    // Only the first message goes to everybody by itself.
+    await thread.ask("Thanks.");
+    expect(codex.started).toHaveLength(1);
+  });
+
+  it("asks only those that the human mentions", async () => {
+    const thread = await begin("@claude which one?");
+    expect(thread.transcript).toHaveLength(2);
+    expect(codex.started).toEqual([]);
+  });
+
+  it("asks nobody when the human says so", async () => {
+    const thread = await begin("Only a note.", []);
+    expect(thread.transcript).toEqual(["You: Only a note."]);
   });
 });
 
@@ -556,6 +619,21 @@ describe("several clients", () => {
     ]);
     expect(older.hasMoreMessages).toBe(false);
     expect(older.runs).toHaveLength(2);
+  });
+
+  it("read everything again that is on their page", async () => {
+    const thread = await startWithCodex("m1");
+    for (const text of ["m2", "m3"]) await thread.ask(text);
+    const oldest = thread.message("Echo: m2");
+    const since = hub.snapshot(thread.id, 10, oldest.seq);
+    expect(since.messages.map(({ text }) => text)).toEqual([
+      "Echo: m2",
+      "m3",
+      "Echo: m3",
+    ]);
+    expect(since.hasMoreMessages).toBe(true);
+    // There can be more than anybody wants to have at once.
+    expect(hub.snapshot(thread.id, 2, oldest.seq).messages).toHaveLength(2);
   });
 
   it("learn of each turn that read a message on their page", async () => {

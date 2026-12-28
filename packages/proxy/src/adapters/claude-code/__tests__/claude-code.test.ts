@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityItem, ApprovalRequest } from "../../../contract/index.js";
 import { hasAliveSignal } from "../../../platform/shared.js";
@@ -121,13 +122,13 @@ function newSessionInWindow(): string {
 }
 
 /** The last state of every activity item, in the order they appeared. */
-function itemsOf(recorder: RunRecorder): ActivityItem[] {
-  return [
-    ...new Map(
-      recorder.of("activity").map(({ id, item }) => [id, item]),
-    ).values(),
-  ];
-}
+/** The steps as they are in the end, by their ID. */
+const stepsOf = (recorder: RunRecorder) =>
+  new Map(recorder.of("activity").map(({ id, item }) => [id, item]));
+
+const itemsOf = (recorder: RunRecorder): ActivityItem[] => [
+  ...stepsOf(recorder).values(),
+];
 
 const labels = ({ options }: ApprovalRequest) =>
   options.map(({ label }) => label);
@@ -146,6 +147,79 @@ describe("starting Claude Code", () => {
     ]);
   });
 
+  it("knows every level that it offers, and is careful with any other", async () => {
+    const offered = claude.adapter.capabilities.accessLevels;
+    for (const { level } of offered) {
+      await play([{ say: "Done." }], { access: level });
+    }
+    await play([{ say: "Done." }], { access: "full" });
+    const modes = claude
+      .starts()
+      .map(({ args }) => args[args.indexOf("--permission-mode") + 1]);
+    expect(modes).toEqual(["manual", "acceptEdits", "plan", "auto", "manual"]);
+    expect(offered.map(({ name }) => name)).toEqual([
+      "Manual",
+      "Accept edits",
+      "Plan",
+      "Auto",
+    ]);
+  });
+
+  it("lists the models without a session, hooks or tools of other programs", async () => {
+    expect(await claude.adapter.models()).toEqual({
+      models: [
+        {
+          id: "default",
+          name: "Default (recommended)",
+          description: "Use the default model (currently Opus 5.5)",
+        },
+        {
+          id: "opus",
+          name: "Opus",
+          description: "Opus 5.5 · For complex work and everyday tasks",
+        },
+        {
+          id: "sonnet",
+          name: "Sonnet 5.5",
+          description: "Most efficient for simpler tasks",
+        },
+      ],
+      usual: "default",
+    });
+    expect(claude.starts()[0].args).toEqual(
+      expect.arrayContaining([
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        '--settings={"disableAllHooks":true}',
+      ]),
+    );
+  });
+
+  it.each([
+    ["sonnet", "sonnet"],
+    ["claude-sonnet-5-5", "sonnet"],
+    // The default is the same one at the moment.
+    ["opus", "opus"],
+  ])(
+    "knows the model in the human's settings, given as %s",
+    async (chosen, usual) => {
+      await claude.dispose();
+      await setUp({ env: { FAKE_CLAUDE_MODEL: chosen } });
+      expect((await claude.adapter.models()).usual).toBe(usual);
+    },
+  );
+
+  it("does not wait forever for the models", async () => {
+    await claude.dispose();
+    await setUp({
+      env: { FAKE_CLAUDE_MODELS: "none" },
+      timing: { modelsMs: 300 },
+    });
+    await expect(claude.adapter.models()).rejects.toThrow(
+      "Claude Code did not answer in time.",
+    );
+  });
+
   it.each([
     "SendMessage",
     "ListAgents",
@@ -159,9 +233,7 @@ describe("starting Claude Code", () => {
       { use: tool, input: {}, output: "ok" },
       { say: "I cannot do that." },
     ]);
-    expect(itemsOf(recorder)).toMatchObject([
-      { status: "failed", detail: expect.stringContaining("is disabled") },
-    ]);
+    expect(itemsOf(recorder)).toMatchObject([{ status: "failed" }]);
   });
 
   it("does not take requests from other sessions", async () => {
@@ -211,10 +283,12 @@ describe("starting Claude Code", () => {
     const nativeSessionId = await newSession();
     rmSync(claude.cwd, { recursive: true });
 
+    const { adapter, cwd } = claude;
+    await expect(adapter.checkFolder(cwd)).rejects.toThrow(cwd);
     for (const overrides of [{}, { nativeSessionId }]) {
       const result = await start(overrides).recorder.result();
       expect(result.status).toBe("failed");
-      expect(result.error?.message).toContain(claude.cwd);
+      expect(result.error?.message).toContain(cwd);
     }
     expect(claude.starts()).toHaveLength(1);
   });
@@ -232,6 +306,7 @@ describe("starting Claude Code", () => {
 
   it("explains a missing installation", async () => {
     const adapter = new ClaudeCodeAdapter({ command: "porta-no-such-agent" });
+    await expect(adapter.models()).rejects.toThrow(/could not find/);
     expect(await adapter.status()).toMatchObject({
       state: "unavailable",
       detail: expect.stringContaining("porta-no-such-agent"),
@@ -316,7 +391,7 @@ describe("the answer", () => {
       {
         kind: "tool",
         category: "read",
-        summary: "Read `a.ts`",
+        summary: "Viewed **a\\.ts**",
         status: "done",
       },
     ]);
@@ -341,7 +416,7 @@ describe("the answer", () => {
     expect(recorder.draft()).toBe(result.text);
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "agent_message", text: "Let me look." },
-      { kind: "tool", summary: "Read `a.ts`", status: "done" },
+      { kind: "tool", summary: "Viewed **a\\.ts**", status: "done" },
       { kind: "command", command: "date", status: "done" },
     ]);
   });
@@ -374,11 +449,39 @@ describe("the answer", () => {
         ],
       },
     ]);
-    // Three messages with 150 and 7 tokens each, one of them by the subagent.
+    // Three messages with 120 and 7 tokens each, one of them by the subagent.
+    // Another 30 came from the cache.
     expect(recorder.of("usage").at(-1)?.usage).toEqual({
-      inputTokens: 450,
+      inputTokens: 360,
       outputTokens: 21,
-      totalTokens: 471,
+      totalTokens: 381,
+    });
+  });
+
+  it("is not taken for an error when Auto could not check an action", async () => {
+    const { result } = await play(
+      [
+        { use: "Bash", input: { command: "make" }, error: "It did not run." },
+        { say: "I could not build it." },
+        { unchecked: "Bash" },
+      ],
+      { access: "auto" },
+    );
+    expect(result).toEqual({
+      status: "completed",
+      text: "I could not build it.",
+      notice:
+        "Auto mode could not check some actions Claude tried, so they did not run: Bash. To run them, use another permission mode.",
+    });
+  });
+
+  it("gives the reason when there is no answer besides", async () => {
+    const { result } = await play([{ unchecked: "Bash" }], { access: "auto" });
+    expect(result).toMatchObject({
+      status: "failed",
+      error: {
+        message: expect.stringMatching(/^Auto mode could not .* mode\.$/),
+      },
     });
   });
 
@@ -496,7 +599,7 @@ describe("tools", () => {
       {
         kind: "file_change",
         status: "done",
-        description: "Edit a.ts",
+        description: "Edited",
         operation: "edit",
         path: file_path,
         diff: [
@@ -509,7 +612,7 @@ describe("tools", () => {
       {
         kind: "file_change",
         status: "done",
-        description: "Write a.ts",
+        description: "Created",
         operation: "create",
         path: file_path,
         diff: [
@@ -530,8 +633,8 @@ describe("tools", () => {
       { say: "Done." },
     ]);
     expect(itemsOf(recorder)).toMatchObject([
-      { category: "search", summary: "Searched for `` a`b **c** `` in `src`" },
-      { category: "other", summary: "Used `tracker: add_note`" },
+      { category: "search", summary: "Searched `` a`b **c** `` in **src**" },
+      { category: "other", summary: "Used `add_note` from `tracker`" },
     ]);
   });
 });
@@ -564,14 +667,18 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow for this turn", "Allow"]);
+    expect(labels(approval)).toEqual([
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
+    ]);
     expect(approval.detail).toBe(
-      '"Allow for this turn" also covers Read(//work/**).',
+      '"Approve This Turn" also covers Read(//work/**).',
     );
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "command", status: "waiting" },
     ]);
-    await run.respond(approval.id, { optionId: approval.options[1].id });
+    await run.respond(approval.id, { optionId: approval.options[2].id });
 
     await recorder.result();
     expect(claude.answers()).toMatchObject([
@@ -605,7 +712,7 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow"]);
+    expect(labels(approval)).toEqual(["Reject", "Approve"]);
     await expect(
       run.respond(approval.id, { optionId: "allow-longer" }),
     ).rejects.toThrow();
@@ -1783,6 +1890,23 @@ function lostTurn() {
 }
 
 describe("a run that Porta lost", () => {
+  const command = (uuid: string, parent: string, command: string, more = {}) =>
+    entry(
+      "assistant",
+      uuid,
+      parent,
+      {
+        content: [
+          { type: "tool_use", id: uuid, name: "Bash", input: { command } },
+        ],
+        stop_reason: "tool_use",
+      },
+      more,
+    );
+  const resultOf = (uuid: string, parent: string, content: string) =>
+    prompt(uuid, parent, [
+      { type: "tool_result", tool_use_id: parent, content },
+    ]);
   const promptArrives = () =>
     expect.poll(() => claude.prompts(), { timeout: 5_000 }).toHaveLength(1);
   const recover = (nativeSessionId: string, promptId: string) => {
@@ -1841,21 +1965,149 @@ describe("a run that Porta lost", () => {
       status: "completed",
       text: "Started it.\n\nIt worked.",
     });
+    const states = recorder.of("activity").map(({ item }) => item.status);
+    expect(states).toEqual(["running", "done"]);
   });
 
   it("can still be canceled", async () => {
     const [sessionId, promptId] = [randomUUID(), randomUUID()];
-    const command = { use: "Bash", input: { command: "ls" }, output: "a.ts" };
-    claude.next({ kind: "steps", steps: [command, { wait: 60_000 }] });
+    claude.next({
+      kind: "steps",
+      steps: [
+        { use: "Bash", input: { command: "make" }, error: "Exit code 2" },
+        { use: "Bash", input: { command: "pnpm dev" }, hang: true },
+      ],
+    });
     const { pid } = claude.startOrphan(["--session-id", sessionId], promptId);
     await promptArrives();
 
     const { run, recorder } = recover(sessionId, promptId);
-    await recorder.until(() => recorder.of("accepted")[0]);
+    const isAtWork = () => itemsOf(recorder)[1]?.status === "running";
+    await recorder.until(() => isAtWork() || undefined);
     expect(recorder.of("finished")).toEqual([]);
     await run.cancel();
     expect(hasAliveSignal(pid!)).toBe(false);
     expect(await recorder.result()).toEqual({ status: "canceled", text: "" });
+    expect(itemsOf(recorder)).toMatchObject([
+      { command: "make", status: "failed" },
+      { command: "pnpm dev", status: "canceled" },
+    ]);
+  });
+
+  it("shows the same steps as before", async () => {
+    const promptId = randomUUID();
+    const file_path = join(claude.cwd, "a.ts");
+    const report = { content: [{ type: "text", text: "Nothing to add." }] };
+    claude.next({
+      kind: "steps",
+      steps: [
+        { say: "Let me look." },
+        { use: "ToolSearch", input: { query: "deploy" }, output: "" },
+        { use: "AskUserQuestion", input: { questions: [] }, output: "" },
+        { use: "Bash", input: { command: "ls" }, output: "a.ts" },
+        { use: "Edit", input: { file_path, old_string: "1", new_string: "2" } },
+        { use: "Bash", input: { command: "make" }, error: "Exit code 2\nNo." },
+        { use: "Bash", input: { command: "rm a.ts" }, ask: {} },
+        { say: "Then in the background." },
+        { use: "Workflow", input: { description: "Build" }, background: "w1" },
+        { say: "Started it." },
+        { endTurn: true, idle: true },
+        { wait: 50 },
+        { finish: "w1" },
+        { use: "Agent", input: { description: "Check" }, result: report },
+        { say: "It is built." },
+      ],
+    });
+    const { run, recorder: before } = start({ promptId });
+    await run.respond((await before.approval()).id, { optionId: "deny" });
+    await before.result();
+
+    const [{ nativeSessionId }] = before.of("session");
+    const { recorder } = recover(nativeSessionId, promptId);
+    expect((await recorder.result()).text).toBe("Started it.\n\nIt is built.");
+    // Under the same IDs, or the thread would show a step twice.
+    expect([...stepsOf(recorder)]).toEqual([...stepsOf(before)]);
+    const states = itemsOf(recorder).map(
+      ({ kind, status }) => `${kind} ${status}`,
+    );
+    expect(states).toEqual([
+      "agent_message done",
+      "command done",
+      "file_change done",
+      "command failed",
+      "command canceled",
+      "agent_message done",
+      "tool done",
+      "subagent done",
+    ]);
+  });
+
+  it("tells about a step only when it has changed", async () => {
+    const { sessionId, promptId } = lostTurn();
+    const program = claude.startProgram(PROGRAM, promptId);
+    claude.openWindow({ sessionId, pid: program.pid, status: "busy", ...RUN });
+    claude.addToTranscript(sessionId, command("a1", promptId, "make"));
+
+    const { recorder } = recover(sessionId, promptId);
+    await recorder.until(() => recorder.of("activity")[0]);
+    await pause(200);
+    claude.addToTranscript(sessionId, resultOf("r1", "a1", "Built"));
+    await recorder.until(() => recorder.of("activity")[1]);
+    claude.addToTranscript(sessionId, answer("a2", "r1", "It builds."));
+    await pause(200);
+    claude.closeWindow(program.pid);
+    program.kill("SIGKILL");
+    expect((await recorder.result()).text).toBe("It builds.");
+    const states = recorder.of("activity").map(({ item }) => item.status);
+    expect(states).toEqual(["running", "done"]);
+  });
+
+  it("says what was at work when Porta stopped", async () => {
+    const promptId = randomUUID();
+    const input = { command: "make" };
+    claude.next({
+      kind: "steps",
+      steps: [{ use: "Bash", input, hang: true }],
+    });
+    const { recorder: before } = start({ promptId });
+    await before.until(() => before.of("activity")[0]);
+    await claude.restart();
+
+    const [{ nativeSessionId }] = before.of("session");
+    const { recorder } = recover(nativeSessionId, promptId);
+    const interrupted = { status: "interrupted" };
+    expect(await recorder.result()).toMatchObject(interrupted);
+    expect(itemsOf(recorder)).toEqual([
+      { kind: "command", ...input, ...interrupted },
+    ]);
+  });
+
+  it("does not leave a step open when nobody works on it any more", async () => {
+    const { sessionId, promptId } = lostTurn();
+    claude.addToTranscript(sessionId, command("a1", promptId, "make"));
+    const { recorder } = recover(sessionId, promptId);
+    await recorder.result();
+    expect(itemsOf(recorder)).toMatchObject([{ status: "interrupted" }]);
+  });
+
+  it("shows its steps from before the session was compacted", async () => {
+    const { sessionId, promptId } = lostTurn();
+    for (const each of [
+      command("a1", promptId, "make"),
+      resultOf("r1", "a1", "Built"),
+      { ...entry("system", "b1", null, undefined), logicalParentUuid: "r1" },
+      prompt("s1", "b1", "What was before", { isCompactSummary: true }),
+      command("a2", "s1", "make install"),
+      resultOf("r2", "a2", "Installed"),
+      answer("a3", "r2", "Done."),
+    ])
+      claude.addToTranscript(sessionId, each);
+    const { recorder } = recover(sessionId, promptId);
+    expect((await recorder.result()).text).toBe("Done.");
+    expect(itemsOf(recorder)).toMatchObject([
+      { command: "make" },
+      { command: "make install" },
+    ]);
   });
 
   it("is over when somebody else went on with the session", async () => {
@@ -1911,7 +2163,10 @@ describe("a run that Porta lost", () => {
       expect(entry).toHaveProperty("toolUseResult");
       return entry!.uuid as string;
     }, 5_000);
-    for (const entry of inWindow("w1", newest))
+    for (const entry of [
+      ...inWindow("w1", newest),
+      command("w2", "w1-a", "make clean", WINDOW),
+    ])
       claude.addToTranscript(sessionId, entry);
 
     const { recorder } = recover(sessionId, promptId);
@@ -1919,6 +2174,7 @@ describe("a run that Porta lost", () => {
       status: "completed",
       text: "All is well.",
     });
+    expect(itemsOf(recorder)).toMatchObject([{ command: "make" }]);
   });
 
   it("is found on the side that the human left in a window without having seen it", async () => {

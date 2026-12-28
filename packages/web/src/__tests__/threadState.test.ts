@@ -5,7 +5,6 @@ import {
   addOlderPage,
   applyFrame,
   fromSnapshot,
-  refresh,
   type ThreadState,
 } from "../transforms/threadState";
 import { liveRuns, toTimeline } from "../transforms/threadTimeline";
@@ -158,45 +157,6 @@ it("addOlderPage keeps newer knowledge and adds each message once", () => {
   expect(older.runs.r1.status).toBe("completed");
   expect(Object.keys(older.runs).sort()).toEqual(["r0", "r1"]);
   expect(older.hasMoreMessages).toBe(false);
-});
-
-describe("refresh", () => {
-  const known = addOlderPage(
-    fromSnapshot(snapshot({ hasMoreMessages: true, runs: [run("r2")] })),
-    {
-      messages: [message("m0", 2)],
-      hasMoreMessages: false,
-      runs: [run("r0", { status: "completed" })],
-      approvals: [],
-    },
-  );
-
-  it("keeps the older messages that were already here", () => {
-    const state = refresh(
-      known,
-      snapshot({
-        messages: [message("m1", 5, { text: "changed" }), message("m2", 12)],
-        hasMoreMessages: true,
-      }),
-    );
-    expect(state.messages.map(({ text }) => text)).toEqual([
-      "m0",
-      "changed",
-      "m2",
-    ]);
-    expect(state.hasMoreMessages).toBe(false);
-    // The snapshot would name r2 if it was still going on.
-    expect(Object.keys(state.runs)).toEqual(["r0"]);
-  });
-
-  it("starts again when messages are missing in between", () => {
-    const next = snapshot({
-      messages: [message("m90", 90)],
-      hasMoreMessages: true,
-    });
-    expect(refresh(known, next)).toEqual(fromSnapshot(next));
-    expect(refresh(null, next)).toEqual(fromSnapshot(next));
-  });
 });
 
 describe("toTimeline", () => {

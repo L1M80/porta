@@ -4,6 +4,8 @@ import type { Run } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import { outcomeOf } from "../../transforms/threadTimeline";
 import { IconAlertTriangle } from "../Icons";
+import { InfoCard } from "../StepCard";
+import { Problem } from "../ui/Problem";
 
 interface Props {
   threadId: string;
@@ -23,34 +25,36 @@ export function RunOutcome({ threadId, run, name, canRetry, ownChat }: Props) {
   if (!outcome && !run.notice) return null;
 
   return (
-    <div className={`run-outcome ${run.error ? "failed" : ""}`}>
-      {outcome && (
-        <div className="run-outcome-text">
-          {run.error && <IconAlertTriangle size={13} />}
-          <span>{outcome}</span>
-        </div>
-      )}
-      {run.notice && <div className="run-outcome-text">{run.notice}</div>}
-      {problem && <div role="alert">{problem}</div>}
-      {canRetry && run.status !== "completed" && (
-        <div className="run-outcome-actions">
-          {run.error?.code === "session_busy" && ownChat && (
-            <Link className="thread-btn" to={ownChat}>
-              Open its own chat
-            </Link>
-          )}
-          <button
-            type="button"
-            className="thread-btn"
-            disabled={busy}
-            onClick={() =>
-              void act(() => threadsApi.retryRun(threadId, run.id))
-            }
-          >
-            Ask again
-          </button>
-        </div>
-      )}
-    </div>
+    <>
+      <InfoCard
+        icon={run.error && IconAlertTriangle}
+        hasFailed={!!run.error}
+        actions={
+          canRetry &&
+          run.status !== "completed" && (
+            <>
+              {run.error?.code === "session_busy" && ownChat && (
+                <Link className="main-header-btn" to={ownChat}>
+                  Open its own chat
+                </Link>
+              )}
+              <button
+                type="button"
+                className="main-header-btn"
+                disabled={busy}
+                onClick={() =>
+                  void act(() => threadsApi.retryRun(threadId, run.id))
+                }
+              >
+                Ask again
+              </button>
+            </>
+          )
+        }
+      >
+        {[outcome, run.notice].filter(Boolean).join(" ")}
+      </InfoCard>
+      {problem && <Problem>{problem}</Problem>}
+    </>
   );
 }

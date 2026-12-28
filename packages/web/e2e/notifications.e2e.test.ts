@@ -14,21 +14,21 @@ const AGENT_MESSAGE: TranscriptItem = {
   text: "I finished the requested notification check.",
 };
 
-const WAITING_COMMAND: TranscriptItem = {
+const waitingCommand = (command: string): TranscriptItem => ({
   kind: "command",
+  command,
   status: "waiting",
-  command: "pnpm test",
   approval: {
     id: "command-1",
     kind: "command",
     title: "Run this command?",
-    subject: "pnpm test",
+    subject: command,
     options: [
       { id: "deny", intent: "deny", label: "Reject" },
       { id: "allow", intent: "allow", label: "Approve" },
     ],
   },
-};
+});
 
 async function installNotificationRecorder(
   page: Awaited<ReturnType<AppHarness["newPage"]>>,
@@ -148,7 +148,10 @@ describe("browser notifications", () => {
     await page!.waitForText("Notification check");
     await makePageNeedAttention(page!);
 
-    app.api.setConversationItems("conv-notify", [USER_MESSAGE, WAITING_COMMAND]);
+    app.api.setConversationItems("conv-notify", [
+      USER_MESSAGE,
+      waitingCommand("pnpm test"),
+    ]);
     await triggerResumeRefresh(page!);
 
     await page!.waitFor(

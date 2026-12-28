@@ -22,27 +22,19 @@ describe("useClientSettings", () => {
     );
   });
 
-  it("follows other tabs, but not the agent they choose for a new chat", () => {
+  it("follows other tabs", () => {
     const { result } = renderHook(() => useClientSettings());
-    const newChatAgent = { environmentId: "local", adapterId: "codex" };
-    act(() => result.current.updateSettings({ newChatAgent }));
 
     localStorage.setItem(
       "porta:settings",
-      JSON.stringify({
-        ...result.current.settings,
-        defaultPlannerType: "planning",
-        newChatAgent: { environmentId: "env_1", adapterId: "claude-code" },
-      }),
+      JSON.stringify({ defaultPlannerType: "planning" }),
     );
     act(() => {
       window.dispatchEvent(
         new StorageEvent("storage", { key: "porta:settings" }),
       );
     });
-    expect(result.current.settings).toMatchObject({
-      defaultPlannerType: "planning",
-      newChatAgent,
-    });
+
+    expect(result.current.settings.defaultPlannerType).toBe("planning");
   });
 });

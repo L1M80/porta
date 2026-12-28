@@ -1,6 +1,5 @@
 /** Turns what Codex did into Porta's activity items. */
 
-import { basename } from "node:path";
 import type {
   ActivityItem,
   DiffLine,
@@ -8,9 +7,19 @@ import type {
   ItemStatus,
   SubagentAction,
   SubagentItem,
+  ToolItem,
 } from "../../contract/index.js";
+import {
+  code,
+  fileWord,
+  line,
+  SUBAGENT,
+  subagentTitle,
+  toolLine,
+} from "../step-words.js";
+import { limitDiff, limitText } from "../text.js";
 import type { FileChange, ThreadItem } from "./protocol.js";
-import { limitText, MAX_TEXT, withoutShell } from "./text.js";
+import { withoutShell } from "./text.js";
 
 export interface Activity {
   id: string;
@@ -32,24 +41,24 @@ const SUBAGENT_TOOLS: Record<
   string,
   { action: SubagentAction; title: string }
 > = {
-  spawnAgent: { action: "invoke", title: "Subagent Invoked" },
-  sendInput: { action: "message", title: "Message to Subagent" },
-  sendMessage: { action: "message", title: "Message to Subagent" },
-  followupTask: { action: "message", title: "Message to Subagent" },
+  spawnAgent: { action: "invoke", title: subagentTitle.invoke() },
+  sendInput: { action: "message", title: subagentTitle.message() },
+  sendMessage: { action: "message", title: subagentTitle.message() },
+  followupTask: { action: "message", title: subagentTitle.message() },
   resumeAgent: { action: "manage", title: "Resume Subagent" },
   wait: { action: "manage", title: "Wait for Subagents" },
   closeAgent: { action: "manage", title: "Close Subagent" },
-  interruptAgent: { action: "manage", title: "Stop Subagent" },
-  listAgents: { action: "manage", title: "List Subagents" },
+  interruptAgent: { action: "manage", title: subagentTitle.stop },
+  listAgents: { action: "manage", title: subagentTitle.list },
 };
 
 const SUBAGENT_EVENTS: Record<
   string,
   { action: SubagentAction; title: string }
 > = {
-  started: { action: "invoke", title: "Subagent Invoked" },
-  interacted: { action: "message", title: "Message to Subagent" },
-  interrupted: { action: "manage", title: "Stop Subagent" },
+  started: { action: "invoke", title: subagentTitle.invoke() },
+  interacted: { action: "message", title: subagentTitle.message() },
+  interrupted: { action: "manage", title: subagentTitle.stop },
   completed: { action: "manage", title: "Subagent Finished" },
 };
 
@@ -89,28 +98,16 @@ export function toActivity(item: ThreadItem, done: boolean): Activity[] {
     case "fileChange":
       return item.changes.map((change, index) => ({
         id: `${item.id}/${index}`,
-        item: { ...fileChange(change), status },
+        item: { ...fileItem(change), status },
       }));
     case "mcpToolCall":
-      return one({
-        kind: "tool",
-        category: "other",
-        summary: `Used ${code(item.tool)} from ${code(item.server)}`,
-      });
+      return one(toolLine.use(item.tool, item.server));
     case "dynamicToolCall":
-      return one({
-        kind: "tool",
-        category: "other",
-        summary: `Used ${code(item.tool)}`,
-      });
+      return one(toolLine.use(item.tool));
     case "webSearch":
-      return one({ kind: "tool", category: "web", summary: webSummary(item) });
+      return one(webSearch(item));
     case "imageView":
-      return one({
-        kind: "tool",
-        category: "read",
-        summary: `Viewed ${code(basename(item.path))}`,
-      });
+      return one(toolLine.read(item.path));
     case "collabAgentToolCall":
       return one(subagentCall(item));
     case "subAgentActivity":
@@ -122,21 +119,21 @@ export function toActivity(item: ThreadItem, done: boolean): Activity[] {
 
 // ── Files ──
 
-function fileChange({ path, kind, diff }: FileChange): FileChangeItem {
+export function fileItem({ path, kind, diff }: FileChange): FileChangeItem {
   const change = { kind: "file_change", path } as const;
   switch (kind.type) {
     case "add":
       return {
         ...change,
         operation: "create",
-        description: "Created",
+        description: fileWord("create"),
         diff: wholeFile(diff, "add"),
       };
     case "delete":
       return {
         ...change,
         operation: "delete",
-        description: "Deleted",
+        description: fileWord("delete"),
         diff: wholeFile(diff, "remove"),
       };
     case "update":
@@ -145,24 +142,24 @@ function fileChange({ path, kind, diff }: FileChange): FileChangeItem {
             ...change,
             path: kind.move_path,
             operation: "move",
-            description: `Moved from ${path}`,
+            description: `${fileWord("move")} from ${path}`,
             diff: hunks(diff.replace(/\n\nMoved to: .*$/, "")),
           }
         : {
             ...change,
             operation: "edit",
-            description: "Edited",
+            description: fileWord("edit"),
             diff: hunks(diff),
           };
   }
 }
 
 function wholeFile(text: string, type: "add" | "remove"): DiffLine[] {
-  return limitLines(splitLines(text).map((line) => ({ type, text: line })));
+  return limitDiff(splitLines(text).map((line) => ({ type, text: line })));
 }
 
 function hunks(diff: string): DiffLine[] {
-  return limitLines(
+  return limitDiff(
     splitLines(diff)
       // "\ No newline at end of file" is not part of the file.
       .filter((line) => !line.startsWith("\\"))
@@ -179,35 +176,16 @@ function splitLines(text: string): string[] {
   return text ? text.replace(/\n$/, "").split("\n") : [];
 }
 
-function limitLines(lines: DiffLine[]): DiffLine[] {
-  let room = MAX_TEXT;
-  const kept = lines.filter(({ text }) => (room -= text.length + 1) >= 0);
-  const left = lines.length - kept.length;
-  return left > 0
-    ? [
-        ...kept,
-        {
-          type: "context",
-          text: `… ${left.toLocaleString("en")} lines left out …`,
-        },
-      ]
-    : kept;
-}
-
 // ── Tools ──
 
-function webSummary({ query, action }: ItemOf<"webSearch">): string {
+function webSearch({ query, action }: ItemOf<"webSearch">): ToolItem {
   if (action?.type === "openPage" && action.url)
-    return `Opened ${code(action.url)}`;
+    return toolLine.open(action.url);
   if (action?.type === "findInPage" && action.pattern) {
-    return `Looked for ${code(action.pattern)} on ${code(action.url ?? "a page")}`;
+    const page = action.url ? code(action.url) : "a page";
+    return line("web", `Searched for ${code(action.pattern)} on ${page}`);
   }
-  return query ? `Searched the web for ${code(query)}` : "Searched the web";
-}
-
-/** A backtick or a line break in the text would end the Markdown code. */
-function code(text: string): string {
-  return `\`${text.replace(/[`\s]+/g, " ").trim()}\``;
+  return toolLine.searchWeb(query);
 }
 
 // ── Subagents ──
@@ -215,7 +193,7 @@ function code(text: string): string {
 function subagentCall(item: ItemOf<"collabAgentToolCall">): SubagentItem {
   const { action, title } = SUBAGENT_TOOLS[item.tool] ?? {
     action: "manage",
-    title: "Manage Subagents",
+    title: subagentTitle.manage,
   };
   const label = action === "invoke" ? "Instructions" : "Message";
   const answers = Object.values(item.agentsStates).map(
@@ -227,7 +205,7 @@ function subagentCall(item: ItemOf<"collabAgentToolCall">): SubagentItem {
     title,
     agents: [
       {
-        role: "Subagent",
+        role: SUBAGENT,
         typeName: "subagent",
         model: item.model || undefined,
         details: [
@@ -248,7 +226,7 @@ function subagentEvent({
 }: ItemOf<"subAgentActivity">): SubagentItem {
   const { action, title } = SUBAGENT_EVENTS[kind] ?? {
     action: "manage",
-    title: "Subagent",
+    title: subagentTitle.manage,
   };
   return {
     kind: "subagent",
@@ -256,7 +234,7 @@ function subagentEvent({
     title,
     agents: [
       {
-        role: agentPath.split("/").at(-1) || "Subagent",
+        role: agentPath.split("/").at(-1) || SUBAGENT,
         typeName: "subagent",
         model: model ?? undefined,
         details: [],

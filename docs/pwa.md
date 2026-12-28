@@ -22,3 +22,42 @@ its own window and receives updates automatically.
 > Porta over LAN by IP address, the install prompt will not appear.
 > Use [Cloudflare remote access](../README.md#remote-access-with-cloudflare) for a
 > full PWA experience on mobile.
+
+## Notifications
+
+Porta can tell you when an agent asks something or has finished. Switch this on in the
+settings of Porta, on each device that should tell you. The device has to open Porta
+through `https://`. Only on the machine that runs Porta, `localhost` works as well.
+
+- On a **computer**, the page of a chat shows them while you look at something else.
+  They are about that chat only, and the page has to stay open.
+- On a **phone or tablet**, the machine that runs Porta sends them for all chats, also
+  while Porta is closed or the screen is locked.
+
+### On a phone or tablet
+
+- An **iPhone or iPad** needs iOS 16.4 or later. Add Porta to the home screen, open it
+  from there, and switch notifications on. A tab in Safari cannot show any.
+- The **machine that runs Porta** needs access to the internet, even if you use Porta
+  only at home.
+- **Two browsers or two addresses** on one device count as two devices. Switch
+  notifications on in one of them only, or each one comes twice.
+
+You get no notification while you have that chat in front of you. If one cannot be sent
+because a connection is down, Porta tries again for about 20 minutes.
+
+In a chat with **Antigravity alone**, Porta tells you what becomes of the messages and
+answers that you send through Porta, and of everything that is at work when Porta
+starts. It does not notice what you begin in the window of Antigravity itself.
+
+A notification reaches a device through the push service of its browser, which belongs
+to Apple, Google, Mozilla or Microsoft. Porta encrypts it for the device. The push
+service sees when your server sends something, but not what it says or which chat it is
+about.
+
+**If you lose a device**, it goes on showing the beginning of every answer. Take away
+its access to Porta first: set a new [access token](../README.md#lan-access), or end
+its session in [Cloudflare Access](../README.md#remote-access-with-cloudflare). Then
+delete the file `push.json` in Porta's data folder, which is `~/.porta` unless you have
+set `PORTA_DATA_DIR`. Your other devices get notifications again as soon as you close
+Porta there and open it again.
