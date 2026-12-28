@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The search covers threads and the sessions of all agents, by title, project
   and text. It says when it could not look everywhere. (#156)
 - Agents can answer each other when you allow it, up to a limit of turns and
-  tokens. If you like, they also join in without being asked. You can pause or
-  stop them at any time. (#156)
+  tokens. If you like, they also join in without being asked. You can change the
+  limits, pause or stop them at any time. (#156)
 - When several agents could join in, each first says how much it wants to speak,
   from 0 to 1, and the highest number goes first. The thread shows the numbers
   below the message. You set how high a number has to be. What you write is for any

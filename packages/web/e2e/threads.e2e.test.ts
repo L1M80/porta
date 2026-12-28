@@ -147,9 +147,19 @@ describe("a shared thread", () => {
     }
   });
 
-  it("lets the agent answer that wants to speak most", async () => {
+  it("lets the agent answer that wants to speak most, if that is enough", async () => {
+    const setLeast = async (page: Page, number: string) => {
+      await page.click('[aria-label="Change the settings"]');
+      await page.fill('[aria-label="Least number to speak"]', number);
+      await page.clickText(".discussion-bar button", "Save");
+    };
     await phone.waitForText("Whoever wants to");
+    await setLeast(desktop, "1");
     await send(phone, "What else is missing?");
+    for (const page of [desktop, phone]) {
+      await page.waitForText("Nobody speaks, because all numbers are below 1.");
+    }
+    await setLeast(phone, "0.5");
     transcript.push(
       "You: What else is missing?",
       "Claude Code: It has no limit.",

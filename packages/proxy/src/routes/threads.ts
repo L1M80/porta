@@ -5,6 +5,7 @@ import type {
   AgentInvite,
   CreateThreadRequest,
   DiscussionRequest,
+  DiscussionSettings,
   InviteRequest,
   MessageReply,
   PostMessageRequest,
@@ -86,13 +87,16 @@ const invite = object<InviteRequest>({
   }),
 });
 
+const discussionSettings = object<DiscussionSettings>({
+  open: optional(flag),
+  maxTurns: count,
+  tokenBudget: optional(count),
+  minConfidence: optional(number),
+});
+
 const discussion = variant<"action", DiscussionRequest>("action", {
-  start: object({
-    open: optional(flag),
-    maxTurns: count,
-    tokenBudget: optional(count),
-    minConfidence: optional(number),
-  }),
+  start: discussionSettings,
+  change: discussionSettings,
   pause: object({}),
   resume: object({}),
   stop: object({}),

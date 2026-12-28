@@ -11,6 +11,7 @@ import type {
 import type { ApprovalResponse } from "./approvals.js";
 import type { Attachment, TranscriptItem } from "./items.js";
 import type {
+  Discussion,
   Message,
   MessageReply,
   Participant,
@@ -197,16 +198,17 @@ export interface RespondToApprovalRequest {
   response: ApprovalResponse;
 }
 
+/** What the human sets. What is left out has no limit, or its usual value. */
+export type DiscussionSettings = Pick<
+  Discussion,
+  "open" | "maxTurns" | "tokenBudget" | "minConfidence"
+>;
+
 /** POST /api/threads/:id/discussion */
 export type DiscussionRequest =
-  | {
-      action: "start";
-      /** Agents also join in when nobody asked them. */
-      open?: boolean;
-      maxTurns: number;
-      tokenBudget?: number;
-      minConfidence?: number;
-    }
+  | ({ action: "start" } & DiscussionSettings)
+  /** Goes on with other settings. What was used so far still counts. */
+  | ({ action: "change" } & DiscussionSettings)
   | { action: "pause" }
   | { action: "resume" }
   | { action: "stop" };

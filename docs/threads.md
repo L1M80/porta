@@ -145,6 +145,9 @@ You also set the limits:
 When agents join in by themselves, turns and tokens count again from each of your
 messages.
 
+To change any of this while it goes on, choose the gear above the message field. What
+the agents have used so far still counts.
+
 One agent answers at a time. You can pause, resume or stop the discussion while an
 agent works, and turn it off while nobody does. You can write at any time. If you
 stop an agent while it works, the discussion pauses as well. It also pauses when an

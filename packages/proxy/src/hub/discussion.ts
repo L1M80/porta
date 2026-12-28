@@ -19,6 +19,7 @@ import type {
   Discussion,
   DiscussionEndReason,
   DiscussionRequest,
+  DiscussionSettings,
   Message,
   Participant,
   Run,
@@ -43,6 +44,8 @@ export function changeDiscussion(
   if (!discussion || discussion.status === "ended") {
     throw conflict("no_discussion", "No discussion is running.");
   }
+  if (request.action === "change")
+    return withSettings(state, discussion, request);
   const { note: _note, ...current } = discussion;
   switch (request.action) {
     case "pause":
@@ -60,15 +63,13 @@ export function changeDiscussion(
   }
 }
 
-function newDiscussion(
-  state: ThreadState,
-  {
-    open,
-    maxTurns,
-    tokenBudget,
-    minConfidence,
-  }: Extract<DiscussionRequest, { action: "start" }>,
-): Discussion {
+/** Checks what the human has set. */
+function checked({
+  open,
+  maxTurns,
+  tokenBudget,
+  minConfidence,
+}: DiscussionSettings): DiscussionSettings {
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > MAX_TURNS) {
     throw invalid(`Choose between 1 and ${MAX_TURNS} turns.`);
   }
@@ -80,20 +81,55 @@ function newDiscussion(
     !(minConfidence >= 0 && minConfidence <= 1)
   )
     throw invalid("Choose a number from 0 to 1.");
+  return {
+    ...(open ? { open } : {}),
+    maxTurns,
+    ...(tokenBudget ? { tokenBudget: Math.floor(tokenBudget) } : {}),
+    ...(minConfidence === undefined ? {} : { minConfidence }),
+  };
+}
+
+function newDiscussion(
+  state: ThreadState,
+  request: DiscussionSettings,
+): Discussion {
+  const settings = checked(request);
   if (state.agents().length < 2)
     throw invalid("A discussion needs two agents.");
   return {
     id: `d_${randomUUID()}`,
-    ...(open ? { open } : {}),
+    ...settings,
     status: "active",
     startedAt: new Date().toISOString(),
-    maxTurns,
     turnsUsed: 0,
-    ...(tokenBudget ? { tokenBudget: Math.floor(tokenBudget) } : {}),
-    ...(minConfidence === undefined ? {} : { minConfidence }),
     tokensUsed: 0,
     waiting: openTurns(state),
   };
+}
+
+/** The same discussion with other settings. What was used so far still counts. */
+function withSettings(
+  state: ThreadState,
+  discussion: Discussion,
+  request: DiscussionSettings,
+): Discussion {
+  const {
+    open: wasOpen,
+    tokenBudget: _tokenBudget,
+    minConfidence: _minConfidence,
+    ...rest
+  } = discussion;
+  const settings = checked(request);
+  const atWork = state
+    .unfinishedRuns()
+    .filter(({ discussionId }) => discussionId === discussion.id);
+  // A turn counts when it begins, but in an open discussion once it has an answer.
+  const begun = atWork.filter(({ bid }) => !bid).length;
+  const turnsUsed =
+    discussion.turnsUsed + (wasOpen ? begun : 0) - (settings.open ? begun : 0);
+  const next = { ...rest, ...settings, turnsUsed };
+  // Whoever is at work may finish.
+  return atWork.length > 0 ? next : endedAtLimit(next);
 }
 
 /** Turns to begin with: what was left over, or whom the last message asked. */
@@ -346,27 +382,32 @@ export function discussionAfterRun(
     waiting,
     turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
   };
-  const endReason = next.open ? undefined : limitReached(next);
-  if (endReason) {
-    return {
-      ...next,
-      status: "ended",
-      endedAt: new Date().toISOString(),
-      endReason,
-    };
-  }
   // In an open discussion the others can go on, and so they can without an
   // agent that the human has removed. A run that was over before, or that the
   // human has stopped, has paused it once already.
   const isNeeded = !next.open && !agent.leftAt && isUnfinished(before);
-  if (after.status !== "completed" && next.status === "active" && isNeeded) {
+  const last = endedAtLimit(next);
+  if (after.status !== "completed" && last.status === "active" && isNeeded) {
     return {
-      ...next,
+      ...last,
       status: "paused",
       note: `${agent.name} did not finish its turn.`,
     };
   }
-  return next;
+  return last;
+}
+
+/** The discussion, or its end. An open one waits for the human instead. */
+function endedAtLimit(discussion: Discussion): Discussion {
+  const endReason = discussion.open ? undefined : limitReached(discussion);
+  return endReason
+    ? {
+        ...discussion,
+        status: "ended",
+        endedAt: new Date().toISOString(),
+        endReason,
+      }
+    : discussion;
 }
 
 function limitReached({
