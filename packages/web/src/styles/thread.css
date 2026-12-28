@@ -1,5 +1,14 @@
 /* ── Windows of a thread ── */
 
+/* It begins with a single list, which needs room to open. */
+.invite-form {
+  min-height: 210px;
+}
+
+.invite-form > .dialog-actions {
+  margin-top: auto;
+}
+
 .share-list {
   display: flex;
   flex-direction: column;
@@ -35,7 +44,6 @@
   border-radius: var(--radius-md);
 }
 
-.agent-settings > .field-row,
-.agent-settings > .select {
+.agent-settings > .field-row {
   width: 100%;
 }

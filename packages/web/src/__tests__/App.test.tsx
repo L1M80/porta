@@ -12,6 +12,7 @@ import {
 } from "../contract";
 import { draftStore, placeStore } from "../hooks/useDraftText";
 import { image, pick, previews } from "../test/images";
+import { choose, list, offered } from "../test/select";
 import { at, environment, snapshot } from "../test/threads";
 
 vi.mock("../api/presence");
@@ -214,8 +215,7 @@ describe("App", () => {
     ];
     open();
     expect(await screen.findByText("Speed up the login")).toBeVisible();
-    const agents = screen.getByRole("combobox", { name: "Agent" });
-    await vi.waitFor(() => expect(agents).toHaveValue("local/codex"));
+    await vi.waitFor(() => expect(list("Agent")).toHaveTextContent("codex"));
     const input = () => screen.getByRole("textbox", { name: "Message" });
     await vi.waitFor(() => expect(input()).toBeEnabled());
   });
@@ -408,12 +408,12 @@ describe("App", () => {
     const newChat = async () =>
       userEvent.click(await screen.findByRole("button", { name: /New/ }));
     const input = () => screen.getByRole("textbox", { name: "Message" });
-    const folders = () => screen.getByRole("combobox", { name: "Folder" });
+    const folder = () => list("Folder").title;
     const agents = () => screen.findByRole("combobox", { name: "Agent" });
     const isForCodex = () =>
-      vi.waitFor(async () => expect(await agents()).toHaveValue("local/codex"));
+      vi.waitFor(async () => expect(await agents()).toHaveTextContent("codex"));
     const enterFolder = async (path: string) => {
-      await userEvent.selectOptions(folders(), "Other folder…");
+      await choose("Folder", "Other folder…");
       await userEvent.type(
         screen.getByRole("textbox", { name: "Path of the folder" }),
         path,
@@ -435,8 +435,8 @@ describe("App", () => {
     ])("is still there for its agent when %s", async (_, path, other) => {
       offer(other, codex);
       open();
-      if (other === antigravity)
-        await userEvent.selectOptions(await agents(), "codex");
+      await agents();
+      if (other === antigravity) await choose("Agent", "codex");
       await isForCodex();
       await userEvent.type(screen.getByRole("textbox"), "Fix the login");
 
@@ -463,7 +463,8 @@ describe("App", () => {
     ])("goes to its project and folder when %s", async (_, path, cwd) => {
       offer(antigravity, codex);
       open();
-      await userEvent.selectOptions(await agents(), "codex");
+      await agents();
+      await choose("Agent", "codex");
       if (cwd !== "/work/porta") await enterFolder(cwd);
       await userEvent.type(input(), "Fix the login");
 
@@ -488,16 +489,17 @@ describe("App", () => {
         await isForCodex();
       };
       await userEvent.type(input(), "Fix the login");
-      await userEvent.selectOptions(await agents(), "codex");
+      await agents();
+      await choose("Agent", "codex");
       await comeBackLater();
-      await userEvent.selectOptions(folders(), "/old/website");
+      await choose("Folder", "website/old/website");
       expect(window.location.pathname).toBe("/website");
       await comeBackLater();
       expect(window.location.pathname).toBe("/website");
-      expect(folders()).toHaveValue("/old/website");
+      expect(folder()).toBe("/old/website");
       await enterFolder("/new/website");
       await comeBackLater();
-      expect(folders()).toHaveValue("/new/website");
+      expect(folder()).toBe("/new/website");
     });
 
     it("stays in its folder while a copy of the project is used", async () => {
@@ -517,25 +519,27 @@ describe("App", () => {
         // The page does not look again twice in a row.
         await vi.waitFor(async () => {
           await comeBack();
-          const [first] = folders().querySelectorAll("option");
-          expect(first.value).toBe(paths[0]);
+          await userEvent.click(list("Folder"));
+          const [first] = offered();
+          await userEvent.keyboard("{Escape}");
+          expect(first).toBe(`porta${paths[0]}`);
         }, 5_000);
       };
       offer(codex);
       open();
       await use(copy, original);
-      expect(folders()).toHaveValue(copy);
+      expect(folder()).toBe(copy);
       await use(original, copy);
-      expect(folders()).toHaveValue(original);
+      expect(folder()).toBe(original);
 
       // All of it at once, as from the microphone of a phone.
       await userEvent.click(input());
       await userEvent.paste("Fix the login");
       await use(copy, original);
-      expect(folders()).toHaveValue(original);
+      expect(folder()).toBe(original);
       loadAnew("/porta");
       await use(copy, original);
-      expect(folders()).toHaveValue(original);
+      expect(folder()).toBe(original);
     });
 
     it("can be for a project with the name of the settings", async () => {
@@ -545,8 +549,8 @@ describe("App", () => {
       answers["GET /api/workspaces"] = [200, { workspaceInfos }];
       open();
       await userEvent.type(input(), "Fix the login");
-      await vi.waitFor(() => expect(folders()).toHaveValue("/work/porta"));
-      await userEvent.selectOptions(folders(), "settings");
+      await vi.waitFor(() => expect(folder()).toBe("/work/porta"));
+      await choose("Folder", "settings");
       await newChat();
       expect(window.location.pathname).toBe("/settings");
       expect(input()).toHaveValue("Fix the login");
@@ -573,8 +577,10 @@ describe("App", () => {
       loadAnew("/website/th_1");
       await newChat();
       expect(window.location.pathname).toBe("/porta");
-      await within(folders()).findByText("porta (/old/porta)");
-      expect(folders()).toHaveValue("/work/porta");
+      await userEvent.click(list("Folder"));
+      await screen.findByText("/old/porta");
+      await userEvent.keyboard("{Escape}");
+      expect(folder()).toBe("/work/porta");
     });
 
     it("is kept for its agent, but not for one that was only a guess", async () => {
@@ -644,12 +650,12 @@ describe("App", () => {
       await agents();
       await send("Fix the login");
       await screen.findByText("Not sent. Codex is gone.");
-      await userEvent.selectOptions(folders(), "/work/website");
+      await choose("Folder", "website/work/website");
       expect(window.location.pathname).toBe("/website");
 
       await click("Edit");
       expect(window.location.pathname).toBe("/porta");
-      expect(folders()).toHaveDisplayValue("porta");
+      expect(folder()).toBe("/work/porta");
       expect(input()).toHaveValue("Fix the login");
     });
 
@@ -728,8 +734,8 @@ describe("App", () => {
     window.history.replaceState(null, "", "/porta/c1");
     open();
     const models = await screen.findByRole("combobox", { name: "Model" });
-    await vi.waitFor(() => expect(models).toHaveDisplayValue("Small"));
-    await userEvent.selectOptions(models, "Large");
+    await vi.waitFor(() => expect(models).toHaveTextContent("Small"));
+    await choose("Model", "Large");
     await userEvent.click(
       await screen.findByRole("button", { name: "Invite" }),
     );
@@ -778,10 +784,7 @@ describe("App", () => {
     it("asks the same from its details, and leaves its page", async () => {
       answers["DELETE /api/threads/th_1"] = [200, {}];
       await userEvent.type(await screen.findByLabelText("Message"), "Why?");
-      const agents = screen.getByRole("group", { name: "Who answers" });
-      await userEvent.click(
-        within(agents).getByRole("button", { name: "claude" }),
-      );
+      await choose("Who answers", "claude");
       await click("Participants and settings");
       await click("Delete thread");
       threads = [];
@@ -905,9 +908,7 @@ describe("App", () => {
       offer(off(codex, "Sign in first."));
       open();
       expect(await screen.findByText("Sign in first.")).toBeVisible();
-      expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue(
-        "local/codex",
-      );
+      expect(list("Agent")).toHaveTextContent("codex");
       expect(screen.queryByText(/PORTA_AGENTS=/)).toBeNull();
     });
 
@@ -928,9 +929,8 @@ describe("App", () => {
     it("keeps a message to one that is gone until the human chooses another", async () => {
       offer(antigravity, codex);
       open();
-      const agents = () => screen.getByRole("combobox", { name: "Agent" });
       await screen.findByRole("combobox", { name: "Agent" });
-      await userEvent.selectOptions(agents(), "codex");
+      await choose("Agent", "codex");
       const input = () => screen.getByRole("textbox");
       await userEvent.type(input(), "Fix the login");
 
@@ -939,10 +939,10 @@ describe("App", () => {
       expect(
         await screen.findByText(/^This agent is off on desktop\./),
       ).toBeVisible();
-      expect(agents()).toHaveDisplayValue("Choose an agent");
+      expect(list("Agent")).toHaveTextContent("Choose an agent");
       expect(input()).toBeDisabled();
 
-      await userEvent.selectOptions(agents(), "Antigravity");
+      await choose("Agent", "Antigravity");
       expect(screen.queryByText(/^This agent is off/)).toBeNull();
       expect(input()).toHaveValue("Fix the login");
     });
@@ -953,30 +953,23 @@ describe("App", () => {
     window.history.replaceState(null, "", "/porta");
     open();
     const agents = await screen.findByRole("combobox", { name: "Agent" });
-    await vi.waitFor(() => expect(agents).toHaveValue("local/codex"));
+    await vi.waitFor(() => expect(agents).toHaveTextContent("codex"));
     const input = screen.getByRole("textbox", { name: "Message" });
     await userEvent.type(input, "Fix the login");
 
     // Antigravity starts, and it would be the usual choice.
     offer(antigravity, codex);
     comeBack();
-    const ready = () =>
-      within(screen.getByRole("combobox", { name: "Agent" })).getByRole(
-        "option",
-        { name: "Antigravity" },
-      );
-    await vi.waitFor(() => expect(ready()).toBeEnabled());
-    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue(
-      "local/codex",
+    await userEvent.click(agents);
+    await vi.waitFor(() =>
+      expect(screen.getByRole("option", { name: "Antigravity" })).toBeEnabled(),
     );
+    await userEvent.keyboard("{Escape}");
+    expect(agents).toHaveTextContent("codex");
     expect(input).toHaveValue("Fix the login");
 
     await userEvent.clear(input);
-    await vi.waitFor(() =>
-      expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue(
-        "local/antigravity",
-      ),
-    );
+    await vi.waitFor(() => expect(agents).toHaveTextContent("Antigravity"));
   });
 
   it.each([
@@ -998,8 +991,8 @@ describe("App", () => {
       languageServers: [{}],
       contractVersion: CONTRACT_VERSION,
     });
-    const list = await screen.findByRole("combobox", { name: "Agent" });
-    await vi.waitFor(() => expect(list).toHaveValue("local/codex"));
+    const agent = await screen.findByRole("combobox", { name: "Agent" });
+    await vi.waitFor(() => expect(agent).toHaveTextContent("codex"));
     expect(input).toHaveValue("Fix the login");
     expect(input).toBeEnabled();
   });
@@ -1043,7 +1036,7 @@ describe("App", () => {
     open();
     await userEvent.type(await screen.findByRole("textbox"), "Fix the login");
     const folders = screen.getByRole("combobox", { name: "Folder" });
-    expect(folders).toHaveDisplayValue("No folder");
+    expect(folders).toHaveTextContent("No folder");
     expect(sendButton()).toBeEnabled();
 
     const answerWorkspaces = answerLater("GET /api/workspaces");
@@ -1054,7 +1047,7 @@ describe("App", () => {
     expect(sendButton()).toBeDisabled();
     const workspaceUri = "file:///work/porta";
     await answerWorkspaces({ workspaceInfos: [{ workspaceUri }] });
-    expect(folders).toHaveDisplayValue("porta");
+    expect(folders).toHaveTextContent("porta");
     expect(sendButton()).toBeEnabled();
   });
 
@@ -1067,12 +1060,12 @@ describe("App", () => {
     open();
     const folders = await screen.findByRole("combobox", { name: "Folder" });
     await vi.waitFor(() =>
-      expect(folders).toHaveDisplayValue("Choose a folder"),
+      expect(folders).toHaveTextContent("Choose a folder"),
     );
 
     delete answers["GET /api/workspaces"];
     comeBack();
-    await vi.waitFor(() => expect(folders).toHaveDisplayValue("porta"));
+    await vi.waitFor(() => expect(folders).toHaveTextContent("porta"));
   });
 
   describe("what the human writes goes along", () => {
@@ -1141,28 +1134,26 @@ describe("App", () => {
     threads = [thread];
     window.history.replaceState(null, "", "/porta/th_1");
     open();
-    const claude = async () =>
-      within(
-        await screen.findByRole("group", { name: "Who answers" }),
-      ).getByRole("button", { name: "claude" });
-    await userEvent.click(await claude());
+    const receiver = () =>
+      screen.findByRole("combobox", { name: "Who answers" });
+    await receiver();
+    await choose("Who answers", "claude");
     pick(image("a"));
     await userEvent.click(screen.getByRole("button", { name: /New/ }));
     await userEvent.click(await screen.findByText(thread.title));
     expect(previews()).toHaveLength(1);
-    expect(await claude()).toHaveAttribute("aria-pressed", "true");
+    expect(await receiver()).toHaveTextContent("claude");
   });
 
   it("keeps pictures with their chat, whichever agent gets them", async () => {
     offer(antigravity, codex);
     window.history.replaceState(null, "", "/porta");
     open();
-    const agents = () => screen.getByRole("combobox", { name: "Agent" });
     await screen.findByRole("combobox", { name: "Agent" });
-    expect(agents()).toHaveValue("local/antigravity");
+    expect(list("Agent")).toHaveTextContent("Antigravity");
     pick(image("a"));
-    await userEvent.selectOptions(agents(), "codex");
-    expect(agents()).toHaveValue("local/codex");
+    await choose("Agent", "codex");
+    expect(list("Agent")).toHaveTextContent("codex");
     expect(previews()).toHaveLength(1);
 
     await userEvent.click(await screen.findByText(conversation.summary));
@@ -1223,9 +1214,7 @@ describe("App", () => {
 
     // The next message is for the other agent.
     await userEvent.click(screen.getByRole("button", { name: /New/ }));
-    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue(
-      "local/codex",
-    );
+    expect(list("Agent")).toHaveTextContent("codex");
   });
 
   it("stays with the chosen agent when a message for another one fails", async () => {
@@ -1237,13 +1226,12 @@ describe("App", () => {
     await send("Plan the trip");
     const newChat = screen.getByRole("button", { name: /New/ });
     await userEvent.click(newChat);
-    const agents = screen.getByRole("combobox", { name: "Agent" });
-    await userEvent.selectOptions(agents, "codex");
+    await choose("Agent", "codex");
     await userEvent.type(screen.getByRole("textbox"), "Fix the login");
     await breakLine();
     expect(await screen.findByText("Not sent. offline")).toBeVisible();
     expect(screen.getByText("To Antigravity")).toBeVisible();
-    expect(agents).toHaveValue("local/codex");
+    expect(list("Agent")).toHaveTextContent("codex");
 
     await userEvent.click(sendButton());
     // The address of the thread is there a moment before its page is.
@@ -1265,8 +1253,7 @@ describe("App", () => {
       const newChat = () =>
         userEvent.click(screen.getByRole("button", { name: /New/ }));
       await newChat();
-      const agents = screen.getByRole("combobox", { name: "Agent" });
-      await userEvent.selectOptions(agents, "codex");
+      await choose("Agent", "codex");
       return { breakLine, newChat };
     }
     const lookAtChat = async () =>
@@ -1297,8 +1284,7 @@ describe("App", () => {
 
     it("tells that a message failed while the next one is for the same agent", async () => {
       const { breakLine, newChat } = await prepare();
-      const agents = screen.getByRole("combobox", { name: "Agent" });
-      await userEvent.selectOptions(agents, "Antigravity");
+      await choose("Agent", "Antigravity");
       await userEvent.type(screen.getByRole("textbox"), "Water the roses");
       await lookAtChat();
       await breakLine();

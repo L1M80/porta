@@ -276,14 +276,6 @@ export function ThreadView({
             )}
           </>
         }
-        recipients={
-          <Recipients
-            agents={agents}
-            value={recipients}
-            onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
-            isOpen={isOpen}
-          />
-        }
         reply={
           // A quote goes out even if its message is not on the page.
           reply && {
@@ -305,7 +297,14 @@ export function ThreadView({
                 )
             : undefined
         }
-      />
+      >
+        <Recipients
+          agents={agents}
+          value={recipients}
+          onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
+          isOpen={isOpen}
+        />
+      </Composer>
       {dialog === "invite" && (
         <InviteDialog
           state={state}

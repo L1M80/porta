@@ -9,9 +9,17 @@ interface Props {
   onChange: (access: AccessLevel) => void;
 }
 
-const LEVELS: { value: AccessLevel; label: string }[] = [
-  { value: "ask", label: "Ask before changing anything" },
-  { value: "edit", label: "Edit project files without asking" },
+const LEVELS: { value: AccessLevel; label: string; note: string }[] = [
+  {
+    value: "ask",
+    label: "Ask first",
+    note: "Before it changes anything",
+  },
+  {
+    value: "edit",
+    label: "Edit files",
+    note: "In the project, without asking",
+  },
 ];
 
 /** What an agent may do on its own. Porta offers nothing above "edit". */
@@ -20,7 +28,7 @@ export function AccessSelect({ agent, value, onChange }: Props) {
   return (
     <Select
       label="Access"
-      icon={<IconLock size={13} />}
+      icon={<IconLock size={12} />}
       options={isFixed ? [] : LEVELS}
       value={value}
       placeholder={agent && `As set in ${agent.name}`}

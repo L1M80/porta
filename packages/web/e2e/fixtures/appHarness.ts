@@ -352,17 +352,10 @@ class CdpPage {
     }
   }
 
-  async select(selector: string, label: string) {
-    await this.evaluate(
-      `(() => {
-        const element = document.querySelector(${JSON.stringify(selector)});
-        const option = [...element.options].find(
-          ({ label }) => label === ${JSON.stringify(label)},
-        );
-        element.value = option.value;
-        element.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`,
-    );
+  /** Opens a drop-down list, and takes one of its options. */
+  async select(name: string, option: string) {
+    await this.click(`[role="combobox"][aria-label="${name}"]`);
+    await this.clickText('[role="option"]', option);
   }
 
   async exists(selector: string) {

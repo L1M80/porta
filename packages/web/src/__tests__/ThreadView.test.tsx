@@ -20,6 +20,7 @@ import type {
 import { useImagePicker } from "../hooks/useImagePicker";
 import { useThread } from "../hooks/useThread";
 import { image, pick, previews, uploaded } from "../test/images";
+import { choose, list } from "../test/select";
 import {
   agent,
   at,
@@ -156,11 +157,10 @@ const write = (text: string) => userEvent.type(composer(), text);
 const discussion = () => screen.getByRole("region", { name: "Discussion" });
 const click = (name: string | RegExp) =>
   userEvent.click(screen.getByRole("button", { name }));
-const recipient = (name: string) =>
-  within(screen.getByRole("group", { name: "Who answers" })).getByRole(
-    "button",
-    { name },
-  );
+/** Who answers the next message, as the page says it. */
+const receiver = () =>
+  list("Who answers").querySelector(".select-text")?.textContent;
+const ask = (name: string) => choose("Who answers", name);
 
 const buttonIn = (messageId: string, name: string) =>
   within(document.getElementById(messageId)!).queryByRole("button", { name });
@@ -199,8 +199,7 @@ describe("ThreadView", () => {
     );
 
     await write("And you?");
-    await userEvent.click(recipient("claude"));
-    await userEvent.click(recipient("codex"));
+    await ask("claude");
     await click("Send");
     expect(post).toHaveBeenLastCalledWith(
       "th_1",
@@ -214,10 +213,7 @@ describe("ThreadView", () => {
 
     await click("Invite");
     const dialog = within(screen.getByRole("dialog"));
-    await userEvent.selectOptions(
-      dialog.getByRole("combobox", { name: "Agent" }),
-      "claude",
-    );
+    await choose("Agent", "claude");
     await userEvent.click(dialog.getByRole("radio", { name: "Selected" }));
     await userEvent.click(
       dialog.getByRole("checkbox", { name: /Use a cache/ }),
@@ -248,10 +244,7 @@ describe("ThreadView", () => {
     vi.mocked(threadsApi.invite).mockResolvedValue({ participant: reviewer });
     await click("Invite");
     const dialog = within(screen.getByRole("dialog"));
-    await userEvent.selectOptions(
-      dialog.getByRole("combobox", { name: "Agent" }),
-      "claude",
-    );
+    await choose("Agent", "claude");
     await userEvent.click(dialog.getByRole("button", { name: "Invite" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const { participants: others, ...rest } = participants("codex", "claude");
@@ -270,31 +263,28 @@ describe("ThreadView", () => {
     act(() => change({ thread, messages: [...ANSWERED, asked] }));
 
     // The human takes somebody else instead, and then names it.
-    await userEvent.click(recipient("reviewer"));
-    await userEvent.click(recipient("claude"));
-    expect(recipient("claude")).toHaveAttribute("aria-pressed", "false");
+    await ask("reviewer");
+    expect(receiver()).toBe("reviewer");
     await write("@claude and you?");
-    expect(recipient("claude")).toHaveAttribute("aria-pressed", "true");
+    expect(receiver()).toBe("claude and reviewer");
     await click("Send");
     expect(post.mock.lastCall![1].to).toEqual(["reviewer", "claude"]);
   });
 
   it("leaves it open who answers when agents may join in since the invitation", async () => {
     const change = openThread();
-    await userEvent.click(recipient("claude"));
+    await ask("claude");
     const thread = await inviteReviewer(change);
-    expect(recipient("reviewer")).toHaveAttribute("aria-pressed", "true");
-    expect(recipient("claude")).toHaveAttribute("aria-pressed", "false");
+    expect(receiver()).toBe("reviewer");
     const talk = { ...joining.discussion!, startedAt: at(10) };
     act(() => change({ thread: { ...thread, discussion: talk } }));
-    expect(recipient("reviewer")).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("Any agent can answer.")).toBeVisible();
+    expect(receiver()).toBe("Whoever wants to");
   });
 
   it("goes back to its suggestion when everybody who was chosen has left", async () => {
     const change = openThread({ thread: participants("codex", "claude") });
     const thread = await inviteReviewer(change);
-    expect(recipient("reviewer")).toHaveAttribute("aria-pressed", "true");
+    expect(receiver()).toBe("reviewer");
     act(() =>
       change({
         thread: {
@@ -316,13 +306,12 @@ describe("ThreadView", () => {
 
   it("asks nobody only while it can say so", async () => {
     const change = openThread();
-    await userEvent.click(recipient("codex"));
-    expect(screen.getByText("Nobody will answer.")).toBeVisible();
+    await ask("Nobody");
     await write("A note");
     await click("Send");
     expect(post.mock.calls[0][1].to).toEqual([]);
 
-    await userEvent.click(recipient("codex"));
+    await ask("Nobody");
     act(() => change({ thread: participants("codex") }));
     await write("Go on");
     await click("Send");
@@ -452,23 +441,27 @@ describe("ThreadView", () => {
       ...joining,
       discussion: { ...joining.discussion!, status: "paused" },
     };
-    const anyAgent = () => screen.getByText("Any agent can answer.");
 
     it("asks nobody in particular, or whoever the human chooses", async () => {
       openThread({ thread: joining });
-      expect(anyAgent()).toBeVisible();
+      expect(receiver()).toBe("Whoever wants to");
       await write("Any ideas?");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual([]);
 
       await write("And you?");
-      await userEvent.click(recipient("claude"));
+      await ask("claude");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual(["claude"]);
 
+      await write("And both of you?");
+      await ask("Everyone");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+
       await write("@codex is wrong");
-      await userEvent.click(recipient("codex"));
-      expect(anyAgent()).toBeVisible();
+      expect(receiver()).toBe("codex");
+      await ask("Whoever wants to");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual([]);
     });
@@ -477,13 +470,12 @@ describe("ThreadView", () => {
       const change = openThread({ thread: joining });
       await write("Any ideas?");
       // The human has thought better of it.
-      await userEvent.click(recipient("claude"));
-      await userEvent.click(recipient("claude"));
-      expect(anyAgent()).toBeVisible();
+      await ask("claude");
+      await ask("Whoever wants to");
       act(() => change({ thread: paused }));
-      expect(recipient("codex")).toHaveAttribute("aria-pressed", "true");
+      expect(receiver()).toBe("codex");
       act(() => change({ thread: joining }));
-      expect(anyAgent()).toBeVisible();
+      expect(receiver()).toBe("Whoever wants to");
     });
 
     it("only calls a message a note when nobody can answer it", () => {
@@ -505,9 +497,9 @@ describe("ThreadView", () => {
       await click("Send");
       await screen.findByText("Not sent. The connection was lost.");
       await click("Edit");
-      expect(anyAgent()).toBeVisible();
+      expect(receiver()).toBe("Whoever wants to");
       act(() => change({ thread: paused }));
-      expect(recipient("codex")).toHaveAttribute("aria-pressed", "true");
+      expect(receiver()).toBe("codex");
     });
   });
 
@@ -677,7 +669,7 @@ describe("ThreadView", () => {
     openThread();
     await replyTo("m2");
     await write("Why?");
-    await userEvent.click(recipient("claude"));
+    await ask("Everyone");
     await click("Send");
     await screen.findByText("Not sent. It is too long.");
     await write("And how?");
@@ -719,8 +711,7 @@ describe("ThreadView", () => {
     openThread();
     await write("Then drop the old column");
     await replyTo("m1");
-    await userEvent.click(recipient("claude"));
-    await userEvent.click(recipient("codex"));
+    await ask("claude");
     lookElsewhere();
     await click("Send");
     expect(post).toHaveBeenLastCalledWith("th_1", {
@@ -898,10 +889,7 @@ describe("ThreadView", () => {
     await replyTo("m1");
     expect(screen.getAllByText("2 pictures")).toHaveLength(2);
     await click("Invite");
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Agent" }),
-      "claude",
-    );
+    await choose("Agent", "claude");
     await userEvent.click(screen.getByRole("radio", { name: "Selected" }));
     expect(
       screen.getByRole("checkbox", { name: "You 2 pictures" }),

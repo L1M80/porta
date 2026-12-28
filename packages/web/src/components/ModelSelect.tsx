@@ -1,27 +1,25 @@
 import type { ModelChoice } from "../hooks/useModelChoice";
 import type { ModelList } from "../hooks/useModels";
 import type { ModelInfo, PlannerType } from "../types";
+import { IconCamera } from "./Icons";
 import { Select } from "./ui/Select";
 
 const USUAL = "usual";
 const LOAD = "load";
 
-/** For example "Gemini 3 Pro · reads images · recommended · 40% left". */
-function describe({
-  label,
-  supportsImages,
-  isRecommended,
-  quotaInfo,
-}: ModelInfo): string {
+/** Whether it reads pictures, and how much of it is left. */
+function ModelNote({ supportsImages, quotaInfo }: ModelInfo) {
   const left = quotaInfo?.remainingFraction ?? 1;
-  return [
-    label,
-    supportsImages && "reads images",
-    isRecommended && "recommended",
-    left < 1 && `${left < 0.2 ? "only " : ""}${Math.round(left * 100)}% left`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return (
+    <>
+      {supportsImages && <IconCamera size={12} />}
+      {left < 1 && (
+        <strong className={left < 0.2 ? "low" : ""}>
+          {Math.round(left * 100)}%
+        </strong>
+      )}
+    </>
+  );
 }
 
 interface ModelSelectProps {
@@ -31,77 +29,65 @@ interface ModelSelectProps {
   onChange: (model: string | null) => void;
   /** Lets the human leave the choice to Antigravity. */
   allowsUsual?: boolean;
-  compact?: boolean;
 }
 
 /** Chooses a model of Antigravity. */
 export function ModelSelect({
-  list,
+  list: { models, usual, failed, load },
   value,
   onChange,
   allowsUsual = false,
-  compact,
 }: ModelSelectProps) {
-  const options = list.models.map((model) => ({
-    value: model.modelOrAlias.model,
-    label: describe(model),
-    short: model.label,
-  }));
-  const shortOf = (id?: string | null) =>
-    options.find((one) => one.value === id)?.short;
+  const nameOf = (id?: string | null) =>
+    models.find(({ modelOrAlias }) => modelOrAlias.model === id)?.label;
   // Antigravity drops a model when a newer one takes its place.
-  const isGone = list.models.length > 0 && !shortOf(value);
-  if (allowsUsual) {
-    const name = shortOf(list.usual);
-    const usual = `As in Antigravity${name ? `: ${name}` : ""}`;
-    options.unshift(option(USUAL, usual));
-  }
-  if (list.failed) options.push(option(LOAD, "Load the models again"));
+  const isGone = models.length > 0 && !nameOf(value);
   return (
     <Select
       label="Model"
-      compact={compact}
-      options={options}
+      options={[
+        ...(allowsUsual
+          ? [{ value: USUAL, label: "As in Antigravity", note: nameOf(usual) }]
+          : []),
+        ...models.map((model) => ({
+          value: model.modelOrAlias.model,
+          label: model.label,
+          note: <ModelNote {...model} />,
+        })),
+        ...(failed ? [{ value: LOAD, label: "Load the models again" }] : []),
+      ]}
       value={isGone ? USUAL : (value ?? USUAL)}
       placeholder="Model"
       onChange={(model) => {
-        if (model === LOAD) list.load();
+        if (model === LOAD) load();
         else onChange(model === USUAL ? null : model);
       }}
     />
   );
 }
 
-const option = (value: string, label: string) => ({
-  value,
-  label,
-  short: label,
-});
-
-const MODES: { value: PlannerType; short: string; label: string }[] = [
+const MODES: { value: PlannerType; label: string; note: string }[] = [
   {
     value: "conversational",
-    short: "Fast",
-    label: "Fast: direct, single-step responses",
+    label: "Fast",
+    note: "Direct, single-step responses",
   },
   {
     value: "planning",
-    short: "Plan",
-    label: "Plan: multi-step structured approach",
+    label: "Plan",
+    note: "Multi-step structured approach",
   },
 ];
 
 interface ModeSelectProps {
   value: PlannerType;
   onChange: (mode: PlannerType) => void;
-  compact?: boolean;
 }
 
 /** Chooses whether Antigravity plans before it works. */
-export const ModeSelect = ({ value, onChange, compact }: ModeSelectProps) => (
+export const ModeSelect = ({ value, onChange }: ModeSelectProps) => (
   <Select
     label="Mode"
-    compact={compact}
     options={MODES}
     value={value}
     onChange={(mode) => onChange(mode as PlannerType)}
@@ -112,11 +98,10 @@ export const ModeSelect = ({ value, onChange, compact }: ModeSelectProps) => (
 export const ModelControls = ({ choice }: { choice: ModelChoice }) => (
   <>
     <ModelSelect
-      compact
       list={choice.list}
       value={choice.model}
       onChange={(model) => model && choice.setModel(model)}
     />
-    <ModeSelect compact value={choice.mode} onChange={choice.setMode} />
+    <ModeSelect value={choice.mode} onChange={choice.setMode} />
   </>
 );

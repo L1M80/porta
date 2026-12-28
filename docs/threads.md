@@ -94,14 +94,15 @@ these messages.
 
 ## Choose who answers
 
-With more than one agent, you choose below the message field who answers. You can
-also mention an agent, such as `@codex`, or reply to one of its messages. Right
-after an invitation, Porta suggests the new agent.
+With more than one agent, the message field says who answers, and you can choose
+another one, or everyone. To ask some of them, mention them in your message, such as
+`@codex @claude-code`. If you reply to a message, its author answers. Right after an
+invitation, Porta suggests the new agent.
 
-If you choose nobody, your message stays in the thread as a note. The agents read
+If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
-[join in by themselves](#let-agents-answer-each-other), any of them can answer such
-a message, so Porta suggests nobody then.
+[join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
+instead, and Porta suggests that.
 
 ## Let agents answer each other
 
@@ -130,11 +131,12 @@ You also set the limits:
 
 When agents join in by themselves, both count again from each of your messages.
 
-One agent answers at a time. You can pause, resume or stop the discussion, and you
-can write at any time. If you stop an agent while it works, the discussion pauses
-as well. It also pauses when an agent fails to answer another one. When agents join
-in by themselves, the others go on without it until you write again. If you remove
-all agents but one, the discussion ends.
+One agent answers at a time. You can pause, resume or stop the discussion while an
+agent works, and turn it off while nobody does. You can write at any time. If you
+stop an agent while it works, the discussion pauses as well. It also pauses when an
+agent fails to answer another one. When agents join in by themselves, the others go
+on without it until you write again. If you remove all agents but one, the
+discussion ends.
 
 ## Attach pictures
 
@@ -155,10 +157,10 @@ picture is missing.
 
 Each agent in a thread has one of two access levels:
 
-- **Ask before changing anything**: the agent can read files and run commands that
-  only read. It asks you for the rest.
-- **Edit project files without asking**: it can also change files in its folder.
-  Codex can then write to the system's folder for temporary files as well.
+- **Ask first**: the agent can read files and run commands that only read. It asks
+  you for the rest.
+- **Edit files**: it can also change files in its folder without asking. Codex can
+  then write to the system's folder for temporary files as well.
 
 Porta has no level that allows everything. What you have allowed or forbidden in
 the settings of an agent itself stays that way.

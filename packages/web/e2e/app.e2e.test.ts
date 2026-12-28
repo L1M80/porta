@@ -38,7 +38,7 @@ describe("web e2e", () => {
     await page!.waitForPath("/porta");
     await page!.waitForText("Start a conversation");
     await page!.waitFor(
-      `document.querySelector('select[aria-label="Folder"]')?.value === "/tmp/porta"`,
+      `document.querySelector('[role="combobox"][aria-label="Folder"]')?.title === "/tmp/porta"`,
       { timeoutMs: 10_000, description: "the folder of the workspace" },
     );
 

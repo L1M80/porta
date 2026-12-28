@@ -80,71 +80,54 @@
 
 /* A finger needs more room than the button takes. */
 @media (pointer: coarse) {
-  .icon-btn::after {
+  .icon-btn::after,
+  .select-btn::after {
     content: "";
     position: absolute;
     inset: -8px -3px;
   }
 }
 
-/* ── Buttons that stay pressed ── */
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-height-small);
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.chip .agent-dot {
-  opacity: 0.35;
-}
-
-.chip[aria-pressed="true"] {
-  border-color: rgb(var(--c-agent, var(--c-accent)) / 0.6);
-  background: rgb(var(--c-agent, var(--c-accent)) / 0.14);
-  color: var(--text-primary);
-}
-
-.chip[aria-pressed="true"] .agent-dot {
-  opacity: 1;
-}
-
-/* ── Lists to choose from ── */
+/* ── Lists to choose from: a small button, and the list opens at it ── */
 
 .select {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
   max-width: 100%;
-  height: var(--control-height);
-  padding: 0 10px 0 12px;
+}
+
+.select-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 180px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px 0 14px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  font-size: var(--control-font-size);
+  border-radius: 999px;
+  background: rgb(var(--c-lift) / 0.04);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
   transition:
+    color var(--transition-fast),
     background var(--transition-fast),
     border-color var(--transition-fast);
 }
 
-.select.compact {
-  gap: 4px;
-  height: var(--control-height-small);
-  padding: 0 7px 0 9px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.select-btn:active,
+.select-btn[aria-expanded="true"] {
+  border-color: var(--border-focus);
+  background: rgb(var(--c-lift) / 0.08);
+  color: var(--text-primary);
+}
+
+.select-btn > svg,
+.select-btn > .agent-dot,
+.select-caret {
+  flex-shrink: 0;
 }
 
 .select-text {
@@ -152,42 +135,75 @@
   text-align: start;
 }
 
-.select > svg {
-  flex-shrink: 0;
-  color: var(--text-secondary);
+.select-caret {
+  font-size: 10px;
+  opacity: 0.6;
 }
 
-.select select {
+.select-list {
   position: absolute;
-  inset: 0;
+  z-index: 100;
+  width: max-content;
+  min-width: 200px;
+  margin: 4px 0;
+  padding: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
-  height: 100%;
+  padding: 8px 12px;
   border: none;
-  opacity: 0;
-  font-size: var(--control-font-size);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: start;
   cursor: pointer;
 }
 
-.select option,
-.select optgroup {
-  background: var(--bg-surface);
-  color: var(--text-primary);
+.select-option:active {
+  background: rgb(var(--c-lift) / 0.05);
 }
 
-.select:has(select:focus-visible),
+.select-option[aria-selected="true"] {
+  background: rgb(var(--c-accent) / 0.12);
+  color: var(--text-accent);
+}
+
+.select-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.select-note .low {
+  color: rgb(var(--c-error));
+}
+
+.select-group {
+  padding: 8px 12px 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .text-field:focus-visible {
   outline: none;
   border-color: var(--border-focus);
   box-shadow: var(--focus-ring);
-}
-
-.select:has(select:disabled) {
-  background: transparent;
-  color: var(--text-tertiary);
-}
-
-.select:has(select:disabled) .select-chevron {
-  visibility: hidden;
 }
 
 /* ── Parts that open and shut ── */
@@ -240,8 +256,7 @@
   min-width: 0;
 }
 
-.field-row > .text-field,
-.field-row > .select {
+.field-row > .text-field {
   flex: 1;
 }
 
@@ -265,7 +280,6 @@
   min-width: 0;
 }
 
-/* The path below the list always takes its line, so that nothing jumps. */
 .folder-select {
   display: flex;
   flex-direction: column;
@@ -274,7 +288,6 @@
 }
 
 .folder-path {
-  min-height: 1.5em;
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -282,20 +295,18 @@
 
 .btn:focus-visible,
 .icon-btn:focus-visible,
-.chip:focus-visible {
+.select-btn:focus-visible,
+.select-option:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
 .btn:disabled,
 .icon-btn:disabled,
-.chip:disabled,
+.select-btn:disabled,
+.select-option:disabled,
 .text-field:disabled {
   opacity: 0.45;
-  cursor: default;
-}
-
-.select select:disabled {
   cursor: default;
 }
 
@@ -550,8 +561,38 @@
     background: var(--bg-hover);
   }
 
-  .chip:hover:not(:disabled),
-  .select:hover:not(:has(select:disabled)) {
+  .select-btn:hover:not(:disabled) {
     border-color: var(--border-focus);
+    background: rgb(var(--c-lift) / 0.08);
+    color: var(--text-primary);
+  }
+
+  .select-option:hover:not(:disabled, [aria-selected="true"]) {
+    background: rgb(var(--c-lift) / 0.05);
+  }
+}
+
+/* ── Phones ── */
+
+@media (max-width: 480px) {
+  .select-btn {
+    width: auto;
+    max-width: 140px;
+    height: 24px;
+    padding: 0 8px 0 10px;
+    font-size: 11px;
+  }
+
+  .select-list {
+    min-width: 180px;
+  }
+
+  .select-option {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .select-note {
+    font-size: 10px;
   }
 }

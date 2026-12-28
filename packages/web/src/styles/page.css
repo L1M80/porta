@@ -73,27 +73,39 @@
 /* ── New chat: whom to ask, and where ── */
 
 .new-chat {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  width: min(100% - 40px, 320px);
-  margin: 0 auto;
-  padding: clamp(16px, 10vh, 96px) 0 24px;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 20px;
   color: var(--text-tertiary);
   text-align: center;
   overflow-wrap: anywhere;
 }
 
-.new-chat > p:not(.hint) {
-  margin-bottom: 8px;
+.new-chat-text {
   font-size: 15px;
   font-weight: 500;
 }
 
-.new-chat > .folder-select,
-.new-chat .select {
-  width: 100%;
+.new-chat-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+/* What the folder needs to say stands below both lists. */
+.new-chat-choices > .folder-select {
+  display: contents;
+}
+
+.new-chat-choices .folder-path,
+.new-chat-choices .text-field {
+  flex-basis: 100%;
 }
 
 /* ── Phones ── */
@@ -106,6 +118,15 @@
 
   .mobile-menu-btn {
     display: inline-flex;
+  }
+
+  .new-chat > svg {
+    width: 36px;
+    height: 36px;
+  }
+
+  .new-chat-text {
+    font-size: 14px;
   }
 
   /* Three names do not fit. Whoever works keeps the name, and says at what. */

@@ -33,20 +33,22 @@ export function FolderSelect({
   const listed = isMissing
     ? [...folders, { name: lastPathSegment(value), path: value }]
     : folders;
-  // Copies of one project, such as worktrees, have the same name.
-  const isUnique = (name: string) =>
-    listed.filter((folder) => folder.name === name).length === 1;
+  /** Copies of one project, such as worktrees, have the same name. */
+  const isCopy = (name: string) =>
+    listed.filter((folder) => folder.name === name).length > 1;
   const options = listed.map(({ name, path }) => ({
     value: path,
-    label: isUnique(name) ? name : `${name} (${path})`,
-    short: name,
+    label: name,
+    note: isCopy(name) && path,
   }));
+  /** Without its path, nobody could tell which folder it is. */
+  const isUnclear = isMissing || isCopy(lastPathSegment(value));
 
   return (
     <div className="folder-select">
       <Select
         label="Folder"
-        icon={<IconFolder size={13} />}
+        icon={<IconFolder size={12} />}
         options={
           allowsOther
             ? [...options, { value: OTHER, label: "Other folder…" }]
@@ -54,6 +56,7 @@ export function FolderSelect({
         }
         value={showInput ? OTHER : value}
         placeholder={placeholder}
+        title={value || undefined}
         disabled={!allowsOther && folders.length === 0}
         onChange={(path) => {
           setWriting(path === OTHER);
@@ -72,9 +75,11 @@ export function FolderSelect({
           onChange={({ target }) => onChange(target.value)}
         />
       ) : (
-        <code className="folder-path one-line" title={value}>
-          {value}
-        </code>
+        isUnclear && (
+          <code className="folder-path one-line" title={value}>
+            {value}
+          </code>
+        )
       )}
     </div>
   );

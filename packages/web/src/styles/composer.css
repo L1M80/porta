@@ -18,8 +18,8 @@
 .composer-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 12px 10px;
+  gap: 12px;
+  padding: 12px 14px 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
@@ -30,7 +30,7 @@
 .composer-box:has(.chat-input:focus),
 .composer.drag-over .composer-box {
   border-color: var(--border-focus);
-  box-shadow: var(--focus-ring);
+  box-shadow: 0 0 0 2px rgb(var(--c-accent) / 0.12);
 }
 
 .composer-reply {
@@ -53,7 +53,7 @@
   width: 100%;
   min-height: 26px;
   max-height: 200px;
-  padding: 2px;
+  padding: 2px 0;
   border: none;
   outline: none;
   background: transparent;
@@ -75,7 +75,7 @@
   user-select: none;
 }
 
-/* ── Below the text: pictures, who answers, how, and off it goes ── */
+/* ── Below the text: pictures, who answers and how, and off it goes ── */
 
 .composer-controls {
   display: flex;
@@ -83,33 +83,17 @@
   gap: 8px;
 }
 
-.composer-recipients {
-  flex: 1;
-  min-width: 0;
-}
-
-.recipients {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.composer-controls > .select {
-  flex-shrink: 1;
-  max-width: 200px;
-}
-
-/* "Fast" and "Plan" are short, and the name of a model can be cut. */
-.composer-controls > .select + .select {
-  flex-shrink: 0;
+.chat-attach-btn {
+  width: 32px;
+  height: 32px;
+  margin-right: auto;
 }
 
 .chat-send-btn,
 .chat-stop-btn {
-  width: var(--control-height-small);
-  height: var(--control-height-small);
-  font-size: 13px;
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
 }
 
 .chat-send-btn {
@@ -239,17 +223,17 @@
 
 @media (max-width: 480px) {
   .composer {
-    padding: 8px 12px 12px;
+    padding: 6px 10px 12px;
   }
 
   .composer-box {
+    gap: 10px;
     padding: 10px 10px 8px;
     border-radius: var(--radius-md);
   }
 
   .chat-input {
     max-height: 120px;
-    font-size: 16px; /* iOS zooms in on smaller text. */
   }
 
   .discussion-form legend {

@@ -119,7 +119,7 @@ export function InviteDialog({
 
   return (
     <Dialog title="Invite an agent" onClose={onClose}>
-      <form className="dialog-form" onSubmit={invite}>
+      <form className="dialog-form invite-form" onSubmit={invite}>
         <Field label="Agent">
           <AgentSelect
             environments={environments}

@@ -95,22 +95,27 @@ export function DiscussionBar({
   );
 
   const isRunning = discussion && discussion.status !== "ended";
+  const isPaused = discussion?.status === "paused";
   return (
     <div className="discussion-bar" role="region" aria-label="Discussion">
       {isRunning ? (
         <>
           <span className="discussion-text">
-            {discussion.status === "paused"
-              ? `Paused. ${discussion.note ?? ""}`
-              : isWorking
-                ? workOf(discussion, listeners)
-                : restOf(discussion)}{" "}
-            <span className="hint">{progressOf(discussion)}</span>
+            {isPaused ? (
+              `Paused. ${discussion.note ?? ""}`
+            ) : isWorking ? (
+              <>
+                {workOf(discussion, listeners)}{" "}
+                <span className="hint">{progressOf(discussion)}</span>
+              </>
+            ) : (
+              restOf(discussion)
+            )}
           </span>
-          {discussion.status === "active"
-            ? button("Pause", "pause")
-            : button("Resume", "resume")}
-          {button("Stop", "stop")}
+          {isPaused && button("Resume", "resume")}
+          {isWorking && !isPaused && button("Pause", "pause")}
+          {/* While nobody works, there is nothing to stop. */}
+          {button(isWorking ? "Stop" : "Turn off", "stop")}
         </>
       ) : choosing ? (
         <form className="discussion-form" onSubmit={start}>
@@ -196,15 +201,12 @@ function workOf({ open }: Discussion, listeners: string[]): string {
 
 /** Why nobody works. Only a message of the human changes that. */
 function restOf(discussion: Discussion): string {
+  if (!discussion.open) return "No agent has a question to answer.";
   const limit = usedUp(discussion);
-  const reason = !discussion.open
-    ? "No agent has a question to answer."
-    : limit === "turns"
-      ? `The agents have used all ${discussion.maxTurns} turns.`
-      : limit === "tokens"
-        ? "The agents have used up their budget."
-        : "No agent has anything to add.";
-  return `${reason} Write a message to go on.`;
+  if (!limit) return "No agent has anything to add.";
+  return limit === "turns"
+    ? `All ${discussion.maxTurns} turns are used. Write a message to go on.`
+    : "The budget is used up. Write a message to go on.";
 }
 
 function tokens(count: number): string {

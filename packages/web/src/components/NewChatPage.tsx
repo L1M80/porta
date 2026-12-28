@@ -243,29 +243,24 @@ export function NewChatPage({
         {!isStarting && (
           <div className="new-chat">
             <IconNewChat size={48} />
-            <p>Start a conversation</p>
-            {hasChoice && (
-              <AgentSelect
-                environments={environments}
-                value={agent}
-                onChange={chooseAgent}
+            <p className="new-chat-text">Start a conversation</p>
+            <div className="new-chat-choices">
+              {hasChoice && (
+                <AgentSelect
+                  environments={environments}
+                  value={agent}
+                  onChange={chooseAgent}
+                />
+              )}
+              <FolderSelect
+                key={environmentId}
+                folders={folders}
+                value={path}
+                onChange={chooseFolder}
+                allowsOther={!isAntigravity}
+                placeholder={mustChoose ? undefined : "No folder"}
               />
-            )}
-            <FolderSelect
-              key={environmentId}
-              folders={folders}
-              value={path}
-              onChange={chooseFolder}
-              allowsOther={!isAntigravity}
-              placeholder={mustChoose ? undefined : "No folder"}
-            />
-            {hasChoice && (
-              <AccessSelect
-                agent={findAgent(environments, agent)?.agent}
-                value={access}
-                onChange={setAccess}
-              />
-            )}
+            </div>
             {problem && <Problem>{problem}</Problem>}
             {unavailable && (
               <>
@@ -285,7 +280,15 @@ export function NewChatPage({
           mustChoose ? "Choose a folder first" : `Ask ${nameOf(agent)}`
         }
       >
-        {isAntigravity && <ModelControls choice={modelChoice} />}
+        {isAntigravity ? (
+          <ModelControls choice={modelChoice} />
+        ) : (
+          <AccessSelect
+            agent={findAgent(environments, agent)?.agent}
+            value={access}
+            onChange={setAccess}
+          />
+        )}
       </Composer>
     </>
   );

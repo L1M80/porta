@@ -10,6 +10,7 @@ import type { AgentInfo, AgentRef, ThreadSummary } from "../contract";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { image, pick, previews, uploaded } from "../test/images";
+import { choose, list } from "../test/select";
 import { at, environment, snapshot } from "../test/threads";
 
 vi.mock("../api/threads");
@@ -99,7 +100,6 @@ function Page({
 }
 
 const field = () => screen.getByRole("textbox", { name: "Message" });
-const list = (name: string) => screen.getByRole("combobox", { name });
 const click = (name: string) =>
   userEvent.click(screen.getByRole("button", { name }));
 const say = (text: string) => userEvent.type(field(), `${text}{Enter}`);
@@ -114,28 +114,25 @@ beforeEach(() => {
 describe("NewChatPage", () => {
   it("looks the same for every agent", async () => {
     render(<Page />);
-    const lists = () =>
-      within(document.querySelector<HTMLElement>(".new-chat")!)
+    const listsIn = (place: string) =>
+      within(document.querySelector<HTMLElement>(place)!)
         .getAllByRole("combobox")
         .map((element) => element.getAttribute("aria-label"));
-    const seen: unknown[] = [];
-    for (const { name } of all) {
-      await userEvent.selectOptions(list("Agent"), name);
-      seen.push([lists(), (field() as HTMLTextAreaElement).placeholder]);
+    for (const { name, adapterId } of all) {
+      await choose("Agent", name);
+      expect(listsIn(".new-chat")).toEqual(["Agent", "Folder"]);
+      expect(listsIn(".composer-box")).toEqual(
+        adapterId === "antigravity" ? ["Model", "Mode"] : ["Access"],
+      );
+      expect(field()).toHaveAttribute("placeholder", `Ask ${name}`);
     }
-    expect(seen).toEqual(
-      all.map(({ name }) => [["Agent", "Folder", "Access"], `Ask ${name}`]),
-    );
   });
 
   it("asks an agent in the folder of the current project", async () => {
     create.mockResolvedValue(created);
     render(<Page />);
-    expect(list("Folder")).toHaveDisplayValue("website");
-    await userEvent.selectOptions(
-      list("Access"),
-      "Edit project files without asking",
-    );
+    expect(list("Folder")).toHaveTextContent("website");
+    await choose("Access", "Edit files");
     await say("Hello");
     expect(create).toHaveBeenCalledWith({
       project: { name: "website", path: "/work/website" },
@@ -152,8 +149,7 @@ describe("NewChatPage", () => {
     sendMessage.mockResolvedValue(undefined);
     render(<Page first="antigravity" />);
     // Its own settings decide what it may do.
-    expect(list("Access")).toBeDisabled();
-    expect(list("Access")).toHaveDisplayValue("As set in Antigravity");
+    expect(screen.queryByRole("combobox", { name: "Access" })).toBeNull();
     await say("Hello");
     expect(startConversation).toHaveBeenCalledExactlyOnceWith(
       "file:///work/website",
@@ -205,7 +201,7 @@ describe("NewChatPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Not sent. The connection was lost.",
     );
-    expect(list("Agent")).toHaveDisplayValue("codex");
+    expect(list("Agent")).toHaveTextContent("codex");
     expect(previews()).toHaveLength(0);
 
     // Somebody looks at another page in between.
@@ -242,36 +238,34 @@ describe("NewChatPage", () => {
   it("puts a message back with its agent, its folder and its access", async () => {
     create.mockRejectedValue(lost);
     render(<Page />);
-    await userEvent.selectOptions(list("Folder"), "porta");
+    await choose("Folder", "porta");
     expect(onProjectChange).toHaveBeenLastCalledWith("porta");
-    await userEvent.selectOptions(list("Access"), "edit");
+    await choose("Access", "Edit files");
     await say("Hello");
     await screen.findByRole("alert");
-    await userEvent.selectOptions(list("Agent"), "claude");
-    await userEvent.selectOptions(list("Folder"), "website");
-    await userEvent.selectOptions(list("Access"), "ask");
+    await choose("Agent", "claude");
+    await choose("Folder", "website");
+    await choose("Access", "Ask first");
     await userEvent.type(field(), "Go on");
 
     await click("Edit");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(field()).toHaveValue("Hello\n\nGo on");
-    expect(list("Agent")).toHaveDisplayValue("codex");
-    expect(list("Folder")).toHaveDisplayValue("porta");
-    expect(list("Access")).toHaveDisplayValue(
-      "Edit project files without asking",
-    );
+    expect(list("Agent")).toHaveTextContent("codex");
+    expect(list("Folder")).toHaveTextContent("porta");
+    expect(list("Access")).toHaveTextContent("Edit files");
   });
 
   it("does not work in another project when this one is not on the machine", async () => {
     create.mockResolvedValue(created);
     render(<Page project="mobile" />);
-    expect(list("Folder")).toHaveDisplayValue("Choose a folder");
+    expect(list("Folder")).toHaveTextContent("Choose a folder");
     expect(screen.getByPlaceholderText("Choose a folder first")).toBe(field());
     // The text is safe already.
     await say("Hello");
     expect(create).not.toHaveBeenCalled();
 
-    await userEvent.selectOptions(list("Folder"), "Other folder…");
+    await choose("Folder", "Other folder…");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Path of the folder" }),
       " /work/mobile ",
@@ -286,10 +280,10 @@ describe("NewChatPage", () => {
 
   it("shows the folder as soon as Porta knows it, also after the first words", async () => {
     const { rerender } = render(<Page workspaces={[]} />);
-    expect(list("Folder")).toHaveDisplayValue("Choose a folder");
+    expect(list("Folder")).toHaveTextContent("Choose a folder");
     await userEvent.type(field(), "Hello");
     rerender(<Page />);
-    expect(list("Folder")).toHaveDisplayValue("website");
+    expect(list("Folder")).toHaveTextContent("website");
   });
 
   it("begins with Antigravity outside of any project, but only when there is none", async () => {
@@ -309,7 +303,7 @@ describe("NewChatPage", () => {
 
     rerender(page(false));
     expect(list("Folder")).toBeDisabled();
-    expect(list("Folder")).toHaveDisplayValue("No folder");
+    expect(list("Folder")).toHaveTextContent("No folder");
     await userEvent.type(field(), "{Enter}");
     expect(startConversation).toHaveBeenCalledWith(undefined, true);
   });
@@ -329,12 +323,12 @@ describe("NewChatPage", () => {
 
     // Antigravity has other projects, but not this one.
     rerender(page(false));
-    expect(list("Folder")).toHaveDisplayValue("Choose a folder");
+    expect(list("Folder")).toHaveTextContent("Choose a folder");
     expect(screen.getByPlaceholderText("Choose a folder first")).toBe(field());
     await say("Hello");
     expect(startConversation).not.toHaveBeenCalled();
 
-    await userEvent.selectOptions(list("Folder"), "website");
+    await choose("Folder", "website");
     await userEvent.type(field(), "{Enter}");
     expect(startConversation).toHaveBeenCalledExactlyOnceWith(
       "file:///work/website",
@@ -344,19 +338,19 @@ describe("NewChatPage", () => {
 
   it("does not take a folder of one agent over to one that cannot use it", async () => {
     render(<Page />);
-    await userEvent.selectOptions(list("Folder"), "Other folder…");
+    await choose("Folder", "Other folder…");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Path of the folder" }),
       "/work/mobile",
     );
-    await userEvent.selectOptions(list("Agent"), "claude");
-    expect(list("Folder")).toHaveDisplayValue("Other folder…");
-    await userEvent.selectOptions(list("Agent"), "Antigravity");
-    expect(list("Folder")).toHaveDisplayValue("website");
+    await choose("Agent", "claude");
+    expect(list("Folder")).toHaveTextContent("Other folder…");
+    await choose("Agent", "Antigravity");
+    expect(list("Folder")).toHaveTextContent("website");
 
     // It is still the one that the human has chosen.
     await userEvent.type(field(), "Hello");
-    await userEvent.selectOptions(list("Agent"), "claude");
+    await choose("Agent", "claude");
     expect(screen.getByDisplayValue("/work/mobile")).toBeVisible();
   });
 
@@ -380,8 +374,8 @@ describe("NewChatPage", () => {
       />,
     );
     await userEvent.type(field(), "Hello");
-    await userEvent.selectOptions(list("Agent"), "codex");
-    expect(list("Folder")).toHaveDisplayValue("website");
+    await choose("Agent", "codex");
+    expect(list("Folder")).toHaveTextContent("website");
     await userEvent.type(field(), "{Enter}");
     expect(create.mock.calls[0][0]).toMatchObject({
       project,
@@ -415,7 +409,7 @@ describe("NewChatPage", () => {
       // A copy of the project has the same name.
       rerender(page("website"));
       expect(header()).toBe(here);
-      await userEvent.selectOptions(list("Folder"), "/old/website");
+      await choose("Folder", "website/old/website");
       expect(header()).toBe(elsewhere);
 
       // Nothing jumps while the page does not have its folders yet.

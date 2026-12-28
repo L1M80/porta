@@ -32,9 +32,7 @@ interface Props {
   onCancelReply?: () => void;
   /** What stands above the field, such as a problem. */
   above?: ReactNode;
-  /** Who gets the message. */
-  recipients?: ReactNode;
-  /** How the agent goes about it. */
+  /** Who gets the message, and how the agent goes about it. */
   children?: ReactNode;
 }
 
@@ -49,7 +47,6 @@ export function Composer({
   reply,
   onCancelReply,
   above,
-  recipients,
   children,
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -89,7 +86,7 @@ export function Composer({
 
   /** Wherever the box is touched, the human wants to write. */
   const focusText = ({ target }: MouseEvent) => {
-    const isControl = (target as Element).closest("button, select, input");
+    const isControl = (target as Element).closest("button, input, .select");
     if (!isControl) field.current?.focus();
   };
 
@@ -140,7 +137,6 @@ export function Composer({
         />
         <div className="composer-controls">
           <AttachButton picker={picker} disabled={disabled || isPreparing} />
-          <div className="composer-recipients">{recipients}</div>
           {children}
           {onStop && (
             <IconButton
@@ -203,6 +199,7 @@ function AttachButton({ picker, disabled }: AttachButtonProps) {
   return (
     <>
       <IconButton
+        className="chat-attach-btn"
         icon={<IconPaperclip size={18} />}
         label="Attach image"
         disabled={disabled}

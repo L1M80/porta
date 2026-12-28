@@ -63,14 +63,14 @@
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.settings-row-control:has(> .field-row) {
+  flex: 0 1 230px;
   min-width: 0;
 }
 
-.settings-row-control:has(> .select, > .field-row) {
-  flex: 0 1 230px;
-}
-
-.settings-row-control > .select,
 .settings-row-control > .field-row {
   flex: 1;
 }
@@ -214,12 +214,12 @@
     padding: 20px 12px;
   }
 
-  /* A list or a form gets a line of its own. */
-  .settings-row:has(.select, .field-row) {
+  /* A form gets a line of its own. */
+  .settings-row:has(.field-row) {
     flex-wrap: wrap;
   }
 
-  .settings-row-control:has(> .select, > .field-row) {
+  .settings-row-control:has(> .field-row) {
     flex: 1 1 100%;
   }
 }

@@ -107,7 +107,7 @@ describe("DiscussionBar", () => {
       "nobody has a question",
       active,
       false,
-      "No agent has a question to answer. Write a message to go on.",
+      "No agent has a question to answer.",
     ],
     [
       "all of them can join in and one works",
@@ -119,19 +119,19 @@ describe("DiscussionBar", () => {
       "none of them has anything to add",
       { ...active, open: true },
       false,
-      "No agent has anything to add. Write a message to go on.",
+      "No agent has anything to add.",
     ],
     [
       "they have to wait for the human",
       { ...active, open: true, turnsUsed: 6 },
       false,
-      "The agents have used all 6 turns. Write a message to go on.",
+      "All 6 turns are used. Write a message to go on.",
     ],
     [
       "the budget for a message is used up",
       { ...active, open: true, tokensUsed: 9_000, tokenBudget: 8_000 },
       false,
-      "The agents have used up their budget. Write a message to go on.",
+      "The budget is used up. Write a message to go on.",
     ],
     [
       "Porta paused it",
@@ -189,7 +189,7 @@ describe("DiscussionBar", () => {
   );
 
   it("pauses, resumes and stops", async () => {
-    const { unmount } = show(active);
+    const { unmount } = show(active, true);
     await click("Pause");
     await click("Stop");
     unmount();
@@ -200,5 +200,13 @@ describe("DiscussionBar", () => {
       ["th_1", { action: "stop" }],
       ["th_1", { action: "resume" }],
     ]);
+  });
+
+  it("only offers to turn it off while nobody works", async () => {
+    show({ ...active, open: true });
+    const buttons = within(bar()).getAllByRole("button");
+    expect(buttons.map(({ textContent }) => textContent)).toEqual(["Turn off"]);
+    await click("Turn off");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", { action: "stop" });
   });
 });

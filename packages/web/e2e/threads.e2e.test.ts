@@ -84,7 +84,7 @@ describe("a shared thread", () => {
 
   it("takes in a second agent, which reads only what was selected", async () => {
     await desktop.clickText(".main-header button", "Invite");
-    await desktop.select("dialog select", "Claude Code");
+    await desktop.select("Agent", "Claude Code");
     await desktop.clickText("dialog label", "Selected");
     await desktop.waitFor(
       `document.querySelectorAll(".share-list .choice").length === 2`,
@@ -114,8 +114,8 @@ describe("a shared thread", () => {
       "Claude Code: That settles it.",
     );
     await expectTranscript(transcript);
-    await desktop.waitForText("2 of 6 turns");
-    await desktop.clickText(".discussion-bar button", "Stop");
+    await desktop.waitForText("No agent has a question to answer.");
+    await desktop.clickText(".discussion-bar button", "Turn off");
     await phone.waitForText("The discussion ended after 2 turns.");
   });
 
@@ -138,12 +138,11 @@ describe("a shared thread", () => {
     await expectTranscript(transcript);
     for (const page of [desktop, phone]) {
       await page.waitForText("No agent has anything to add.");
-      await page.waitForText("1 of 6 turns");
     }
   });
 
   it("lets the agent answer that wants to speak most", async () => {
-    await phone.waitForText("Any agent can answer.");
+    await phone.waitForText("Whoever wants to");
     await send(phone, "What else is missing?");
     transcript.push(
       "You: What else is missing?",
@@ -154,7 +153,7 @@ describe("a shared thread", () => {
       await page.waitForText("Claude Code 0.9 · Codex 0.2");
       await page.waitForText("No agent has anything to add.");
     }
-    await phone.clickText(".discussion-bar button", "Stop");
+    await phone.clickText(".discussion-bar button", "Turn off");
     await desktop.waitForText("The discussion ended after 1 turn.");
   });
 
