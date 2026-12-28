@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
 ### Changed
 
+- The LAN guide now distinguishes the web UI (3070) from the proxy (3170)
+  and enables the shared access token before starting either. Thanks to
+  @johnjheejin for clarifying the ports and startup command. (#155)
+- The remote access guide describes where data goes, the separate login and
+  API policies and how to check them.
 - Requests that change something need the content type `application/json`. This
   matters only if you use the API with your own scripts.
 - Warnings and errors of the proxy also appear in the terminal, not only in
@@ -16,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The installed app keeps the top of the screen clear on iOS 26 and later.
+  Remove and re-add an older home-screen installation to get the change. (#166)
 - Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
   its conversations of every project.
 - On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
@@ -29,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- Updated Hono, its Node adapter, ws, React Router and affected build and
+  test dependencies. (#181)
 - With `PORTA_REQUIRE_AUTH`, Porta asks for the access token on `PORTA_PORT` as
   well, not only in front of the web app. If you use it, add
   `PORTA_ACCESS_TOKEN` to your Cloudflare Pages project, and send it in your own
@@ -441,7 +452,8 @@ Initial public release.
 - Remote access via Cloudflare Named Tunnel + Pages + Zero Trust
 - Cross-platform support: Linux (Tier 1), Windows (Tier 2), macOS (Tier 3)
 
-[Unreleased]: https://github.com/L1M80/porta/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/L1M80/porta/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/L1M80/porta/compare/v0.16.4...v0.17.0
 [0.16.4]: https://github.com/L1M80/porta/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/L1M80/porta/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/L1M80/porta/compare/v0.16.1...v0.16.2
