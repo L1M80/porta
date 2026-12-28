@@ -12,7 +12,7 @@ import { toRunError } from "../types.js";
 import { TooOldError, type CodexConnection } from "./connection.js";
 import { hasPrompt, isTurnOf, type TurnIds } from "./messages.js";
 import type { Page, QueuedPrompt, Turn } from "./protocol.js";
-import { hasEnded, newestTurn } from "./sessions.js";
+import { findTurn, hasEnded, newestTurn } from "./sessions.js";
 
 /** Other turns can follow at once, so the newest one is not enough. */
 const RECENT_TURNS = 10;
@@ -64,14 +64,21 @@ export class PassedPrompt {
     return deleted ? entry.input : undefined;
   }
 
-  /** The turn that the other client has started with it. */
-  async findTurn(): Promise<Turn | undefined> {
-    const { data } = await this.codex.request<Page<Turn>>("thread/turns/list", {
-      threadId: this.threadId,
-      itemsView: "summary",
-      limit: RECENT_TURNS,
-    });
-    return data.find((turn) => this.hasStarted(turn));
+  /** Keep ordinary queue polls small. A final decision must also take older
+   * turns into account: the server may have slept between polls. */
+  async findTurn({ recentOnly = false } = {}): Promise<Turn | undefined> {
+    const { data, nextCursor } = await this.codex.request<Page<Turn>>(
+      "thread/turns/list",
+      {
+        threadId: this.threadId,
+        itemsView: "summary",
+        limit: RECENT_TURNS,
+      },
+    );
+    const matches = (turn: Turn) => this.hasStarted(turn);
+    const found = data.find(matches);
+    if (found || !nextCursor || recentOnly) return found;
+    return findTurn(this.codex, this.threadId, matches, nextCursor);
   }
 
   /** The prompt can still be in the queue then, for a moment. */

@@ -268,7 +268,36 @@ describe("an open discussion", () => {
     });
   });
 
-  it("does not let an agent touch anything that nobody asked it for", async () => {
+  it.each([0, 0.3])(
+    "uses Auto to join in, not to bid (minimum %s)",
+    async (minConfidence) => {
+      claude.capabilities.accessLevels.push({
+        level: "auto",
+        name: "Auto",
+        description: "",
+      });
+      hub.updateParticipant(thread.id, thread.participant("claude"), {
+        access: "auto",
+      });
+      says(codex, "One.");
+      says(claude, "Two.");
+      open({ minConfidence, maxTurns: 1 });
+      await ask("@codex begin.");
+      expect(turns).toEqual(["codex", "claude"]);
+      expect(claude.started.map(({ access }) => access)).toEqual(
+        minConfidence ? ["ask", "auto"] : ["auto"],
+      );
+      expect(claude.started.every(({ unasked }) => unasked)).toBe(true);
+      expect(claude.prompts.at(-1)).toContain(
+        "Only make changes within the user's request",
+      );
+      expect(claude.prompts.at(-1)).not.toContain("Do not change anything");
+      if (minConfidence)
+        expect(claude.prompts[0]).toContain("Do not use any tools");
+    },
+  );
+
+  it("does not inherit ordinary editing permissions when joining in", async () => {
     says(codex, "Done.");
     open();
     await ask("@codex fix it.");

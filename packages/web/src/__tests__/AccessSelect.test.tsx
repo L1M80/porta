@@ -35,6 +35,28 @@ describe("AccessSelect", () => {
     expect(list("Access")).toHaveTextContent("Edit files");
   });
 
+  it("lets someone using Full access find Auto by either name", async () => {
+    const auto = {
+      level: "auto" as const,
+      name: "Approve for me",
+      description: "Review actions automatically",
+    };
+    const capabilities = {
+      ...codex.capabilities,
+      accessLevels: [auto, ...codex.capabilities.accessLevels],
+    };
+    const agent = { ...codex, capabilities };
+    const { rerender } = show(agent, "full");
+    expect(list("Access")).toHaveTextContent("Full access");
+    await userEvent.click(list("Access"));
+    const option = screen.getByRole("option", { name: /Auto.*Approve for me/ });
+    await userEvent.click(option);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("auto");
+    rerender(<AccessSelect agent={agent} value="auto" onChange={onChange} />);
+    expect(list("Access")).toHaveTextContent("Auto");
+    expect(auto.name).toBe("Approve for me");
+  });
+
   it("does not show a level that the agent does not have", () => {
     show(codex, "plan");
     expect(list("Access")).toHaveTextContent("Ask first");

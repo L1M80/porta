@@ -16,8 +16,10 @@ import {
   foldersInAntigravity,
   foldersOn,
   isSameFolder,
+  projectAt,
 } from "../transforms/projectFolders";
 import {
+  accessChoices,
   accessFor,
   agentLabel,
   ANTIGRAVITY,
@@ -26,6 +28,7 @@ import {
   isSameAgent,
   joinNames,
   LOCAL_ANTIGRAVITY,
+  localFolderAgent,
   usualAgent,
   whyUnavailable,
 } from "../utils/agents";
@@ -66,7 +69,9 @@ interface Props {
   antigravityProblem?: string;
   /** The project in the address of the page, or "unknown". */
   projectSlug?: string;
-  onProjectChange: (project: string) => void;
+  /** The exact folder chosen from the sidebar, independent of the slug. */
+  folderId?: string;
+  onProjectChange: (project: string, folderId?: string) => void;
   /** Porta still looks for the project, or for its folder. */
   isFindingProject: boolean;
   directory: AgentDirectory;
@@ -91,6 +96,7 @@ export function NewChatPage({
   problem,
   antigravityProblem,
   projectSlug,
+  folderId,
   onProjectChange,
   isFindingProject,
   directory,
@@ -101,9 +107,16 @@ export function NewChatPage({
   onMenuToggle,
   onStarted,
 }: Props) {
-  const { environments, workspaces } = directory;
-  const project = projectSlug === "unknown" ? undefined : projectSlug;
-  const { agent = usualAgent(environments), others = [] } = choice;
+  const { environments, workspaces, projects } = directory;
+  const saved = projects?.find((one) => one.id === folderId);
+  const project =
+    saved?.name ?? (projectSlug === "unknown" ? undefined : projectSlug);
+  const {
+    agent = folderId
+      ? localFolderAgent(environments)
+      : usualAgent(environments),
+    others = [],
+  } = choice;
   const { environmentId } = agent;
   const isAntigravity = isSameAgent(agent, LOCAL_ANTIGRAVITY);
   /** Somebody who has only Antigravity does not have to choose. */
@@ -121,37 +134,48 @@ export function NewChatPage({
 
   /** Other machines have other folders. */
   const folders = isAntigravity
-    ? foldersInAntigravity(workspaces)
+    ? foldersInAntigravity(workspaces, projects)
     : foldersOn(environmentId, directory);
   const known = (path = "") =>
     folders.find((folder) => isSameFolder(folder.path, path));
-  const chosen =
-    choice.folder?.on === environmentId && choice.folder.project === project
+  const chosen = folderId
+    ? environmentId === "local"
+      ? saved?.path
+      : undefined
+    : choice.folder?.on === environmentId && choice.folder.project === project
       ? choice.folder.path
       : undefined;
   // No other folder will do: the agent would work in the wrong project.
-  const usual = project ? folderOf(project, folders)?.path : undefined;
+  const usual =
+    !folderId && project ? folderOf(project, folders)?.path : undefined;
   const path =
     known(chosen)?.path ?? (isAntigravity ? undefined : chosen) ?? usual ?? "";
   const folder =
-    known(path.trim()) ?? (path.trim() ? { path: path.trim() } : undefined);
+    known(path) ?? (path.trim() ? { path: path.trim() } : undefined);
   const chooseFolder = (next: string) => {
     // One that Porta does not know stays with the project of the page.
-    const name = known(next) ? lastPathSegment(next) : project;
+    const selected =
+      environmentId === "local" ? projectAt(projects, next) : undefined;
+    const name =
+      selected?.name ?? (known(next) ? lastPathSegment(next) : project);
     onChoose({
       ...choice,
+      agent,
       folder: { path: next, on: environmentId, project: name },
     });
-    if (name && name !== project) onProjectChange(name);
+    if (name && (name !== project || selected?.id !== folderId))
+      onProjectChange(name, selected?.id);
   };
 
   const draft = useDraft(text, onTextChange, picker);
   const hasDraft = text.trim() !== "" || picker.images.length > 0;
   const write = (next: string) => {
+    if (folderId && !environments.length) return onTextChange(next);
     // The text is for what the human sees. What is usual can change meanwhile:
     // the agent, or the last used one of several copies of a project.
     const folder =
-      path && chosen === undefined
+      path &&
+      (chosen === undefined || (folderId && choice.folder?.path !== path))
         ? { path, on: environmentId, project }
         : choice.folder;
     if (!choice.agent || folder !== choice.folder)
@@ -230,8 +254,13 @@ export function NewChatPage({
   // project than the one that the page names.
   const mustChoose =
     !folder &&
-    (isShared || (!!project && folders.length > 0 && !isFindingProject));
-  const lacksFolder = mustChoose || (!folder && isFindingProject);
+    (!!folderId ||
+      isShared ||
+      (!!project && folders.length > 0 && !isFindingProject));
+  const lacksFolder =
+    mustChoose ||
+    (!folder && isFindingProject) ||
+    (!!folderId && !environments.length);
   const canChooseFolder =
     !isAntigravity ||
     (folders.length > 0 && (isShared || mustChoose || !!folder));
@@ -258,15 +287,18 @@ export function NewChatPage({
     [
       cwd && lastPathSegment(cwd),
       model,
-      infoOf(ref)?.capabilities.accessLevels.find(
-        ({ level }) => level === access,
-      )?.name,
+      accessChoices(infoOf(ref)).find(({ level }) => level === access)?.name,
     ]
       .filter(Boolean)
       .join(" · ");
 
   const [inviting, setInviting] = useState(false);
-  const warning = problem ?? unavailable;
+  const missing = folderId && projects && !saved && !directory.refreshing;
+  const warning =
+    problem ??
+    (missing
+      ? "This project was removed. Choose a folder to continue."
+      : unavailable);
   return (
     <>
       <PageHeader
@@ -281,7 +313,7 @@ export function NewChatPage({
               }))
             : undefined
         }
-        project={projectSlug}
+        project={saved?.name ?? projectSlug}
         onMenuToggle={onMenuToggle}
       >
         {hasChoice && (

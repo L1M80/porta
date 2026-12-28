@@ -28,3 +28,16 @@ export function usualAccess(levels: AccessOption[]): AccessLevel {
     "ask"
   );
 }
+
+/**
+ * Only a deliberate choice of automatic review carries over to agent replies.
+ * A reconnected machine may no longer offer it.
+ */
+export function discussionAccess(
+  chosen: AccessLevel,
+  levels: AccessOption[] | undefined,
+): "auto" | "ask" {
+  return chosen === "auto" && levels?.some(({ level }) => level === "auto")
+    ? "auto"
+    : "ask";
+}

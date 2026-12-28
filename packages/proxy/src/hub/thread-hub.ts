@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { usualAccess } from "../access-options.js";
+import { discussionAccess, usualAccess } from "../access-options.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -1271,7 +1271,22 @@ export class ThreadHub {
           state.discussion,
         )
       : undefined;
+    // A question to anybody only counts as the human's until another agent
+    // has said something: the next one may well act on that instead.
+    const isNewest =
+      newestFor(participant.id, state.messages)?.id === triggerId;
+    const asksHuman = run.optional
+      ? !!trigger.toAnybody && isNewest && !run.bid
+      : trigger.authorId === HUMAN_ID;
+    // Bids only need to read. Automatic review does not turn an agent's
+    // message into a human request, especially in another Codex window.
+    const access = run.bid
+      ? "ask"
+      : asksHuman
+        ? agent.access
+        : discussionAccess(agent.access, adapter.capabilities.accessLevels);
     const { context, text, messageIds, ...prompt } = buildPrompt({
+      access,
       state,
       participant,
       messages,
@@ -1296,16 +1311,6 @@ export class ThreadHub {
         ? `Porta has lost ${counted(missing.size, "picture")}, so ${participant.name} did not get ${missing.size === 1 ? "it" : "them"}.`
         : undefined,
     );
-    // What the human allows is for their own questions. When another agent asks,
-    // or nobody does, every action has to be approved. That also goes for a
-    // question to anybody after which an agent has said something: the next one
-    // may well act on that.
-    const isNewest =
-      newestFor(participant.id, state.messages)?.id === triggerId;
-    const asksHuman = run.optional
-      ? !!trigger.toAnybody && isNewest && !run.bid
-      : trigger.authorId === HUMAN_ID;
-    const access = asksHuman ? agent.access : "ask";
     const { nativeSessionId } = agent;
     // An agent that came back can be asked again for what it did not see since.
     const unseen = handedOver.filter(

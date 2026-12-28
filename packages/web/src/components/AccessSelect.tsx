@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AccessLevel, AgentInfo } from "../contract";
-import { accessFor } from "../utils/agents";
+import { accessChoices, accessFor } from "../utils/agents";
 import { IconLock } from "./Icons";
 import { ConfirmDialog } from "./ui/Dialog";
 import { Select } from "./ui/Select";
@@ -13,10 +13,10 @@ interface Props {
   onChange: (access: AccessLevel) => void;
 }
 
-/** What an agent may do on its own, in the words of its own list. */
+/** What an agent may do on its own. */
 export function AccessSelect({ agent, value, onChange }: Props) {
   const [asking, setAsking] = useState(false);
-  const levels = agent?.capabilities.accessLevels ?? [];
+  const levels = accessChoices(agent);
   const isFixed = agent && levels.length === 0;
   return (
     <>

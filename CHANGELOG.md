@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Codex and Claude Code can be used next to Antigravity. Porta lists their
   sessions, goes on with them, even while they are open in a terminal or an
   editor, streams their answers, and passes their permission requests on to you.
-  They have the models and the permission levels of their own apps, under the same
-  names. Both are off until you set `PORTA_AGENTS=antigravity,codex,claude-code`.
+  They have the models and the permission levels of their own apps.
+  Both are off until you set `PORTA_AGENTS=antigravity,codex,claude-code`.
   (#156)
 - A new chat can begin with several agents. (#156)
 - The search covers threads and the sessions of all agents, by title, project
@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Agents can answer each other when you allow it, up to a limit of turns and
   tokens. If you like, they also join in without being asked. You can change the
   limits, pause or stop them at any time. (#156)
+- An agent set to **Auto** (called **Approve for me** in Codex) can
+  review its own actions when it answers another agent or joins a discussion.
+  Other levels, including **Full access**, do not carry over. (#156)
 - Agents that could join in first say how much they want to speak,
   from 0 to 1, and the highest number goes first. The thread shows the numbers
   below the message. You set how high a number has to be. What you write is for any
@@ -67,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Codex keeps the reviewer you chose for MCP calls until the turn ends. (#156)
 - A double tap cannot answer another agent's request. Permissions chosen for
   a new chat do not carry over to the next one. (#156)
 - Drafts keep their recipients across reloads. An invited session keeps its

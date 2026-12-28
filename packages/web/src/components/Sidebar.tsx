@@ -1,17 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
+import type { FolderProject } from "../contract";
 import {
   describeEntry,
   groupByProject,
   NO_PROJECT,
   type SidebarEntry,
 } from "../transforms/sidebarEntries";
-import { IconGear, IconMenu, IconPlus, IconSearch, IconSpinner } from "./Icons";
+import {
+  IconFolder,
+  IconGear,
+  IconMenu,
+  IconPlus,
+  IconSearch,
+  IconSpinner,
+} from "./Icons";
 import { Spinner } from "./ui/Busy";
 import { IconButton } from "./ui/IconButton";
 import { Menu } from "./ui/Menu";
 
 interface Props {
   entries: SidebarEntry[];
+  projects?: {
+    folders: FolderProject[];
+    add: () => void;
+    open: (folder: FolderProject) => void;
+    remove: (folder: FolderProject) => void;
+  };
   /** ID of the open conversation or thread. */
   activeId: string | null;
   onOpen: (entry: SidebarEntry) => void;
@@ -42,6 +56,7 @@ const toggle = (key: string) => (on: Record<string, boolean>) => ({
 
 export function Sidebar({
   entries,
+  projects,
   activeId,
   onOpen,
   onNew,
@@ -60,10 +75,17 @@ export function Sidebar({
   const [shut, setShut] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  const groups = useMemo(() => groupByProject(entries), [entries]);
+  const folders = projects?.folders;
+  const groups = useMemo(
+    () => groupByProject(entries, folders),
+    [entries, folders],
+  );
 
   const actions = [
     { Icon: IconPlus, label: "New Chat", onClick: onNew },
+    ...(projects
+      ? [{ Icon: IconFolder, label: "Add project", onClick: projects.add }]
+      : []),
     { Icon: IconSearch, label: "Search", onClick: onSearch },
     { Icon: IconGear, label: "Settings", onClick: onSettings },
   ];
@@ -216,27 +238,63 @@ export function Sidebar({
               </p>
             )
           ))}
-        {groups.map(({ project, entries: all }) => {
-          const name = project ?? "";
+        {groups.map(({ project, entries: all, folder }) => {
+          const name = folder
+            ? `folder:${folder.id}`
+            : `group:${project ?? ""}`;
           const isExpanded = expanded[name];
+          const empty = folder && all.length === 0;
           return (
             <div key={name} className="workspace-group">
-              <button
-                type="button"
-                className="workspace-group-header"
-                aria-expanded={!shut[name]}
-                onClick={() => setShut(toggle(name))}
-              >
-                <span
-                  className={`workspace-group-chevron ${shut[name] ? "collapsed" : ""}`}
+              <div className="workspace-group-row">
+                <button
+                  type="button"
+                  className="workspace-group-header"
+                  title={folder?.path}
+                  aria-expanded={empty ? undefined : !shut[name]}
+                  onClick={() =>
+                    empty ? projects?.open(folder) : setShut(toggle(name))
+                  }
                 >
-                  ▾
-                </span>
-                <span className="workspace-group-name">
-                  {project ?? NO_PROJECT}
-                </span>
-                <span className="workspace-group-count">{all.length}</span>
-              </button>
+                  {empty ? (
+                    <IconFolder size={12} />
+                  ) : (
+                    <span
+                      className={`workspace-group-chevron ${shut[name] ? "collapsed" : ""}`}
+                    >
+                      ▾
+                    </span>
+                  )}
+                  <span className="workspace-group-name">
+                    {project ?? NO_PROJECT}
+                    {folder && (
+                      <span className="workspace-group-path">
+                        <bdi dir="ltr">{folder.path}</bdi>
+                      </span>
+                    )}
+                  </span>
+                  <span className="workspace-group-count">{all.length}</span>
+                </button>
+                {folder && projects && (
+                  <div className="project-actions">
+                    <IconButton
+                      className="sidebar-icon-btn"
+                      icon={<IconPlus size={14} />}
+                      label={`New chat in ${folder.path}`}
+                      onClick={() => projects.open(folder)}
+                    />
+                    <Menu
+                      label={`Project options for ${folder.path}`}
+                      items={[
+                        {
+                          label: "Remove project",
+                          onClick: () => projects.remove(folder),
+                        },
+                      ]}
+                    />
+                  </div>
+                )}
+              </div>
               {!shut[name] && (
                 <div className="workspace-group-items">
                   {(isExpanded ? all : all.slice(0, PREVIEW_COUNT)).map(
