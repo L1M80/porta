@@ -39,7 +39,13 @@ import {
 
 export const attachment = object<Attachment>({ mimeType: text, data: text });
 
-export const accessLevel = oneOf<AccessLevel>({ ask: true, edit: true });
+export const accessLevel = oneOf<AccessLevel>({
+  ask: true,
+  edit: true,
+  plan: true,
+  auto: true,
+  full: true,
+});
 
 const itemStatus = oneOf<ItemStatus>({
   queued: true,
@@ -89,6 +95,7 @@ const question: Parser<ApprovalQuestion> = object({
   options: list(questionOption),
   multiSelect: flag,
   allowsText: flag,
+  answer: optional(object({ optionIds: list(text), text: optional(text) })),
 });
 
 const approvalOption: Parser<ApprovalOption> = object({
@@ -108,6 +115,7 @@ export const approvalRequest: Parser<ApprovalRequest> = object({
   }),
   title: text,
   subject: optional(text),
+  isDirectory: optional(flag),
   detail: optional(text),
   cwd: optional(text),
   options: list(approvalOption),

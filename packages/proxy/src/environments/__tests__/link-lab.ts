@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { expect, vi } from "vitest";
 import { WebSocket } from "ws";
 import type { AgentAdapter, RunRequest } from "../../adapters/types.js";
-import type { ApprovalRequest, EnvironmentInfo } from "../../contract/index.js";
+import type { ApprovalRequest } from "../../contract/index.js";
 import {
   ScriptedAdapter,
   type ScriptedAdapterOptions,
@@ -133,8 +133,6 @@ export class Machine {
   readonly network: Network;
   /** Why the program stopped trying. */
   readonly gaveUp: string[] = [];
-  /** The agents that the program leaves out. */
-  agentsOff: EnvironmentInfo["agentsOff"];
   host!: EnvironmentHost;
   private readonly lab: LinkLab;
 
@@ -151,7 +149,6 @@ export class Machine {
       url: `ws://127.0.0.1:${this.network.port}`,
       token: this.token,
       adapters,
-      agentsOff: this.agentsOff,
       onGiveUp: (message) => this.gaveUp.push(message),
       timing: { retryMs: 2, maxRetryMs: 20, ...timing },
     });

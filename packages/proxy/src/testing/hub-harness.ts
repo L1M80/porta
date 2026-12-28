@@ -27,7 +27,11 @@ import type {
   ThreadSnapshot,
 } from "../contract/index.js";
 import type { AgentDirectory } from "../environments/types.js";
-import { ThreadHub, type HubTiming } from "../hub/thread-hub.js";
+import {
+  ThreadHub,
+  type HubTiming,
+  type ThreadNews,
+} from "../hub/thread-hub.js";
 import type { ScriptedAdapter } from "./scripted-adapter.js";
 
 const FAST: HubTiming = {
@@ -132,6 +136,11 @@ export class CuttableLink implements AgentAdapter {
 
   async status() {
     return this.agent.status();
+  }
+
+  async models() {
+    this.assertConnected();
+    return this.agent.models();
   }
 
   async listSessions(query: SessionQuery) {
@@ -330,15 +339,19 @@ const WAIT = { timeout: 5_000, interval: 5 };
 /** Starts hubs over one data folder, so that a test can restart Porta. */
 export class HubLab {
   readonly folder = mkdtempSync(join(tmpdir(), "porta-hub-"));
+  /** All that the hubs have reported. */
+  readonly news: ThreadNews[] = [];
   private readonly hubs: ThreadHub[] = [];
 
   async start(
     machines: Record<string, AgentAdapter[]>,
+    dataFolder = this.folder,
   ): Promise<{ hub: ThreadHub; directory: TestDirectory }> {
     const directory = new TestDirectory(machines);
     const hub = new ThreadHub({
-      dataFolder: this.folder,
+      dataFolder,
       agents: directory,
+      onNews: (news) => this.news.push(news),
       timing: FAST,
     });
     this.hubs.push(hub);

@@ -61,9 +61,11 @@ const makeInstance = (overrides: Partial<LSInstance> = {}): LSInstance => ({
   ...overrides,
 });
 
+const follower = { follow: vi.fn(), forget: vi.fn() };
+
 function app() {
   const hono = new Hono();
-  registerConversationRoutes(hono);
+  registerConversationRoutes(hono, follower);
   return hono;
 }
 
@@ -371,8 +373,11 @@ describe("POST /api/conversations", () => {
     mockScanDiskConversations.mockResolvedValue([]);
   });
 
-  it("sets the Antigravity 2.x required trajectory source and caches unscoped hub ownership", async () => {
-    const hubLS = makeInstance({ pid: 4, workspaceId: undefined });
+  it.each([
+    { workspaceId: undefined },
+    { workspaceId: "file_home_user_other", isHub: true },
+  ])("sets the Antigravity 2.x required trajectory source and caches hub ownership: %o", async (scope) => {
+    const hubLS = makeInstance({ pid: 4, ...scope });
     mockGetInstances.mockResolvedValue([hubLS]);
     mockRpcCall.mockResolvedValue({ cascadeId: "new-cascade" });
 
@@ -1200,6 +1205,56 @@ describe("other changes to a conversation", () => {
   });
 });
 
+describe("following a chat for whoever is not looking at it", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStepCount.mockResolvedValue({ count: 4, instance: undefined });
+    mockRpcForConversation.mockResolvedValue({ ok: true });
+  });
+
+  const answer = { trajectoryId: "traj-1", stepIndex: 12, absolutePathUri: "" };
+  const request = (method: string, path: string, body: object) =>
+    app().request(`/api/conversations/c-1${path}`, {
+      method,
+      body: method === "POST" ? JSON.stringify(body) : undefined,
+    });
+
+  const BEGINS: [string, string, object][] = [
+    ["POST", "/messages", { items: [{ text: "Go" }] }],
+    ["POST", "/file-permission", answer],
+    ["POST", "/command-action", answer],
+    ["POST", "/ask-question", answer],
+  ];
+  const ENDS: [string, string, object][] = [
+    ["POST", "/stop", {}],
+    ["POST", "/revert", { stepIndex: 3 }],
+    ["DELETE", "", {}],
+  ];
+
+  it.each(BEGINS)("begins with %s %s", async (method, path, body) => {
+    await request(method, path, body);
+    expect(follower.follow.mock.calls).toEqual([["c-1"]]);
+    expect(follower.forget).not.toHaveBeenCalled();
+  });
+
+  it.each(ENDS)("ends with %s %s", async (method, path, body) => {
+    await request(method, path, body);
+    expect(follower.forget.mock.calls).toEqual([["c-1"]]);
+    expect(follower.follow).not.toHaveBeenCalled();
+  });
+
+  it.each([...BEGINS, ...ENDS])(
+    "is not affected by %s %s when Antigravity refuses it",
+    async (method, path, body) => {
+      vi.spyOn(console, "error").mockImplementationOnce(() => {});
+      mockRpcForConversation.mockRejectedValue(new RPCError("no", "internal"));
+      await request(method, path, body);
+      expect(follower.follow).not.toHaveBeenCalled();
+      expect(follower.forget).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("a Language Server that does not answer", () => {
   it.each([
     ["GET", ""],
@@ -1356,14 +1411,14 @@ describe("POST /api/conversations/:id/approvals", () => {
     [
       "Allow file access once",
       fileAccess,
-      { optionId: "once" },
+      { optionId: "allow" },
       "file-permission",
       { allow: true, scope: 1, absolutePathUri: path },
     ],
     [
       "Allow file access for the conversation",
       fileAccess,
-      { optionId: "conversation" },
+      { optionId: "allow-longer" },
       "file-permission",
       { allow: true, scope: 2, absolutePathUri: path },
     ],
@@ -1535,6 +1590,15 @@ describe("POST /api/conversations/:id/approvals", () => {
     ]);
   });
 
+  it("keeps following the chat, but not for this request", async () => {
+    serveStep(waiting(command));
+    await post("/api/conversations/c-1/approvals", {
+      approvalId: approvalId(command),
+      response: { optionId: "allow" },
+    });
+    expect(follower.follow.mock.calls).toEqual([["c-1", approvalId(command)]]);
+  });
+
   it.each([
     ["no JSON", "{"],
     ["no object", "null"],
@@ -1574,6 +1638,7 @@ describe("POST /api/conversations/:id/approvals", () => {
       expect(res.status).toBe(502);
     });
     expect(activated).toEqual([]);
+    expect(follower.follow).not.toHaveBeenCalled();
   });
 });
 

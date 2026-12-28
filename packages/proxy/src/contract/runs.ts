@@ -26,7 +26,10 @@ export interface RunError {
 }
 
 export interface TokenUsage {
-  /** Includes cached input. */
+  /**
+   * Without what comes from the agent's cache. An agent reads its whole session
+   * again for each step, and that costs it very little.
+   */
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;

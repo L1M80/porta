@@ -1,6 +1,4 @@
 import type {
-  AgentMessageItem,
-  AgentRef,
   ApprovalItem,
   Attachment,
   CommandItem,
@@ -62,9 +60,8 @@ export interface ToolCalls {
   calls: ToolItem[];
 }
 
-/** What stands between the messages. Of a message, that is its reasoning. */
+/** What stands between the messages. */
 export type CardItem =
-  | AgentMessageItem
   | ApprovalItem
   | CommandItem
   | ErrorItem
@@ -79,12 +76,22 @@ interface EntryBase {
   createdAt?: string;
 }
 
-/** What the human or the agent said. */
+/** What an agent thinks before it goes on, often a plan. */
+export interface Thoughts {
+  /** Markdown. */
+  text: string;
+  /** For example "4.739s". */
+  duration?: string;
+  isPlan: boolean;
+}
+
+/** What the human or the agent said. An agent can also only have thought. */
 export interface ChatMessage extends EntryBase {
   role: "user" | "assistant";
   /** Markdown. */
   content: string;
   attachments?: Attachment[];
+  thoughts?: Thoughts;
 }
 
 /** What the agent did, or asks for. */
@@ -116,6 +123,4 @@ export interface ClientSettings {
   defaultPlannerType: PlannerType;
   /** Enables browser notifications for run completion and approval requests. */
   browserNotificationsEnabled: boolean;
-  /** Agent for new chats. Without one, the first that is ready. */
-  newChatAgent?: AgentRef;
 }

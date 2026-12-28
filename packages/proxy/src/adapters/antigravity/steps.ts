@@ -5,6 +5,7 @@
  * every field is optional.
  */
 
+export const RUNNING = "CORTEX_STEP_STATUS_RUNNING";
 export const WAITING = "CORTEX_STEP_STATUS_WAITING";
 export const DONE = "CORTEX_STEP_STATUS_DONE";
 export const CANCELED = "CORTEX_STEP_STATUS_CANCELED";

@@ -1,43 +1,51 @@
-import { useState } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useState,
+  type RefObject,
+} from "react";
 import type { ApprovalResponse } from "../contract";
 import { describeError } from "../utils/describeError";
 
 export type RespondHandler = (response: ApprovalResponse) => Promise<void>;
 
-/** Long enough for the second tap of a double tap. */
+/** All requests in the same timeline can move under the same finger. */
+interface Answer {
+  card: string;
+  at: number;
+}
+export const LastAnswer = createContext<RefObject<Answer | null> | null>(null);
 const DOUBLE_TAP_MS = 500;
+
 /** The agent goes on much sooner than this, unless the answer had no effect. */
 const NO_EFFECT_MS = 10_000;
 
-/** The last answer that the reader has given to any request. */
-let last = { requestId: "", at: -Infinity };
-
 /** Sends one answer to a request. After a failure the reader can try again. */
-export function useApprovalResponse(
-  requestId: string,
-  onRespond?: RespondHandler,
-) {
-  /** What the reader has answered, in words. */
-  const [said, setSaid] = useState<string>();
+export function useApprovalResponse(onRespond?: RespondHandler) {
+  const lastRef = useContext(LastAnswer);
+  const card = useId();
+  const [hasResponded, setResponded] = useState(false);
   const [error, setError] = useState<string>();
 
-  const respond = async (response: ApprovalResponse, inWords: string) => {
-    const now = performance.now();
-    // The next request comes to the place of the last one, under the finger.
-    const isSecondTap =
-      last.requestId !== requestId && now - last.at < DOUBLE_TAP_MS;
-    if (said || isSecondTap) return;
-    last = { requestId, at: now };
-    setSaid(inWords);
+  const respond = async (response: ApprovalResponse) => {
+    if (hasResponded) return;
+    const at = performance.now();
+    // Native request IDs can be the same for two different agents.
+    const previous = lastRef?.current;
+    if (previous && previous.card !== card && at - previous.at < DOUBLE_TAP_MS)
+      return;
+    if (lastRef) lastRef.current = { card, at };
+    setResponded(true);
     setError(undefined);
     try {
       await onRespond?.(response);
-      setTimeout(() => setSaid(undefined), NO_EFFECT_MS);
+      setTimeout(() => setResponded(false), NO_EFFECT_MS);
     } catch (err) {
-      setSaid(undefined);
-      setError(`Could not send your answer. ${describeError(err)}`);
+      setResponded(false);
+      setError(`Could not send the response. ${describeError(err)}`);
     }
   };
 
-  return { said, error, respond };
+  return { hasResponded, error, respond };
 }

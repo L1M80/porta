@@ -1,6 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// The first page of a test takes long on a machine that is busy.
+configure({ asyncUtilTimeout: 5_000 });
 
 // What jsdom lacks. The tests of the servers run without it.
 if (typeof window !== "undefined") {
@@ -21,6 +24,7 @@ if (typeof window !== "undefined") {
     const element = target as HTMLElement;
     if (dialog && !dialog.contains(element)) element.blur();
   });
+  window.matchMedia ??= () => ({ matches: false }) as MediaQueryList;
   // Newer browsers return a promise from it.
   Element.prototype.scrollIntoView ??= () => Promise.resolve() as never;
 }

@@ -1,23 +1,25 @@
 /** What an agent does. It looks the same in a chat and in a thread. */
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import type {
-  AgentMessageItem,
   ApprovalRequest,
   ApprovalResponse,
   CommandItem,
   DiffLine,
   FileChangeItem,
   FileOperation,
+  ItemStatus,
   SubagentItem,
   ToolCategory,
 } from "../contract";
 import { pathFromUri } from "../transforms/projectFolders";
-import { wordOf } from "../transforms/stepWord";
+import { endOf, endOfSubagent } from "../transforms/stepEnd";
 import type { CardItem, ToolCalls } from "../types";
 import { lastPathSegment } from "../utils/workspaceNames";
 import { ApprovalCard } from "./ApprovalCard";
+import { CommandCard } from "./CommandCard";
 import {
+  IconAlertTriangle,
   IconEye,
   IconFile,
   IconFileSearch,
@@ -26,12 +28,10 @@ import {
   IconList,
   IconPencil,
   IconSearch,
-  IconTerminal,
   IconUsers,
 } from "./Icons";
 import { MarkdownContent } from "./MarkdownContent";
-import { Outcome } from "./Outcome";
-import { StepCard, StepLine } from "./StepCard";
+import { InfoCard, StepCard, StepToggle } from "./StepCard";
 
 export type RespondToApproval = (
   approvalId: string,
@@ -51,81 +51,56 @@ export const ItemCard = memo(function ItemCard({
   machine,
   onRespond,
 }: ItemProps) {
-  const ask = (request: ApprovalRequest, status: CommandItem["status"]) => (
+  const ask = (
+    request: ApprovalRequest,
+    { status, output }: Pick<CommandItem, "status" | "output">,
+  ) => (
     <ApprovalCard
       request={request}
       status={status}
-      machine={machine}
+      output={output}
       onRespond={onRespond && ((response) => onRespond(request.id, response))}
     />
   );
   switch (item.kind) {
-    case "agent_message":
-      return <ReasoningCard item={item} machine={machine} />;
     case "tools":
       return <ToolsCard item={item} machine={machine} />;
     case "command":
       return item.status === "waiting" && item.approval ? (
-        ask(item.approval, item.status)
+        ask(item.approval, item)
       ) : (
-        <CommandCard item={item} />
+        <CommandCard {...item} />
       );
     case "file_change":
       return <FileChangeCard item={item} />;
     case "subagent":
       return <SubagentCard item={item} />;
     case "approval":
-      return ask(item.request, item.status);
+      return ask(item.request, item);
     case "error":
-      return <Outcome hasFailed text={item.message} />;
+      return (
+        <InfoCard icon={IconAlertTriangle} hasFailed>
+          {item.message}
+        </InfoCard>
+      );
   }
 });
 
-// ── Reasoning and plans ──
-
-/** The beginning of a text, without the signs of its headings and the like. */
-const previewOf = (markdown: string): string =>
-  markdown.slice(0, 200).replace(/^#+ |\*\*|`/gm, "");
-
-interface ReasoningProps {
-  item: AgentMessageItem;
-  machine?: string;
-  /** The agent follows this plan right now. */
-  isLive?: boolean;
-}
-
-export function ReasoningCard({ item, machine, isLive }: ReasoningProps) {
-  const { reasoning = "", reasoningDuration = "", plan } = item;
-  const [, seconds] = /([\d.]+)s/.exec(reasoningDuration) ?? [];
-  const duration = seconds && { text: `${Number(seconds).toFixed(1)}s` };
-  return (
-    <StepCard
-      icon={IconList}
-      word={isLive ? { text: "Live", tone: "live" } : duration || undefined}
-      copy={reasoning}
-      opens={isLive}
-      details={
-        <div className="step-reading message-body">
-          <MarkdownContent text={reasoning} machine={machine} />
-        </div>
-      }
-    >
-      <strong>{plan ? "Implementation plan" : "Thoughts"}</strong>{" "}
-      <span className="step-preview">{previewOf(reasoning)}</span>
-    </StepCard>
-  );
-}
-
 // ── Tools ──
 
-const TOOL_ICONS: Record<ToolCategory, typeof IconSearch> = {
+const TOOL_ICONS: Partial<Record<ToolCategory, typeof IconSearch>> = {
   search: IconSearch,
   read: IconEye,
   outline: IconList,
   inspect: IconFileSearch,
   list: IconFolder,
   web: IconSearch,
-  other: IconTerminal,
+};
+
+/** Without this, a search that failed looks like one that found nothing. */
+const withEnd = (summary: string, status?: ItemStatus): string => {
+  const { word } = endOf(status);
+  return word ? `${summary} — ${word}` : summary;
 };
 
 interface ToolsProps {
@@ -134,43 +109,15 @@ interface ToolsProps {
 }
 
 const ToolsCard = ({ item: { calls }, machine }: ToolsProps) => (
-  <div className="chat-block step-card tools">
-    {calls.map((call, index) => (
-      <div key={index} className="step-line">
-        <StepLine icon={TOOL_ICONS[call.category]} word={wordOf(call)}>
-          <MarkdownContent text={call.summary} machine={machine} />
-        </StepLine>
-      </div>
-    ))}
-  </div>
+  <InfoCard icon={TOOL_ICONS[calls[0].category]}>
+    <MarkdownContent
+      text={calls
+        .map(({ summary, status }) => withEnd(summary, status))
+        .join("\n")}
+      machine={machine}
+    />
+  </InfoCard>
 );
-
-// ── Commands ──
-
-/** More than one line shows, so there is something to open. */
-const isLong = (command: string): boolean =>
-  command.length > 100 || command.includes("\n");
-
-export function CommandCard({ item }: { item: CommandItem }) {
-  const { command, cwd, output } = item;
-  return (
-    <StepCard
-      icon={IconTerminal}
-      word={wordOf(item)}
-      copy={output ? `$ ${command}\n${output}` : `$ ${command}`}
-      details={
-        (cwd || output || isLong(command)) && (
-          <>
-            {cwd && <div className="step-path">{cwd}</div>}
-            {output && <pre className="step-output">{output}</pre>}
-          </>
-        )
-      }
-    >
-      <code>{command}</code>
-    </StepCard>
-  );
-}
 
 // ── Changed files ──
 
@@ -180,33 +127,36 @@ const FILE_ICONS: Partial<Record<FileOperation, typeof IconFile>> = {
 };
 
 export function FileChangeCard({ item }: { item: FileChangeItem }) {
-  const { description, operation, path: place = "", diff = [] } = item;
+  const { description, operation, path: place = "", diff = [], status } = item;
+  const [isOpen, setOpen] = useState(false);
+  const { color = "", ...end } = endOf(status);
   const path = place.startsWith("file:") ? pathFromUri(place) : place;
   const name = lastPathSegment(path);
   const linesOf = (wanted: DiffLine["type"]) =>
     diff.filter(({ type }) => type === wanted).length;
 
   return (
-    <StepCard
-      icon={(operation && FILE_ICONS[operation]) ?? IconFileText}
-      word={wordOf(item)}
-      details={
-        (diff.length > 0 || path !== name) && (
-          <>
-            <div className="step-path">{path}</div>
-            <Diff lines={diff} />
-          </>
-        )
-      }
-    >
-      {name && <code>{name}</code>}{" "}
-      {diff.length > 0 && (
-        <span className="diff-size">
-          <span className="diff-add">+{linesOf("add")}</span>{" "}
-          <span className="diff-del">−{linesOf("remove")}</span>
+    <StepCard className={`code-card ${color}`}>
+      <StepToggle
+        icon={(operation && FILE_ICONS[operation]) ?? IconFileText}
+        end={end}
+        opens={diff.length > 0 ? "diff" : undefined}
+        isOpen={isOpen}
+        onToggle={setOpen}
+      >
+        <span className="diff-stat">
+          <span className="diff-stat-add">+{linesOf("add")}</span>
+          <span className="diff-stat-del">-{linesOf("remove")}</span>
         </span>
-      )}{" "}
-      {description}
+        {name && <code className="step-card-file">{name}</code>}
+        <span className="step-card-desc">{description}</span>
+      </StepToggle>
+      {isOpen && (
+        <div className="step-card-diff">
+          {path && <div className="diff-file-header">{path}</div>}
+          <Diff lines={diff} />
+        </div>
+      )}
     </StepCard>
   );
 }
@@ -238,40 +188,45 @@ const Diff = ({ lines }: { lines: DiffLine[] }) => (
 // ── Subagents ──
 
 export function SubagentCard({ item }: { item: SubagentItem }) {
-  const { title, description, agents, action } = item;
-  // The title often names the only one.
-  const others = agents
-    .map(({ role }) => role)
-    .filter((role) => !title.toLowerCase().includes(role.toLowerCase()));
-  const hasMore =
-    agents.length > 1 ||
-    agents.some(({ model, details }) => model || details.length > 0);
+  const { action, title, description, agents, status } = item;
+  const [isOpen, setOpen] = useState(false);
+  const { color = "", ...end } = endOfSubagent(status);
+  const hasDetails = agents.some(({ details }) => details.length > 0);
 
   return (
-    <StepCard
-      icon={IconUsers}
-      word={wordOf(item)}
-      details={
-        hasMore &&
-        agents.map(({ role, typeName, model, details }, index) => (
-          <div key={index} className="subagent">
-            <strong>{role}</strong>{" "}
-            {/* For the other actions, it only repeats what was done. */}
-            {action === "invoke" && (
-              <span className="hint">{typeName}</span>
-            )}{" "}
-            {model && <span className="hint">{model}</span>}
-            {details.map(({ label, text }, place) => (
-              <div key={place}>
-                <div className="hint">{label}</div>
-                <pre>{text}</pre>
+    <StepCard className={`subagent-card ${color}`}>
+      <StepToggle
+        icon={IconUsers}
+        end={end}
+        opens={hasDetails ? "subagent details" : undefined}
+        isOpen={isOpen}
+        onToggle={setOpen}
+      >
+        <span className="subagent-role">{title}</span>
+        <span className="subagent-type-badge">{action}</span>
+        {description && <span className="step-card-desc">{description}</span>}
+      </StepToggle>
+      <div className="subagent-list">
+        {agents.map(({ role, typeName, model, details }, index) => (
+          <div key={index} className="subagent-entry">
+            <div className="subagent-entry-header">
+              <span className="subagent-entry-role">{role}</span>
+              <span className="subagent-type-badge">{typeName}</span>
+              {model && <span className="subagent-model">{model}</span>}
+            </div>
+            {isOpen && details.length > 0 && (
+              <div className="subagent-details">
+                {details.map(({ label, text }, place) => (
+                  <div key={place} className="subagent-detail">
+                    <div className="subagent-prompt-label">{label}:</div>
+                    <pre className="subagent-prompt-text">{text}</pre>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
-        ))
-      }
-    >
-      <strong>{title}</strong> {description ?? others.join(", ")}
+        ))}
+      </div>
     </StepCard>
   );
 }

@@ -41,11 +41,7 @@ export function useClientSettings() {
   useEffect(() => {
     const handler = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY) {
-        // The other tab chose the agent for a new chat of its own.
-        setSettings(({ newChatAgent }) => ({
-          ...readSettings(),
-          newChatAgent,
-        }));
+        setSettings(readSettings());
       }
     };
     window.addEventListener("storage", handler);

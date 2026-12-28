@@ -14,6 +14,13 @@ import type {
   TranscriptItem,
 } from "../../contract/index.js";
 import {
+  ALLOW,
+  ALLOW_LONGER,
+  allowOptions,
+  DENY,
+  SKIP,
+} from "../approval-options.js";
+import {
   WAITING,
   isRecord,
   toolSummary,
@@ -35,28 +42,17 @@ type ApprovalTarget = ExpectedAnswer & {
   position: number;
 };
 
-const FILE_OPTIONS: ApprovalOption[] = [
-  { id: "deny", intent: "deny", label: "Deny" },
-  { id: "conversation", intent: "allow", label: "Allow for this conversation" },
-  { id: "once", intent: "allow", label: "Allow once" },
-];
+const FILE_OPTIONS = allowOptions("file_access", "Conversation");
 
 /** Values of the Language Server's permission scope, by option ID. */
 const FILE_SCOPES: Record<string, number> = {
-  deny: 0,
-  once: 1,
-  conversation: 2,
+  [DENY]: 0,
+  [ALLOW]: 1,
+  [ALLOW_LONGER]: 2,
 };
 
-/** For a command as well as for a tool. */
-const TOOL_OPTIONS: ApprovalOption[] = [
-  { id: "deny", intent: "deny", label: "Deny" },
-  { id: "allow", intent: "allow", label: "Allow" },
-];
-
-const QUESTION_OPTIONS: ApprovalOption[] = [
-  { id: "skip", intent: "deny", label: "Skip" },
-];
+/** For everything else. The words can differ, but not what they stand for. */
+const TOOL_OPTIONS = allowOptions("tool");
 
 /** The answer cannot be passed on. The message is for the person who gave it. */
 export class InvalidApprovalError extends Error {}
@@ -92,7 +88,7 @@ export function commandApproval(
       title: "Run this command?",
       subject: command,
       cwd: step.runCommand?.cwd,
-      options: TOOL_OPTIONS,
+      options: allowOptions("command"),
     },
   );
 }
@@ -125,7 +121,14 @@ function approvalRequest(
  */
 function digestOf(
   step: NativeStep,
-  { kind, title, subject, cwd, detail }: Omit<ApprovalRequest, "id">,
+  {
+    kind,
+    title,
+    subject,
+    isDirectory,
+    cwd,
+    detail,
+  }: Omit<ApprovalRequest, "id">,
 ): string {
   const shown = [
     step.metadata?.createdAt,
@@ -133,9 +136,10 @@ function digestOf(
     kind,
     title,
     subject,
+    isDirectory,
     cwd,
-    // The target has the questions. This is how they were answered.
-    kind === "question" ? undefined : detail,
+    // The target has the questions.
+    detail,
   ];
   return createHash("sha256")
     .update(JSON.stringify(shown))
@@ -172,10 +176,8 @@ function fileAccessRequest(
       {
         kind: "file_access",
         title: fileAccessTitle(action),
-        subject:
-          absolutePathUri && isDirectory
-            ? `${absolutePathUri} (directory)`
-            : absolutePathUri,
+        subject: absolutePathUri,
+        isDirectory,
         detail: blockReason
           ?.replace("BLOCK_REASON_", "")
           .replaceAll("_", " ")
@@ -272,15 +274,20 @@ function questionRequest(
     {
       kind: "question",
       title: "Input requested",
-      detail: givenAnswer(questions),
-      options: QUESTION_OPTIONS,
+      options: [SKIP],
       questions: questions.map(approvalQuestion),
     },
   );
 }
 
 function approvalQuestion(
-  { question, options = [], isMultiSelect }: NativeQuestion,
+  {
+    question,
+    options = [],
+    isMultiSelect,
+    selectedOptionIds: optionIds = [],
+    writeInResponse: text,
+  }: NativeQuestion,
   questionIndex: number,
 ): ApprovalQuestion {
   return {
@@ -293,6 +300,7 @@ function approvalQuestion(
     }),
     multiSelect: !!isMultiSelect,
     allowsText: options.length === 0,
+    ...(optionIds.length > 0 || text ? { answer: { optionIds, text } } : {}),
   };
 }
 
@@ -302,17 +310,6 @@ function optionId(
   optionIndex: number,
 ): string {
   return option.id ?? option.text ?? `${questionIndex}-${optionIndex}`;
-}
-
-/** The contract has no field for the answer that was given, so it goes here. */
-function givenAnswer(questions: NativeQuestion[]): string | undefined {
-  const given = questions.flatMap((question, questionIndex) => [
-    ...approvalQuestion(question, questionIndex)
-      .options.filter(({ id }) => question.selectedOptionIds?.includes(id))
-      .map(({ label }) => label),
-    ...(question.writeInResponse ? [question.writeInResponse] : []),
-  ]);
-  return given.length > 0 ? `Answered: ${given.join(", ")}` : undefined;
 }
 
 // ── Answers ──
@@ -419,7 +416,7 @@ function questionResponses(
   response: unknown,
 ): Record<string, unknown>[] {
   if (!isRecord(response)) throw unfitResponse();
-  if (response.optionId === "skip") {
+  if (response.optionId === SKIP.id) {
     return questions.map((question) => ({
       ...question,
       selectedOptionIds: [],

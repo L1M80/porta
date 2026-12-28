@@ -20,13 +20,11 @@ beforeEach(() => {
 });
 
 describe("Lightbox", () => {
-  it("closes with its button and with a tap next to the picture", async () => {
+  it("closes with a tap next to the picture", async () => {
     await userEvent.click(picture());
     expect(onClose).not.toHaveBeenCalled();
     await userEvent.click(picture().parentElement!);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("does not close with two fingers, which want to look closer", () => {

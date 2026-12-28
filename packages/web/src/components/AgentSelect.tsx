@@ -23,7 +23,8 @@ export function AgentSelect({ environments, value, onChange }: Props) {
       const unavailable = whyUnavailable(environments, ref);
       return {
         value: agentKey(ref),
-        label: unavailable ? `${label} (unavailable)` : label,
+        label,
+        note: unavailable && "unavailable",
         disabled: !!unavailable,
         title: unavailable,
         group: environments.length > 1 ? name : undefined,
@@ -35,9 +36,7 @@ export function AgentSelect({ environments, value, onChange }: Props) {
       label="Agent"
       icon={
         <AgentDot
-          adapterId={
-            value && findAgent(environments, value)?.agent.adapterId
-          }
+          adapterId={value && findAgent(environments, value)?.agent.adapterId}
         />
       }
       options={options}

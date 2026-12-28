@@ -1,51 +1,58 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { CommandCard } from "../components/ItemCards";
+import { CommandCard } from "../components/CommandCard";
+
+const line = () => screen.getByTitle("Toggle output");
 
 describe("CommandCard", () => {
   it.each([
-    [undefined, null],
-    [0, null],
-    [1, "Exit code 1"],
-  ])("says what the exit code %s means", (exitCode, text) => {
-    render(
-      <CommandCard item={{ kind: "command", command: "npm test", exitCode }} />,
-    );
+    [undefined, "chat-block step-card command-card"],
+    [0, "chat-block step-card command-card cmd-ok"],
+    [1, "chat-block step-card command-card cmd-fail"],
+  ])("shows by its color what the exit code %s means", (exitCode, classes) => {
+    render(<CommandCard command="npm test" exitCode={exitCode} />);
 
-    expect(screen.queryByText(/exit code/i)?.textContent ?? null).toBe(text);
+    const card = screen.getByText("npm test").closest(".step-card")!;
+    expect([...card.classList].join(" ")).toBe(classes);
   });
 
-  it("shows folder and output on request, and copies the output with the command", async () => {
-    const user = userEvent.setup();
-    render(
-      <CommandCard
-        item={{
-          kind: "command",
-          command: "ls",
-          cwd: "/work/porta",
-          output: "file1.txt",
-        }}
-      />,
-    );
+  it("shows where the command runs, and its output on request", async () => {
+    render(<CommandCard command="ls" cwd="/work/porta" output="file1.txt" />);
+    expect(screen.getByText("/work/porta")).toBeInTheDocument();
+    expect(line()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("file1.txt")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "ls" }));
-    expect(screen.getByText("/work/porta")).toBeInTheDocument();
+    await userEvent.click(line());
+    expect(line()).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("file1.txt")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Copy" }));
-    expect(await navigator.clipboard.readText()).toBe("$ ls\nfile1.txt");
+    await userEvent.click(line());
+    expect(screen.queryByText("file1.txt")).not.toBeInTheDocument();
   });
 
-  it.each(["cat <<EOF\nHello\nEOF", `echo ${"a".repeat(120)}`])(
-    "opens to show all of a long command: %j",
-    (command) => {
-      render(<CommandCard item={{ kind: "command", command }} />);
+  it("has nothing to open without an output", () => {
+    render(<CommandCard command="ls" output="" />);
 
-      expect(screen.getByRole("button", { expanded: false })).toHaveTextContent(
-        command.split("\n")[0],
-      );
-    },
-  );
+    expect(screen.queryByTitle(/Toggle/)).not.toBeInTheDocument();
+    expect(screen.queryByText("▾")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["file1.txt", "$ ls\nfile1.txt"],
+    [undefined, "$ ls"],
+  ])("copies the command with its output: %s", async (output, copied) => {
+    const user = userEvent.setup();
+    render(<CommandCard command="ls" output={output} />);
+
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+
+    expect(await navigator.clipboard.readText()).toBe(copied);
+  });
+
+  it("says when the command did not get to its end", () => {
+    render(<CommandCard command="npm install" status="canceled" />);
+
+    expect(screen.getByText("Canceled")).toBeInTheDocument();
+  });
 });

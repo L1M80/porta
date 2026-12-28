@@ -1,44 +1,117 @@
-/* ── The scrolling part of a chat ── */
+/* ── Main panel ── */
 
-.chat-area {
-  --entry-gap: 6px;
+.main-panel {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--entry-gap);
-  padding: 12px 0;
-  overflow-y: auto;
+  min-width: 0;
+  background: var(--bg-primary);
 }
 
-/* The same distance between messages and steps, and within a message */
-.chat-area-inner,
-.message {
+.main-header {
+  height: var(--header-height);
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+.main-header-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.main-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 3px 8px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.main-header-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
+.main-header-project {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Chat area ── */
+
+.chat-area {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 0;
   display: flex;
   flex-direction: column;
-  gap: var(--entry-gap);
+  gap: 6px;
 }
 
 .chat-area-inner {
+  max-width: 860px;
   width: 100%;
-  max-width: calc(var(--chat-width) + 40px);
   margin: 0 auto;
-  padding: 0 20px;
-}
-
-/* The place of the spinner while older messages load */
-.loading-older {
+  padding: 0 40px 0 24px;
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  height: 40px;
-  padding: 12px 0 8px;
+  color: var(--text-tertiary);
+  gap: 12px;
 }
 
-/* On a computer, the scroll bar does it. */
-.scroll-to-bottom-btn {
-  display: none;
+.chat-empty-icon {
+  line-height: 0;
 }
 
-/* ── Messages ── */
+.chat-empty-text {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* ── Chat content shared base ── */
 
 .chat-block {
   border: 1px solid var(--border-subtle);
@@ -47,541 +120,270 @@
   word-break: break-word;
 }
 
-.message {
-  scroll-margin: 16px;
-}
+/* ── Message bubbles ── */
 
-/* They stand among the other parts of the message. */
-.message > .steps {
-  display: contents;
+.message {
+  position: relative;
 }
 
 .message.user {
-  align-items: flex-end;
-}
-
-.message-header {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  min-height: 22px;
-  margin-top: 8px;
-  padding: 0 2px;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
+  flex-direction: column;
+  align-items: flex-end;
+  position: relative;
 }
 
-.message-header .agent-name {
-  font-size: 12.5px;
-}
-
-/* Without a header, it keeps its distance to what was said before. */
-.message.user > .bubble:first-child {
-  margin-top: 8px;
-}
-
-.stop-btn {
-  margin-left: auto;
-}
-
-/* Text to read. `ChatArea` opens the pictures in it. */
 .message-body {
+  padding: 6px 12px;
+  font-size: 13.5px;
+  line-height: 1.6;
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
 }
 
-.bubble {
-  padding: 6px 12px;
+.message.assistant .message-body {
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13.5px;
-  line-height: 1.6;
 }
 
-.message.user > .bubble {
-  max-width: 80%;
-  border-color: rgb(var(--c-accent) / 0.4);
+.message.user .message-body {
   background: rgb(var(--c-accent) / 0.22);
+  border-color: rgb(var(--c-accent) / 0.4);
+  color: var(--text-primary);
+  max-width: 80%;
 }
 
-.message.unconfirmed > .bubble {
+.message.unconfirmed .message-body {
   opacity: 0.55;
 }
 
-.message.found > .bubble {
-  animation: message-found 1.6s ease-out;
-}
+/* ── Markdown prose ── */
 
-@keyframes message-found {
-  from {
-    box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.7);
-  }
-}
-
-.msg-actions {
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: 4px;
-  margin-top: 2px;
-}
-
-/* On a phone, these can need a second line. The icons stay beside the last one. */
-.share-actions {
-  flex: 1;
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  column-gap: 4px;
-}
-
-.share-actions > .text-btn {
-  height: 28px; /* like the icons */
-}
-
-/* Quiet, because a chat has many of them */
-:where(.msg-actions, .code-block, .step-row) > .icon-btn {
-  color: var(--text-tertiary);
-}
-
-/* What a message answers */
-.quote {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  margin-bottom: 4px;
-  padding: 2px 8px;
-  border: none;
-  border-left: 2px solid var(--border-default);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: left;
-}
-
-button.quote {
-  cursor: pointer;
-}
-
-.quote > svg,
-.quote > strong {
-  flex-shrink: 0;
-}
-
-/* What an agent says between its steps, and what the human has decided there */
-.note {
-  padding: 2px 12px;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-
-.note > code {
-  font-family: var(--font-mono);
-}
-
-/* How something ended */
-.outcome {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 0 2px;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-
-.outcome-text {
-  display: flex;
-  gap: 6px;
-}
-
-.outcome-text.failed {
-  color: rgb(var(--c-error));
-}
-
-/* As high as a line, so it stands next to the first one */
-.outcome-text > svg {
-  flex-shrink: 0;
-  height: 1.5em;
-}
-
-.outcome-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* A button in a line of quiet text */
-.text-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  line-height: 1.5;
-  cursor: pointer;
-}
-
-.message > .text-btn {
-  align-self: flex-start;
-}
-
-.text-btn:focus-visible,
-.quote:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* A finger needs more room than these take. */
-@media (pointer: coarse) {
-  .stop-btn,
-  .outcome-actions > .btn {
-    position: relative;
-  }
-
-  .stop-btn::after,
-  .outcome-actions > .btn::after,
-  .text-btn::after,
-  button.quote::after {
-    content: "";
-    position: absolute;
-    inset: -5px 0;
-  }
-
-  .text-btn::after {
-    inset: -10px 0;
-  }
-
-  .share-actions {
-    row-gap: 10px;
-  }
-
-  .share-actions > .text-btn::after {
-    inset: -5px 0;
-  }
-
-  /* A card begins right below the one, and the text below the other. */
-  .stop-btn::after {
-    inset: -8px 0 0;
-  }
-
-  button.quote::after {
-    inset: -14px 0 -4px;
-  }
-}
-
-/* ── Formatted text, as large as the text around it ── */
-
-.prose h1,
-.prose h2,
-.prose h3,
-.prose h4,
-.prose h5,
-.prose h6 {
-  margin: 0.6em 0 0.3em;
-  font-size: 1em;
+.message-body h1,
+.message-body h2,
+.message-body h3,
+.message-body h4 {
+  margin: 8px 0 4px;
   font-weight: 600;
   line-height: 1.3;
 }
 
-.prose h1 {
-  font-size: 1.3em;
+.message-body h1 {
+  font-size: 18px;
 }
-
-.prose h2 {
-  font-size: 1.17em;
+.message-body h2 {
+  font-size: 16px;
 }
-
-.prose h3 {
-  font-size: 1.05em;
+.message-body h3 {
+  font-size: 14px;
 }
-
-.prose p {
-  margin: 0.3em 0;
-}
-
-.prose ul,
-.prose ol {
-  margin: 0.4em 0;
-  padding-left: 1.5em;
-}
-
-.prose li {
-  margin: 0.2em 0;
-}
-
-.prose blockquote {
-  margin: 0.6em 0;
-  padding-left: 0.9em;
-  border-left: 3px solid var(--border-default);
+.message-body h4 {
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
-.prose hr {
-  margin: 0.9em 0;
+.message-body p {
+  margin: 4px 0;
+}
+
+.message-body > :first-child {
+  margin-top: 0;
+}
+
+.message-body > :last-child {
+  margin-bottom: 0;
+}
+
+.message-body img {
+  max-width: 100%;
+  max-height: 400px;
+  border-radius: var(--radius-sm);
+  margin: 6px 0;
+  cursor: pointer;
+  transition: opacity var(--transition-fast);
+}
+
+.message-body img:hover {
+  opacity: 0.9;
+}
+
+.message-body ul,
+.message-body ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.message-body li {
+  margin: 3px 0;
+}
+
+.message-body blockquote {
+  border-left: 3px solid var(--border-default);
+  padding-left: 12px;
+  margin: 8px 0;
+  color: var(--text-secondary);
+}
+
+.message-body hr {
   border: none;
   border-top: 1px solid var(--border-subtle);
+  margin: 12px 0;
 }
 
-.prose table {
-  width: 100%;
-  margin: 0.6em 0;
+.message-body table {
   border-collapse: collapse;
-  font-size: 0.9em;
+  margin: 8px 0;
+  width: 100%;
+  font-size: 12px;
 }
 
-.prose th,
-.prose td {
-  padding: 0.4em 0.75em;
+.message-body th,
+.message-body td {
   border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
   text-align: left;
 }
 
-.prose th {
+.message-body th {
   background: var(--bg-tertiary);
   font-weight: 600;
 }
 
-.prose strong {
-  color: var(--text-primary);
+.message-body strong {
   font-weight: 600;
+  color: var(--text-primary);
 }
 
-.prose a {
+.message-body em {
+  font-style: italic;
+}
+
+.message-body a {
   color: var(--text-accent);
   text-decoration: none;
 }
 
-.prose img {
-  max-width: 100%;
-  max-height: 400px;
-  margin: 0.4em 0;
-  border-radius: var(--radius-sm);
+.message-body a:hover {
+  text-decoration: underline;
 }
 
-.message-body .prose img {
-  cursor: pointer;
-}
-
-.prose code {
-  padding: 0.15em 0.4em;
-  border-radius: 3px;
-  background: rgb(var(--c-lift) / 0.08);
-  font-family: var(--font-mono);
-  font-size: 0.88em;
-}
-
-.code-block {
-  position: relative;
-  margin: 0.6em 0;
-}
-
-/* The button never lies over the code. */
-.code-block > pre {
-  padding: 10px 42px 10px 12px;
+.message-body pre {
+  background: var(--bg-primary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--bg-primary);
+  padding: 10px 12px;
+  overflow-x: hidden;
+  margin: 8px 0;
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: 12px;
   line-height: 1.5;
+  position: relative;
   white-space: pre-wrap;
   word-break: break-all;
 }
 
-.code-block > pre code {
+.message-body pre code {
+  background: none;
   padding: 0;
   border-radius: 0;
-  background: none;
-  font-size: 1em;
 }
 
-.code-block > .icon-btn {
+/* ── Code copy button ── */
+
+.code-copy-btn {
   position: absolute;
-  top: 5px;
+  bottom: 6px;
   right: 6px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  opacity: 0.5;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    background var(--transition-fast);
+  z-index: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  line-height: 1;
+  padding: 0;
 }
 
-/* The distance to the edge belongs to what holds the text. */
-.prose > :first-child,
-.prose > :first-child > :first-child {
-  margin-top: 0;
+/* Touch devices: slightly more opaque for discoverability */
+@media (hover: none) {
+  .code-copy-btn {
+    opacity: 0.6;
+  }
 }
 
-.prose > :last-child,
-.prose > :last-child > :last-child {
-  margin-bottom: 0;
+.code-copy-btn.copied {
+  color: rgb(var(--c-success));
+  opacity: 1;
 }
 
-/* ── Pictures in a message ── */
+.message-body code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: rgb(var(--c-lift) / 0.08);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+/* ── Message media (in chat bubbles) ── */
 
 .message-media {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
-  margin: 4px 0 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
-/* The size is known before the picture is here, so nothing jumps. */
 .message-media-thumb {
-  width: 200px;
-  height: 150px;
-  border: 1px solid var(--border-subtle);
+  max-width: 200px;
+  max-height: 200px;
   border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
   object-fit: contain;
   cursor: pointer;
   transition: transform var(--transition-fast);
 }
 
-.lightbox {
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
+/* ── Image Lightbox ── */
 
 .lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 100%;
+  background: rgba(
+    0,
+    0,
+    0,
+    0.9
+  ); /* Fallback; overridden by inline style during drag */
+  animation: modal-fade-in 0.15s ease-out;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .lightbox-img {
   max-width: 95vw;
   max-height: 90vh;
-  border-radius: var(--radius-sm);
   object-fit: contain;
+  border-radius: var(--radius-sm);
   user-select: none;
   -webkit-user-select: none;
-  touch-action: none; /* The page would scroll during the swipe. */
+  touch-action: none; /* Prevent browser scroll during swipe gesture */
   cursor: default;
-  transition: transform 0.25s ease-out;
-}
-
-.lightbox-img.dragged {
-  transition: none;
-}
-
-/* The picture can lie behind it. */
-.lightbox-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  background: var(--bg-secondary);
-}
-
-/* ── A pointer that can hover ── */
-
-@media (hover: hover) {
-  .text-btn:hover,
-  button.quote:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .prose a:hover {
-    text-decoration: underline;
-  }
-
-  .message-media-thumb:hover {
-    transform: scale(1.02);
-  }
-}
-
-/* ── Phones ── */
-
-@media (max-width: 480px) {
-  .chat-area {
-    --entry-gap: 4px;
-    padding: 8px 0;
-  }
-
-  .chat-area-inner {
-    padding: 0 12px;
-  }
-
-  .scroll-to-bottom-btn {
-    position: sticky;
-    bottom: 8px;
-    z-index: 10;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 36px;
-    height: 36px;
-    margin: -36px auto 0;
-    border: 1px solid rgb(var(--c-lift) / 0.15);
-    border-radius: 50%;
-    background: var(--bg-surface);
-    color: var(--text-secondary);
-    font-size: 16px;
-    line-height: 1;
-    box-shadow: var(--shadow-md);
-    cursor: pointer;
-    animation: fade-in 150ms ease-out;
-  }
-
-  .bubble {
-    padding: 4px 10px;
-    font-size: 16px;
-    line-height: 1.55;
-  }
-
-  .message.user > .bubble {
-    max-width: 85%;
-  }
-
-  .note,
-  .outcome {
-    font-size: 13px;
-  }
-
-  /* Small, so that more fits in a line, but still to be read in a note */
-  .code-block > pre {
-    padding: 8px 40px 8px 10px;
-    font-size: max(0.75em, 11.5px);
-  }
-
-  .code-block > .icon-btn {
-    top: 4px;
-  }
-
-  /* It scrolls, so no word has to be torn. */
-  .prose table {
-    display: block;
-    font-size: max(0.8em, 11.5px);
-    overflow-x: auto;
-    overflow-wrap: normal;
-    word-break: normal;
-  }
-
-  .prose img {
-    max-height: 250px;
-  }
-
-  /* Two of them fit next to each other. */
-  .message-media-thumb {
-    width: 124px;
-    height: 93px;
-  }
 }

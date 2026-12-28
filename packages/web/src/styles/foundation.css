@@ -5,7 +5,6 @@
   --c-accent: 108 139 239;
   --c-success: 76 175 80;
   --c-error: 239 83 80;
-  --c-neutral: 107 114 128;
   --c-lift: 255 255 255; /* Surface elevation tint (invert for light theme) */
 
   /* ── Backgrounds ── */
@@ -24,7 +23,7 @@
   /* ── Text ── */
   --text-primary: #e8eaf0;
   --text-secondary: #9ba3b8;
-  --text-tertiary: rgb(var(--c-neutral));
+  --text-tertiary: #6b7280;
   --text-accent: #8ba4f8;
   --text-on-solid: #ffffff;
 
@@ -40,14 +39,7 @@
   /* ── Layout ── */
   --sidebar-width: 280px;
   --header-height: 48px;
-  --chat-width: 860px;
-
-  /* ── Controls ── */
-  --control-height: 34px;
-  --control-height-small: 26px;
-  --control-font-size: 13px;
-  --control-bg: rgb(var(--c-lift) / 0.05);
-  --focus-ring: 0 0 0 2px rgb(var(--c-accent) / 0.25);
+  --input-height: 56px;
 
   /* ── Radii ── */
   --radius-sm: 6px;
@@ -61,34 +53,7 @@
 
   /* ── Transitions ── */
   --transition-fast: 120ms ease;
-
-  /* What the browser draws itself, such as check boxes and lists */
-  color-scheme: dark;
-  accent-color: var(--accent);
-}
-
-/* ── Devices with a finger, and small screens ── */
-
-@media (pointer: coarse) {
-  :root {
-    --control-height: 40px;
-    --control-height-small: 32px;
-  }
-}
-
-@media (max-width: 768px) {
-  :root {
-    --sidebar-width: 240px;
-  }
-}
-
-/* Phones (iPhone SE: 375px wide, the first one: 320px) */
-@media (max-width: 480px) {
-  :root {
-    --sidebar-width: 80vw;
-    --header-height: 44px;
-    --control-font-size: 16px;
-  }
+  --transition-normal: 200ms ease;
 }
 
 /* ── Reset ── */
@@ -99,13 +64,6 @@
   margin: 0;
   padding: 0;
   box-sizing: border-box;
-}
-
-button,
-input,
-select,
-textarea {
-  font-family: inherit;
 }
 
 html,
@@ -134,23 +92,6 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/*
- * iOS 26 and later blurs the top of an installed app, unless something opaque is
- * fixed there. The status bar gets the colour of that element. iOS does not mind
- * that nothing of it is painted, but it ignores one that is not above 10px high.
- */
-.top-edge {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 2147483647;
-  height: 11px;
-  background-color: var(--bg-primary);
-  background-clip: text;
-  pointer-events: none;
-}
-
 /* ── Scrollbar ── */
 
 ::-webkit-scrollbar {
@@ -177,26 +118,4 @@ body {
   height: 100%;
   width: 100%;
   overflow: hidden;
-}
-
-/* A text that is cut off where the room ends */
-.one-line {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ── Movements ── */
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }

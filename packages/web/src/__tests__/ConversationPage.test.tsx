@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { chatOutbox } from "../api/outboxes";
 import { ConversationPage } from "../components/ConversationPage";
@@ -11,9 +11,11 @@ import {
   useTranscriptStream,
   type TranscriptStream,
 } from "../hooks/useTranscriptStream";
+import type { ConversationSummary } from "../types";
+import { showBrowserNotification } from "../utils/browserNotifications";
 
 vi.mock("../hooks/useTranscriptStream");
-vi.mock("../hooks/useChatNotifications");
+vi.mock("../utils/browserNotifications");
 
 const sendMessage = vi.spyOn(api, "sendMessage");
 const stop = vi.spyOn(api, "stop");
@@ -41,10 +43,20 @@ const modelChoice = {
   setMode: () => {},
 };
 
+interface Options {
+  id?: string;
+  /** Why Antigravity cannot be asked. */
+  unavailable?: string;
+  /** Porta has only Antigravity. */
+  isAlone?: boolean;
+  /** What the list of conversations says about it. */
+  status?: "IDLE" | "RUNNING";
+}
+
 /** Opens a chat. The returned function changes what Antigravity says. */
 function openChat(
   first: Partial<TranscriptStream> = {},
-  { id = "c1", unavailable }: { id?: string; unavailable?: string } = {},
+  { id = "c1", unavailable, isAlone, status }: Options = {},
 ) {
   const stream = (more: Partial<TranscriptStream>) =>
     vi.mocked(useTranscriptStream).mockReturnValue({
@@ -65,13 +77,23 @@ function openChat(
     return (
       <ConversationPage
         conversationId={id}
+        summary={
+          status &&
+          ({
+            summary: "The cache",
+            stepCount: 7,
+            status: `CASCADE_RUN_STATUS_${status}`,
+          } as ConversationSummary)
+        }
         project="porta"
+        isConnected={!unavailable}
         unavailable={unavailable}
+        hasOthers={!isAlone}
+        browserNotificationsEnabled
         modelChoice={modelChoice}
         text={text}
         onTextChange={setText}
         picker={useImagePicker(id)}
-        notificationsEnabled={false}
         onMenuToggle={() => {}}
         onChanged={onChanged}
       />
@@ -96,14 +118,12 @@ const shown = () =>
     message.textContent?.trim(),
   );
 const header = () => within(document.querySelector(".main-header")!);
+const failure = () => screen.findByRole("alert");
 
 beforeEach(() => {
   localStorage.clear();
   for (const id of ["c1", "c2"]) chatOutbox.clear(id);
   vi.resetAllMocks();
-});
-afterEach(() => {
-  vi.useRealTimers();
 });
 
 describe("ConversationPage", () => {
@@ -159,9 +179,7 @@ describe("ConversationPage", () => {
       sendMessage.mockRejectedValue(new Error("offline"));
       const first = openChat();
       await say("Go");
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Not sent. offline",
-      );
+      expect(await failure()).toHaveTextContent("Failed to send: offline");
       expect(shown()).toEqual(["Go"]);
       first.close();
       const other = openChat({}, { id: "c2" });
@@ -171,7 +189,7 @@ describe("ConversationPage", () => {
       openChat();
       expect(shown()).toEqual(["Go"]);
       await click("Send again");
-      await screen.findByRole("alert");
+      await failure();
       const ids = sendMessage.mock.calls.map(([, , id]) => id);
       expect(ids[1]).toBe(ids[0]);
 
@@ -180,7 +198,7 @@ describe("ConversationPage", () => {
       expect(field()).toHaveValue("Go\n\nAnd why?");
       expect(shown()).toEqual([]);
       await userEvent.type(field(), "{Enter}");
-      await screen.findByRole("alert");
+      await failure();
       await click("Discard");
       expect(shown()).toEqual([]);
       expect(field()).toHaveValue("");
@@ -208,7 +226,7 @@ describe("ConversationPage", () => {
     });
   });
 
-  it("says what Antigravity does, at the top and in the chat", () => {
+  it("says at the top what Antigravity does", () => {
     const change = openChat({
       items: [
         user("Go"),
@@ -218,68 +236,50 @@ describe("ConversationPage", () => {
     });
     expect(header().getByText("Antigravity")).toBeVisible();
     expect(header().getByText("Running a command…")).toBeVisible();
-    expect(screen.getAllByText("Running a command…")).toHaveLength(2);
+    expect(document.querySelector(".typing-indicator")).not.toBeNull();
 
+    change({ items: [user("Go"), agent("Done.")], wsRunning: true });
+    expect(header().getByText("Writing…")).toBeVisible();
     change({ items: [user("Go"), agent("Done.")] });
-    expect(screen.queryByText("Running a command…")).toBeNull();
+    expect(header().queryByText("Writing…")).toBeNull();
+    expect(document.querySelector(".typing-indicator")).toBeNull();
   });
 
-  it("stops Antigravity, and offers it again when that fails", async () => {
-    let answer!: { arrive: () => void; fail: () => void };
-    stop.mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          const fail = () => reject(new Error("No answer"));
-          answer = { arrive: () => resolve(undefined), fail };
-        }),
+  it("does not name Antigravity where there is nobody else", () => {
+    openChat(
+      { items: [user("Go")], wsRunning: true },
+      { isAlone: true, status: "RUNNING" },
     );
-    const change = openChat({ items: [user("Go")], wsRunning: true });
-    const button = () => screen.queryByRole("button", { name: "Stop" });
-    await userEvent.click(button()!);
-    expect(stop).toHaveBeenCalledExactlyOnceWith("c1");
-    expect(header().getByText("Stopping…")).toBeVisible();
-    expect(button()).toBeNull();
-
-    await act(async () => answer.fail());
-    expect(screen.getByRole("alert")).toHaveTextContent("No answer");
-    await userEvent.click(button()!);
-    await act(async () => answer.arrive());
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(header().getByText("Stopping…")).toBeVisible();
-    expect(refresh).toHaveBeenCalled();
-
-    change({ items: [user("Go")] });
-    expect(header().queryByText("Stopping…")).toBeNull();
-    // The next turn is a new one.
-    change({ items: [user("Go"), user("Go on")], wsRunning: true });
-    expect(header().getByText("Thinking…")).toBeVisible();
+    expect(header().getByRole("heading")).toHaveTextContent("The cache");
+    expect(document.querySelector(".main-header-agents")).toBeNull();
   });
 
-  it("asks again until Antigravity has stopped, but never stops the next turn", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-    stop.mockResolvedValue(undefined);
-    sendMessage.mockResolvedValue(undefined);
-    const change = openChat({ items: [user("Go")], wsRunning: true });
-    await click("Stop");
-    // It can miss the first request, and one can get lost on its way.
-    stop.mockRejectedValueOnce(new Error("offline"));
-    await pass(2100);
-    expect(stop).toHaveBeenCalledTimes(3);
-    expect(screen.queryByRole("alert")).toBeNull();
-    change({ items: [user("Go")] });
-    await pass(3000);
-    expect(stop).toHaveBeenCalledTimes(3);
+  it("stops Antigravity, and offers it as long as that goes on", async () => {
+    stop.mockRejectedValueOnce(new Error("No answer"));
+    stop.mockResolvedValueOnce(undefined);
+    const items = [user("Go")];
+    const change = openChat({ items, wsRunning: true });
+    await click("Stop generation");
+    expect(stop).toHaveBeenCalledExactlyOnceWith("c1");
+    expect(await failure()).toHaveTextContent("No answer");
+    expect(refresh).not.toHaveBeenCalled();
 
-    change({ items: [user("Go")], wsRunning: true });
-    await click("Stop");
-    expect(stop).toHaveBeenCalledTimes(4);
-    await say("Go on");
-    expect(header().getByText("Thinking…")).toBeVisible();
-    await pass(3000);
-    expect(stop).toHaveBeenCalledTimes(4);
-    await click("Stop");
-    expect(stop).toHaveBeenCalledTimes(5);
+    await click("Stop generation");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(onChanged).toHaveBeenCalledOnce();
+
+    change({ items });
+    expect(
+      screen.queryByRole("button", { name: "Stop generation" }),
+    ).toBeNull();
+  });
+
+  it("can stop a chat of which only the list says that it goes on", async () => {
+    stop.mockResolvedValue(undefined);
+    openChat({ items: [user("Go")] }, { status: "RUNNING" });
+    await click("Stop generation");
+    expect(stop).toHaveBeenCalledExactlyOnceWith("c1");
   });
 
   it("says that it needs an answer, although Antigravity rests until then", async () => {
@@ -296,78 +296,75 @@ describe("ConversationPage", () => {
     expect(state()).toBeVisible();
     // Nothing goes on that would be in the way.
     expect(screen.getByRole("button", { name: "Revert" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Stop generation" }),
+    ).toBeNull();
 
     change({ items: [user("Go"), { ...waiting, status: "canceled" }] });
     expect(state()).toBeNull();
-  });
-
-  it("does not seem to go on after the last words", () => {
-    openChat({ items: [user("Go"), agent("Done.")], wsRunning: true });
-    expect(header().getByText("Writing…")).toBeVisible();
-    expect(document.querySelector(".typing-indicator")).toBeNull();
   });
 
   describe("going back", () => {
     const items = [user("First"), agent("Second"), user("Third")];
     const goBackTo = (index: number) =>
       userEvent.click(screen.getAllByRole("button", { name: "Revert" })[index]);
-    const confirm = () =>
-      userEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", {
-          name: "Revert",
-        }),
-      );
 
-    it("asks first, and puts the message back for another try", async () => {
+    it("puts the message back for another try", async () => {
       revert.mockResolvedValue(undefined);
       openChat({ items, offset: 150 });
+      await userEvent.type(field(), "And why?");
       await goBackTo(2);
-      expect(screen.getByRole("dialog")).toHaveTextContent(
-        "Go back to before this message?",
-      );
-      await click("Cancel");
-      expect(revert).not.toHaveBeenCalled();
-
-      await goBackTo(2);
-      await confirm();
+      // The step before it becomes the last one.
       expect(revert).toHaveBeenCalledExactlyOnceWith("c1", 151);
-      expect(field()).toHaveValue("Third");
+      expect(field()).toHaveValue("Third\n\nAnd why?");
       expect(hardRefresh).toHaveBeenCalledOnce();
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(field()).toHaveFocus();
+      expect(onChanged).toHaveBeenCalledOnce();
     });
 
     it("puts back only what the human has written", async () => {
       revert.mockResolvedValue(undefined);
       openChat({ items, offset: 150 });
       await goBackTo(1);
-      await confirm();
       expect(revert).toHaveBeenCalledExactlyOnceWith("c1", 150);
       expect(field()).toHaveValue("");
+    });
+
+    it("begins again with the first message", async () => {
+      revert.mockResolvedValue(undefined);
+      openChat({ items });
+      await goBackTo(0);
+      expect(revert).toHaveBeenCalledExactlyOnceWith("c1", 0);
+      expect(field()).toHaveValue("First");
     });
 
     it("changes nothing when it fails", async () => {
       revert.mockRejectedValue(new Error("No answer"));
       openChat({ items, offset: 150 });
       await goBackTo(2);
-      await confirm();
-      expect(
-        within(screen.getByRole("dialog")).getByRole("alert"),
-      ).toHaveTextContent("No answer");
+      expect(await failure()).toHaveTextContent("No answer");
       expect(field()).toHaveValue("");
       expect(hardRefresh).not.toHaveBeenCalled();
     });
+  });
 
-    it("is not offered where nothing would be left", () => {
-      openChat({ items });
-      const [first, ...others] = document.querySelectorAll(".message");
-      const buttonIn = (element: Element) =>
-        within(element as HTMLElement).queryByRole("button", {
-          name: "Revert",
-        });
-      expect(buttonIn(first)).toBeNull();
-      expect(others.map(buttonIn)).not.toContain(null);
+  it("shows notifications about what happens while nobody looks", () => {
+    const items = [user("Go")];
+    const change = openChat(
+      { items, wsRunning: true },
+      { status: "IDLE", id: "c2" },
+    );
+    // Without this, the page would hear nothing in the background.
+    expect(useTranscriptStream).toHaveBeenLastCalledWith(
+      "c2",
+      7,
+      onChanged,
+      true,
+    );
+    change({ items: [...items, agent("Done.")] });
+    expect(showBrowserNotification).toHaveBeenCalledExactlyOnceWith({
+      title: "Porta job finished",
+      body: "Done.",
+      tag: "porta:c2:run-finished",
     });
   });
 
@@ -400,10 +397,10 @@ describe("ConversationPage", () => {
     const placeOfAlert = () => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(problem);
-      return alert.closest(".chat-area, .composer")?.classList[0];
+      return alert.closest(".chat-area, .chat-input-area")?.classList[0];
     };
     const change = openChat({ items: [user("Go")], ...lost });
-    expect(placeOfAlert()).toBe("composer");
+    expect(placeOfAlert()).toBe("chat-input-area");
     expect(shown()).toEqual(["Go"]);
     // What was written until then can still go out later.
     expect(field()).toBeEnabled();

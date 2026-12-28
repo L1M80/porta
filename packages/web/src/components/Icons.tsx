@@ -150,12 +150,10 @@ export const IconCopy = ({ size = 16, className }: IconProps) =>
 export const IconCheck = ({ size = 16, className }: IconProps) =>
   d(size, className, "M20 6 9 17l-5-5");
 
-/** Goes back in time. An arrow alone would look like the one for a reply. */
-export const IconHistory = ({ size = 16, className }: IconProps) =>
+export const IconUndo = ({ size = 16, className }: IconProps) =>
   m(size, className, [
-    "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
-    "M3 3v5h5",
-    "M12 7v5l4 2",
+    "M3 7v6h6",
+    "M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6.69 3L3 13",
   ]);
 
 export const IconPaperclip = ({ size = 16, className }: IconProps) =>

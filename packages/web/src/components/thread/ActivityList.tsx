@@ -1,7 +1,10 @@
 import type { RunActivity, ThreadApproval } from "../../contract";
 import { itemsToMessages } from "../../transforms/itemsToMessages";
+import { IconLock } from "../Icons";
 import { ItemCard } from "../ItemCards";
-import { MarkdownContent } from "../MarkdownContent";
+import { Bubble } from "../Message";
+import { InfoCard } from "../StepCard";
+import { CopyButton } from "../ui/CopyButton";
 
 interface Props {
   activity: RunActivity[];
@@ -28,10 +31,13 @@ export function ActivityList({ activity, approvals, machine }: Props) {
             machine={machine}
           />
         ) : (
-          // Only the answer is a message.
-          <div key={`${id}-said`} className="note message-body">
-            <MarkdownContent text={entry.content} machine={machine} />
-          </div>
+          <Bubble
+            key={`${id}-said`}
+            thoughts={entry.thoughts}
+            text={entry.content}
+            machine={machine}
+            actions={entry.content && <CopyButton text={entry.content} />}
+          />
         );
       })}
       {decided.map((approval) => (
@@ -60,10 +66,10 @@ function Decision({ approval }: { approval: ThreadApproval }) {
   const { request, resolution, resolvedBy, status } = approval;
   const reported = resolvedBy ? undefined : REPORTED[status];
   return (
-    <div className="note">
+    <InfoCard icon={IconLock}>
       {reported ?? DECISIONS[status]}
       {resolution && ` (${resolution})`}: {request.title}{" "}
       {request.subject && <code>{request.subject}</code>}
-    </div>
+    </InfoCard>
   );
 }

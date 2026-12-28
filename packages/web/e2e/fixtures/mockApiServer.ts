@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CONTRACT_VERSION } from "../../src/contract";
 import type {
   RespondToConversationApproval,
+  SubscribeRequest,
   TranscriptItem,
   TranscriptPage,
 } from "../../src/contract";
@@ -17,6 +18,9 @@ interface ConversationState {
   workspaceUri: string;
   items: TranscriptItem[];
 }
+
+/** Browsers subscribe for it. Nobody has the other half. */
+const PUSH_KEY = `B${"-_".repeat(42)}wA`;
 
 function nowIso() {
   return new Date().toISOString();
@@ -46,6 +50,8 @@ function sendJson(
 export class MockApiServer {
   /** The answers to requests that the app has sent. */
   answers: RespondToConversationApproval[] = [];
+  /** The browsers that want notifications, each time they say so. */
+  subscribers: SubscribeRequest[] = [];
   /** False makes this a server from before the contract. */
   servesItems = true;
   private readonly server;
@@ -85,6 +91,7 @@ export class MockApiServer {
 
   reset() {
     this.answers = [];
+    this.subscribers = [];
     this.servesItems = true;
     this.conversations.clear();
     this.nextConversationNumber = 1;
@@ -201,6 +208,26 @@ export class MockApiServer {
             modelOrAlias: { model: "mock-default" },
           },
         });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/push") {
+        sendJson(res, 200, { publicKey: PUSH_KEY });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/unsubscribe") {
+        const { endpoint } = await readJson<{ endpoint: string }>(req);
+        this.subscribers = this.subscribers.filter(
+          (one) => one.endpoint !== endpoint,
+        );
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/subscribe") {
+        this.subscribers.push(await readJson<SubscribeRequest>(req));
+        sendJson(res, 200, { ok: true });
         return;
       }
 

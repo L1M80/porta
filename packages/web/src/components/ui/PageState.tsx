@@ -11,16 +11,23 @@ interface Props {
 
 /** Stands in place of a chat that is not here, or has nothing to show. */
 export function PageState({ kind, text, children }: Props) {
+  const isProblem = kind === "problem";
+  const Icon = isProblem ? IconAlertTriangle : IconMessageCircle;
   return (
     <div className="chat-area">
-      <div
-        className="page-state"
-        role={kind === "problem" ? "alert" : undefined}
-      >
-        {kind === "loading" && <Spinner />}
-        {kind === "empty" && <IconMessageCircle size={40} />}
-        {kind === "problem" && <IconAlertTriangle size={40} />}
-        {text && <p>{text}</p>}
+      <div className="chat-empty" role={isProblem ? "alert" : undefined}>
+        {kind === "loading" ? (
+          <Spinner />
+        ) : (
+          <div className="chat-empty-icon">
+            <Icon size={48} />
+          </div>
+        )}
+        {text && (
+          <div className={`chat-empty-text ${isProblem ? "page-state" : ""}`}>
+            {text}
+          </div>
+        )}
         {children}
       </div>
     </div>

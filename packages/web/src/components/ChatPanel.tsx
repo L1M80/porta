@@ -1,29 +1,25 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 
 import type { OutgoingMessage } from "../api/outbox";
 import type { ChatRequest } from "../api/outboxes";
 import type { TranscriptStream } from "../hooks/useTranscriptStream";
-import { NEEDS_ANSWER, needsDots } from "../transforms/agentState";
-import { beginsTurn, lastTurn, pinnedPlan } from "../transforms/chatTurns";
 import { itemsToMessages } from "../transforms/itemsToMessages";
+import { newestPlan, saidAfter } from "../transforms/livePlan";
 import type { ChatMessage } from "../types";
-import { ANTIGRAVITY, LOCAL_ANTIGRAVITY } from "../utils/agents";
 import { dataUrl } from "../utils/imageAttachments";
-import { AtWork } from "./AtWork";
 import { ChatArea } from "./ChatArea";
-import { IconHistory } from "./Icons";
-import { ItemCard, ReasoningCard, type RespondToApproval } from "./ItemCards";
-import { Bubble, MessageFrame, MessageHeader } from "./Message";
+import { IconUndo } from "./Icons";
+import { ItemCard, type RespondToApproval } from "./ItemCards";
+import { Bubble } from "./Message";
 import { OutgoingMessages } from "./OutgoingMessages";
-import { TypingDots } from "./ui/Busy";
+import { PlanBlock } from "./PlanBlock";
+import { Typing } from "./ui/Busy";
 import { CopyButton } from "./ui/CopyButton";
 import { IconButton } from "./ui/IconButton";
 import { PageState } from "./ui/PageState";
 
 interface Props {
   transcript: TranscriptStream;
-  /** Present while Antigravity is at work: what it does right now. */
-  state?: string;
   /** Messages that the chat does not have yet. */
   outgoing: OutgoingMessage<ChatRequest, true>[];
   onSendAgain: (request: ChatRequest) => void;
@@ -34,8 +30,6 @@ interface Props {
   onRespond: RespondToApproval;
 }
 
-const AGENT = { name: ANTIGRAVITY, adapterId: LOCAL_ANTIGRAVITY.adapterId };
-
 interface SaidProps extends ChatMessage {
   /** Nobody can go back while the agent is at work. */
   isLocked: boolean;
@@ -44,37 +38,37 @@ interface SaidProps extends ChatMessage {
 
 /** Stays as it is while the agent writes something else. */
 const Said = memo(function Said({ isLocked, onRevert, ...message }: SaidProps) {
-  const { role, content, attachments, createdAt, stepIndex } = message;
+  const { role, content, attachments, thoughts } = message;
   const pictures = useMemo(() => attachments?.map(dataUrl), [attachments]);
+  const isOwn = role === "user";
+  if (!content && !isOwn && !thoughts) return null;
   return (
-    <MessageFrame isOwn={role === "user"}>
-      {role === "user" && createdAt && <MessageHeader time={createdAt} />}
-      <Bubble
-        pictures={pictures}
-        text={content}
-        actions={
+    <Bubble
+      isOwn={isOwn}
+      thoughts={thoughts}
+      pictures={pictures}
+      text={content}
+      actions={
+        (content || isOwn) && (
           <>
-            {/* Before the first one, there is nothing to go back to. */}
-            {stepIndex > 0 && (
-              <IconButton
-                icon={<IconHistory size={14} />}
-                label="Revert"
-                disabled={isLocked}
-                onClick={() => onRevert(message)}
-              />
-            )}
+            <IconButton
+              className={`msg-action-btn ${isLocked ? "locked" : ""}`}
+              icon={<IconUndo size={13} />}
+              label="Revert"
+              disabled={isLocked}
+              onClick={() => onRevert(message)}
+            />
             {content && <CopyButton text={content} />}
           </>
-        }
-      />
-    </MessageFrame>
+        )
+      }
+    />
   );
 });
 
 /** A chat with Antigravity: what was said, and every step in between. */
 export function ChatPanel({
   transcript,
-  state,
   outgoing,
   onSendAgain,
   onEdit,
@@ -90,21 +84,30 @@ export function ChatPanel({
     versionProblem,
     hasMore,
     loadOlder,
+    wsRunning,
   } = transcript;
   const entries = useMemo(
     () => itemsToMessages(items, offset),
     [items, offset],
   );
+  const isAsked = outgoing.some(({ problem }) => !problem);
+  const isWorking = wsRunning || isAsked;
+
+  // It leaves its message while the agent follows it, and does not go back as
+  // long as the page is open.
+  const plan = newestPlan(entries);
+  const isLive = wsRunning && !isAsked;
+  const [pinnedStep, setPinnedStep] = useState<number>();
+  if (plan && isLive && plan.stepIndex !== pinnedStep) {
+    setPinnedStep(plan.stepIndex);
+  }
+  const pinned = plan?.stepIndex === pinnedStep ? plan : undefined;
+  const below = pinned && saidAfter(entries, pinned);
 
   const isEmpty = entries.length === 0 && outgoing.length === 0;
   if (versionProblem) return <PageState kind="problem" text={versionProblem} />;
   if (isEmpty && loadFailed) {
-    return (
-      <PageState
-        kind="problem"
-        text={transcript.problem}
-      />
-    );
+    return <PageState kind="problem" text={transcript.problem} />;
   }
   if (isEmpty && loading) return <PageState kind="loading" />;
   // The last items can all be without anything to show.
@@ -112,54 +115,39 @@ export function ChatPanel({
     return <PageState kind="empty" text="No messages yet" />;
   }
 
-  const newest = lastTurn(entries);
-  /** The agent has not begun with its answer to what the human said last. */
-  const isAsked =
-    newest === entries.length || outgoing.some(({ problem }) => !problem);
-  /** What the agent does in the turn that stands at the end. */
-  const turnState = isAsked ? undefined : state;
-
-  const plan = pinnedPlan(entries);
-  const pinned = plan && (
-    <div key="plan" className="message system">
-      <ReasoningCard item={plan.step.item} isLive={!!turnState} />
+  const pinnedPlan = pinned?.thoughts && (
+    <div
+      key="plan"
+      className="message assistant pinned-implementation-plan-message"
+    >
+      <div
+        className={`chat-block message-body pinned-implementation-plan-body ${isLive ? "live" : ""}`}
+      >
+        <PlanBlock thoughts={pinned.thoughts} isLive={isLive} />
+      </div>
     </div>
   );
-
   // One flat list: by its position in the transcript, a card keeps its state
   // when older items load above, and when the turn ends.
-  const rows: ReactNode[] = entries.flatMap((entry, index) => {
-    const { stepIndex, createdAt } = entry;
-    return [
-      beginsTurn(entries, index) && (
-        <MessageHeader
-          key={`turn-${stepIndex}`}
-          {...AGENT}
-          state={index === newest ? turnState : undefined}
-          time={createdAt}
-        />
-      ),
-      entry === plan?.above && pinned,
-      entry.role !== "system" ? (
-        <Said
-          key={`${stepIndex}-said`}
-          {...entry}
-          isLocked={state !== undefined && state !== NEEDS_ANSWER}
-          onRevert={onRevert}
-        />
-      ) : (
-        entry !== plan?.step && (
-          <div
-            key={`${stepIndex}-${entry.item.kind}`}
-            className="message system"
-          >
-            <ItemCard item={entry.item} onRespond={onRespond} />
-          </div>
-        )
-      ),
-    ];
-  });
-  if (!plan?.above) rows.push(pinned);
+  const rows: ReactNode[] = entries.flatMap((entry) => [
+    entry === below && pinnedPlan,
+    entry.role === "system" ? (
+      <ItemCard
+        key={`${entry.stepIndex}-${entry.item.kind}`}
+        item={entry.item}
+        onRespond={onRespond}
+      />
+    ) : (
+      <Said
+        key={`${entry.stepIndex}-said`}
+        {...entry}
+        thoughts={entry === pinned ? undefined : entry.thoughts}
+        isLocked={isWorking}
+        onRevert={onRevert}
+      />
+    ),
+  ]);
+  if (!below) rows.push(pinnedPlan);
 
   return (
     <ChatArea
@@ -168,14 +156,13 @@ export function ChatPanel({
       loadOlder={loadOlder}
     >
       {rows}
-      {turnState && needsDots(turnState) && <TypingDots />}
       <OutgoingMessages
         messages={outgoing}
         onSendAgain={onSendAgain}
         onEdit={onEdit}
         onDiscard={onDiscard}
       />
-      {isAsked && state && <AtWork {...AGENT} state={state} />}
+      {isWorking && <Typing />}
     </ChatArea>
   );
 }

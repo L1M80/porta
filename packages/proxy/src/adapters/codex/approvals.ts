@@ -1,24 +1,35 @@
 /** What Codex asks the human, and how each answer goes back. */
 
+import { existsSync } from "node:fs";
 import type {
   ApprovalAnswer,
-  ApprovalOption,
   ApprovalQuestion,
   ApprovalRequest,
   ApprovalResponse,
 } from "../../contract/index.js";
+import {
+  ALLOW,
+  ALLOW_LONGER,
+  allowOptions,
+  DENY,
+  SKIP,
+} from "../approval-options.js";
 import { AdapterError } from "../types.js";
+import { fileItem } from "./items.js";
 import type {
   Elicitation,
+  FileChange,
   FormField,
   RequestedPermissions,
   ServerRequest,
 } from "./protocol.js";
-import { limitText } from "../text.js";
+import { diffText, limitText, MAX_CHARS } from "../text.js";
 import { withoutShell } from "./text.js";
 
 export interface PendingApproval {
   request: Omit<ApprovalRequest, "id">;
+  /** The request leaves something out. The steps of the item show more. */
+  isCut?: boolean;
   /** What Codex gets for this answer. Throws when the answer does not fit. */
   resultFor(response: ApprovalResponse): unknown;
 }
@@ -28,23 +39,14 @@ type ParamsOf<M extends ServerRequest["method"]> = Extract<
   { method: M }
 >["params"];
 
-const DENY: ApprovalOption = { id: "deny", intent: "deny", label: "Deny" };
-const ALLOW: ApprovalOption = { id: "allow", intent: "allow", label: "Allow" };
-const ALLOW_LONGER: ApprovalOption = {
-  id: "allow_session",
-  intent: "allow",
-  label: "Allow for this turn",
-};
-const SKIP: ApprovalOption = { id: "skip", intent: "deny", label: "Skip" };
-
 /** Undefined when Porta cannot show the request. It then counts as denied. */
 export function toApproval(
   request: ServerRequest,
-  changedFiles: string[],
+  changes: FileChange[],
   /** On the server that the user's own Codex clients use. */
   shared: boolean,
 ): PendingApproval | undefined {
-  const pending = readRequest(request, changedFiles);
+  const pending = readRequest(request, changes);
   // Codex forgets what it was allowed when the session closes. Porta closes it
   // with the answer, but another client can keep it open there.
   return pending && shared ? forWholeSession(pending) : pending;
@@ -76,23 +78,21 @@ export function toPassOn(): PendingApproval {
 }
 
 function forWholeSession(pending: PendingApproval): PendingApproval {
-  const options = pending.request.options.map((option) =>
-    option.id === ALLOW_LONGER.id
-      ? { ...option, label: "Allow for this session" }
-      : option,
-  );
-  return { ...pending, request: { ...pending.request, options } };
+  const { request } = pending;
+  if (!request.options.some(({ id }) => id === ALLOW_LONGER)) return pending;
+  const options = allowOptions(request.kind, "Session");
+  return { ...pending, request: { ...request, options } };
 }
 
 function readRequest(
   request: ServerRequest,
-  changedFiles: string[],
+  changes: FileChange[],
 ): PendingApproval | undefined {
   switch (request.method) {
     case "item/commandExecution/requestApproval":
       return command(request.params);
     case "item/fileChange/requestApproval":
-      return fileChange(request.params, changedFiles);
+      return fileChange(request.params, changes);
     case "item/permissions/requestApproval":
       return permissions(request.params);
     case "item/tool/requestUserInput":
@@ -117,20 +117,20 @@ function decision(
   request: Omit<ApprovalRequest, "id" | "options">,
   { allow, allowSession, deny }: Decisions,
 ): PendingApproval {
-  const choices = [
-    { option: DENY, result: deny },
-    { option: ALLOW_LONGER, result: allowSession },
-    { option: ALLOW, result: allow },
-  ].filter(({ result }) => result !== undefined);
+  const results = new Map([
+    [DENY, deny],
+    [ALLOW, allow],
+    [ALLOW_LONGER, allowSession],
+  ]);
+  const longer = allowSession === undefined ? undefined : "Turn";
   return {
-    request: { ...request, options: choices.map(({ option }) => option) },
+    request: { ...request, options: allowOptions(request.kind, longer) },
     resultFor: (response) => {
-      const chosen = choices.find(
-        ({ option }) =>
-          "optionId" in response && option.id === response.optionId,
-      );
-      if (!chosen) throw unfit("Choose one of the offered options.");
-      return chosen.result;
+      const result =
+        "optionId" in response ? results.get(response.optionId) : undefined;
+      if (result === undefined)
+        throw unfit("Choose one of the offered options.");
+      return result;
     },
   };
 }
@@ -167,17 +167,24 @@ function command(
 
 function fileChange(
   { reason, grantRoot }: ParamsOf<"item/fileChange/requestApproval">,
-  files: string[],
+  changes: FileChange[],
 ): PendingApproval {
-  return decision(
+  const isOne = changes.length === 1;
+  const diffs = changes.map((change) => {
+    const diff = diffText(fileItem(change).diff ?? []);
+    return isOne ? diff : `${describeChange(change)}\n${diff}`;
+  });
+  const detail = diffs.join("\n\n");
+  const pending = decision(
     {
       kind: "file_change",
-      title: files.length === 1 ? "Change this file?" : "Change these files?",
-      subject: files.join(", ") || undefined,
+      title: isOne ? "Change this file?" : "Change these files?",
+      subject: changes.map(describeChange).join(", ") || undefined,
       detail: lines(
         reason,
         grantRoot &&
           `This also allows changes in ${grantRoot} for the rest of the session.`,
+        limitText(detail),
       ),
     },
     {
@@ -186,6 +193,17 @@ function fileChange(
       deny: { decision: "decline" },
     },
   );
+  return { ...pending, isCut: detail.length > MAX_CHARS };
+}
+
+function describeChange({ path, kind }: FileChange): string {
+  const { type, move_path: target } = kind;
+  if (type === "delete") return `${path} (delete)`;
+  if (type === "update" && !target) return path;
+  const name = target ? `${path} → ${target}` : path;
+  // Codex also adds or moves a file to the place of one that is there.
+  if (existsSync(target ?? path)) return `${name} (replace)`;
+  return type === "add" ? `${name} (new)` : name;
 }
 
 function permissions(

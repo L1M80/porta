@@ -1,3 +1,5 @@
+import { PORTA_BASE_PATH } from "../basePath";
+
 export type BrowserNotificationPermission =
   | NotificationPermission
   | "unsupported";
@@ -55,7 +57,7 @@ export function showBrowserNotification({
     const notification = new window.Notification(title, {
       body,
       tag,
-      icon: "/icons/icon-192.png",
+      icon: `${PORTA_BASE_PATH}icons/icon-192.png`,
     });
 
     notification.onclick = () => {

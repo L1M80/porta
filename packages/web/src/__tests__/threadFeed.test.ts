@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContractMismatchError, HttpError } from "../api/client";
+import { reportPresence } from "../api/presence";
 import { ThreadFeed } from "../api/threadFeed";
 import { threadsApi } from "../api/threads";
 import type {
@@ -9,6 +10,8 @@ import type {
   ThreadResponse,
 } from "../contract";
 import * as fixture from "../test/threads";
+
+vi.mock("../api/presence");
 
 class FakeSocket {
   static opened: FakeSocket[] = [];
@@ -96,6 +99,17 @@ describe("ThreadFeed", () => {
     await pass(20);
     expect(ids()).toEqual(["m5", "m6", "m7", "m8"]);
     expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the server on each connection whether somebody looks", async () => {
+    vi.spyOn(threadsApi, "get").mockResolvedValue(response(5, message(5)));
+    feed.start();
+    await pass();
+    expect(reportPresence).toHaveBeenLastCalledWith(socket());
+    socket().close();
+    await pass(1_000);
+    expect(FakeSocket.opened).toHaveLength(2);
+    expect(reportPresence).toHaveBeenLastCalledWith(socket());
   });
 
   it("does not lose changes that arrive right before the connection ends", async () => {

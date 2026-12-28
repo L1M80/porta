@@ -89,6 +89,8 @@ export class HostedAgents {
     switch (method) {
       case "status":
         return this.adapter(agent).status();
+      case "models":
+        return this.adapter(agent).models();
       case "listSessions":
         return this.adapter(agent).listSessions(
           linkCalls.listSessions.params(params, method),

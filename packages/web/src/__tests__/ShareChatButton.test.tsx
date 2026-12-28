@@ -6,20 +6,11 @@ import { chatOutbox } from "../api/outboxes";
 import { threadsApi } from "../api/threads";
 import { ShareChatButton } from "../components/ShareChatButton";
 import type { ThreadSummary } from "../contract";
-import { environment } from "../test/threads";
 
 vi.mock("../api/threads");
 
 const create = vi.mocked(threadsApi.create);
 const created = { thread: { id: "th_1" } as ThreadSummary, created: true };
-const antigravity = {
-  ...environment().agents[0],
-  adapterId: "antigravity",
-};
-const agentsOff = [
-  { adapterId: "codex", name: "Codex" },
-  { adapterId: "claude-code", name: "Claude Code" },
-];
 const click = (name: string) =>
   userEvent.click(screen.getByRole("button", { name }));
 
@@ -31,7 +22,6 @@ describe("ShareChatButton", () => {
       conversationId="conv-1"
       model="Large"
       isRunning={isRunning}
-      environments={[environment({ agents: [antigravity], agentsOff })]}
       onShared={onShared}
     />
   );
@@ -57,13 +47,6 @@ describe("ShareChatButton", () => {
         },
       ],
     });
-  });
-
-  it("says before that there is nobody else to invite yet", () => {
-    expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Codex and Claude Code are off.",
-    );
-    expect(create).not.toHaveBeenCalled();
   });
 
   it("does not open the thread after the human has canceled", async () => {
