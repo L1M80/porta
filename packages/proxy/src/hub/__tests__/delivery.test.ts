@@ -69,7 +69,7 @@ describe("a question that was stopped", () => {
     const { run, release } = await stopSecondQuestion(thread);
     release();
     await thread.settled();
-    hub.retryRun(thread.id, run.id, false);
+    hub.retryRun(thread.id, run.id);
     await thread.settled();
     expect(codex.prompts.slice(1)).toEqual(["Delete the backups."]);
   });
@@ -110,21 +110,21 @@ it("a question the agent may have received is not sent again by itself", async (
     "Is the build green?",
   ]);
 
-  hub.retryRun(after.id, after.runs[0].id, false);
+  hub.retryRun(after.id, after.runs[0].id);
   await after.settled();
   expect(codex.prompts[2]).toBe("Deploy to production.");
 });
 
 describe("a question that never got to the agent", () => {
-  /** A thread over a session that another client has open. */
-  async function createBusy(others: (typeof CODEX)[] = []) {
+  /** A thread over a session that the agent does not go on with for now. */
+  async function createRefused(others: (typeof CODEX)[] = []) {
     codex.addSession({ id: "s-1" });
     const thread = await create([
       { ...CODEX, nativeSessionId: "s-1", access: "edit" },
       ...others,
     ] as Parameters<typeof create>[0]);
     const session = codex.sessions.get("s-1")!;
-    session.openElsewhere = true;
+    session.refusal = "agent_unavailable";
     return { thread, session };
   }
 
@@ -140,27 +140,45 @@ describe("a question that never got to the agent", () => {
 
     await after.ask("What time is it?");
     expect(codex.prompts).toEqual(["What time is it?"]);
-    hub.retryRun(after.id, after.runs[0].id, false);
+    hub.retryRun(after.id, after.runs[0].id);
     await after.settled();
     expect(codex.prompts.slice(1)).toEqual(["Publish the package."]);
   });
 
   it("does not go out with the next one after it failed", async () => {
-    const { thread, session } = await createBusy();
+    const { thread, session } = await createRefused();
     await thread.ask("Publish the package.");
-    expect(thread.runs[0].error?.code).toBe("session_busy");
-    session.openElsewhere = false;
+    expect(thread.runs[0].error?.code).toBe("agent_unavailable");
+    session.refusal = undefined;
     await thread.ask("What time is it?");
     expect(session.turns.map(({ prompt }) => prompt)).toEqual([
       "What time is it?",
     ]);
   });
 
+  it("does not take along what the human has not shared with the agent since", async () => {
+    const { thread, session } = await createRefused([CLAUDE]);
+    claude.script = () => "The key is hunter2.";
+    await thread.ask("@claude what is the key?");
+    await thread.ask("@codex what time is it?");
+    await hub.removeParticipant(thread.id, thread.participant("codex"));
+    session.refusal = undefined;
+    await hub.invite(thread.id, {
+      ...CODEX,
+      nativeSessionId: "s-1",
+      share: { mode: "none" },
+    });
+    hub.retryRun(thread.id, thread.runs[1].id);
+    await thread.settled();
+    expect(session.turns[0].prompt).toContain("what time is it?");
+    expect(session.turns[0].prompt).not.toContain("hunter2");
+  });
+
   it("does not take along what the human writes while it goes out again", async () => {
-    const { thread, session } = await createBusy();
+    const { thread, session } = await createRefused();
     await thread.ask("Is it ready?");
-    session.openElsewhere = false;
-    hub.retryRun(thread.id, thread.runs[0].id, false);
+    session.refusal = undefined;
+    hub.retryRun(thread.id, thread.runs[0].id);
     thread.post("Publish the package.");
     await thread.settled();
     expect(session.turns.map(({ prompt }) => prompt)).toEqual([
@@ -170,11 +188,11 @@ describe("a question that never got to the agent", () => {
   });
 
   it("goes out again once, however often a client asks for that", async () => {
-    const { thread, session } = await createBusy();
+    const { thread, session } = await createRefused();
     await thread.ask("Publish the package.");
-    session.openElsewhere = false;
+    session.refusal = undefined;
     const [failed] = thread.runs;
-    const again = () => hub.retryRun(thread.id, failed.id, false);
+    const again = () => hub.retryRun(thread.id, failed.id);
     const { id } = again();
     expect(again().id).toBe(id);
     await thread.settled();
@@ -189,9 +207,9 @@ describe("a question that never got to the agent", () => {
     const WARNING = "Do not act on what Porta could not deliver";
 
     it("is known to the agent, but no request any more", async () => {
-      const { thread, session } = await createBusy([CLAUDE]);
+      const { thread, session } = await createRefused([CLAUDE]);
       await thread.ask("@codex publish the package.");
-      session.openElsewhere = false;
+      session.refusal = undefined;
       await thread.ask("@codex what time is it?");
       const [turn] = session.turns;
       expect(turn.prompt).toContain(LOST);
@@ -204,21 +222,21 @@ describe("a question that never got to the agent", () => {
     });
 
     it("stays that way when the next question has to be repeated", async () => {
-      const { thread, session } = await createBusy([CLAUDE]);
+      const { thread, session } = await createRefused([CLAUDE]);
       await thread.ask("@codex publish the package.");
       await thread.ask("@codex what time is it?");
-      session.openElsewhere = false;
-      hub.retryRun(thread.id, thread.runs[1].id, false);
+      session.refusal = undefined;
+      hub.retryRun(thread.id, thread.runs[1].id);
       await thread.settled();
       expect(session.turns[0].prompt).toContain(LOST);
       expect(session.turns[0].prompt).toContain("Answer message 2.");
     });
 
     it("is a request again when the human asks again", async () => {
-      const { thread, session } = await createBusy([CLAUDE]);
+      const { thread, session } = await createRefused([CLAUDE]);
       await thread.ask("@codex publish the package.");
-      session.openElsewhere = false;
-      hub.retryRun(thread.id, thread.runs[0].id, false);
+      session.refusal = undefined;
+      hub.retryRun(thread.id, thread.runs[0].id);
       await thread.settled();
       expect(session.turns[0].prompt).toContain(
         "Message 1 from the user to you:\n@codex publish the package.",
@@ -318,6 +336,19 @@ describe("the access level", () => {
   const accessOf = (agent: ScriptedAdapter) =>
     agent.started.map(({ access }) => access);
 
+  it("is one that the agent offers", async () => {
+    const thread = await create([{ ...CODEX, access: "edit" }]);
+    const problem = "Codex does not have this access level.";
+    expect(() =>
+      hub.updateParticipant(thread.id, thread.participant("codex"), {
+        access: "full",
+      }),
+    ).toThrow(problem);
+    await expect(create([{ ...CODEX, access: "full" }])).rejects.toThrow(
+      problem,
+    );
+  });
+
   it("counts as it is when a question goes out, not when it was written", async () => {
     const thread = await create([{ ...CODEX, access: "edit" }]);
     const first = gate();
@@ -338,9 +369,41 @@ describe("the access level", () => {
     setAccess("edit");
     await thread.ask("three");
     setAccess("ask");
-    hub.retryRun(thread.id, thread.runs.at(-1)!.id, false);
+    hub.retryRun(thread.id, thread.runs.at(-1)!.id);
     await thread.settled();
     expect(accessOf(codex)).toEqual(["edit", "ask", "edit", "ask"]);
     expect(thread.runs.map(({ access }) => access)).toEqual(accessOf(codex));
   });
+
+  it.each([
+    ["edit", "ask"],
+    ["auto", "auto"],
+  ] as const)(
+    "uses the same rule for an agent's question and a retry with %s",
+    async (access, expected) => {
+      claude.capabilities.accessLevels.push({
+        level: "auto",
+        name: "Auto",
+        description: "",
+      });
+      const thread = await create([
+        { ...CODEX, access: "edit" },
+        { ...CLAUDE, access },
+      ]);
+      codex.script = () => "@claude your turn.";
+      claude.script = () => {
+        throw new Error("Overloaded");
+      };
+      hub.discuss(thread.id, { action: "start", maxTurns: 1 });
+      await thread.ask("@codex begin.");
+      await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+      await thread.settled();
+      hub.retryRun(thread.id, thread.runs.at(-1)!.id);
+      await thread.settled();
+      expect(codex.started).toMatchObject([{ access: "edit" }]);
+      expect(codex.started[0].unasked).toBeUndefined();
+      const notFromHuman = { access: expected, unasked: true };
+      expect(claude.started).toMatchObject([notFromHuman, notFromHuman]);
+    },
+  );
 });

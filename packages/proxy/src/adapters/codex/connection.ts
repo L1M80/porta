@@ -152,6 +152,11 @@ export class CodexConnection {
     }
   }
 
+  /** Nobody answers here any more, because a process or a socket is gone. */
+  get isOver(): boolean {
+    return this.ended !== undefined;
+  }
+
   /** Rejects with an `AdapterError` when Codex refuses or the connection ends. */
   request<T>(method: string, params: object): Promise<T> {
     return new Promise<unknown>((resolve, reject) => {
@@ -226,22 +231,27 @@ export class CodexConnection {
   }
 }
 
-/** Codex has one error code for all of these, so only the text tells. */
-function explain(message: string): AdapterError {
-  if (message.includes("unknown variant")) {
-    return new AdapterError(
+/** Codex does not know the method. */
+export class TooOldError extends AdapterError {
+  constructor() {
+    super(
       "agent_error",
       "This version of Codex is too old for that. Update Codex, then try again.",
     );
   }
+}
+
+/** Codex has one error code for all of these, so only the text tells. */
+function explain(message: string): AdapterError {
+  if (message.includes("unknown variant")) return new TooOldError();
   if (message.includes("already has an active writer")) {
     return new AdapterError(
       "session_busy",
-      "This session is open in another Codex client. Close it there, or continue in a copy.",
+      "This session is open in another Codex client.",
     );
   }
   if (
-    /^(no rollout found|thread not (loaded|found)|thread \S+ is not materialized|invalid (thread|session) id)/.test(
+    /^(failed to read thread: invalid thread-store request: )?(no rollout found|thread not (loaded|found)|thread \S+ is not materialized|invalid (thread|session) id)/.test(
       message,
     )
   ) {

@@ -97,21 +97,19 @@ describe("a window that starts between a call and its marker", () => {
     expect(rpcForConversation).toHaveBeenCalledTimes(1);
   });
 
-  it("asks the chosen app", async () => {
+  it("is content when the answer has only the steps before it", async () => {
     transcript = [planned("Reviewer"), marker];
-    // Exactly the steps before the window are enough.
     rpcForConversation.mockResolvedValue({ steps: [planned("Reviewer")] });
 
-    expect(
-      roles(await translate(new WindowTranslator("c-1", "antigravity-ide"), 1)),
-    ).toEqual(["Reviewer"]);
+    expect(roles(await translate(new WindowTranslator("c-1"), 1))).toEqual([
+      "Reviewer",
+    ]);
     expect(rpcForConversation).toHaveBeenCalledWith(
       "GetCascadeTrajectorySteps",
       "c-1",
       { cascadeId: "c-1", stepOffset: 0 },
       undefined,
       true,
-      "antigravity-ide",
     );
   });
 

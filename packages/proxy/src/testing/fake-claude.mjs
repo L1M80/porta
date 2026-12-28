@@ -44,6 +44,8 @@ const cwd = process.cwd();
  * - `write`: a tool call that puts `content` into the file with this path, for
  *   real. Then a hook looks at it until the turn is interrupted.
  * - `endTurn`: a result, although more steps follow. `idle` waits for them.
+ * - `unchecked`: a result that says that this tool did not run, because the mode
+ *   "auto" could not check it.
  * - `unstreamed`: from here on, messages come in one piece, because the
  *   service cannot stream.
  * - `print`, `wait`, `fail`: a raw line, some milliseconds, an API error.
@@ -114,12 +116,13 @@ function readArguments() {
         version: flag,
         verbose: flag,
         "include-partial-messages": flag,
-        "fork-session": flag,
         "input-format": text,
         "output-format": text,
         "permission-prompt-tool": text,
         "permission-mode": text,
         "session-id": text,
+        "no-session-persistence": flag,
+        "strict-mcp-config": flag,
         resume: text,
         model: text,
         disallowedTools: text,
@@ -142,9 +145,10 @@ if (!args.print || args["input-format"] !== "stream-json") {
     "Error: The fake only supports --print with --input-format=stream-json.",
   );
 }
-if (!MODES.includes(args["permission-mode"])) {
+const mode = args["permission-mode"];
+if (mode !== undefined && !MODES.includes(mode)) {
   exit(
-    `error: option '--permission-mode <mode>' argument '${args["permission-mode"]}' is invalid. Allowed choices are ${MODES.join(", ")}.`,
+    `error: option '--permission-mode <mode>' argument '${mode}' is invalid. Allowed choices are ${MODES.join(", ")}.`,
   );
 }
 if (!args.verbose) {
@@ -178,7 +182,7 @@ const chosenId = args["session-id"];
 if (chosenId && !UUID.test(chosenId)) {
   exit("Error: Invalid session ID. Must be a valid UUID.");
 }
-if (chosenId && resume && !args["fork-session"]) {
+if (chosenId && resume) {
   exit(
     "Error: --session-id with --continue or --resume also needs --fork-session.",
   );
@@ -200,8 +204,7 @@ if (resume && !resumed) {
   exit(reason);
 }
 
-let sessionId =
-  args["fork-session"] || !resume ? (chosenId ?? randomUUID()) : resume;
+let sessionId = resume ?? chosenId ?? randomUUID();
 let transcript =
   sessionId === resume ? resumed : join(projectFolder, `${sessionId}.jsonl`);
 /** ID of the entry that the next one follows. */
@@ -211,9 +214,6 @@ if (resumed) {
     ({ uuid, isSidechain }) => uuid && !isSidechain,
   );
   leaf = messages.at(-1)?.uuid ?? null;
-  if (sessionId !== resume) {
-    for (const entry of messages) store({ ...entry, cwd, sessionId });
-  }
 }
 
 function store(entry) {
@@ -269,8 +269,11 @@ function register(status) {
 
 const unregister = () => fs.rmSync(registry, { force: true });
 process.on("exit", unregister);
+/** A tool that is at work fails when its process has to stop. */
+let failTool = () => {};
 process.on("SIGTERM", () => {
   unregister();
+  failTool();
   setTimeout(() => process.exit(143), 100);
 });
 
@@ -300,16 +303,16 @@ const init = () =>
   system("init", {
     cwd,
     model: args.model ?? "claude-fake",
-    permissionMode:
-      args["permission-mode"] === "manual"
-        ? "default"
-        : args["permission-mode"],
+    permissionMode: mode === "manual" ? "default" : mode,
     claude_code_version: VERSION,
   });
 
 let messages = 0;
+/** Messages that no result has counted yet. */
+let uncounted = 0;
 
 function newMessage() {
+  uncounted++;
   return {
     id: `msg_fake${++messages}`,
     type: "message",
@@ -462,7 +465,10 @@ async function use(step) {
     return;
   }
   const reject = (callEnded) => (err) => {
-    giveResult(block.id, REJECTED, true, "User rejected tool use", callEnded);
+    giveResult(block.id, REJECTED, true, "User rejected tool use", {
+      toolDenialKind: "user-rejected",
+      toolCallEnded: callEnded,
+    });
     throw err;
   };
   if (step.ask) {
@@ -470,13 +476,19 @@ async function use(step) {
     permission = await ask(block, step).catch(rejected);
   }
   if ("write" in step) fs.writeFileSync(step.write, step.content);
-  if (step.hang) await untilInterrupted().catch(reject("stopped_during_run"));
+  if (step.hang) {
+    failTool = () => giveResult(block.id, "Exit code 137", true, "Error");
+    // The tool keeps the process alive, also when nobody listens any more.
+    const end = Promise.race([pause(600_000), untilInterrupted()]);
+    await end.catch(reject("stopped_during_run"));
+  }
   if (step.ask && permission.behavior !== "allow") {
     giveResult(
       block.id,
       permission.message,
       true,
       `Error: ${permission.message}`,
+      { toolDenialKind: "permission-rule" },
     );
     return;
   }
@@ -534,8 +546,9 @@ async function ask(block, step) {
   }
 }
 
-/** `callEnded` tells when the human stopped the tool, if at all. */
-function giveResult(id, content, is_error, result, callEnded) {
+/** `refusal` tells who did not let the tool finish, and when. */
+function giveResult(id, content, is_error, result, refusal = {}) {
+  const { toolCallEnded: call_ended } = refusal;
   const message = {
     role: "user",
     content: [{ type: "tool_result", tool_use_id: id, content, is_error }],
@@ -545,13 +558,13 @@ function giveResult(id, content, is_error, result, callEnded) {
     message,
     parent_tool_use_id: null,
     tool_use_result: result,
-    ...(callEnded ? { tool_result_meta: [{ id, call_ended: callEnded }] } : {}),
+    ...(call_ended ? { tool_result_meta: [{ id, call_ended }] } : {}),
   });
   record({
     type: "user",
     message,
     toolUseResult: result,
-    ...(callEnded ? { toolCallEnded: callEnded } : {}),
+    ...refusal,
   });
 }
 
@@ -604,11 +617,19 @@ function giveResultOfTurn(fields) {
   const { is_error = false } = fields;
   needsResult = false;
   exitCode = is_error ? 1 : 0;
+  const used = {
+    inputTokens: 100 * uncounted,
+    outputTokens: 7 * uncounted,
+    cacheReadInputTokens: 30 * uncounted,
+    cacheCreationInputTokens: 20 * uncounted,
+  };
+  uncounted = 0;
   tell({
     type: "result",
     subtype: "success",
     is_error,
     stop_reason: null,
+    model_usage_since_last_result: { [args.model ?? "claude-fake"]: used },
     ...fields,
   });
 }
@@ -654,6 +675,13 @@ async function play(steps) {
     } else if ("endTurn" in step) {
       giveResultOfTurn({ result: lastText });
       if (step.idle) changeState("idle");
+    } else if ("unchecked" in step) {
+      const reason = `Auto mode could not check some actions Claude tried, so they did not run: ${step.unchecked}. To run them, use another permission mode. [auto_mode_unchecked]`;
+      giveResultOfTurn({
+        is_error: true,
+        result: lastText,
+        errors: [reason],
+      });
     }
   }
   if (needsResult) giveResultOfTurn({ result: lastText });
@@ -749,9 +777,69 @@ async function answer({ uuid, message }) {
 
 let turn;
 
+const MODELS = [
+  {
+    value: "default",
+    resolvedModel: "claude-opus-5-5",
+    displayName: "Default (recommended)",
+    description: "Use the default model (currently Opus 5.5)",
+  },
+  {
+    value: "opus",
+    resolvedModel: "claude-opus-5-5",
+    displayName: "Opus",
+    description: "Opus 5.5 · For complex work and everyday tasks",
+  },
+  {
+    value: "sonnet",
+    resolvedModel: "claude-sonnet-5-5",
+    displayName: "Sonnet 5.5",
+    description: "Most efficient for simpler tasks",
+  },
+];
+
+/** What the settings of the human say. */
+const chosenModel = process.env.FAKE_CLAUDE_MODEL;
+
+function settings() {
+  const { resolvedModel = chosenModel } =
+    MODELS.find(({ value }) => value === (chosenModel ?? "default")) ?? {};
+  return {
+    effective: chosenModel ? { model: chosenModel } : {},
+    sources: [],
+    applied: { model: resolvedModel },
+  };
+}
+
 function receive(line) {
   if (line.type === "user") {
     turn = answer(line);
+  } else if (
+    line.type === "control_request" &&
+    line.request.subtype === "initialize"
+  ) {
+    // A test wants to see what happens when it stays silent.
+    if (process.env.FAKE_CLAUDE_MODELS === "none") return;
+    print({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: line.request_id,
+        response: { commands: [], models: MODELS, account: {} },
+      },
+    });
+  } else if (
+    line.type === "control_request" &&
+    line.request.subtype === "get_settings"
+  ) {
+    print({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: line.request_id,
+        response: settings(),
+      },
+    });
   } else if (line.type === "control_response") {
     log({ kind: "answer", response: line.response });
     waiting.get(line.response.request_id)?.(line.response.response);

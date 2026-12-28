@@ -3,12 +3,14 @@
  *
  * The connection only delivers. Everything a client wants to do goes through
  * the REST API, so losing the connection never loses a message, and closing it
- * never stops an agent.
+ * never stops an agent. All that a client says here is whether somebody has the
+ * thread in front of them.
  */
 
 import { WebSocketServer, type WebSocket } from "ws";
 import { HubError } from "./hub/errors.js";
 import type { ThreadHub } from "./hub/thread-hub.js";
+import type { Presence } from "./push/presence.js";
 import { refuseUpgrade, type UpgradeHandler } from "./upgrade.js";
 
 const PING_MS = 25_000;
@@ -22,8 +24,11 @@ export interface ThreadSocket {
   close(): void;
 }
 
-export function createThreadSocket(hub: ThreadHub): ThreadSocket {
-  const server = new WebSocketServer({ noServer: true, maxPayload: 1_024 });
+export function createThreadSocket(
+  hub: ThreadHub,
+  presence: Presence,
+): ThreadSocket {
+  const server = new WebSocketServer({ noServer: true, maxPayload: 4_096 });
 
   return {
     handleUpgrade(req, socket, head) {
@@ -38,9 +43,10 @@ export function createThreadSocket(hub: ThreadHub): ThreadSocket {
         const problem = problemWith(hub, threadId);
         if (problem) refuseUpgrade(socket, problem);
         else {
-          server.handleUpgrade(req, socket, head, (ws) =>
-            deliver(hub, threadId, Number(after), ws),
-          );
+          server.handleUpgrade(req, socket, head, (ws) => {
+            presence.follow(ws, threadId);
+            deliver(hub, threadId, Number(after), ws);
+          });
         }
       }
       return true;

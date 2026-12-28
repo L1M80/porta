@@ -9,8 +9,8 @@
  */
 
 /**
- * Raise this when a change would make an older client misread the data. Adding an
- * optional field does not need a new version.
+ * Raise this when a change would make an older client or environment host
+ * misread the data. Adding an optional field does not need a new version.
  */
 export type ContractVersion = 1;
 
@@ -20,3 +20,4 @@ export type * from "./agents.js";
 export type * from "./runs.js";
 export type * from "./threads.js";
 export type * from "./api.js";
+export type * from "./push.js";

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -75,8 +76,8 @@ export class ClaudeHarness {
   }
 
   /** Starts the agent without Porta, as a killed Porta would leave it. */
-  startOrphan(sessionId: string, promptId: string): ChildProcess {
-    const args = [settingsFor(promptId), "--session-id", sessionId];
+  startOrphan(session: string[], promptId: string): ChildProcess {
+    const args = [settingsFor(promptId), ...session];
     return this.startAgent(args, promptId, "Review the design");
   }
 
@@ -181,6 +182,19 @@ export class ClaudeHarness {
     );
     utimesSync(file, modified, modified);
     return file;
+  }
+
+  /** What is in the file of a session so far. */
+  readTranscript(sessionId: string): Record<string, unknown>[] {
+    return readFileSync(this.transcriptOf(sessionId), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+
+  /** As a window does, which goes on with the session at the same time. */
+  addToTranscript(sessionId: string, entry: Record<string, unknown>): void {
+    appendFileSync(this.transcriptOf(sessionId), `${JSON.stringify(entry)}\n`);
   }
 
   /** Adds an entry to Claude Code's list of open sessions. */

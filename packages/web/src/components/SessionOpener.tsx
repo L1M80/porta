@@ -2,18 +2,31 @@ import { useEffect, useState } from "react";
 import { threadsApi } from "../api/threads";
 import type { SessionRef, ThreadSummary } from "../contract";
 import { useAction } from "../hooks/useAction";
-import { IconAlertTriangle } from "./Icons";
+import type { AgentDirectory } from "../hooks/useAgentDirectory";
+import { agentLabel, sessionKey } from "../utils/agents";
+import { PageHeader } from "./PageHeader";
+import { PageState } from "./ui/PageState";
 
 interface Props {
   session: SessionRef;
+  directory: AgentDirectory;
+  onMenuToggle: () => void;
   onOpened: (thread: ThreadSummary) => void;
 }
 
 /** Opens an agent's own session as a thread. A session always has just one. */
-export function SessionOpener({ session, onOpened }: Props) {
+export function SessionOpener({
+  session,
+  directory,
+  onMenuToggle,
+  onOpened,
+}: Props) {
   const { problem, run } = useAction();
   const [attempt, setAttempt] = useState(1);
   const { environmentId, adapterId, nativeSessionId } = session;
+  const listed = directory.sessions.find(
+    (one) => sessionKey(one) === sessionKey(session),
+  );
 
   useEffect(() => {
     let isCurrent = true;
@@ -29,24 +42,30 @@ export function SessionOpener({ session, onOpened }: Props) {
   }, [environmentId, adapterId, nativeSessionId, onOpened, run, attempt]);
 
   return (
-    <div className="chat-area">
-      <div className="chat-empty" role={problem ? "alert" : undefined}>
-        {problem ? (
-          <>
-            <IconAlertTriangle size={48} />
-            <div className="chat-empty-text chat-problem-text">{problem}</div>
-            <button
-              type="button"
-              className="thread-btn"
-              onClick={() => setAttempt(attempt + 1)}
-            >
-              Try again
-            </button>
-          </>
-        ) : (
-          <div className="loading-spinner" />
+    <>
+      <PageHeader
+        title={listed?.title ?? "Session"}
+        agents={[
+          {
+            id: "self",
+            name: agentLabel(directory.environments, session),
+            adapterId,
+          },
+        ]}
+        project={listed?.project?.name}
+        onMenuToggle={onMenuToggle}
+      />
+      <PageState kind={problem ? "problem" : "loading"} text={problem}>
+        {problem && (
+          <button
+            type="button"
+            className="main-header-btn"
+            onClick={() => setAttempt(attempt + 1)}
+          >
+            Try again
+          </button>
         )}
-      </div>
-    </div>
+      </PageState>
+    </>
   );
 }

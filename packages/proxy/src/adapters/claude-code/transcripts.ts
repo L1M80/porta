@@ -2,10 +2,10 @@
 
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { oneLine } from "../text.js";
 import { promptOf } from "./entries.js";
 import { asText, parseLine } from "./json.js";
 import { isFolderOf, mayBelongTo } from "./projects.js";
-import { oneLine } from "./text.js";
 
 /** Subagents have transcripts too, but their names are not UUIDs. */
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

@@ -3,40 +3,24 @@
 import { existsSync } from "node:fs";
 import type {
   ApprovalAnswer,
-  ApprovalOption,
   ApprovalRequest,
   ApprovalResponse,
-  DiffLine,
 } from "../../contract/index.js";
+import {
+  ALLOW,
+  ALLOW_LONGER,
+  allowOptions,
+  DENY,
+  SKIP,
+} from "../approval-options.js";
+import { diffText, limitText } from "../text.js";
 import { asRecord, asRecords, asText, type Json } from "./json.js";
-import { limitText } from "./text.js";
 import { fileChange, shellCommand, toolLabel } from "./tool-items.js";
-
-const DENY: ApprovalOption = { id: "deny", intent: "deny", label: "Deny" };
-const ALLOW: ApprovalOption = { id: "allow", intent: "allow", label: "Allow" };
-/** The process, and with it this permission, ends with the turn. */
-const ALLOW_LONGER: ApprovalOption = {
-  id: "allow-longer",
-  intent: "allow",
-  label: "Allow for this turn",
-};
-const SKIP: ApprovalOption = { id: "skip", intent: "deny", label: "Skip" };
-
-const DIFF_PREFIX: Record<DiffLine["type"], string> = {
-  context: "  ",
-  add: "+ ",
-  remove: "- ",
-  hunk: "@@",
-};
 
 type Question = Pick<ApprovalRequest, "kind" | "title" | "subject" | "detail">;
 
 /** `request` is the body of a "can_use_tool" control request. */
-export function approvalFor(
-  id: string,
-  request: Json,
-  cwd: string,
-): ApprovalRequest {
+export function approvalFor(id: string, request: Json): ApprovalRequest {
   const tool = asText(request.tool_name);
   const input = asRecord(request.input);
   if (tool === "AskUserQuestion") {
@@ -62,24 +46,27 @@ export function approvalFor(
   }
 
   const rules = sessionRules(request);
-  const { detail, ...question } = questionFor(tool, input, cwd);
+  const { detail, ...question } = questionFor(tool, input);
+  // The process, and with it this permission, ends with the turn.
+  const longer = rules.length > 0 ? "Turn" : undefined;
+  const options = allowOptions(question.kind, longer);
   const details = [
     detail,
     asText(request.decision_reason),
     request.agent_id ? "A subagent asks for this." : "",
-    rules.length > 0
-      ? `"${ALLOW_LONGER.label}" also covers ${rules.map(ruleText).join(", ")}.`
+    longer
+      ? `"${options.at(-1)!.label}" also covers ${rules.map(ruleText).join(", ")}.`
       : "",
   ];
   return {
     id,
     ...question,
     detail: details.filter(Boolean).join("\n\n") || undefined,
-    options: [DENY, ...(rules.length > 0 ? [ALLOW_LONGER] : []), ALLOW],
+    options,
   };
 }
 
-function questionFor(tool: string, input: Json, cwd: string): Question {
+function questionFor(tool: string, input: Json): Question {
   const command = shellCommand(tool, input);
   if (command) {
     return {
@@ -91,7 +78,7 @@ function questionFor(tool: string, input: Json, cwd: string): Question {
       detail: asText(input.description),
     };
   }
-  const change = fileChange(tool, input, cwd);
+  const change = fileChange(tool, input);
   if (change) {
     const path = change.path ?? "";
     const replaces = tool === "Write" && existsSync(path);
@@ -104,11 +91,11 @@ function questionFor(tool: string, input: Json, cwd: string): Question {
           : "Change this file?",
       subject: path,
       detail: [
-        ...(input.replace_all ? ["Every occurrence is replaced."] : []),
-        ...(change.diff ?? []).map(
-          ({ type, text }) => DIFF_PREFIX[type] + text,
-        ),
-      ].join("\n"),
+        input.replace_all ? "Every occurrence is replaced." : "",
+        diffText(change.diff ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n"),
     };
   }
   switch (tool) {
@@ -178,15 +165,15 @@ export function permissionFor(request: Json, response: ApprovalResponse): Json {
     return { behavior: "deny", message: "The user skipped this question." };
   }
   switch (optionId) {
-    case DENY.id:
+    case DENY:
       return {
         behavior: "deny",
         message:
           "The user did not allow this. Do not try to do the same in another way.",
       };
-    case ALLOW.id:
+    case ALLOW:
       return { behavior: "allow", updatedInput: input };
-    case ALLOW_LONGER.id: {
+    case ALLOW_LONGER: {
       const updatedPermissions = sessionRules(request);
       if (updatedPermissions.length > 0) {
         return { behavior: "allow", updatedInput: input, updatedPermissions };

@@ -1,11 +1,7 @@
 import { delimiter, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
-import {
-  agentsOff,
-  createLocalAgents,
-  terminalEnvironment,
-} from "../local-agents.js";
+import { createLocalAgents, terminalEnvironment } from "../local-agents.js";
 
 const fakeAdapter = vi.hoisted(
   () => (id: string) =>
@@ -39,17 +35,6 @@ it("offers the named agents, each of them once", () => {
   expect(idsOf({ PORTA_AGENTS: " codex , antigravity,codex," })).toEqual([
     "codex",
     "antigravity",
-  ]);
-});
-
-it("knows which agents are off", () => {
-  expect(agentsOff(createLocalAgents({}))).toEqual([
-    { adapterId: "codex", name: "Codex" },
-    { adapterId: "claude-code", name: "Claude Code" },
-  ]);
-  const others = createLocalAgents({ PORTA_AGENTS: "claude-code,codex" });
-  expect(agentsOff(others)).toEqual([
-    { adapterId: "antigravity", name: "Antigravity" },
   ]);
 });
 

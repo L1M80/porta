@@ -204,10 +204,11 @@ describe("user messages", () => {
     });
   });
 
-  it("keeps the text that stands in for a step that cannot be read", () => {
+  it("does not take a step that cannot be read for a message", () => {
     expect(itemFor(placeholderStep("too large"))).toMatchObject({
-      kind: "user_message",
-      text: "_(too large)_",
+      kind: "tool",
+      category: "other",
+      summary: "too large",
     });
   });
 });
@@ -453,6 +454,7 @@ describe("file changes", () => {
   });
 
   it.each([
+    ["edit_file", "edit"],
     ["write_to_file", "create"],
     ["replace_file_content", "edit"],
     ["multi_replace_file_content", "edit"],
@@ -471,6 +473,48 @@ describe("file changes", () => {
     expect(item).toHaveProperty("operation", operation);
   });
 
+  // Shapes captured from Antigravity 2.43.
+  it.each([
+    ["is new", {}, { createFile: true }, "create"],
+    [
+      "is new, although it could be overwritten",
+      { overwrite: true },
+      { createFile: true },
+      "create",
+    ],
+    ["was overwritten", { overwrite: true }, {}, "edit"],
+  ])("says whether a file %s", (_name, more, edit, operation) => {
+    const absoluteUri = "file:///work/a.ts";
+    const step = {
+      type: "CORTEX_STEP_TYPE_CODE_ACTION",
+      metadata: { toolCall: { name: "write_file" } },
+      codeAction: {
+        actionSpec: { createFile: { path: { absoluteUri }, ...more } },
+        actionResult: { edit: { absoluteUri, ...edit } },
+      },
+    };
+
+    expect(itemFor(step)).toMatchObject({ operation, path: absoluteUri });
+  });
+
+  it.each([
+    ["edit_file", { command: { file: { absoluteUri: "file:///a.ts" } } }],
+    ["write_file", { createFile: { path: { absoluteUri: "file:///a.ts" } } }],
+  ])("names the file when %s failed", (name, actionSpec) => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_CODE_ACTION",
+      status: "CORTEX_STEP_STATUS_ERROR",
+      metadata: { toolCall: { name } },
+      codeAction: { actionSpec },
+    };
+
+    expect(itemFor(step)).toMatchObject({
+      kind: "file_change",
+      status: "failed",
+      path: "file:///a.ts",
+    });
+  });
+
   it("hides a change without content", () => {
     expect(itemFor({ type: "CORTEX_STEP_TYPE_CODE_ACTION" })).toEqual(HIDDEN);
   });
@@ -478,6 +522,10 @@ describe("file changes", () => {
 
 describe("tool lines", () => {
   const src = "file:///work/porta/src";
+  const viewed = (viewFile: object) => ({
+    viewFile: { absolutePathUri: `${src}/main.ts`, ...viewFile },
+  });
+  const item = { absoluteUri: `${src}/a.ts` };
 
   it.each([
     [
@@ -494,15 +542,9 @@ describe("tool lines", () => {
     ],
     [
       "GREP_SEARCH",
-      { grepSearch: { query: "TODO", results: [{}], searchPathUri: src } },
+      { grepSearch: { query: "a`b", results: [{}] } },
       "search",
-      "Searched `TODO` in **src** — 1 result",
-    ],
-    [
-      "GREP_SEARCH",
-      { grepSearch: {} },
-      "search",
-      "Searched `` in **** — 0 results",
+      "Searched `` a`b `` — 1 result",
     ],
     [
       "FIND",
@@ -510,65 +552,62 @@ describe("tool lines", () => {
       "search",
       "Find `*.ts` — 2 results",
     ],
-    ["FIND", { find: { results: [{}] } }, "search", "Find `*` — 1 result"],
+    ["FIND", { find: {} }, "search", "Find `*` — 0 results"],
+    ["VIEW_FILE", viewed({}), "read", "Viewed **main\\.ts**"],
+    // It counts from 0, and leaves that out.
     [
       "VIEW_FILE",
-      {
-        viewFile: {
-          absolutePathUri: `${src}/main.ts`,
-          startLine: 10,
-          endLine: 50,
-        },
-      },
+      viewed({ endLine: 79, numLines: 80 }),
       "read",
-      "Viewed **main.ts** #L10-50",
+      "Viewed **main\\.ts**",
     ],
     [
       "VIEW_FILE",
-      { viewFile: { absolutePathUri: `${src}/main.ts`, startLine: 5 } },
+      viewed({ endLine: 49, numLines: 80 }),
       "read",
-      "Viewed **main.ts**",
+      "Viewed **main\\.ts** #L1-50",
+    ],
+    [
+      "VIEW_FILE",
+      viewed({ startLine: 9, endLine: 49, numLines: 80 }),
+      "read",
+      "Viewed **main\\.ts** #L10-50",
+    ],
+    [
+      "VIEW_FILE",
+      viewed({ startLine: 9 }),
+      "read",
+      "Viewed **main\\.ts** #L10-",
     ],
     [
       "VIEW_FILE_OUTLINE",
-      { viewFileOutline: { absolutePathUri: `${src}/App.tsx` } },
+      { viewFileOutline: { absolutePathUri: `${src}/My%20App.tsx` } },
       "outline",
-      "Outlined **App.tsx**",
+      "Outlined **My App\\.tsx**",
     ],
     [
       "VIEW_CODE_ITEM",
-      {
-        viewCodeItem: {
-          absoluteUri: `${src}/a.ts`,
-          nodePaths: ["Foo.bar", "Baz"],
-        },
-      },
+      { viewCodeItem: { ...item, nodePaths: ["Foo.bar", "Baz"] } },
       "inspect",
-      "Analyzed **a.ts** → Foo.bar, Baz",
+      "Analyzed **a\\.ts** → Foo\\.bar, Baz",
     ],
     [
       "VIEW_CODE_ITEM",
-      { viewCodeItem: { absoluteUri: `${src}/a.ts`, nodePaths: ["Foo"] } },
+      { viewCodeItem: item },
       "inspect",
-      "Analyzed **a.ts** → Foo",
-    ],
-    [
-      "VIEW_CODE_ITEM",
-      { viewCodeItem: { absoluteUri: `${src}/a.ts`, nodePaths: [] } },
-      "inspect",
-      "Analyzed **a.ts**",
+      "Analyzed **a\\.ts**",
     ],
     [
       "LIST_DIRECTORY",
       { listDirectory: { directoryPathUri: src, results: [{}, {}] } },
       "list",
-      "Listed **src/** — 2 items",
+      "Listed **src\\/** — 2 items",
     ],
     [
       "LIST_DIRECTORY",
       { listDirectory: { directoryPathUri: src } },
       "list",
-      "Listed **src/** — 0 items",
+      "Listed **src\\/** — 0 items",
     ],
     [
       "SEND_COMMAND_INPUT",
@@ -577,25 +616,146 @@ describe("tool lines", () => {
       "⏹ Sending termination to command",
     ],
   ])("describes %s with %j", (type, content, category, summary) => {
-    expect(itemFor({ type: `CORTEX_STEP_TYPE_${type}`, ...content })).toEqual({
+    const step = {
+      type: `CORTEX_STEP_TYPE_${type}`,
+      status: "CORTEX_STEP_STATUS_DONE",
+      ...content,
+    };
+
+    expect(itemFor(step)).toEqual({
       kind: "tool",
       category,
       summary,
+      status: "done",
     });
   });
 
   it.each([
-    ["GREP_SEARCH", {}],
-    ["FIND", {}],
-    ["VIEW_FILE", {}],
-    ["VIEW_FILE_OUTLINE", {}],
-    ["VIEW_CODE_ITEM", {}],
-    ["LIST_DIRECTORY", {}],
-    ["SEND_COMMAND_INPUT", { sendCommandInput: { terminate: false } }],
-  ])("hides %s with %j", (type, content) => {
-    expect(itemFor({ type: `CORTEX_STEP_TYPE_${type}`, ...content })).toEqual(
+    ["GREP_SEARCH", { grepSearch: { query: "a" } }, "Searched `a`"],
+    ["FIND", { find: { pattern: "a" } }, "Find `a`"],
+    [
+      "LIST_DIRECTORY",
+      { listDirectory: { directoryPathUri: src } },
+      "Listed **src\\/**",
+    ],
+  ])("does not count while %s is running", (type, content, summary) => {
+    const status = "CORTEX_STEP_STATUS_RUNNING";
+
+    expect(
+      itemFor({ type: `CORTEX_STEP_TYPE_${type}`, status, ...content }),
+    ).toMatchObject({ status: "running", summary });
+  });
+
+  it.each([
+    "GREP_SEARCH",
+    "FIND",
+    "SEARCH_WEB",
+    "VIEW_FILE",
+    "VIEW_FILE_OUTLINE",
+    "VIEW_CODE_ITEM",
+    "LIST_DIRECTORY",
+    "SEND_COMMAND_INPUT",
+  ])("hides %s without content", (type) => {
+    expect(itemFor({ type: `CORTEX_STEP_TYPE_${type}` })).toEqual(HIDDEN);
+  });
+});
+
+describe("tools that only a thread shows", () => {
+  // Shapes captured from Antigravity 2.43.
+  const generic = (name: string, stepRenderInfo: object, more = {}) => ({
+    type: "CORTEX_STEP_TYPE_GENERIC",
+    status: "CORTEX_STEP_STATUS_DONE",
+    metadata: { toolCall: { name } },
+    generic: { args: {}, result: { stepRenderInfo } },
+    ...more,
+  });
+  const killed = {
+    titlePrefix: "Killed task",
+    titleParts: [{ text: "npm run *" }],
+  };
+  const inChatAndThread = (step: unknown) =>
+    [{}, { asWork: true }].map((view) => stepsToItems([step], view)[0]);
+
+  it.each([
+    ["with Antigravity's own title", killed, "Killed task `npm run *`"],
+    ["with a title that is complete", { titlePrefix: "Rested" }, "Rested"],
+    ["by its name", {}, "Used `manage_task`"],
+  ])("are shown %s", (_name, info, summary) => {
+    const line = { kind: "tool", category: "other", summary, status: "done" };
+
+    expect(inChatAndThread(generic("manage_task", info))).toEqual([
       HIDDEN,
+      line,
+    ]);
+  });
+
+  it.each([
+    [
+      "SEARCH_WEB",
+      { searchWeb: { query: "node ws" } },
+      { category: "web", summary: "Searched the web for `node ws`" },
+    ],
+    [
+      "SEND_COMMAND_INPUT",
+      { sendCommandInput: {} },
+      { category: "other", summary: "Sent input to a running command" },
+    ],
+  ])("are described when they are %s", (type, content, line) => {
+    const step = { type: `CORTEX_STEP_TYPE_${type}`, ...content };
+
+    expect(inChatAndThread(step)).toEqual([HIDDEN, { kind: "tool", ...line }]);
+  });
+
+  it("are shown while they run when they come from another server", () => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_MCP_TOOL",
+      status: "CORTEX_STEP_STATUS_RUNNING",
+      metadata: { toolCall: { name: "create_issue" } },
+    };
+
+    expect(inChatAndThread(step)).toMatchObject([
+      HIDDEN,
+      { status: "running", summary: "Used `create_issue`" },
+    ]);
+  });
+
+  it("are left out when Antigravity does not show them either", () => {
+    const note = generic("update_steps", { hidden: true });
+    const running = generic(
+      "update_steps",
+      {},
+      {
+        status: "CORTEX_STEP_STATUS_RUNNING",
+      },
     );
+
+    expect(inChatAndThread(note)).toEqual([HIDDEN, HIDDEN]);
+    // Only its end tells that it is one.
+    expect(inChatAndThread(running)).toEqual([HIDDEN, HIDDEN]);
+  });
+
+  it("are left out when a command has printed nothing new", () => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_COMMAND_STATUS",
+      status: "CORTEX_STEP_STATUS_DONE",
+      metadata: { toolCall: { name: "command_status" } },
+      commandStatus: { commandId: "c1" },
+    };
+
+    expect(inChatAndThread(step)).toEqual([HIDDEN, HIDDEN]);
+  });
+
+  it("leave a question to the thread, which keeps it with its answer", () => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_ASK_QUESTION",
+      status: "CORTEX_STEP_STATUS_DONE",
+      metadata: { toolCall: { name: "ask_question" } },
+      askQuestion: { questions: [{ question: "Which store?" }] },
+    };
+    const [inChat, inThread] = inChatAndThread(step);
+
+    expect(inChat).toMatchObject({ kind: "approval" });
+    expect(inThread).toEqual(HIDDEN);
   });
 });
 
@@ -655,8 +815,11 @@ describe("file access requests", () => {
       }),
     );
 
-    expect(request.subject).toBe("file:///work (directory)");
-    expect(request.detail).toBe("outside workspace");
+    expect(request).toMatchObject({
+      subject: "file:///work",
+      isDirectory: true,
+      detail: "outside workspace",
+    });
   });
 
   it.each([
@@ -682,6 +845,64 @@ describe("file access requests", () => {
       expect(choices(request)).toEqual(["deny: Deny", "allow: Allow"]);
     },
   );
+});
+
+describe("a step that has the permission it asked for", () => {
+  const filePermissionRequest = {
+    absolutePathUri: "file:///work/a.ts",
+    action: "write_file",
+  };
+
+  it("shows what it did", () => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_VIEW_FILE",
+      status: "CORTEX_STEP_STATUS_DONE",
+      viewFile: { absolutePathUri: "file:///work/a.ts", filePermissionRequest },
+    };
+
+    expect(itemFor(step)).toMatchObject({
+      kind: "tool",
+      summary: "Viewed **a\\.ts**",
+    });
+  });
+
+  it.each([
+    ["on the change", { codeAction: { filePermissionRequest } }],
+    ["on the step", { codeAction: {}, filePermissionRequest }],
+  ])("names the file of a change that was refused: %s", (_name, content) => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_CODE_ACTION",
+      status: "CORTEX_STEP_STATUS_CANCELED",
+      ...content,
+    };
+
+    expect(itemFor(step)).toMatchObject({
+      kind: "file_change",
+      status: "canceled",
+      path: "file:///work/a.ts",
+    });
+  });
+
+  it("keeps the request in a chat when there is nothing else to show", () => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_GENERIC",
+      status: "CORTEX_STEP_STATUS_DONE",
+      metadata: { toolCall: { name: "read_url_content" } },
+      generic: { args: { Url: "https://a.example/b" } },
+      requestedInteraction: {
+        permission: { resource: { action: "read_url", target: "a.example" } },
+      },
+    };
+
+    expect(requestFor(step)).toMatchObject({
+      subject: "a.example",
+      options: [],
+    });
+    expect(stepsToItems([step], { asWork: true })[0]).toMatchObject({
+      kind: "tool",
+      summary: "Opened `https://a.example/b`",
+    });
+  });
 });
 
 describe("tool requests", () => {
@@ -858,14 +1079,14 @@ describe("questions", () => {
   });
 
   it.each([
-    [{ selectedOptionIds: ["a"] }, "Answered: SQLite"],
+    [{ selectedOptionIds: ["a"] }, { optionIds: ["a"] }],
     [
       { selectedOptionIds: ["b"], writeInResponse: "DuckDB" },
-      "Answered: Other, DuckDB",
+      { optionIds: ["b"], text: "DuckDB" },
     ],
-    [{ writeInResponse: "DuckDB" }, "Answered: DuckDB"],
+    [{ writeInResponse: "DuckDB" }, { optionIds: [], text: "DuckDB" }],
     [{}, undefined],
-  ])("shows a settled question with the answer %j", (answer, detail) => {
+  ])("shows a settled question with the answer %j", (given, answer) => {
     const step = ask(
       [
         {
@@ -874,14 +1095,15 @@ describe("questions", () => {
             { id: "a", text: "SQLite" },
             { id: "b", text: "Other" },
           ],
-          ...answer,
+          ...given,
         },
       ],
       { status: "CORTEX_STEP_STATUS_DONE" },
     );
 
-    expect(requestFor(step).options).toEqual([]);
-    expect(requestFor(step).detail).toBe(detail);
+    const { options, questions } = requestFor(step);
+    expect(options).toEqual([]);
+    expect(questions?.[0].answer).toEqual(answer);
   });
 
   it.each([
@@ -986,6 +1208,58 @@ describe("requests that cannot be answered", () => {
 
     expect(request.options).toEqual([]);
     expect(request.subject).toBeUndefined();
+  });
+});
+
+describe("errors of the agent", () => {
+  const FAILED = "CORTEX_STEP_STATUS_ERROR";
+  const RESPONSE = "CORTEX_STEP_TYPE_PLANNER_RESPONSE";
+
+  it.each([
+    [
+      { errorMessage: { error: { userErrorMessage: "Quota exceeded" } } },
+      "Quota exceeded",
+    ],
+    [{ error: { shortError: "Overloaded" } }, "Overloaded"],
+    [
+      {},
+      "Antigravity reported an error. Open the conversation there to see it.",
+    ],
+  ])("says what went wrong: %j", (content, message) => {
+    const type = "CORTEX_STEP_TYPE_ERROR_MESSAGE";
+
+    expect(itemFor({ type, ...content })).toEqual({ kind: "error", message });
+    expect(itemFor({ type: RESPONSE, status: FAILED, ...content })).toEqual({
+      kind: "error",
+      status: "failed",
+      message,
+    });
+  });
+
+  it("keeps what an answer said before it failed", () => {
+    const step = {
+      type: RESPONSE,
+      status: FAILED,
+      plannerResponse: { modifiedResponse: "The cache is" },
+      error: { shortError: "Overloaded" },
+    };
+
+    expect(itemFor(step)).toMatchObject({
+      kind: "agent_message",
+      text: "The cache is",
+      error: "Overloaded",
+    });
+  });
+
+  it("does not take a tool that failed for one", () => {
+    const step = {
+      type: "CORTEX_STEP_TYPE_VIEW_FILE",
+      status: FAILED,
+      viewFile: { absolutePathUri: "file:///work/none.ts" },
+      error: { shortError: "no such file" },
+    };
+
+    expect(itemFor(step)).toMatchObject({ kind: "tool", status: "failed" });
   });
 });
 
@@ -1361,9 +1635,38 @@ describe("subagents", () => {
   it.each(["read_url", "toString"])(
     "does not take the tool %s for a subagent",
     (name) => {
-      expect(itemFor(toolCall(name, {}))).toEqual(HIDDEN);
+      const [item] = stepsToItems([toolCall(name, {})], { asWork: true });
+      expect(item).toMatchObject({ kind: "tool" });
     },
   );
+
+  // Shape captured from Antigravity 2.43.
+  it("names the one that gets a message as soon as its name is known", () => {
+    const Recipient = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const step = toolCall("send_message", { Recipient, Message: "Go on" });
+    const result = { payload: { recipientName: "Config Auditor" } };
+
+    expect(itemFor(step)).toMatchObject({
+      title: "Message to Subagent",
+      agents: [{ role: "Subagent" }],
+    });
+    expect(itemFor({ ...step, generic: { result } })).toMatchObject({
+      title: "Message to Config Auditor",
+      agents: [{ role: "Config Auditor" }],
+    });
+  });
+
+  it("does not name a model by its number", () => {
+    const step = {
+      ...marker,
+      invokeSubagent: {
+        subagents: [{ role: "Auditor", model: "MODEL_PLACEHOLDER_M7" }],
+      },
+    };
+
+    expect(itemFor(step)).toMatchObject({ agents: [{ role: "Auditor" }] });
+    expect(JSON.stringify(itemFor(step))).not.toContain("PLACEHOLDER");
+  });
 });
 
 describe("a window of the transcript", () => {

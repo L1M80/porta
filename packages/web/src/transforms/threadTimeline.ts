@@ -3,6 +3,8 @@
 import type { Message, Participant, Run } from "../contract";
 import { isUnfinished } from "./threadState";
 
+export { isOffer, outcomeOf } from "../../../proxy/src/hub/run-outcome.js";
+
 export type TimelineEntry =
   | {
       kind: "message";
@@ -18,29 +20,12 @@ export type TimelineEntry =
 export const activeAgents = (participants: Participant[]): Participant[] =>
   participants.filter(({ kind, leftAt }) => kind === "agent" && !leftAt);
 
-const byStart = (a: Run, b: Run) => a.createdAt.localeCompare(b.createdAt);
+export const byStart = (a: Run, b: Run) =>
+  a.createdAt.localeCompare(b.createdAt);
 
 /** Agents at work. They stand below everything else. */
 export const liveRuns = (runs: Record<string, Run>): Run[] =>
   Object.values(runs).filter(isUnfinished).sort(byStart);
-
-/** The turn that ended last. */
-export const lastEnded = (runs: Record<string, Run>): Run | undefined =>
-  Object.values(runs)
-    .filter(({ finishedAt }) => finishedAt)
-    .sort((a, b) => a.finishedAt!.localeCompare(b.finishedAt!))
-    .at(-1);
-
-/** Says how a turn ended, unless it simply ended with an answer. */
-export function outcomeOf(run: Run, name: string): string | undefined {
-  if (run.error?.code === "session_not_found") {
-    return `${run.error.message} To go on, remove ${name} from this thread and invite it again.`;
-  }
-  if (run.error) return run.error.message;
-  if (run.status === "canceled") return `You stopped ${name}.`;
-  if (run.status !== "completed") return `${name} did not finish.`;
-  return run.replyId ? undefined : `${name} finished without a message.`;
-}
 
 export function toTimeline(
   messages: Message[],

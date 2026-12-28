@@ -4,12 +4,13 @@ import { Hono } from "hono";
 import type {
   AgentInvite,
   CreateThreadRequest,
+  DiscussionRequest,
+  DiscussionSettings,
   InviteRequest,
   MessageReply,
   PostMessageRequest,
   ProjectRef,
   RespondToApprovalRequest,
-  RetryRunRequest,
   ShareMessagesRequest,
   ShareSelection,
   ThreadResponse,
@@ -23,12 +24,15 @@ import {
   attachment,
 } from "../contract-parsers.js";
 import type { ThreadHub } from "../hub/thread-hub.js";
+import type { ProjectStore } from "../projects.js";
 import {
+  count,
   flag,
   limitedText,
   list,
   matching,
   nullable,
+  number,
   object,
   optional,
   text,
@@ -84,14 +88,30 @@ const invite = object<InviteRequest>({
   }),
 });
 
-export function threadRoutes(hub: ThreadHub): Hono {
+const discussionSettings = object<DiscussionSettings>({
+  open: optional(flag),
+  maxTurns: count,
+  tokenBudget: optional(count),
+  minConfidence: optional(number),
+});
+
+const discussion = variant<"action", DiscussionRequest>("action", {
+  start: discussionSettings,
+  change: discussionSettings,
+  pause: object({}),
+  resume: object({}),
+  stop: object({}),
+});
+
+export function threadRoutes(hub: ThreadHub, projects?: ProjectStore): Hono {
   const app = new Hono();
   app.use("*", limitMessage);
   app.onError(handleHubError);
 
   app.get("/", (c) => {
     const query = c.req.query("q")?.trim();
-    return c.json({ threads: query ? hub.search(query) : hub.list() });
+    if (query) return c.json({ threads: hub.search(query) });
+    return c.json({ threads: hub.list(), ...projects?.sidebar() });
   });
 
   app.post("/", async (c) => {
@@ -102,9 +122,14 @@ export function threadRoutes(hub: ThreadHub): Hono {
   app.get("/:id", (c) => {
     const id = c.req.param("id");
     const limit = readNumber(c, "limit", { fallback: 100, min: 1, max: 500 });
+    const from = readNumber(c, "from", {
+      fallback: 0,
+      min: 0,
+      max: Number.MAX_SAFE_INTEGER,
+    });
     const response: ThreadResponse = {
       contractVersion: CONTRACT_VERSION,
-      ...hub.snapshot(id, limit),
+      ...hub.snapshot(id, limit, from),
     };
     // News from the agents' own clients follow over the WebSocket.
     void hub.refresh(id);
@@ -201,13 +226,9 @@ export function threadRoutes(hub: ThreadHub): Hono {
     return c.json({ ok: true });
   });
 
-  app.post("/:id/runs/:runId/retry", async (c) => {
-    const { copy } = await readBody(
-      c,
-      object<RetryRunRequest>({ copy: optional(flag) }),
-    );
+  app.post("/:id/runs/:runId/retry", (c) => {
     const { id, runId } = c.req.param();
-    return c.json({ run: hub.retryRun(id, runId, copy ?? false) });
+    return c.json({ run: hub.retryRun(id, runId) });
   });
 
   app.post("/:id/approvals/:approvalId", async (c) => {
@@ -217,6 +238,11 @@ export function threadRoutes(hub: ThreadHub): Hono {
     );
     const { id, approvalId } = c.req.param();
     await hub.respond(id, approvalId, response);
+    return c.json({ ok: true });
+  });
+
+  app.post("/:id/discussion", async (c) => {
+    hub.discuss(c.req.param("id"), await readBody(c, discussion));
     return c.json({ ok: true });
   });
 

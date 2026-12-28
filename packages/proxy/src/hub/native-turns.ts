@@ -15,7 +15,7 @@ import type {
   Run,
   ThreadEventBody,
 } from "../contract/index.js";
-import { questionIn } from "./prompt.js";
+import { answerIn, questionIn } from "./prompt.js";
 import { HUMAN_ID, promptIdOf, type ThreadState } from "./thread-state.js";
 
 /** The run behind a turn, when Porta started it. */
@@ -109,7 +109,7 @@ export function importTurns(
   const save = (turn: SessionTurn, role: Role): ThreadEventBody[] => {
     const isPrompt = role === "prompt";
     const { prompt, images, missingImages } = questionIn(turn);
-    const text = isPrompt ? prompt : turn.answer;
+    const text = isPrompt ? prompt : answerIn(turn);
     const pictures = isPrompt ? images.length + missingImages : 0;
     if (!text.trim() && pictures === 0) return [];
     const id = messageId(participant, turn, role);

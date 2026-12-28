@@ -4,10 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Version](https://img.shields.io/badge/version-0.17.0-green)
 
-Remote web interface for [Antigravity](https://antigravity.google/), Codex, and Claude Code.  
-Continue the agent sessions on your own machine from your phone, tablet, or any remote browser, and bring several agents into [one shared thread](docs/threads.md).
+Porta is a self-hosted chat interface for [Antigravity](https://antigravity.google/),
+Codex and Claude Code. Continue a session on your phone or bring several agents
+into [one shared thread](docs/threads.md).
 
-Porta is a two-part system: a **server** (the proxy) that runs next to your agents, and a **web UI** (installable PWA) that gives you a mobile-friendly chat interface.
+The **server** talks to agents on your computer or on machines you connect.
+The **web app** runs in a browser and can be [installed as a PWA](docs/pwa.md).
 
 <p align="center">
   <img src="docs/screenshot.png" alt="Porta — desktop and mobile" width="720">
@@ -19,13 +21,14 @@ Porta is a two-part system: a **server** (the proxy) that runs next to your agen
 
 ## Quick start
 
-**Prerequisites**: **[Node.js](https://nodejs.org/) ≥ 22**, **[pnpm](https://pnpm.io/) ≥ 10**, and at least one agent on
-the same machine: [Antigravity](https://antigravity.google/), Codex, or Claude Code.
+Use a current patch release of **[Node.js](https://nodejs.org/) 22 or 24**
+and **[pnpm](https://pnpm.io/) 10**.
+Choose at least one agent:
 
-> **Note:** Antigravity has to be running. Codex and Claude Code are off until you
-> name them in `.env`, for example `PORTA_AGENTS=antigravity,codex,claude-code`.
-> Porta starts their commands by itself, so it is enough that they are installed and
-> signed in.
+- **Antigravity** (the default): start Antigravity on the machine running Porta.
+- **Codex or Claude Code**: install the CLI and sign in. Before starting Porta,
+  set `PORTA_AGENTS=codex,claude-code` in `.env` (or name just one). Neither
+  requires Antigravity. To use all three, include `antigravity` in the list.
 
 ```bash
 git clone https://github.com/L1M80/porta.git
@@ -35,85 +38,77 @@ cp .env.example .env   # edit if needed — see comments inside
 pnpm dev               # proxy (:3170) + web (:3070)
 ```
 
-Open `http://localhost:3070` in your browser.
+Open [the web app](http://localhost:3070). To start in an existing folder,
+choose **Add project** in the sidebar. You browse the server's folders, not
+your phone's. Use **+** beside a saved project to start another thread there.
+Removing the shortcut does not delete the folder or chats.
 
 ### LAN access
 
-To access from another device on your home network:
+By default Porta listens on the local machine. On a trusted LAN, set the
+server's private IP and enable a shared access token in `.env` **before**
+starting or restarting `pnpm dev`. Replace the example IP and generate a
+fresh token using the command in [`.env.example`](.env.example).
 
-```bash
-# Set PORTA_HOST to this machine's LAN IP in .env
+```dotenv
 PORTA_HOST=192.168.1.23
-```
-
-Devices on the same network can reach the proxy at `http://192.168.1.23:3170`.  
-Wildcard binds (`0.0.0.0`, `::`) are rejected by default and require `PORTA_ALLOW_WILDCARD=1`. Public IPs are rejected at startup for safety.
-
-> **Note:** to also access the Vite dev UI from LAN, start it with `--host`:
->
-> ```bash
-> pnpm --filter @porta/web dev -- --host
-> ```
-
-Every one of these devices can then use your agents. To let in only your own, set
-an access token in `.env`:
-
-```bash
 PORTA_REQUIRE_AUTH=1
-PORTA_ACCESS_TOKEN=<a long random string>
+PORTA_ACCESS_TOKEN=<your-generated-token>
 ```
 
-Then open the web UI once on each device with `?access_token=<token>` at the end
-of its address. Use the IP address, or a name like `desktop.local` that you have
-added to `PORTA_ALLOWED_HOSTS` in `.env`. With other names, browsers keep the token
-only over HTTPS.
+Open the web app at `http://192.168.1.23:3070` on the other device. The proxy
+listens on port `3170`. Both services use `PORTA_HOST`; no separate Vite
+command is needed. The proxy rejects public IP addresses. Wildcard binds
+require `PORTA_ALLOW_WILDCARD=1`; prefer a specific address.
+
+For the first visit, append `?access_token=<token>` to the web app address.
+The dev server sets an HttpOnly cookie and redirects to a clean URL. Treat the
+original URL like a password. HTTP does not encrypt it; use HTTPS over an
+untrusted network. For a local name such as `desktop.local`, also set
+`PORTA_ALLOWED_HOSTS` to that name.
+
+Porta's shared token is **off by default**. Anyone who can reach an unprotected
+server can use the agents. Setting the token alone does not enable the check:
+set `PORTA_REQUIRE_AUTH=1` as well.
 
 ## Why Porta?
 
-There are several ways to access a local development environment
-remotely. Here's how Porta compares:
+Porta sends messages, agent activity and attachments instead of streaming a
+desktop. Open chats use WebSockets for live updates. The sidebar and workspace
+list refresh periodically. Large histories and images still use bandwidth.
 
-| Approach                              | Data sent           | Bandwidth      | Latency                   | Mobile UX                    | Self-hosted |
-| ------------------------------------- | ------------------- | -------------- | ------------------------- | ---------------------------- | ----------- |
-| **Screen sharing** (VNC, RDP, Parsec) | Pixel stream        | High           | Noticeable                | Poor: tiny text, no touch UX | ✅          |
-| **SSH + port forwarding**             | Raw TCP             | Low            | Low                       | No UI: terminal only         | ✅          |
-| **Cloud IDE** (Codespaces, Gitpod)    | Full workspace      | N/A (cloud)    | Varies                    | Usable but heavy             | ❌          |
-| **Porta**                             | Structured messages | **Negligible** | **Real-time** (WebSocket) | **Native PWA**               | ✅          |
+### Where your data goes
 
-Porta doesn't stream pixels or run your workspace in the cloud. It
-relays structured conversation data between your agents and your browser,
-so you get:
-
-- **Near-zero bandwidth**: JSON messages, not video frames
-- **Real-time streaming**: WebSocket push, no polling lag
-- **Native mobile experience**: [installable PWA](docs/pwa.md) with touch-optimized UI
-- **Full privacy**: Porta keeps your code and conversations on your own machine
-- **No vendor lock-in**: self-hosted, MIT-licensed, works with the agents you already have
+- Shared threads and their pictures are stored on the server (by default in
+  `~/.porta`). Agents also keep their own sessions. The browser can store drafts
+  and unsent messages on each device.
+- Devices viewing a thread receive its contents. In the Cloudflare setup below,
+  traffic passes through Cloudflare. Connected machines, agent providers and
+  tools such as MCP servers may receive prompts, code, files or tool inputs.
+- [Phone notifications](docs/pwa.md#notifications) are optional. Their encrypted
+  payloads travel through the browser's push service. A device may display a
+  message preview on its lock screen.
 
 ## Shared threads
 
 One topic can stay in one thread, even when the participants change. Discuss a
-design with Codex, invite Claude Code to challenge it, and choose which earlier
-messages it gets to read. You see the same thread on all your devices, also after a
-restart.
+design with Codex, invite Claude Code to challenge it, choose which earlier
+messages it gets to read, and let the two answer each other within a limit that
+you set. You see the same thread on all your devices, also after a restart.
 
-[Shared threads](docs/threads.md) explains how this works and what the agents are
-allowed to do.
+[Shared threads](docs/threads.md) explains how this works, what the agents are
+allowed to do, and how to use the agents on your other machines.
 
 ## Limitations
 
-Porta is a **chat interface**, not a full remote IDE. These
-constraints are inherent to its bridge architecture:
-
-- **It needs an agent**: Porta is a bridge, not a standalone tool. Without
-  Antigravity, Codex, or Claude Code there is nothing to show.
-- **Bounded by the agents**: Porta can only expose what an agent offers to
-  other programs. If the agent doesn't support a feature, Porta can't offer
-  it either.
-- **No code editing or terminal**: Porta relays conversation-level
-  data only. Use your local editor or SSH for file operations.
-- **Single user**: Everyone who can open your Porta acts as you. There is no
-  multi-user or multi-tenant model.
+- **One trusted user.** Porta does not isolate users or give them separate
+  accounts. Anyone you admit can see conversations and act as you.
+- **No built-in editor or terminal.** Agents can still read files, edit code
+  and run commands with the permissions you give them. Projects select a
+  working folder, not a filesystem sandbox. Only open folders you trust.
+- **Agent-specific capabilities.** [Permissions](docs/threads.md#permissions)
+  depend on the agent. **Auto** delegates review to the agent; it is not
+  blanket permission for every action or MCP call.
 
 ### Platform support
 
@@ -127,7 +122,8 @@ constraints are inherent to its bridge architecture:
 > Antigravity runs on your Windows host, run Porta from PowerShell / cmd,
 > **not** from inside WSL2. Conversely, if Antigravity runs inside WSL2,
 > run Porta from WSL2, **not** from Windows. The two environments cannot
-> see each other's processes.
+> see each other's processes. For agents on both sides, run Porta on both and
+> [connect them](docs/threads.md#agents-on-other-machines).
 
 When running the proxy in a container that does not expose standard Docker,
 Podman, Kubernetes, or containerd markers, set `PORTA_CONTAINER=1` so the proxy
@@ -137,44 +133,26 @@ skips host PID checks and relies on network probing.
 
 ```mermaid
 flowchart LR
-  Browser
-
-  subgraph CF ["Cloudflare (optional)"]
-    Pages["Pages(static SPA)"]
-    Tunnel
-    ZT["Zero Trust"]
-  end
-
-  subgraph Local ["Your machine"]
-    Proxy["Proxy(:3170)"]
-    Agents["Antigravity, Codex, Claude Code"]
-  end
-
-  Browser -- HTTPS --> Pages --> ZT --> Tunnel --> Proxy --> Agents
-  Browser -. local .-> Proxy
+  Browser -- HTTPS --> Login["Access: user login"]
+  Login --> Pages["Pages: web app and API function"]
+  Pages -- service token --> API["Access: API policy"]
+  API --> Tunnel --> Proxy["Porta server :3170"]
+  Browser -. local dev .-> Vite["Web app :3070"] --> Proxy
+  Proxy --> Agents["Antigravity, Codex, Claude Code"]
 ```
 
-- **Local-only mode** (Quick start above): Browser → Proxy → agents. No cloud services needed.
-- **Remote mode**: Cloudflare Pages + Tunnel + Zero Trust for secure remote access without exposing your network.
-
-Cloudflare can be used in two different ways:
+The quick start does not require Cloudflare. For remote use, a tunnel connects
+Cloudflare to your server without opening an inbound router port. **The tunnel
+does not authenticate users.** In the setup shown here, Cloudflare Access
+checks who may reach the web app and which service may call the API. These
+checks depend on the policies you configure; Porta does not enforce them itself.
 
 ### Option A: Quick Tunnel (temporary testing)
 
-If you only want to try Porta remotely and do not need a stable hostname, use a
-Cloudflare Quick Tunnel.
-
-- No custom domain required
-- Best for demos and short-lived testing
-- Not recommended for ongoing use: the hostname is temporary, and Cloudflare documents Quick Tunnels as testing-only infrastructure
-
-To avoid stale copy-pasted instructions, follow Cloudflare's current docs:
-
-- [Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
-- [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/setup/)
-
-Use a named tunnel instead if you want a stable API hostname, a fixed Cloudflare
-Pages deployment, or long-lived remote access.
+[Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+provide a temporary public URL for testing. The URL is not a password. Do not
+publish an unauthenticated Porta service this way. Use the setup below for
+regular remote access.
 
 ### Option B: Named tunnel + Pages (recommended for regular remote use)
 
@@ -182,9 +160,10 @@ This is the stable pattern for ongoing remote access. It requires:
 
 - A **Cloudflare** account
 - **Cloudflare Tunnel** (`cloudflared`) installed and authenticated
-- A **Cloudflare Pages** project (for hosting the static SPA)
+- A **Cloudflare Pages** project for the web app and its API function
 - A domain managed by **Cloudflare** for the tunnel hostname
-- **Cloudflare Zero Trust** for authentication before exposing the API
+- [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/)
+  policies for both the frontend and the API
 
 ### 1. Configure `.env`
 
@@ -192,6 +171,7 @@ Set the proxy runtime and Cloudflare-related variables in `.env`:
 
 ```bash
 # .env
+PORTA_HOST=127.0.0.1
 PORTA_CORS_ORIGINS=https://<YOUR_PAGES_DOMAIN>
 PORTA_TUNNEL_NAME=<YOUR_TUNNEL_NAME>
 PORTA_CF_PROJECT=<YOUR_PROJECT_NAME>
@@ -229,97 +209,78 @@ You can verify the config resolves to the proxy before starting the tunnel:
 cloudflared tunnel --config /path/to/config.yml ingress rule https://<YOUR_API_SUBDOMAIN>/api/health
 ```
 
-### 3. Create `.env.production`
+### 3. Configure the web build
 
-Create `.env.production` in the repo root for the web build:
+Leave `VITE_API_BASE` **unset** for this setup. By default the browser calls
+`/api/*` on the same origin, so the Pages Function forwards requests to the
+API. Setting `VITE_API_BASE` makes the browser connect directly instead, without
+the Function's service credentials. Do not put secrets in `VITE_*` variables.
+
+An optional `.env.production` in the repository root can set
+`PORTA_BASE_PATH=/porta` if the web app is hosted under `/porta/`. This changes
+the app's assets, router and PWA paths, not the root-relative API paths.
+
+### 4. Protect the frontend and API before connecting them
+
+Use separate [Access applications](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/)
+for the web app and the API. CORS and host checks are not authentication.
+
+1. **Frontend:** require user login and restrict the policy to the intended
+   account. Cover the custom domain and the production `pages.dev` hostname.
+   [Preview deployment access](https://developers.cloudflare.com/pages/configuration/preview-deployments/#customize-preview-deployments-access)
+   is a separate setting. Protect or disable other deployment URLs as well.
+2. **API:** protect the tunnel hostname. Create a
+   [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
+   for the Pages Function, and allow that token with a **Service Auth** policy.
+   It identifies the Function, not the person using the browser.
+3. **Pages:** configure these server-side bindings for **Production**. Use
+   secrets for credentials. Do not copy production credentials to Preview;
+   use a separate protected test backend if previews need API access.
+
+   | Binding | Value |
+   | --- | --- |
+   | `PORTA_API_BASE` | API origin, e.g. `https://<YOUR_API_SUBDOMAIN>` |
+   | `CF_ACCESS_CLIENT_ID` | Service token client ID |
+   | `CF_ACCESS_CLIENT_SECRET` | Service token client secret |
+   | `PORTA_ACCESS_TOKEN` | Same token as the proxy, if `PORTA_REQUIRE_AUTH=1` |
+
+The Function supplies the service credentials when configured. It does not
+replace the frontend login policy. Keep the proxy on loopback and do not
+expose a second, unprotected route to it.
+
+### 5. Deploy the web app
 
 ```bash
-# .env.production
-# Do not set VITE_API_BASE here. The frontend must use the Pages Edge proxy so
-# Cloudflare Access service credentials are never exposed to the browser.
-# Optional when hosting the web UI below a path such as https://example.com/porta/
-PORTA_BASE_PATH=/porta
+pnpm run deploy
 ```
 
-### 4. Build and deploy the SPA
+This builds the web app and deploys the Pages project named by
+`PORTA_CF_PROJECT`. Redeploy after changing Pages bindings. Before starting
+the tunnel, verify that a signed-out visit to each frontend address requires
+login or is denied.
 
-```bash
-pnpm deploy
-```
-
-This uses `PORTA_CF_PROJECT` from `.env`. If you prefer, you can run the
-equivalent `wrangler pages deploy` command manually.
-
-### 5. Secure your API with Cloudflare Access (Zero Trust)
-
-Complete this step **before starting the tunnel**. Porta's proxy lets whoever
-reaches it start agents on your machine. It exposes conversation, command
-approval, file, and raw RPC endpoints, and it asks for an access token only if you
-set one. CORS is not an authentication boundary.
-
-Protect **both** your frontend and your API using Cloudflare Access.
-
-Porta's built-in Edge Proxy securely bridges the two by injecting Machine-to-Machine authentication tokens, completely hiding your backend from the internet.
-
-To set this up, follow these precise steps:
-
-**1. Create Two Separate Applications**
-In your **Cloudflare Zero Trust** dashboard, under **Access > Applications**, you must create **two** distinct applications:
-- **Frontend App**: Protects your Pages deployment (e.g., `https://<YOUR_PAGES_DOMAIN>`). Configure this with standard user login policies (e.g., email OTP).
-- **Backend API App**: Protects your Tunnel (e.g., `https://<YOUR_API_SUBDOMAIN>`). 
-
-**2. Generate Service Tokens**
-1. Navigate to **Access > Service Auth**.
-2. Create a new Service Token for Porta. This will generate a **Client ID** and **Client Secret**.
-
-**3. Add the Service Auth Policy to the Backend API**
-1. Open the **Backend API App** you created in Step 1.
-2. Go to the **Policies** tab and add a new policy.
-3. Set the action to **Service Auth**.
-4. In the rules, configure it to **Include > Service Token** and select the token you just created.
-
-**4. Configure Cloudflare Pages Environment Variables**
-1. Go to your **Cloudflare Pages** dashboard for `<YOUR_PROJECT_NAME>`.
-2. Under **Settings > Environment variables**, add the following **three** variables to **both Production and Preview** environments:
-   - `PORTA_API_BASE`: Set this to your exact API URL (e.g., `https://<YOUR_API_SUBDOMAIN>`).
-   - `CF_ACCESS_CLIENT_ID`: The Client ID from Step 2.
-   - `CF_ACCESS_CLIENT_SECRET`: The Client Secret from Step 2.
-3. If you use `PORTA_REQUIRE_AUTH`, add your `PORTA_ACCESS_TOKEN` in the same way.
-
-**5. Route Frontend Traffic Through the Proxy**
-By default, the Porta frontend tries to fetch the API directly. To force it to use the secure Edge Proxy:
-1. Confirm your `.env.production` file does **not** define `VITE_API_BASE`.
-2. Without `VITE_API_BASE`, the frontend falls back to root-relative API paths (`/api/*`), routing traffic through the Cloudflare Pages Edge proxy. `PORTA_BASE_PATH` only changes the frontend asset, router, and PWA paths.
-3. Run `pnpm deploy` again.
-
-> **Backwards Compatibility Note:** If `VITE_API_BASE` is defined, the frontend
-> bypasses the Pages Edge proxy and connects directly to the backend. Use this
-> only for local/LAN development or when the backend has its own authentication;
-> never point it at an unprotected public tunnel. It does not work together with
-> `PORTA_REQUIRE_AUTH`, because the browser keeps the token for the frontend's own
-> address. The Edge proxy skips Service Token injection when the
-> `CF_ACCESS_CLIENT_ID` variables are missing.
-
-### 6. Start the proxy + named tunnel
-
-Only start the tunnel after the Backend API Access application and its Service
-Auth policy are active:
+### 6. Start the proxy and named tunnel
 
 ```bash
 pnpm dev:cloud
 ```
 
-This reads `PORTA_TUNNEL_NAME` and `PORTA_CLOUDFLARED_CONFIG` from `.env`, then
-starts the proxy and `cloudflared tunnel run` together.
-
-After the tunnel connects, verify that an unauthenticated request is rejected:
+This starts the proxy and `cloudflared` using `PORTA_TUNNEL_NAME` and
+`PORTA_CLOUDFLARED_CONFIG` from `.env`. Check the configured addresses
+without credentials:
 
 ```bash
+curl -I https://<YOUR_PAGES_DOMAIN>/
+curl -I https://<YOUR_PAGES_DOMAIN>/api/threads
 curl -I https://<YOUR_API_SUBDOMAIN>/api/health
 ```
 
-Expect an Access redirect or a `403` response. A `200` response means the API
-is publicly reachable; stop the tunnel and fix the Access policy before use.
+For the policies above, expect an Access login redirect or denial, not a
+successful response. If a route unexpectedly returns `200`, stop the tunnel
+and check the policy for that hostname and path. The proxy can return a
+minimal health response without a Porta token, so health alone does not
+establish whether the rest of the API is protected. Finally, sign in on your
+own device and check that the sidebar loads and live updates work.
 
 ## Contributing
 

@@ -14,6 +14,7 @@ import { knowsToken } from "../access.js";
 import { HubError, invalid } from "../hub/errors.js";
 import { ParseError, type Parser } from "../parse.js";
 
+const MAX_BODY_BYTES = 1024 * 1024;
 /** Five pictures and the longest text, as JSON. */
 const MAX_MESSAGE_BYTES = 5 * 1024 * 1024;
 
@@ -69,12 +70,16 @@ export function guardChanges(
   };
 }
 
+const limitTo = (maxSize: number): MiddlewareHandler =>
+  bodyLimit({
+    maxSize,
+    onError: (c) =>
+      c.json({ error: "The request is too large.", code: "invalid" }, 413),
+  });
+
+export const limitBody = limitTo(MAX_BODY_BYTES);
 /** For requests that can carry a message. */
-export const limitMessage: MiddlewareHandler = bodyLimit({
-  maxSize: MAX_MESSAGE_BYTES,
-  onError: (c) =>
-    c.json({ error: "The request is too large.", code: "invalid" }, 413),
-});
+export const limitMessage = limitTo(MAX_MESSAGE_BYTES);
 
 export async function readBody<T>(c: Context, parse: Parser<T>): Promise<T> {
   let body: unknown;

@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import type { ProjectRef } from "../../contract/index.js";
-import { getPrimaryWorkspaceUri } from "../../metadata.js";
+import { KNOWN_APP_DATA_DIRS, getPrimaryWorkspaceUri } from "../../metadata.js";
 import {
   discovery,
   normalizeWorkspaceId,
@@ -36,7 +36,7 @@ import {
   isLoading,
   loadFromDisk,
 } from "./disk.js";
-import { NOT_RUNNING, noAnswer, sessionGone } from "./errors.js";
+import { NOT_RUNNING, appClosed, noAnswer, sessionGone } from "./errors.js";
 import { projectFromUri } from "./folders.js";
 import type { NativeStep } from "./steps.js";
 import { readStepPage } from "./transcript.js";
@@ -141,7 +141,9 @@ async function loadRecent(
  * What the Language Servers have in memory, by conversation ID. Several can
  * know the same conversation, and the one with the most steps is up to date.
  */
-async function fetchLoaded(isRetry = false): Promise<Map<string, Loaded>> {
+export async function fetchLoaded(
+  isRetry = false,
+): Promise<Map<string, Loaded>> {
   const instances = await discovery.getInstances();
   if (instances.length === 0) {
     throw new AdapterError("agent_unavailable", NOT_RUNNING);
@@ -183,6 +185,21 @@ async function fetchLoaded(isRetry = false): Promise<Map<string, Loaded>> {
     return fetchLoaded(true);
   }
   return merged;
+}
+
+/** Undefined when no Language Server has the conversation in memory. */
+export async function findSummary(
+  id: string,
+): Promise<AdapterSession | undefined> {
+  const loaded = (await fetchLoaded()).get(id);
+  return loaded && toSession(id, loaded.summary);
+}
+
+/** The conversations in which an agent is at work right now. */
+export async function findRunning(): Promise<string[]> {
+  return [...(await fetchLoaded())].flatMap(([id, { summary }]) =>
+    summary.status === RUN_STATUS.RUNNING ? [id] : [],
+  );
 }
 
 /** Without a title and without steps, there is nothing to recognize or continue. */
@@ -264,6 +281,7 @@ export async function readSession(
     },
     turns: limitImages(turns, withImages),
     truncated: all.length > limit,
+    ...(isAtWork ? { isInUse: true } : {}),
     revision,
   };
 }
@@ -296,7 +314,17 @@ async function loadConversation(
   const loaded = (await fetchLoaded()).get(id);
   if (loaded) return loaded;
   if (trajectory?.numTotalSteps) return { summary: {} };
-  throw sessionGone();
+  throw (await isInClosedApp(id)) ? appClosed() : sessionGone();
+}
+
+/** Antigravity and Antigravity IDE cannot read each other's conversations. */
+async function isInClosedApp(id: string): Promise<boolean> {
+  const instances = await discovery.getInstances();
+  const running = new Set(instances.map(({ appDataDir }) => appDataDir));
+  const closed = KNOWN_APP_DATA_DIRS.filter((app) => !running.has(app));
+  // Without a name, the running one can be any of them.
+  if (running.has(undefined) || closed.length === 0) return false;
+  return (await findOnDisk(closed)).some((one) => one.id === id);
 }
 
 /** The steps from `start` up to `end`, or fewer when some were undone. */

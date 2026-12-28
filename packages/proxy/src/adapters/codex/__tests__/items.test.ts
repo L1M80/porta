@@ -50,7 +50,7 @@ describe("a command", () => {
     const shown = item.kind === "command" ? item.output! : "";
     expect(shown.length).toBeLessThan(20_100);
     expect(shown).toMatch(
-      /^first[^]*\n… 30,009 characters left out …\n[^]*last$/,
+      /^first[^]*\n\[Porta left out 30,009 characters\]\n[^]*last$/,
     );
   });
 });
@@ -116,8 +116,8 @@ describe("a file change", () => {
     const lines = item.kind === "file_change" ? item.diff! : [];
     expect(lines).toHaveLength(199);
     expect(lines.at(-1)).toEqual({
-      type: "context",
-      text: "… 102 lines left out …",
+      type: "hunk",
+      text: " Porta left out 102 lines",
     });
   });
 });
@@ -145,7 +145,7 @@ describe("other work", () => {
       {
         kind: "tool",
         category: "web",
-        summary: "Searched the web for `node ws limits`",
+        summary: "Searched the web for `` node `ws` limits ``",
         status: "done",
       },
     ],

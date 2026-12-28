@@ -57,29 +57,6 @@ export function fromSnapshot(snapshot: ThreadSnapshot): ThreadState {
   };
 }
 
-/**
- * A snapshot has only the newest messages. The older ones that are here stay,
- * unless others are missing in between.
- */
-export function refresh(
-  known: ThreadState | null,
-  snapshot: ThreadSnapshot,
-): ThreadState {
-  const next = fromSnapshot(snapshot);
-  const first = next.messages[0]?.id;
-  const overlap = known?.messages.findIndex(({ id }) => id === first) ?? -1;
-  if (!known || overlap < 0) return next;
-  return addOlderPage(next, {
-    messages: known.messages.slice(0, overlap),
-    hasMoreMessages: known.hasMoreMessages,
-    // Whatever is still going on is in the snapshot.
-    runs: Object.values(known.runs).filter((run) => !isUnfinished(run)),
-    approvals: Object.values(known.approvals).filter(
-      ({ status }) => status !== "pending",
-    ),
-  });
-}
-
 export function addOlderPage(
   state: ThreadState,
   page: MessagesPage,
@@ -146,6 +123,8 @@ function applyEvent(state: ThreadState, event: ThreadEvent): ThreadState {
       );
       return { ...state, thread: { ...thread, participants } };
     }
+    case "discussion.saved":
+      return { ...state, thread: { ...thread, discussion: event.discussion } };
     case "message.saved":
       return { ...state, messages: saveMessage(state, event.message) };
     case "messages.shared": {
