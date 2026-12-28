@@ -14,6 +14,8 @@ interface Props {
   busy: boolean;
   /** Agents that Porta cannot tell to ask before they change something. */
   withoutLevels: string[];
+  /** Agents that review their own actions in this discussion. */
+  autoReviewers: string[];
   /** Antigravity is there. It does not report its tokens. */
   hasAntigravity: boolean;
   onSubmit: (settings: DiscussionSettings) => void;
@@ -26,6 +28,7 @@ export function DiscussionForm({
   action,
   busy,
   withoutLevels,
+  autoReviewers,
   hasAntigravity,
   onSubmit,
   onCancel,
@@ -116,8 +119,12 @@ export function DiscussionForm({
         </span>
       )}
       <span className="hint">
-        When they answer each other, agents ask you before they change files,
-        unless their own settings allow it.{" "}
+        {autoReviewers.length > 0 && (
+          <>Automatic review: {joinNames(autoReviewers)}. </>
+        )}
+        Agents set to Auto or Approve for me in Participants and settings can
+        act without asking you when they reply to each other or join in. Other
+        levels, including Full access, do not carry over.{" "}
         {withoutLevels.length > 0 && warningOf(withoutLevels)}
       </span>
       <div className="modal-actions">

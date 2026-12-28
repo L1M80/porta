@@ -23,6 +23,8 @@ interface Props {
   listeners: string[];
   /** Agents that Porta cannot tell to ask before they change something. */
   withoutLevels: string[];
+  /** Agents that review their own actions in this discussion. */
+  autoReviewers: string[];
   /** Antigravity is there. It does not report its tokens. */
   hasAntigravity: boolean;
 }
@@ -36,6 +38,7 @@ export function DiscussionBar({
   belowMinimum,
   listeners,
   withoutLevels,
+  autoReviewers,
   hasAntigravity,
 }: Props) {
   const [choosing, setChoosing] = useState(false);
@@ -67,6 +70,7 @@ export function DiscussionBar({
           action={isRunning ? "Save" : "Start"}
           busy={busy}
           withoutLevels={withoutLevels}
+          autoReviewers={autoReviewers}
           hasAntigravity={hasAntigravity}
           onSubmit={(settings) =>
             void act({ action: isRunning ? "change" : "start", ...settings })

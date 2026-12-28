@@ -133,6 +133,12 @@ change that in a thread. There are two ways:
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
   number that you set, nobody speaks.
 
+To let an agent review its own actions during a discussion, open **Participants
+and settings** and choose **Auto** for Claude Code or **Approve for me** for
+Codex. This works in both kinds of discussion, including when an agent joins in on
+its own. The setting applies from the agent's next turn. You do not have to stop
+the discussion. [See what the agent can do](#permissions).
+
 You also set the limits:
 
 - **Turns**: how many answers the agents may give without you, from 1 to 50.
@@ -200,11 +206,17 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 [Cloudflare Access](../README.md#remote-access-with-cloudflare).
 
 A request appears on all your devices, apart from the messages. Only you can
-answer it. Nothing that an agent writes counts as permission. When Codex or Claude
-Code answers another agent, or joins in by itself, it always has the level **Read
-Only** or **Manual**, whatever you have chosen. A message of yours that any agent can
-answer is different: whoever answers it has the level you have chosen, unless another
-agent has said something since.
+answer it. Nothing that an agent writes counts as permission.
+
+When Codex or Claude Code answers another agent or joins in by itself, it can use
+**Approve for me** or **Auto** if you chose that level for it. It can then make
+changes within your request without asking you first. It can still refuse an
+action or ask you to decide. No other level carries over: even with **Full
+access**, the agent switches to **Read Only** or **Manual** for these turns.
+Giving a number to speak always uses **Read Only** or **Manual**.
+
+A message of yours that any agent can answer is different: whoever answers it
+has the level you have chosen, unless another agent has said something since.
 
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.

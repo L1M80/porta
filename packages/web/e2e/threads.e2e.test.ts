@@ -311,6 +311,60 @@ describe("a shared thread", () => {
     ]);
   });
 
+  it("uses Auto for discussion replies but not for bids", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        access: "edit",
+      })),
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Let them discuss");
+    await phone.click('[aria-label="Participants and settings"]');
+    await phone.waitFor(
+      `document.querySelectorAll('dialog .agent-settings').length === 2`,
+    );
+    await phone.select("Access", "Approve for me", "dialog .agent-settings");
+    await phone.waitFor(
+      `document.querySelector('dialog [aria-label="Access"]')?.textContent.includes("Approve for me")`,
+    );
+    await phone.select(
+      "Access",
+      "Auto",
+      "dialog .agent-settings + .agent-settings",
+    );
+    await phone.waitFor(
+      `document.querySelectorAll('dialog [aria-label="Access"]')[1]?.textContent.includes("Auto")`,
+    );
+    await phone.clickText("dialog button", "Close");
+    await phone.clickText(".discussion-bar button", "Let them discuss");
+    await phone.waitForText("Automatic review: Codex and Claude Code.");
+    await phone.clickText(
+      ".discussion-bar label",
+      "also join in by themselves",
+    );
+    await phone.tap('.discussion-form button[type="submit"]');
+    await phone.waitForText("Whoever wants to");
+    await send(phone, "@codex Is the cache tested?");
+    await phone.waitForText("It has no limit.");
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const { runs } = (await response.json()) as ThreadSnapshot;
+    const claude = thread.participants.find(
+      ({ agent }) => agent?.adapterId === "claude-code",
+    )!;
+    expect(
+      runs.filter(({ participantId }) => participantId === claude.id),
+    ).toMatchObject([
+      { access: "ask", automatic: true, bid: { confidence: 0.9 } },
+      { access: "auto", automatic: true },
+    ]);
+  });
+
   it("does not approve two requests by double tapping the same spot", async () => {
     const agent = {
       environmentId: "local",

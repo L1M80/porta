@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { discussionAccess } from "../../../../proxy/src/access-options.js";
 import { isInThread, threadOutbox } from "../../api/outboxes";
 import { threadsApi } from "../../api/threads";
 import type {
@@ -177,10 +178,15 @@ export function ThreadView({
     ids.length === 0 && suggested.length === 0 ? undefined : ids;
   const isReading =
     working.length > 0 && working.every((run) => isReadingAlong(state, run));
-  const withoutLevels = agents.filter(({ agent }) => {
+  const withoutLevels: string[] = [];
+  const autoReviewers: string[] = [];
+  for (const { agent, name } of agents) {
     const found = findAgent(directory.environments, agent!);
-    return found?.agent.capabilities.accessLevels.length === 0;
-  });
+    const levels = found?.agent.capabilities.accessLevels;
+    if (levels?.length === 0) withoutLevels.push(name);
+    if (discussionAccess(agent!.access, levels) === "auto")
+      autoReviewers.push(name);
+  }
   const question = working.length === 0 ? openQuestion(state) : undefined;
 
   const stateOf = (agent: Participant) => {
@@ -299,7 +305,8 @@ export function ThreadView({
                     ? working.map(({ participantId }) => nameOf(participantId))
                     : []
                 }
-                withoutLevels={withoutLevels.map(({ name }) => name)}
+                withoutLevels={withoutLevels}
+                autoReviewers={autoReviewers}
                 hasAntigravity={agents.some(
                   ({ agent }) =>
                     agent!.adapterId === LOCAL_ANTIGRAVITY.adapterId,

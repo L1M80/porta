@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Agents can answer each other when you allow it, up to a limit of turns and
   tokens. If you like, they also join in without being asked. You can change the
   limits, pause or stop them at any time. (#156)
+- An agent set to **Auto** (Claude Code) or **Approve for me** (Codex) can
+  review its own actions when it answers another agent or joins a discussion.
+  Other levels, including **Full access**, do not carry over. (#156)
 - Agents that could join in first say how much they want to speak,
   from 0 to 1, and the highest number goes first. The thread shows the numbers
   below the message. You set how high a number has to be. What you write is for any

@@ -387,24 +387,27 @@ describe("a prompt that nobody asked for", () => {
   const optionsOf = (recorder: RunRecorder) =>
     recorder.of("approval").at(-1)!.request.options;
 
-  it("only goes to the other window when the human allows it", async () => {
-    await codex.window(sessionId);
-    const { run, recorder } = ask({ unasked: true });
-    const { id, title } = await recorder.approval();
-    expect(title).toBe("Let Codex answer in its other window?");
-    expect(optionsOf(recorder).map(({ label }) => label)).toEqual([
-      "Deny",
-      "Allow Once",
-      "Allow This Session",
-    ]);
-    await run.respond(id, { optionId: "deny" });
-    expect(await recorder.result()).toEqual({
-      status: "canceled",
-      text: "",
-      notice: "You did not let Codex answer in its other window.",
-    });
-    expect(codex.sent("thread/queue/add")).toEqual([]);
-  });
+  it.each(["ask", "auto"] as const)(
+    "only goes to the other window with the human's permission (%s)",
+    async (access) => {
+      await codex.window(sessionId);
+      const { run, recorder } = ask({ unasked: true, access });
+      const { id, title } = await recorder.approval();
+      expect(title).toBe("Let Codex answer in its other window?");
+      expect(optionsOf(recorder).map(({ label }) => label)).toEqual([
+        "Deny",
+        "Allow Once",
+        "Allow This Session",
+      ]);
+      await run.respond(id, { optionId: "deny" });
+      expect(await recorder.result()).toEqual({
+        status: "canceled",
+        text: "",
+        notice: "You did not let Codex answer in its other window.",
+      });
+      expect(codex.sent("thread/queue/add")).toEqual([]);
+    },
+  );
 
   it("needs that every time, unless it is allowed for the session", async () => {
     await codex.window(sessionId);
