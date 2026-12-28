@@ -20,6 +20,8 @@ interface Props {
   onDelete: (id: string) => void;
   onSettings: () => void;
   loading: boolean;
+  /** Why the list could not be loaded. */
+  error: string | null;
   connected: boolean;
   isOpen: boolean;
   onToggle: () => void;
@@ -111,6 +113,7 @@ export function Sidebar({
   onDelete,
   onSettings,
   loading,
+  error,
   connected,
   isOpen,
   onToggle,
@@ -400,6 +403,10 @@ export function Sidebar({
           >
             <div className="loading-spinner" />
           </div>
+        ) : error && conversations.length === 0 ? (
+          <p className="sidebar-empty" role="alert">
+            {error}
+          </p>
         ) : (
           groups.map((group) => {
             const totalCount = group.conversations.length;

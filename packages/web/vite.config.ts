@@ -1,7 +1,19 @@
+import { existsSync } from "node:fs";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, loadEnv } from "vite";
+import {
+  defineConfig,
+  loadEnv,
+  type Plugin,
+  type PreviewServer,
+  type ProxyOptions,
+  type ViteDevServer,
+} from "vite";
 import react from "@vitejs/plugin-react-swc";
 import { VitePWA } from "vite-plugin-pwa";
+import { getRequiredToken } from "../proxy/src/access.ts";
+import { getAllowedOrigins } from "../proxy/src/origins.ts";
 import { normalizeBasePath } from "./src/basePath.shared";
 import { accessGate } from "./vite-access-gate";
 
@@ -11,6 +23,41 @@ function toHttpOrigin(host: string, port: string) {
   const normalizedHost =
     host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return `http://${normalizedHost}:${port}`;
+}
+
+/** Porta has to know under which address the browser has opened the web app. */
+const passOnHost: ProxyOptions["configure"] = (proxy) => {
+  const passOn = (proxied: ClientRequest, { headers }: IncomingMessage) => {
+    // A server in front of this one can have said it already.
+    if (!headers["x-forwarded-host"] && headers.host)
+      proxied.setHeader("X-Forwarded-Host", headers.host);
+  };
+  proxy.on("proxyReq", passOn);
+  proxy.on("proxyReqWs", passOn);
+};
+
+/**
+ * Always sends the whole page. The answer "304 Not Modified" has none of the
+ * headers below, and the browser would go on with those of an earlier start.
+ */
+function freshPage(): Plugin {
+  const configureServer = ({ middlewares }: ViteDevServer | PreviewServer) => {
+    middlewares.use(({ headers }, _res, next) => {
+      if (headers.accept?.includes("text/html")) delete headers["if-none-match"];
+      next();
+    });
+  };
+  return {
+    name: "porta-fresh-page",
+    configureServer,
+    configurePreviewServer(server) {
+      // Vite says so itself, but not to a plugin with this hook.
+      const { root, build } = server.config;
+      if (!existsSync(resolve(root, build.outDir)))
+        throw new Error('The web app is not built yet. Run "pnpm build" first.');
+      configureServer(server);
+    },
+  };
 }
 
 // https://vite.dev/config/
@@ -32,20 +79,17 @@ export default defineConfig(({ mode }) => {
   // Access gate: when PORTA_REQUIRE_AUTH is set, every request (page, /api, WebSocket)
   // must carry a valid PORTA_ACCESS_TOKEN. Essential when the dev server is exposed
   // publicly via a tunnel. Fail-closed: enabled but no token => everything denied.
-  const requireAuthRaw = (
-    env.PORTA_REQUIRE_AUTH || process.env.PORTA_REQUIRE_AUTH || ""
-  ).trim();
-  const requireAuth = /^(1|true|yes|on)$/i.test(requireAuthRaw);
-  if (
-    requireAuthRaw &&
-    !requireAuth &&
-    !/^(0|false|no|off)$/i.test(requireAuthRaw)
-  ) {
-    throw new Error(
-      "PORTA_REQUIRE_AUTH must be one of 1/true/yes/on or 0/false/no/off.",
-    );
-  }
-  const accessToken = env.PORTA_ACCESS_TOKEN || process.env.PORTA_ACCESS_TOKEN || "";
+  const accessToken = getRequiredToken({
+    PORTA_REQUIRE_AUTH: env.PORTA_REQUIRE_AUTH || process.env.PORTA_REQUIRE_AUTH,
+    PORTA_ACCESS_TOKEN: env.PORTA_ACCESS_TOKEN || process.env.PORTA_ACCESS_TOKEN,
+  });
+
+  // Any other website could show Porta in an invisible frame on top of its own
+  // buttons, and the user would click in Porta without knowing.
+  const framedBy = ["'self'", ...getAllowedOrigins(env)]
+    // The policy knows a page from the disk only by its scheme.
+    .map((origin) => origin.replace(/^file:.*/i, "file:"))
+    .join(" ");
 
   return {
     base: basePath,
@@ -54,7 +98,8 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       // Must be first so it gates requests before any other middleware.
-      accessGate({ enabled: requireAuth, token: accessToken }),
+      accessGate({ enabled: accessToken !== undefined, token: accessToken ?? "" }),
+      freshPage(),
       react(),
       VitePWA({
         registerType: "autoUpdate",
@@ -82,12 +127,16 @@ export default defineConfig(({ mode }) => {
       // A tunnel and its watchdog target one fixed origin port. Do not silently
       // move Vite to the next port if that origin is already occupied.
       strictPort: true,
+      // Vite would let the pages on every other port of this machine read along.
+      cors: false,
+      headers: { "Content-Security-Policy": `frame-ancestors ${framedBy}` },
       ...(allowedHosts !== undefined ? { allowedHosts } : {}),
       proxy: {
         "/api": {
           target: toHttpOrigin(proxyHost, proxyPort),
           changeOrigin: true,
           ws: true,
+          configure: passOnHost,
           headers: {
             ...(env.CF_ACCESS_CLIENT_ID ? { "CF-Access-Client-Id": env.CF_ACCESS_CLIENT_ID } : {}),
             ...(env.CF_ACCESS_CLIENT_SECRET ? { "CF-Access-Client-Secret": env.CF_ACCESS_CLIENT_SECRET } : {}),
@@ -95,6 +144,7 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    // `cors`, `headers` and `proxy` are the same as for `server`.
     preview: {
       host: env.PORTA_HOST || process.env.PORTA_HOST || "127.0.0.1",
       port: Number(env.PORTA_WEB_PORT || process.env.PORTA_WEB_PORT || 5173),

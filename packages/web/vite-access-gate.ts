@@ -1,15 +1,17 @@
-import type { Plugin } from "vite";
-import { timingSafeEqual } from "node:crypto";
+import type { Plugin, PreviewServer, ViteDevServer } from "vite";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
+import { ACCESS_COOKIE, knowsToken } from "../proxy/src/access.ts";
 
 /**
- * Cookie-based access gate for the Porta dev server.
+ * Cookie-based access gate for the server of the web app, in development
+ * ("vite") as well as for the built app ("vite preview").
  *
  * When enabled, EVERY request (page, /api, and WebSocket upgrades) must present a
  * valid access token — otherwise it is rejected. This is the first line of defence
  * for a Porta instance exposed to the public internet via a tunnel. It is designed
  * to compose with Cloudflare Access (edge auth); it is not a replacement for it.
+ * The proxy asks for the same token, because it has a port of its own.
  *
  * Flow for the legitimate user (once):
  *   1. Visit https://<host>/?access_token=<TOKEN>
@@ -21,54 +23,23 @@ import type { Duplex } from "node:stream";
  * Fail-closed: if `enabled` is true but no token is configured, everything is denied.
  */
 
-const COOKIE_NAME = "porta_access";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
+/** An IP address, a single word, or an ending that no public website has. */
+const PRIVATE_HOST =
+  /^(\d+(\.\d+){3}|\[.+\]|[^.:]+|.+\.(local|internal|lan|home\.arpa|ts\.net))(:\d+)?$/i;
 
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ab.length !== bb.length) return false;
-  return timingSafeEqual(ab, bb);
-}
-
-function readCookie(header: string | undefined, name: string): string | null {
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === name) {
-      try {
-        return decodeURIComponent(part.slice(eq + 1).trim());
-      } catch {
-        // A cookie is untrusted input. Invalid percent-encoding must fail closed
-        // instead of escaping the HTTP middleware or WebSocket upgrade handler.
-        return null;
-      }
-    }
-  }
-  return null;
-}
-
-function tokenFromQuery(url: string | undefined): string | null {
-  if (!url) return null;
-  const q = url.indexOf("?");
-  if (q < 0) return null;
-  const params = new URLSearchParams(url.slice(q + 1));
-  return params.get("access_token");
-}
-
-function isAuthorized(req: IncomingMessage, token: string): boolean {
-  if (!token) return false;
-  const cookie = readCookie(req.headers.cookie, COOKIE_NAME);
-  if (cookie && safeEqual(cookie, token)) return true;
-  const q = tokenFromQuery(req.url);
-  return !!q && safeEqual(q, token);
+/**
+ * Whether the browser asks this server itself, without a tunnel in between. It
+ * speaks plain HTTP, and over that a browser does not keep a `Secure` cookie.
+ */
+function isDirect({ headers }: IncomingMessage): boolean {
+  return !headers["x-forwarded-proto"] && PRIVATE_HOST.test(headers.host ?? "");
 }
 
 export function accessGate(opts: { enabled: boolean; token: string }): Plugin {
-  return {
+  const gate = {
     name: "porta-access-gate",
-    configureServer(server) {
+    configureServer(server: ViteDevServer | PreviewServer) {
       if (!opts.enabled) return; // local dev with no gate configured
 
       // --- HTTP (page + /api) ---
@@ -81,17 +52,16 @@ export function accessGate(opts: { enabled: boolean; token: string }): Plugin {
           return;
         }
 
-        const cookieVal = readCookie(req.headers.cookie, COOKIE_NAME);
-        if (cookieVal && safeEqual(cookieVal, opts.token)) return next();
+        if (knowsToken(opts.token, { headers: req.headers })) return next();
 
         // Bootstrap: a valid ?access_token= sets the cookie and redirects to a clean URL.
-        const q = tokenFromQuery(req.url);
-        if (q && safeEqual(q, opts.token)) {
+        if (knowsToken(opts.token, { url: req.url })) {
           const path = (req.url ?? "/").split("?")[0] || "/";
+          const secure = isDirect(req) ? "" : " Secure;";
           res.statusCode = 302;
           res.setHeader(
             "Set-Cookie",
-            `${COOKIE_NAME}=${encodeURIComponent(opts.token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}`,
+            `${ACCESS_COOKIE}=${encodeURIComponent(opts.token)}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}`,
           );
           res.setHeader("Location", path);
           res.end();
@@ -123,7 +93,7 @@ export function accessGate(opts: { enabled: boolean; token: string }): Plugin {
           if (eventName === "upgrade") {
             const req = args[0] as IncomingMessage;
             const socket = args[1] as Duplex;
-            if (!isAuthorized(req, opts.token)) {
+            if (!knowsToken(opts.token, req)) {
               socket.write(
                 "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n",
               );
@@ -144,4 +114,5 @@ export function accessGate(opts: { enabled: boolean; token: string }): Plugin {
       }
     },
   };
+  return { ...gate, configurePreviewServer: gate.configureServer };
 }

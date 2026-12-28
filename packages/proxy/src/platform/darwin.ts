@@ -1,4 +1,10 @@
-import { hasAliveSignal, parseLsofPorts, parsePsCandidates, runCommand } from "./shared.js";
+import {
+  hasAliveSignal,
+  isAntigravityExecutable,
+  parseLsofPorts,
+  parsePsCandidates,
+  runCommand,
+} from "./shared.js";
 import type { PlatformAdapter } from "./types.js";
 
 export const darwinAdapter: PlatformAdapter = {
@@ -9,7 +15,7 @@ export const darwinAdapter: PlatformAdapter = {
 
     try {
       const comm = await runCommand("ps", ["-p", String(pid), "-o", "comm="]);
-      return comm.includes("language_server");
+      return comm.includes("language_server") || isAntigravityExecutable(comm);
     } catch {
       return false;
     }

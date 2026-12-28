@@ -159,6 +159,10 @@ export function registerFileRoutes(app: Hono): void {
       headers: {
         "Content-Type": mimeType,
         "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+        // An SVG opened as a page could run scripts with access to Porta's API.
+        "Content-Security-Policy":
+          "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
       },
     });
   });

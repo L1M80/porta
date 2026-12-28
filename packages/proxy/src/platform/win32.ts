@@ -1,5 +1,5 @@
 import {
-  isLanguageServerExecutable,
+  isAntigravityExecutable,
   parseNetstatPorts,
   parseWin32ProcessCandidates,
   runCommand,
@@ -28,7 +28,7 @@ export const win32Adapter: PlatformAdapter = {
         | { Name?: string | null }[]
         | null;
       const record = Array.isArray(parsed) ? parsed[0] : parsed;
-      return typeof record?.Name === "string" && isLanguageServerExecutable(record.Name);
+      return typeof record?.Name === "string" && isAntigravityExecutable(record.Name);
     } catch {
       return false;
     }

@@ -20,10 +20,8 @@
 
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
-import type { Duplex } from "node:stream";
 import { rpcForConversation, getStepCount } from "./routing.js";
 import { messageTracker } from "./message-tracker.js";
-import { getAllowedOrigins, isAllowedOrigin, type AllowedOrigin } from "./origins.js";
 import {
   oversizedStepOffset,
   isRecoverableStepError,
@@ -31,6 +29,7 @@ import {
   placeholderStep,
 } from "./step-recovery.js";
 import { conversationSignals } from "./signals.js";
+import type { UpgradeHandler } from "./upgrade.js";
 
 /** Active polling interval (ms). */
 const ACTIVE_INTERVAL = 200;
@@ -127,73 +126,40 @@ export function buildRecoverableStepDelta(
   };
 }
 
-export type UpgradeValidationResult =
-  | { ok: true; cascadeId: string; targetApp?: string }
-  | { ok: false; code: "not_found" | "forbidden_origin" };
-
-export function isWebSocketOriginAllowed(
-  origin: string | undefined,
-  allowedOrigins: AllowedOrigin[] = getAllowedOrigins(),
-): boolean {
-  // Browsers always send Origin for WS. Allowing missing Origin keeps
-  // non-browser local clients working while blocking browser cross-origin use.
-  return !origin || isAllowedOrigin(origin, allowedOrigins);
+interface ConversationRequest {
+  cascadeId: string;
+  targetApp?: string;
 }
 
-export function validateWebSocketUpgrade(
-  reqUrl: string | undefined,
-  origin: string | undefined,
-  port: number,
-  allowedOrigins: AllowedOrigin[] = getAllowedOrigins(),
-  headers?: Record<string, string | string[] | undefined>,
-): UpgradeValidationResult {
-  const url = new URL(reqUrl ?? "", `http://localhost:${port}`);
+/** Undefined when the request is for something else. */
+export function readConversationRequest({
+  url: target = "",
+  headers,
+}: Pick<IncomingMessage, "url" | "headers">): ConversationRequest | undefined {
+  const url = new URL(target, "http://localhost");
   const match = url.pathname.match(/^\/api\/conversations\/([^/]+)\/ws$/);
-  if (!match) {
-    return { ok: false, code: "not_found" };
-  }
-  if (!isWebSocketOriginAllowed(origin, allowedOrigins)) {
-    return { ok: false, code: "forbidden_origin" };
-  }
+  if (!match) return undefined;
 
   const targetAppParam = url.searchParams.get("targetApp");
-  const targetAppHeader = Array.isArray(headers?.["x-porta-target-app"])
-    ? headers?.["x-porta-target-app"][0]
-    : headers?.["x-porta-target-app"];
+  const targetAppHeader = Array.isArray(headers["x-porta-target-app"])
+    ? headers["x-porta-target-app"][0]
+    : headers["x-porta-target-app"];
   const targetApp = targetAppParam || targetAppHeader || undefined;
 
-  return { ok: true, cascadeId: match[1], targetApp };
+  return { cascadeId: match[1], targetApp };
 }
 
-export function setupWebSocket(
-  server: { on: Function },
-  port: number,
-  allowedOrigins: AllowedOrigin[] = getAllowedOrigins(),
-): void {
+export function createConversationSocket(): UpgradeHandler {
   const wss = new WebSocketServer({ noServer: true });
 
-  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const upgrade = validateWebSocketUpgrade(
-      req.url,
-      req.headers.origin,
-      port,
-      allowedOrigins,
-      req.headers,
-    );
-
-    if (!upgrade.ok) {
-      if (upgrade.code === "forbidden_origin") {
-        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-      } else {
-        socket.destroy();
-      }
-      return;
-    }
-
+  const handleUpgrade: UpgradeHandler = (req, socket, head) => {
+    const request = readConversationRequest(req);
+    if (!request) return false;
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit("connection", ws, req, upgrade.cascadeId, upgrade.targetApp);
+      wss.emit("connection", ws, req, request.cascadeId, request.targetApp);
     });
-  });
+    return true;
+  };
 
   wss.on(
     "connection",
@@ -596,4 +562,6 @@ export function setupWebSocket(
       onConnect();
     },
   );
+
+  return handleUpgrade;
 }

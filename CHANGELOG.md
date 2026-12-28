@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
+### Changed
+
+- The LAN guide now distinguishes the web UI (3070) from the proxy (3170)
+  and enables the shared access token before starting either. Thanks to
+  @johnjheejin for clarifying the ports and startup command. (#155)
+- The remote access guide describes where data goes, the separate login and
+  API policies and how to check them.
+- Requests that change something need the content type `application/json`. This
+  matters only if you use the API with your own scripts.
+- Warnings and errors of the proxy also appear in the terminal, not only in
+  `logs/proxy.log`.
+
+### Fixed
+
+- The installed app keeps the top of the screen clear on iOS 26 and later.
+  Remove and re-add an older home-screen installation to get the change. (#166)
+- Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
+  its conversations of every project.
+- On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
+  the name of its program (`agy`).
+- A malformed WebSocket request, or a client that disconnects while its request
+  is refused, no longer stops the proxy.
+- Live updates work at every address where you open the web app. You need
+  `PORTA_CORS_ORIGINS` only if a server in front of Porta hides that address, or
+  for a name of your own over plain HTTP, such as `http://porta.lan`.
+- When the conversations cannot be loaded, the empty sidebar says why.
+
+### Security
+
+- Updated Hono, its Node adapter, ws, React Router and affected build and
+  test dependencies. (#181)
+- With `PORTA_REQUIRE_AUTH`, Porta asks for the access token on `PORTA_PORT` as
+  well, not only in front of the web app. If you use it, add
+  `PORTA_ACCESS_TOKEN` to your Cloudflare Pages project, and send it in your own
+  scripts.
+- The built web app (`scripts/start-prod.mjs`) asks for the access token as well.
+  Until now, `PORTA_REQUIRE_AUTH` had no effect there.
+- The proxy and the Cloudflare Pages function refuse changes that a page of
+  another website makes the browser send. The function also refuses WebSocket
+  connections from there.
+- A page on another port of the same machine counts as another website now. If you
+  set `VITE_API_BASE` and open the web app at another port than `PORTA_WEB_PORT`,
+  add its address to `PORTA_CORS_ORIGINS`.
+- If you open the web app over plain HTTP under a name of your own, or through a
+  server that hides its address, add that address to `PORTA_CORS_ORIGINS`. Porta
+  needs it for sending as well now, not only for live updates.
+- Other websites cannot show Porta in a frame any more. In an invisible one, they
+  could make you click on something without knowing. To show Porta in a dashboard,
+  add the address of the dashboard to `PORTA_CORS_ORIGINS`, or for Cloudflare Pages
+  to `packages/web/public/_headers`.
+- With its own port, the proxy answers only to IP addresses, `localhost`, the
+  names in `PORTA_ALLOWED_HOSTS`, and the names of `http://` addresses in
+  `PORTA_CORS_ORIGINS`. Otherwise another website could use its name to read your
+  conversations. If `PORTA_HOST` lets other devices in, names like `desktop`,
+  `desktop.local` and `desktop.lan` work as well. Tunnels need no change.
+- A file that is shown as a preview cannot run scripts.
+
 ## [0.16.4] - 2026-12-23
 
 ### Changed
@@ -393,7 +452,8 @@ Initial public release.
 - Remote access via Cloudflare Named Tunnel + Pages + Zero Trust
 - Cross-platform support: Linux (Tier 1), Windows (Tier 2), macOS (Tier 3)
 
-[Unreleased]: https://github.com/L1M80/porta/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/L1M80/porta/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/L1M80/porta/compare/v0.16.4...v0.17.0
 [0.16.4]: https://github.com/L1M80/porta/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/L1M80/porta/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/L1M80/porta/compare/v0.16.1...v0.16.2
