@@ -204,9 +204,37 @@ describe("renderMarkdown", () => {
     expect(result).toContain("what it shows");
   });
 
+  it.each([
+    "/home/me/porta/src/cache.ts:42",
+    "src/cache.ts#L42",
+    "./README.md",
+    "../README.md",
+    "README.md",
+    "?page=2",
+    "#usage",
+    "https:cache.ts",
+    "https:/home/me/cache.ts",
+    "file:///home/me/cache.ts",
+    "vscode://file/home/me/cache.ts",
+  ])("shows only the text of a link to %s", (address) => {
+    const result = renderMarkdown(`See [\`the\` cache](${address}).`);
+    expect(result).toBe("<p>See <code>the</code> cache.</p>\n");
+  });
+
+  it.each([
+    "https://example.com/a?b=1#c",
+    "HTTP://example.com",
+    "//example.com",
+    "mailto:me@example.com",
+  ])("links to %s", (address) => {
+    const result = renderMarkdown(`[there](${address})`);
+    expect(result).toContain(`href="${address}"`);
+    expect(result).toContain(">there</a>");
+  });
+
   it("shows text with a number that stands for no character", () => {
     const result = renderMarkdown(
-      "[a](x&#99999999999;) [b](&#x110000;y) [c](https://example.com)",
+      "[a](//x&#99999999999;) [b](//&#x110000;y) [c](https://example.com)",
     );
     expect(result).toContain(">a</a>");
     expect(result).toContain(">b</a>");

@@ -123,6 +123,37 @@ describe("restarting Porta", () => {
     });
   });
 
+  it("shows an answer in its place in the agent's own session", async () => {
+    const before = await startThread();
+    await before.ask("@codex begin.");
+    const session = codex.sessions.get(sessionOf(before, "codex")!)!;
+    const slow = gate();
+    codex.script = async () => {
+      codex.addTurn(session.id, "And the tests?", "They pass.");
+      await slow.opened;
+      return "Published.";
+    };
+    codex.onStart = () => codex.addTurn(session.id, "Is it ready?", "Yes.");
+    before.post("@codex publish it.");
+    await before.waitFor(() =>
+      expect(before.runs[1].nativeTurnId).toBeDefined(),
+    );
+    before.hub.stop();
+    slow.open();
+    const { hub } = await start();
+    const after = new ThreadUnderTest(hub, before.id);
+    await after.settled();
+    await hub.refresh(after.id);
+    expect(after.transcript.slice(2)).toEqual([
+      "You: @codex publish it.",
+      "You: Is it ready?",
+      "Codex: Yes.",
+      "Codex: Published.",
+      "You: And the tests?",
+      "Codex: They pass.",
+    ]);
+  });
+
   it("picks up the answer the agent finished in the meantime", async () => {
     const before = await startThread();
     const slow = gate();
@@ -189,37 +220,6 @@ describe("restarting Porta", () => {
     await thread.ask("@codex again.");
     expect(codex.started[1].nativeSessionId).toBeUndefined();
     expect(thread.runs[1].status).toBe("completed");
-  });
-
-  it("finds a copy that the agent had only just made", async () => {
-    codex.addSession({ id: "s1", turns: [{ prompt: "Hi", answer: "Hello" }] });
-    const { hub } = await start();
-    const { thread } = await hub.create({
-      agents: [{ ...CODEX, nativeSessionId: "s1" }],
-    });
-    const before = new ThreadUnderTest(hub, thread.id);
-    codex.script = () => {
-      throw new AdapterError("session_busy", "It is open elsewhere.");
-    };
-    await before.ask("Go.");
-    const confirmed = gate();
-    codex.confirm = () => confirmed.opened;
-    codex.script = () => "Finished in the copy.";
-    const [first] = before.runs;
-    const { id } = hub.retryRun(before.id, first.id, true);
-    const copyOf = () => before.runs.find((run) => run.id === id)!;
-    await before.waitFor(() => expect(copyOf().nativeSessionId).toBeDefined());
-    const copy = copyOf().nativeSessionId;
-    expect(copy).not.toBe("s1");
-    expect(sessionOf(before, "codex")).toBe("s1");
-    before.hub.stop();
-    confirmed.open();
-
-    const after = await restart(before);
-    await after.settled();
-    expect(codex.recovered.at(-1)?.nativeSessionId).toBe(copy);
-    expect(after.transcript.at(-1)).toBe("Codex: Finished in the copy.");
-    expect(sessionOf(after, "codex")).toBe(copy);
   });
 
   it("joins a run that is still going, with its open request", async () => {
@@ -310,7 +310,7 @@ describe("restarting Porta", () => {
 
     // Only the human can ask again.
     codex.script = () => "Clean now.";
-    after.hub.retryRun(after.id, after.runs[0].id, false);
+    after.hub.retryRun(after.id, after.runs[0].id);
     await after.settled();
     expect(codex.started).toHaveLength(2);
     expect(after.transcript.at(-1)).toBe("Codex: Clean now.");
@@ -1186,7 +1186,7 @@ describe("losing the connection to one agent", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(remote.started).toEqual([]);
 
-    thread.hub.retryRun(thread.id, thread.runs[0].id, false);
+    thread.hub.retryRun(thread.id, thread.runs[0].id);
     await thread.settled();
     expect(remote.started).toHaveLength(1);
     expect(remote.prompts[0]).toContain("are you there?");
@@ -1220,6 +1220,72 @@ describe("losing the connection to one agent", () => {
     directory.announce("server");
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(thread.snapshot.seq).toBe(seq);
+  });
+
+  it("keeps an answer that comes in just as the human stops the agent", async () => {
+    const { thread, remote, link, directory } = await startWithRemote();
+    const slow = gate();
+    remote.script = async () => {
+      await slow.opened;
+      return "Published.";
+    };
+    thread.post("@claude publish it.");
+    await thread.waitFor(() =>
+      expect(thread.runs[0].nativeTurnId).toBeDefined(),
+    );
+    link.cut();
+    await thread.settled();
+    slow.open();
+    link.restore();
+    // Porta has the answer, and looks at what the agent did before it.
+    const { readSession } = link;
+    const look = gate();
+    const read = vi
+      .spyOn(link, "readSession")
+      .mockImplementation(async (...args) => {
+        await look.opened;
+        return readSession.apply(link, args);
+      });
+    directory.announce("server");
+    await thread.waitFor(() => expect(read).toHaveBeenCalled());
+    await thread.hub.cancelRun(thread.id, thread.runs[0].id);
+    look.open();
+    await thread.settled();
+    expect(thread.runs[0].status).toBe("completed");
+    expect(thread.runs[0].stopRequestedAt).toBeUndefined();
+    expect(thread.transcript.at(-1)).toBe("Claude Code: Published.");
+  });
+
+  it("does not ask again for what the agent has finished after all", async () => {
+    const { thread, remote, link } = await startWithRemote();
+    const slow = gate();
+    remote.script = async () => {
+      await slow.opened;
+      return "Published.";
+    };
+    thread.post("@claude publish it.");
+    await thread.waitFor(() =>
+      expect(thread.runs[0].nativeTurnId).toBeDefined(),
+    );
+    link.cut();
+    await thread.settled();
+    link.restore();
+    const { id } = thread.hub.retryRun(thread.id, thread.runs[0].id);
+    await thread.waitFor(() => expect(thread.runs[0].status).toBe("running"));
+    slow.open();
+    await thread.settled();
+    expect(remote.started).toHaveLength(1);
+    expect(thread.transcript.slice(1)).toEqual(["Claude Code: Published."]);
+    expect(thread.runs[1]).toMatchObject({
+      status: "canceled",
+      notice:
+        "Claude Code has finished this after all, so Porta did not ask again.",
+    });
+
+    // Unless the human wants it nevertheless.
+    thread.hub.retryRun(thread.id, id);
+    await thread.settled();
+    expect(remote.started).toHaveLength(2);
   });
 
   it("finds an answer that the look-up could not get", async () => {
@@ -1403,6 +1469,43 @@ describe("stopping a run", () => {
 });
 
 describe("the data folder", () => {
+  /** As on a computer where Porta runs for the first time. */
+  const startWithoutFolder = async () => {
+    const folder = join(lab.folder, "new");
+    const { hub } = await lab.start({ local: [codex] }, folder);
+    return { hub, folder };
+  };
+
+  it("is made when there is something to save, and not before", async () => {
+    const { hub, folder } = await startWithoutFolder();
+    expect(hub.list()).toEqual([]);
+    expect(hub.search("tests")).toEqual([]);
+    expect(existsSync(folder)).toBe(false);
+
+    const { thread } = await hub.create({ agents: [CODEX] });
+    expect(readdirSync(folder).sort()).toEqual(["server.lock", "threads"]);
+    const { hub: second } = await startWithoutFolder();
+    expect(() => second.list()).toThrow("Another Porta server is using");
+    hub.stop();
+    await vi.waitFor(() => expect(second.list()).toMatchObject([thread]));
+  });
+
+  it("belongs to the first server that saves something in it", async () => {
+    const [{ hub: first }, { hub: second }] = [
+      await startWithoutFolder(),
+      await startWithoutFolder(),
+    ];
+    const { thread } = await first.create({ agents: [CODEX] });
+    await expect(second.create({ agents: [CODEX] })).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("Another Porta server is using"),
+    });
+    first.stop();
+    await vi.waitFor(() => expect(second.list()).toMatchObject([thread]));
+    await second.create({ agents: [CODEX] });
+    expect(second.list()).toHaveLength(2);
+  });
+
   it("belongs to one server at a time", async () => {
     const thread = await startThread();
     const { hub: second } = await start();

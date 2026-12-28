@@ -437,7 +437,7 @@ describe("EnvironmentHost", () => {
     });
 
     it.each([
-      ["more access than there is", { access: "full" }],
+      ["access that Porta does not know", { access: "everything" }],
       ["a prompt that is no text", { prompt: { text: "x" } }],
     ])("does not run an agent with %s", async (_case, wrong) => {
       const { server, agent } = await connect();

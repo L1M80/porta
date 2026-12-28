@@ -4,7 +4,6 @@
 
 import type { Hono } from "hono";
 import { fetchLoaded } from "../adapters/antigravity/sessions.js";
-import { toRunError } from "../adapters/types.js";
 import type { LSInstance } from "../discovery.js";
 import { rpc } from "../routing.js";
 import { getMetadata } from "../metadata.js";
@@ -139,8 +138,8 @@ export function registerSearchRoutes(app: Hono): void {
     let entries: Awaited<ReturnType<typeof fetchLoaded>>;
     try {
       entries = await fetchLoaded();
-    } catch (err) {
-      return c.json({ error: toRunError(err).message }, 500);
+    } catch {
+      return c.json({ error: "Failed to list conversations" }, 500);
     }
 
     console.log(

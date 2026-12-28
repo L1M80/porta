@@ -1,7 +1,10 @@
 /** How a turn of an agent went. */
 
 export type RunErrorCode =
-  /** The session is in use by another client on that machine. */
+  /**
+   * The session is in use by another client on that machine. Porta tries again
+   * by itself, unless nobody has asked the agent.
+   */
   | "session_busy"
   | "session_not_found"
   | "agent_unavailable"
@@ -23,7 +26,10 @@ export interface RunError {
 }
 
 export interface TokenUsage {
-  /** Includes cached input. */
+  /**
+   * Without what comes from the agent's cache. An agent reads its whole session
+   * again for each step, and that costs it very little.
+   */
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;

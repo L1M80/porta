@@ -49,6 +49,7 @@ import { handleRPCError } from "../errors.js";
 import { readableTitle } from "../hub/prompt.js";
 import { runConversationMutation } from "../conversation-mutations.js";
 import { messageTracker } from "../message-tracker.js";
+import type { ChatFollower } from "../push/chat-follower.js";
 
 interface ConversationCandidate {
   id: string;
@@ -101,7 +102,11 @@ function stepRange(c: Context): StepRange {
   };
 }
 
-export function registerConversationRoutes(app: Hono): void {
+/** `follower` hears when a chat has work to do, and when the human ends that. */
+export function registerConversationRoutes(
+  app: Hono,
+  follower?: Pick<ChatFollower, "follow" | "forget">,
+): void {
   app.get("/api/conversations", async (c) => {
     try {
       const projectNameMap = await getProjectNameMap();
@@ -333,6 +338,7 @@ export function registerConversationRoutes(app: Hono): void {
           clientMessageId:
             typeof clientMessageId === "string" ? clientMessageId : undefined,
         });
+        follower?.follow(id);
         return c.json(data);
       });
     } catch (err) {
@@ -345,7 +351,9 @@ export function registerConversationRoutes(app: Hono): void {
   app.post("/api/conversations/:id/stop", async (c) => {
     const id = c.req.param("id");
     try {
-      return c.json(await cancelConversation(id));
+      const data = await cancelConversation(id);
+      follower?.forget(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -363,6 +371,7 @@ export function registerConversationRoutes(app: Hono): void {
           cascadeId: id,
         });
         messageTracker.clearConversation(id);
+        follower?.forget(id);
         return c.json(data);
       });
     } catch (err) {
@@ -379,7 +388,9 @@ export function registerConversationRoutes(app: Hono): void {
         .json()
         .catch(() => null);
       const { approvalId, response } = body ?? {};
-      return c.json(await answerRequest(id, approvalId, response));
+      const data = await answerRequest(id, approvalId, response);
+      follower?.follow(id, approvalId);
+      return c.json(data);
     } catch (err) {
       if (err instanceof InvalidApprovalError) {
         return c.json({ error: err.message }, 400);
@@ -420,7 +431,9 @@ export function registerConversationRoutes(app: Hono): void {
           absolutePathUri,
         },
       };
-      return c.json(await answerInteraction(id, interaction));
+      const data = await answerInteraction(id, interaction);
+      follower?.follow(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -449,7 +462,9 @@ export function registerConversationRoutes(app: Hono): void {
         stepIndex: Number(stepIndex),
         permission: { allow: !!approved },
       };
-      return c.json(await answerInteraction(id, interaction));
+      const data = await answerInteraction(id, interaction);
+      follower?.follow(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -478,7 +493,9 @@ export function registerConversationRoutes(app: Hono): void {
           cancelled: !!cancelled,
         },
       };
-      return c.json(await answerInteraction(id, interaction));
+      const data = await answerInteraction(id, interaction);
+      follower?.follow(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -491,7 +508,9 @@ export function registerConversationRoutes(app: Hono): void {
     try {
       return await runConversationMutation(id, async () => {
         const { stepIndex } = await c.req.json();
-        return c.json(await revertTo(id, stepIndex));
+        const data = await revertTo(id, stepIndex);
+        follower?.forget(id);
+        return c.json(data);
       });
     } catch (err) {
       return handleRPCError(c, err);

@@ -37,9 +37,7 @@ export class RemoteRun implements AdapterRun {
     this.onEnd = onEnd;
     if (order.type === "recover")
       this.nativeTurnId = order.request.nativeTurnId;
-    // A copy gets an ID of its own, which the agent has yet to report.
-    const copies = order.type === "start" && order.request.copy;
-    if (!copies) this.nativeSessionId = order.request.nativeSessionId;
+    this.nativeSessionId = order.request.nativeSessionId;
   }
 
   get id(): string {

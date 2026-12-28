@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContractMismatchError, HttpError } from "../api/client";
+import { reportPresence } from "../api/presence";
 import { ThreadFeed } from "../api/threadFeed";
 import { threadsApi } from "../api/threads";
 import type {
@@ -9,6 +10,8 @@ import type {
   ThreadResponse,
 } from "../contract";
 import * as fixture from "../test/threads";
+
+vi.mock("../api/presence");
 
 class FakeSocket {
   static opened: FakeSocket[] = [];
@@ -53,6 +56,15 @@ const socket = () => FakeSocket.opened.at(-1)!;
 /** Lets promises settle and timers run. */
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
+/** Loses the connection, and does not get another one. */
+async function lose() {
+  feed.start();
+  await pass();
+  socket().close();
+  await pass(1_000);
+  return feed.getView();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   FakeSocket.opened = [];
@@ -87,6 +99,17 @@ describe("ThreadFeed", () => {
     await pass(20);
     expect(ids()).toEqual(["m5", "m6", "m7", "m8"]);
     expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the server on each connection whether somebody looks", async () => {
+    vi.spyOn(threadsApi, "get").mockResolvedValue(response(5, message(5)));
+    feed.start();
+    await pass();
+    expect(reportPresence).toHaveBeenLastCalledWith(socket());
+    socket().close();
+    await pass(1_000);
+    expect(FakeSocket.opened).toHaveLength(2);
+    expect(reportPresence).toHaveBeenLastCalledWith(socket());
   });
 
   it("does not lose changes that arrive right before the connection ends", async () => {
@@ -125,12 +148,8 @@ describe("ThreadFeed", () => {
         new HttpError(503, "Porta is still loading its threads."),
       )
       .mockResolvedValueOnce(response(6, message(5), message(6)));
-    feed.start();
-    await pass();
-    socket().close();
-    await pass(1_000);
-    expect(feed.getView()).toMatchObject({
-      problem: expect.stringContaining("still loading"),
+    expect(await lose()).toMatchObject({
+      problem: "Porta is still loading its threads. Trying again…",
       ended: false,
     });
     expect(ids()).toEqual(["m5"]);
@@ -140,10 +159,14 @@ describe("ThreadFeed", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps the older messages on screen when it loads the thread again", async () => {
-    vi.spyOn(threadsApi, "get")
+  it("reads the whole page again when it cannot follow the changes", async () => {
+    const completed = { ...message(3), text: "The whole answer" };
+    const get = vi
+      .spyOn(threadsApi, "get")
       .mockResolvedValueOnce(response(5, message(5)))
-      .mockResolvedValueOnce(response(6, message(5), message(6)));
+      .mockResolvedValueOnce(
+        response(6, completed, message(4), message(5), message(6)),
+      );
     vi.spyOn(threadsApi, "olderMessages").mockResolvedValue({
       messages: [message(3), message(4)],
       hasMoreMessages: true,
@@ -152,10 +175,14 @@ describe("ThreadFeed", () => {
     });
     feed.start();
     await pass();
+    expect(get).toHaveBeenLastCalledWith("th_1", undefined);
     await feed.loadOlder();
-    socket().close();
-    await pass(1_000);
+    socket().receive({ type: "reset" });
+    await pass(20);
+    expect(get).toHaveBeenLastCalledWith("th_1", 3);
     expect(ids()).toEqual(["m3", "m4", "m5", "m6"]);
+    // It was changed further up, where no page would bring it again.
+    expect(feed.getView().state?.messages[0].text).toBe("The whole answer");
   });
 
   it("stops when the thread is gone or the versions do not match", async () => {
@@ -229,6 +256,22 @@ describe("ThreadFeed", () => {
     feed.start();
     expect(socket().url).toMatch(/after=5$/);
     expect(FakeSocket.opened).toHaveLength(2);
+  });
+
+  it("does not say after a break what was wrong before", async () => {
+    vi.spyOn(threadsApi, "get")
+      .mockResolvedValueOnce(response(5, message(5)))
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    const { problem } = await lose();
+    expect(problem).toBe("Porta cannot be reached. Trying again…");
+    // A window that gets the focus is no break.
+    feed.start();
+    expect(feed.getView().problem).toBe(problem);
+
+    feed.stop();
+    feed.start();
+    expect(feed.getView().problem).toBeNull();
+    expect(ids()).toEqual(["m5"]);
   });
 
   it("ignores an answer that comes after it was stopped", async () => {

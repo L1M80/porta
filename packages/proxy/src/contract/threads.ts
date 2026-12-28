@@ -61,6 +61,8 @@ export interface Message {
   id: string;
   /** Position in the shared order. */
   seq: number;
+  /** Place in that order at which its text changed last, if it ever did. */
+  changedSeq?: number;
   authorId: string;
   /** Markdown. Empty when the message only has pictures. */
   text: string;
@@ -70,6 +72,8 @@ export interface Message {
   createdAt: string;
   /** Agents asked to answer this message. */
   to: string[];
+  /** The human asked whichever agent has something to say. Then `to` is empty. */
+  toAnybody?: boolean;
   /**
    * Agents that may see this message, apart from its author. A message is
    * never passed to an agent that is not listed here.
@@ -114,6 +118,11 @@ export interface Run {
   discussionId?: string;
   /** Nobody asked the agent. It could join in, or say nothing. */
   optional?: boolean;
+  /**
+   * Porta only asked how much the agent wants to speak. From 0 to 1, as soon as
+   * it has said so.
+   */
+  bid?: { confidence?: number };
   /** What the agent may do. Decided when the run starts. */
   access: AccessLevel;
   /**
@@ -138,6 +147,11 @@ export interface Run {
   /** The message the run posted to the thread. */
   replyId?: string;
   error?: RunError;
+  /**
+   * What the human should know while the run goes on, such as what the agent
+   * waits for. Gone when the run has ended.
+   */
+  hint?: string;
   /** Something worth knowing that did not stop the run. */
   notice?: string;
   usage?: TokenUsage;
@@ -145,8 +159,6 @@ export interface Run {
   steps?: number;
   /** The run this one repeats, when the human asked for a retry. */
   retryOf?: string;
-  /** The human chose to go on in a copy of the session. */
-  copy?: boolean;
 }
 
 export interface RunActivity {
@@ -210,6 +222,11 @@ export interface Discussion {
   turnsUsed: number;
   /** No new automatic run starts once this many tokens are used. */
   tokenBudget?: number;
+  /**
+   * An agent that wants to speak less than this stays silent, from 0 to 1. Left
+   * out, it is 0.3.
+   */
+  minConfidence?: number;
   tokensUsed: number;
   /** True when part of `tokensUsed` is an estimate or missing. */
   tokensEstimated?: boolean;

@@ -151,12 +151,6 @@ export class AntigravityRun implements AdapterRun {
 
   private async send(request: RunRequest): Promise<void> {
     if (this.emitter.finished) return;
-    if (request.copy) {
-      throw new AdapterError(
-        "agent_error",
-        "Antigravity cannot continue in a copy of a conversation. Start a new one.",
-      );
-    }
     const { nativeSessionId, cwd: folder } = request;
     const id = nativeSessionId ?? (await startIn(folder));
 
@@ -388,7 +382,7 @@ export class AntigravityRun implements AdapterRun {
           await this.interrupt(outcome.status === "running");
         return;
       }
-      this.report.update(turn);
+      this.report.update(turn, outcome.status === "completed");
       this.finish(this.resultOf(outcome));
     } finally {
       this.isChecking = false;

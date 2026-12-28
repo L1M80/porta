@@ -24,7 +24,7 @@ export const noAnswer = () => new AdapterError("agent_unavailable", NO_ANSWER);
 export const stillWorking = () =>
   new AdapterError(
     "session_busy",
-    "Antigravity is still working in this conversation, or waits for you there. Try again when it is done.",
+    "Antigravity is still working in this conversation, or waits for you there.",
   );
 export const appClosed = () => new AdapterError("agent_unavailable", CLOSED);
 export const sessionGone = () => new AdapterError("session_not_found", GONE);

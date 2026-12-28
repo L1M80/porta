@@ -187,6 +187,21 @@ export async function fetchLoaded(
   return merged;
 }
 
+/** Undefined when no Language Server has the conversation in memory. */
+export async function findSummary(
+  id: string,
+): Promise<AdapterSession | undefined> {
+  const loaded = (await fetchLoaded()).get(id);
+  return loaded && toSession(id, loaded.summary);
+}
+
+/** The conversations in which an agent is at work right now. */
+export async function findRunning(): Promise<string[]> {
+  return [...(await fetchLoaded())].flatMap(([id, { summary }]) =>
+    summary.status === RUN_STATUS.RUNNING ? [id] : [],
+  );
+}
+
 /** Without a title and without steps, there is nothing to recognize or continue. */
 function isBlank({ summary, stepCount, status }: Summary): boolean {
   return !summary?.trim() && (!stepCount || status === RUN_STATUS.UNLOADED);
@@ -266,6 +281,7 @@ export async function readSession(
     },
     turns: limitImages(turns, withImages),
     truncated: all.length > limit,
+    ...(isAtWork ? { isInUse: true } : {}),
     revision,
   };
 }

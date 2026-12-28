@@ -63,6 +63,21 @@ export class ConversationMessageTracker {
     }
   }
 
+  /** Tells whether this message has gone out already. */
+  hasMessage(
+    cascadeId: string,
+    clientMessageId: string,
+    now = Date.now(),
+  ): boolean {
+    const state = this.getState(cascadeId, false);
+    if (!state) return false;
+    this.pruneState(state, now);
+    return [...state.pending, ...state.confirmedByStepOffset.values()].some(
+      (entry) => entry.clientMessageId === clientMessageId,
+    );
+  }
+
+  /** Call it once for a message, after it has gone out. */
   trackPendingMessage(
     cascadeId: string,
     clientMessageId: string,
@@ -71,16 +86,6 @@ export class ConversationMessageTracker {
   ): void {
     const state = this.getState(cascadeId, true);
     this.pruneState(state, now);
-
-    state.pending = state.pending.filter(
-      (entry) => entry.clientMessageId !== clientMessageId,
-    );
-    for (const [stepOffset, confirmed] of state.confirmedByStepOffset) {
-      if (confirmed.clientMessageId === clientMessageId) {
-        state.confirmedByStepOffset.delete(stepOffset);
-      }
-    }
-
     state.pending.push({
       clientMessageId,
       sentAt: now,

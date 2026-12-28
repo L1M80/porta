@@ -122,28 +122,34 @@ export class ClaudeRun implements AdapterRun {
   private conclude(launch: Launch, exitReason: string): RunResult {
     this.live?.turn.close(this.halted?.status ?? "interrupted");
     const text = this.emitter.draft.trimEnd();
+    const notice = this.noticeFor(launch);
     const result = this.live?.turn.result;
-    if (result?.subtype === "success" && !result.is_error) {
-      const answer = asText(result.result).trimEnd();
+    const answer = asText(result?.result).trimEnd();
+    // It then also marks a good answer as an error.
+    const unchecked = answer && uncheckedActions(result?.errors);
+    if (result?.subtype === "success" && (!result.is_error || unchecked)) {
+      const tooLate =
+        this.halted && "The answer was complete before the agent was stopped.";
       return {
         status: "completed",
         // The result only has the last block of the text. A command that
         // Claude Code handles itself has no text apart from the result.
         text: text.endsWith(answer) ? text : answer,
-        notice: this.noticeFor(launch),
+        notice:
+          [tooLate, unchecked, notice].filter(Boolean).join(" ") || undefined,
       };
     }
-    if (this.halted) return { ...this.halted, text };
+    if (this.halted) return { ...this.halted, text, notice };
     const problem = result ? explain(result) : this.explainExit(exitReason);
-    return { status: "failed", text, error: toRunError(problem) };
+    return { status: "failed", text, error: toRunError(problem), notice };
   }
 
+  /** What the human has to know, however the run ended. */
   private noticeFor(launch: Launch): string | undefined {
-    if (this.halted)
-      return "The answer was complete before the agent was stopped.";
-    return this.sessionId === launch.sessionId
-      ? launch.notice
-      : "Claude Code started an empty session. It no longer knows what was said before.";
+    if (this.sessionId !== launch.sessionId)
+      return "Claude Code started an empty session. It no longer knows what was said before.";
+    // With the prompt in the session, the next run does not say it again.
+    return this.emitter.promptAccepted ? launch.notice : undefined;
   }
 
   private explainExit(reason: string): Error {
@@ -171,6 +177,13 @@ function contentOf({ context, images = [], prompt }: RunRequest): Json[] {
   ];
 }
 
+/** What it did not run in the mode "auto", because it could not check it. */
+function uncheckedActions(errors: unknown): string | undefined {
+  const mark = " [auto_mode_unchecked]";
+  const found = asTexts(errors).find((error) => error.endsWith(mark));
+  return found?.slice(0, -mark.length);
+}
+
 function explain({ result, errors }: Json): Error {
   // Diagnostics are written for the developers of Claude Code.
   const reasons = asTexts(errors).filter(
@@ -178,6 +191,7 @@ function explain({ result, errors }: Json): Error {
   );
   const reason =
     asText(result) ||
+    uncheckedActions(errors) ||
     reasons.join(" ") ||
     "Claude Code failed without saying why.";
   return /\/login\b/.test(reason)

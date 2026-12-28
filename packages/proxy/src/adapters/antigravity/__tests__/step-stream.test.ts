@@ -297,17 +297,18 @@ describe("a running conversation", () => {
     "goes on until the status is %s",
     async (status) => {
       conversation = { status: RUNNING, steps: texts(1) };
-      const { reported } = follow();
+      const onStatus = vi.fn();
+      follow({ onStatus });
       await pass(20_000);
-      expect(reported()).not.toContainEqual(["running", false]);
+      expect(onStatus.mock.calls).toEqual([[true, RUNNING]]);
 
       conversation.status = status;
       await pass(600);
-      expect(reported().at(-1)).toEqual(["running", false]);
+      expect(onStatus).toHaveBeenLastCalledWith(false, status);
 
       conversation.status = RUNNING;
       await pass(1000);
-      expect(reported()).toContainEqual(["running", true]);
+      expect(onStatus).toHaveBeenLastCalledWith(true, RUNNING);
     },
   );
 
