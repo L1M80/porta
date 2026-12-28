@@ -11,6 +11,8 @@ import type {
   CreateThreadResponse,
   DiscussionRequest,
   EnvironmentsResponse,
+  FolderListing,
+  FolderProject,
   InviteRequest,
   MessagesPage,
   ParticipantResponse,
@@ -30,6 +32,15 @@ const send = <T = unknown>(method: string, path: string, body: unknown = {}) =>
 
 const path = (threadId: string, rest = "") =>
   `/api/threads/${encodeURIComponent(threadId)}${rest}`;
+
+export const projectsApi = {
+  browse: (path: string) =>
+    send<FolderListing>("POST", "/api/projects/browse", { path }),
+  add: (path: string) =>
+    send<FolderProject>("POST", "/api/projects", { path }),
+  remove: (id: string) =>
+    request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
 
 export const threadsApi = {
   list: () => request<ThreadsResponse>("/api/threads"),

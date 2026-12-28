@@ -255,13 +255,13 @@ async function withDetails(
 
 // ── One turn ──
 
-/** Looks through the whole session, newest turns first. */
+/** Searches the session newest first, optionally continuing after a first page. */
 export async function findTurn(
   codex: CodexConnection,
   threadId: string,
   isWanted: (turn: Turn) => boolean,
+  cursor: string | null = null,
 ): Promise<Turn | undefined> {
-  let cursor: string | null = null;
   do {
     const page: Page<Turn> = await codex.request("thread/turns/list", {
       threadId,

@@ -41,6 +41,17 @@ If an agent cannot be used, **Settings → Machines** says why. Only a missing
 sign-in of Claude Code first shows when you write to it. If Porta does not find a
 command, set `PORTA_CODEX_COMMAND` or `PORTA_CLAUDE_COMMAND` to its full path.
 
+## Add a project folder
+
+Choose **Add project** in the sidebar. Browse the folders on the machine running
+Porta, or enter a full path such as `~/work/my-app`. Choose **Add project** to
+save the folder and open a new chat there. Codex and Claude Code do not need an
+open workspace. Antigravity may need the folder open in a window.
+
+The folder stays in the sidebar on all your devices, even with no chats. Use
+**+** beside it to start another thread in that exact folder. **… → Remove
+project** forgets the shortcut without deleting any files or chats.
+
 ## Talk to one agent
 
 Start a new chat, choose the agent and the project folder, and write. The message
@@ -311,7 +322,8 @@ server, the machine needs a service token of its own:
 
 ## Where Porta keeps threads
 
-Threads and their pictures are in `~/.porta` on the machine that runs the server.
+Threads, their pictures and the list of project folders (`projects.json`) are
+in `~/.porta` on the machine that runs the server.
 Only your user account can read them. To use another folder, set `PORTA_DATA_DIR` to
 its full path. Only one Porta server can use a folder at a time.
 

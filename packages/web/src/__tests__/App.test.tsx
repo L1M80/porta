@@ -1,9 +1,17 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { useAgentDirectory } from "../hooks/useAgentDirectory";
 import { chatOutbox, NEW_CHAT, newChatOutbox } from "../api/outboxes";
 import {
   CONTRACT_VERSION,
@@ -198,6 +206,130 @@ afterEach(() => {
 });
 
 describe("App", () => {
+  describe("folder projects", () => {
+    const projects = ["old", "work"].map((id) => ({
+      id,
+      name: "porta",
+      path: "/" + id + "/porta",
+      uri: "file:///" + id + "/porta",
+    }));
+    beforeEach(() => {
+      window.history.replaceState(null, "", "/porta?folder=old");
+      offer(antigravity, codex);
+      answers["GET /api/threads"] = [200, { threads: [], projects }];
+    });
+
+    it("keeps the thread refresh callback stable while updating the sidebar", async () => {
+      const { result } = renderHook(() => useAgentDirectory(true, []));
+      await vi.waitFor(() => expect(result.current.refreshing).toBe(false));
+      const finish = answerLater("GET /api/threads");
+      const { refresh } = result.current;
+      await act(async () => refresh());
+      expect(result.current.refreshing).toBe(true);
+      expect(result.current.refresh).toBe(refresh);
+      await finish({ threads: [], projects: [] });
+      expect(result.current.refreshing).toBe(false);
+      expect(result.current.refresh).toBe(refresh);
+    });
+
+    it("starts in the selected copy even when the workspace has the same name", async () => {
+      open();
+      await click("Settings");
+      await click("Back to chat");
+      expect(window.location.search).toBe("?folder=old");
+      await vi.waitFor(() => expect(list("Agent")).toHaveTextContent("codex"));
+      await send("Check this copy");
+      expect(sent()).toMatchObject({
+        project: { name: "porta", path: "/old/porta" },
+        agents: [{ adapterId: "codex", cwd: "/old/porta" }],
+      });
+    });
+
+    it("passes the folder URI to Antigravity instead of leaving it to pick a workspace", async () => {
+      offer(antigravity);
+      answers["POST /api/conversations"] = [200, { cascadeId: "c2" }];
+      answers["POST /api/conversations/c2/messages"] = [200, {}];
+      open();
+      await screen.findByRole("button", { name: "Add project" });
+      await send("Use this folder");
+      expect(sent()).toMatchObject({
+        workspaceFolderAbsoluteUri: projects[0].uri,
+      });
+    });
+
+    it("does not fall back to a workspace after a project was removed", async () => {
+      answers["GET /api/threads"] = [
+        200,
+        { threads: [], projects: projects.slice(1) },
+      ];
+      open();
+      await screen.findByText(/This project was removed/);
+      await userEvent.type(
+        screen.getByRole("textbox", { name: "Message" }),
+        "Stay here",
+      );
+      expect(sendButton()).toBeDisabled();
+      await choose("Workspace", "porta");
+      expect(window.location.search).toBe("?folder=work");
+      await vi.waitFor(() => expect(sendButton()).toBeEnabled());
+    });
+
+    it("asks before moving an unsent draft to another folder", async () => {
+      open();
+      await screen.findByRole("button", { name: "Add project" });
+      const message = screen.getByRole("textbox", { name: "Message" });
+      await userEvent.type(message, "Still writing");
+      await click("New chat in /work/porta");
+      await click("Cancel");
+      expect(window.location.search).toBe("?folder=old");
+      expect(message).toHaveValue("Still writing");
+      await click("New chat in /work/porta");
+      await click("Move draft");
+      expect(window.location.search).toBe("?folder=work");
+      expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+        "Still writing",
+      );
+    });
+
+    it("keeps a moved draft in its destination without requiring another edit", async () => {
+      window.history.replaceState(null, "", "/porta?folder=work");
+      open();
+      await screen.findByRole("button", { name: "Add project" });
+      await userEvent.type(
+        screen.getByRole("textbox", { name: "Message" }),
+        "Check the old copy",
+      );
+      await click("New chat in /old/porta");
+      await click("Move draft");
+      expect(window.location.search).toBe("?folder=old");
+      // This conversation is in /work/porta. Do not send the draft there.
+      await userEvent.click(await screen.findByText(conversation.summary));
+      await vi.waitFor(() =>
+        expect(window.location.pathname).toBe("/porta/c1"),
+      );
+      await click("New Chat");
+      expect(window.location.search).toBe("?folder=old");
+      await vi.waitFor(() => expect(sendButton()).toBeEnabled());
+      await userEvent.click(sendButton());
+      expect(sent()).toMatchObject({
+        project: { path: "/old/porta" },
+        agents: [{ cwd: "/old/porta" }],
+        message: { text: "Check the old copy" },
+      });
+    });
+
+    it("can start with a saved folder even without any workspace or history", async () => {
+      window.history.replaceState(null, "", "/");
+      answers["GET /api/workspaces"] = [200, { workspaceInfos: [] }];
+      answers["GET /api/conversations"] = [200, { trajectorySummaries: {} }];
+      open();
+      await vi.waitFor(() =>
+        expect(window.location.search).toBe("?folder=old"),
+      );
+      expect(window.location.pathname).toBe("/porta");
+    });
+  });
+
   it("works with a server that leaves out Antigravity", async () => {
     window.history.replaceState(null, "", "/");
     answers["GET /api/health"] = [

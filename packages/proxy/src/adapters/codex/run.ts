@@ -357,7 +357,9 @@ export class CodexRun implements AdapterRun {
       const lookedAt = performance.now();
       const isQueued = await prompt.isQueued();
       // Asked second, because it is there soon after it has left the queue.
-      const turn = isQueued ? undefined : await prompt.findTurn();
+      const turn = isQueued
+        ? undefined
+        : await prompt.findTurn({ recentOnly: true });
       if (turn) return turn;
       if (this.stopReason === "canceled") {
         if (!isQueued) await this.end(this.stoppedElsewhere());
@@ -377,6 +379,8 @@ export class CodexRun implements AdapterRun {
           now === before && !isRunning && !(await prompt.isBeginning(newest));
         before = now;
         if (isStuck && !isQueued) {
+          const completed = await prompt.findTurn();
+          if (completed) return completed;
           await this.end(prompt.wasQueued ? takenOut : notReceived);
           continue;
         }

@@ -20,6 +20,7 @@ import type {
   AddEnvironmentResponse,
   CreateThreadResponse,
   EnvironmentsResponse,
+  FolderProject,
   SessionsResponse,
   ThreadFrame,
   ThreadResponse,
@@ -142,6 +143,79 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+describe("folder projects", () => {
+  const add = (path: string) =>
+    call<FolderProject>("POST", "/api/projects", { path });
+  const browse = (path: string) =>
+    call("POST", "/api/projects/browse", { path });
+
+  it("keeps empty projects by path, without Antigravity, across restarts", async () => {
+    const a = mkdtempSync(join(dataFolder, "first-"));
+    const b = mkdtempSync(join(dataFolder, "second-"));
+    const file = join(a, "notes");
+    writeFileSync(file, "keep me");
+    server = await startServer();
+    await expect(browse(dataFolder)).resolves.toMatchObject({
+      path: dataFolder,
+      folders: [
+        { name: expect.stringMatching(/^first-/), path: a },
+        { name: expect.stringMatching(/^second-/), path: b },
+      ],
+      truncated: false,
+    });
+    await expect(browse(a)).resolves.toMatchObject({
+      folders: [],
+      parent: dataFolder,
+    });
+    expect(existsSync(join(dataFolder, "projects.json"))).toBe(false);
+    const first = await add(a);
+    const second = await add(b);
+    expect(await add(a + "/.")).toEqual(first);
+    await server.close();
+    server = await startServer();
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      projects: [second, first],
+      threads: [],
+    });
+    await call("DELETE", "/api/projects/" + first.id);
+    expect(readFileSync(file, "utf8")).toBe("keep me");
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      projects: [second],
+      threads: [],
+    });
+  });
+
+  it("accepts only existing folders and never creates them", async () => {
+    server = await startServer();
+    const file = join(dataFolder, "file");
+    writeFileSync(file, "");
+    for (const path of ["", ".", file, join(dataFolder, "missing")]) {
+      await expect(add(path)).rejects.toMatchObject({ status: 400 });
+      await expect(browse(path)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(existsSync(join(dataFolder, "missing"))).toBe(false);
+    expect(existsSync(join(dataFolder, "projects.json"))).toBe(false);
+  });
+
+  it("leaves a damaged registry alone and still lists threads", async () => {
+    const file = join(dataFolder, "projects.json");
+    writeFileSync(file, "{");
+    server = await startServer();
+    await expect(call("GET", "/api/threads")).resolves.toMatchObject({
+      threads: [],
+      projectProblem: expect.stringContaining("projects.json"),
+    });
+    await expect(add(dataFolder)).rejects.toMatchObject({ status: 503 });
+    expect(readFileSync(file, "utf8")).toBe("{");
+  });
+
+  it("protects the folder picker like other changes", async () => {
+    server = await startServer([], { accessToken: "only-here" });
+    await expect(browse(dataFolder)).rejects.toMatchObject({ status: 401 });
+    await expect(add(dataFolder)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
 describe("Porta server", () => {
   it("works without Antigravity and tells clients its contract version", async () => {
     server = await startServer();
@@ -150,7 +224,10 @@ describe("Porta server", () => {
       contractVersion: 1,
       languageServers: [],
     });
-    await expect(call("GET", "/api/threads")).resolves.toEqual({ threads: [] });
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      threads: [],
+      projects: [],
+    });
   });
 
   it("leaves nothing behind until there is something to save", async () => {
@@ -520,7 +597,10 @@ describe("a Porta that asks for its access token", () => {
   ])("answers when it comes in %s", async (_name, known, query) => {
     server = await startServer([antigravity()], { accessToken: "a token/1" });
     headers = known as Record<string, string>;
-    expect(await call("GET", `/api/threads?${query}`)).toEqual({ threads: [] });
+    expect(await call("GET", `/api/threads?${query}`)).toEqual({
+      threads: [],
+      projects: [],
+    });
     expect(await call("GET", `/api/health?${query}`)).toMatchObject({
       contractVersion: 1,
     });
@@ -831,7 +911,10 @@ describe("a list of machines that cannot be read", () => {
     writeFileSync(file, "{");
     server = await startServer([antigravity()]);
     expect(await call("GET", "/api/health")).toMatchObject({ status: "ok" });
-    expect(await call("GET", "/api/threads")).toEqual({ threads: [] });
+    expect(await call("GET", "/api/threads")).toEqual({
+      threads: [],
+      projects: [],
+    });
     expect(await upgrade("/api/conversations/c-1/ws")).toMatch(/ 101 /);
 
     expect(await list()).toEqual({
@@ -881,7 +964,10 @@ describe("a WebSocket request", () => {
   ])("is refused for %s", async (_name, target, answer) => {
     server = await startServer();
     await expect(upgrade(target)).resolves.toBe(answer);
-    await expect(call("GET", "/api/threads")).resolves.toEqual({ threads: [] });
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      threads: [],
+      projects: [],
+    });
   });
 
   it("is refused from a website that Porta does not know", async () => {

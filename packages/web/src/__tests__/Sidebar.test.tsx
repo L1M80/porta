@@ -66,6 +66,30 @@ const entriesOf = (sources: Partial<Parameters<typeof toSidebarEntries>[0]>) =>
   });
 
 describe("toSidebarEntries", () => {
+  it("keeps empty folders and separates exact paths, even on another machine", () => {
+    const folders = ["work", "old", "empty"].map((id) => ({
+      id,
+      name: "porta",
+      path: `/${id}/porta`,
+      uri: `file:///${id}/porta`,
+    }));
+    const entries = entriesOf({
+      conversations: [conversation("c1")],
+      threads: [thread("th_1"), thread("th_2", { project: folders[1] })],
+      sessions: [session("s1"), session("remote", { environmentId: "env_1" })],
+    });
+    const groups = groupByProject(entries, folders);
+    const inGroup = (id?: string) =>
+      groups
+        .find(({ folder }) => folder?.id === id)
+        ?.entries.map((one) => one.id);
+    expect(inGroup("work")).toEqual(["th_1", "s1", "c1"]);
+    expect(inGroup("old")).toEqual(["th_2"]);
+    expect(inGroup("empty")).toEqual([]);
+    expect(inGroup()).toEqual(["remote"]);
+    expect(groupByProject(entries)).toHaveLength(1);
+  });
+
   it("lists what continues in a thread once, as the thread", () => {
     const entries = entriesOf({
       conversations: [conversation("c1"), conversation("c2")],
