@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-28
+## [1.0.0] - 2026-12-29
 
 **Upgrade:** Deploy the web app and proxy together. Antigravity stays enabled
 by default. [Configure additional agents](docs/threads.md#what-you-need) only on
