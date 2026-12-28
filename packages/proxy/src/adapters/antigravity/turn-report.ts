@@ -5,20 +5,17 @@ import type {
   ActivityItem,
   ApprovalRequest,
   ApprovalResponse,
-  DiffLine,
   ItemStatus,
   TranscriptItem,
 } from "../../contract/index.js";
 import { RPCError } from "../../rpc.js";
 import type { RunEmitter } from "../run-emitter.js";
+import { limitDiff, limitText } from "../text.js";
 import { AdapterError } from "../types.js";
 import { requestIn } from "./approvals.js";
 import { stepsToItems } from "./items.js";
-import { WAITING, toolSummary, type NativeStep } from "./steps.js";
+import { WAITING, isOver, toolSummary, type NativeStep } from "./steps.js";
 import type { NativeTurn } from "./turns.js";
-
-/** Nobody reads more output or changed lines than this in a thread. */
-const MAX_CHARS = 20_000;
 
 /** How long the Language Server may still show a request that was answered. */
 const ANSWERED_MS = 5_000;
@@ -49,24 +46,34 @@ export class TurnReport {
     return this.requests.size > 0;
   }
 
-  /** Returns true when the agent goes on with something it had asked. */
-  update({ index, steps }: NativeTurn): boolean {
+  /**
+   * Returns true when the agent goes on with something it had asked.
+   *
+   * @param isAnswered The last text is the answer, whatever else comes with it.
+   */
+  update({ index, steps }: NativeTurn, isAnswered = false): boolean {
     const items = stepsToItems(steps, { offset: index, asWork: true });
     const lateOutput = new Map<string | undefined, string>();
     for (const item of items) {
       if (item.kind === "command_output")
         lateOutput.set(item.commandId, item.output);
     }
-    const answerAt = items
+    const lastText = items
       .map((item) => item.kind === "agent_message" && item.text !== "")
       .lastIndexOf(true);
+    // The agent also writes something on the way to its answer.
+    const isInterim =
+      !isAnswered &&
+      lastText >= 0 &&
+      goesOnAfter(steps[lastText], items.slice(lastText + 1));
+    const answerAt = isInterim ? -1 : lastText;
 
     items.forEach((item, position) => {
       const activity = toActivity(item, position === answerAt, lateOutput);
       if (activity) this.show(`step-${index + position}`, activity);
     });
     const answer = items[answerAt];
-    if (answer?.kind === "agent_message") this.emitter.setDraft(answer.text);
+    this.emitter.setDraft(answer?.kind === "agent_message" ? answer.text : "");
 
     return this.updateRequests(
       items.flatMap((item, position) =>
@@ -138,6 +145,13 @@ export class TurnReport {
   }
 }
 
+/** Whether the agent uses a tool after a text, or thinks about what is next. */
+function goesOnAfter(text: NativeStep, later: TranscriptItem[]): boolean {
+  if (!isOver(text)) return false;
+  if (text.plannerResponse?.toolCalls?.length) return true;
+  return later.some(({ kind }) => kind !== "hidden" && kind !== "error");
+}
+
 /** The answer had no effect, so the human has to give it again. */
 function isOverdue(answeredAt: number | undefined): boolean {
   return answeredAt !== undefined && Date.now() - answeredAt > ANSWERED_MS;
@@ -151,11 +165,12 @@ function toActivity(
   const isBusy = BUSY.has(item.status);
   switch (item.kind) {
     case "agent_message": {
-      const { status, createdAt, reasoning } = item;
+      // The run says itself what went wrong.
+      const { error: _error, ...message } = item;
       // The draft shows the answer.
       const text = isAnswer ? "" : item.text;
-      if (isBusy || !(text || reasoning?.trim())) return undefined;
-      return { kind: "agent_message", status, createdAt, text, reasoning };
+      if (isBusy || !(text || item.reasoning?.trim())) return undefined;
+      return { ...message, text };
     }
     case "command": {
       const { approval: _approval, ...command } = item;
@@ -176,7 +191,8 @@ function toActivity(
   }
 }
 
-function requestOf(
+/** What a step asks that waits for the human. */
+export function requestOf(
   item: TranscriptItem,
   step: NativeStep,
   position: number,
@@ -190,24 +206,6 @@ function requestOf(
     title: "Antigravity is waiting for your answer:",
     subject:
       request?.subject ?? toolSummary(step) ?? step.metadata?.toolCall?.name,
-    detail: "Porta cannot pass this answer on. Give it in Antigravity.",
     options: [],
   };
-}
-
-/** Keeps both ends, because errors often come last. */
-function limitText(text: string): string {
-  const leftOut = text.length - MAX_CHARS;
-  if (leftOut <= 0) return text;
-  const half = MAX_CHARS / 2;
-  const note = `[Porta left out ${leftOut.toLocaleString("en-US")} characters]`;
-  return `${text.slice(0, half)}\n\n${note}\n\n${text.slice(-half)}`;
-}
-
-function limitDiff(lines: DiffLine[]): DiffLine[] {
-  let room = MAX_CHARS;
-  const end = lines.findIndex(({ text }) => (room -= text.length + 1) < 0);
-  if (end < 0) return lines;
-  const note = ` Porta left out ${lines.length - end} lines`;
-  return [...lines.slice(0, end), { type: "hunk", text: note }];
 }

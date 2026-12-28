@@ -88,7 +88,8 @@ describe("when Porta is up before Antigravity", () => {
     expectUnfinished();
   });
 
-  it("still passes on an answer that Antigravity waits for", async () => {
+  /** Returns the ID of a request that Antigravity still waits for. */
+  async function loseRequest(): Promise<string> {
     porta.next({
       kind: "ask_command",
       command: "rm -rf dist",
@@ -107,8 +108,12 @@ describe("when Porta is up before Antigravity", () => {
     await restartPorta();
     await thread.settled();
     expect(thread.snapshot.approvals).toMatchObject([{ status: "expired" }]);
-
     porta.servers.push(...servers);
+    return id;
+  }
+
+  it("still passes on an answer that Antigravity waits for", async () => {
+    const id = await loseRequest();
     await thread.hub.refresh(thread.id);
     await thread.waitFor(() =>
       expect(thread.snapshot.approvals).toMatchObject([
@@ -119,6 +124,26 @@ describe("when Porta is up before Antigravity", () => {
     await thread.settled();
     expect(thread.transcript.at(-1)).toBe("Antigravity: Removed it.");
     expect(porta.prompts()).toHaveLength(1);
+  });
+
+  it("shows that request again before it sends the next message", async () => {
+    const id = await loseRequest();
+    porta.next({ kind: "reply", text: "Here I am." });
+    thread.post("Are you there?");
+    await thread.waitFor(() =>
+      expect(thread.snapshot.approvals).toMatchObject([
+        { id, status: "pending" },
+      ]),
+    );
+    expect(porta.prompts()).toHaveLength(1);
+    await thread.hub.respond(thread.id, id, { optionId: "allow" });
+    await thread.settled();
+    expect(thread.transcript).toEqual([
+      "You: Clean up",
+      "You: Are you there?",
+      "Antigravity: Removed it.",
+      "Antigravity: Here I am.",
+    ]);
   });
 });
 

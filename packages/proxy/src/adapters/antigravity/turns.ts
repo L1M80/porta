@@ -4,11 +4,10 @@ import { createHash } from "node:crypto";
 import type { UserMessageItem } from "../../contract/index.js";
 import type { StoredImage } from "../turn-images.js";
 import { RUN_STATUS } from "./conversations.js";
-import { stepsToItems } from "./items.js";
+import { UNKNOWN_PROBLEM, problemOf, stepsToItems } from "./items.js";
 import {
   CANCELED,
   DONE,
-  FAILED,
   WAITING,
   isPlannerResponse,
   isUserMessage,
@@ -126,17 +125,9 @@ export function outcomeOf(
 
   const lastResponse = steps.map(isPlannerResponse).lastIndexOf(true);
   const ending = steps.slice(Math.max(lastResponse, 1));
-  const problem = ending
-    .map(problemOf)
-    .find((message) => message !== undefined);
-  if (problem !== undefined || runStatus === RUN_STATUS.ERROR) {
-    return {
-      status: "failed",
-      message:
-        problem ||
-        "Antigravity reported an error. Open the conversation there to see it.",
-    };
-  }
+  const problem = ending.map(problemOf).find(Boolean);
+  if (problem || runStatus === RUN_STATUS.ERROR)
+    return { status: "failed", message: problem ?? UNKNOWN_PROBLEM };
   if (ending.some(({ status }) => status === CANCELED))
     return { status: "canceled" };
 
@@ -150,20 +141,6 @@ export function outcomeOf(
       ({ metadata, _corrupted }) => metadata?.toolCall || _corrupted,
     );
   return { status: isAnswer ? "completed" : "interrupted" };
-}
-
-/**
- * Set when this step is an error of the agent, and empty when it gives no
- * reason. A tool that fails is none, because the agent goes on after it.
- */
-function problemOf(step: NativeStep): string | undefined {
-  const isError =
-    step.type === "CORTEX_STEP_TYPE_ERROR_MESSAGE" ||
-    (isPlannerResponse(step) && step.status === FAILED);
-  if (!isError) return undefined;
-  const { userErrorMessage, shortError } =
-    step.errorMessage?.error ?? step.error ?? {};
-  return userErrorMessage || shortError || "";
 }
 
 export function isoTime(time: string | undefined): string | undefined {

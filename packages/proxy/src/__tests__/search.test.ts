@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { AntigravityAdapter } from "../adapters/antigravity/adapter.js";
 import type { LSInstance } from "../discovery.js";
 import {
   extractStepText,
@@ -159,25 +158,13 @@ describe("GET /api/search", () => {
     vi.restoreAllMocks();
   });
 
-  it("fails in the words of the list of sessions", async () => {
-    const list = () =>
-      new AntigravityAdapter()
-        .listSessions({ limit: 1 })
-        .catch(({ message }) => ({ error: message }));
+  it("fails when there is no list of conversations", async () => {
+    const failure = { error: "Failed to list conversations" };
     run([]);
-    expect(await search()).toEqual({
-      error:
-        "Antigravity is not running on this machine. Start it, then try again.",
-    });
-    expect(await search()).toEqual(await list());
-
+    expect(await search()).toEqual(failure);
     run([instance]);
     vi.spyOn(rpc, "call").mockRejectedValue(new Error("refused"));
-    expect(await search()).toEqual({
-      error:
-        "Antigravity does not answer. Check that it is still running, then try again.",
-    });
-    expect(await search()).toEqual(await list());
+    expect(await search()).toEqual(failure);
   });
 
   it("finds Antigravity again after a restart", async () => {
@@ -191,6 +178,25 @@ describe("GET /api/search", () => {
     expect(await search()).toMatchObject({
       results: [{ id: "c1", title: "A needle" }],
     });
+  });
+
+  it("looks into the conversations of every Antigravity app", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    run([instance, { ...instance, pid: 2 }]);
+    vi.spyOn(rpc, "call").mockImplementation(async (method, body, one) => {
+      const id = `in-app-${one!.pid}`;
+      if (method === "GetAllCascadeTrajectories")
+        return { trajectorySummaries: { [id]: { summary: id } } };
+      const { cascadeId, stepOffset } = body as Record<string, unknown>;
+      // Each one only knows its own.
+      if (cascadeId !== id) throw new Error("not found");
+      return { steps: stepOffset ? [] : [said("A needle")] };
+    });
+    const { results } = await search();
+    expect(results.map(({ id }: { id: string }) => id)).toEqual([
+      "in-app-1",
+      "in-app-2",
+    ]);
   });
 
   it("reads a long conversation to its end, and every step once", async () => {

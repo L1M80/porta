@@ -16,7 +16,7 @@ import {
 import {
   afterBackgroundWork,
   isInBackground,
-  toolItem,
+  startedItem,
   withResult,
 } from "./tool-items.js";
 import { UsageCount } from "./usage.js";
@@ -215,7 +215,8 @@ export class LiveTurn {
         this.options.emitter.setDraft(this.texts.join("\n\n"));
       } else if (block.type === "tool_use") {
         this.moveTextToActivity();
-        this.startTool(block);
+        const item = startedItem(block);
+        if (item) this.setItem(asText(block.id), item);
       }
     }
   }
@@ -240,17 +241,6 @@ export class LiveTurn {
   }
 
   // ── Tools ──
-
-  private startTool({ id, name, input }: Json): void {
-    // The human sees the question itself.
-    if (name === "AskUserQuestion") return;
-    const item = toolItem(
-      asText(name),
-      asRecord(input),
-      this.options.launch.cwd,
-    );
-    this.setItem(asText(id), { ...item, status: "running" });
-  }
 
   private onToolResult(line: Json): void {
     const result = asRecord(line.tool_use_result);
@@ -302,7 +292,7 @@ export class LiveTurn {
     this.setStatus(asText(request.tool_use_id), "waiting");
     this.options.emitter.emit({
       type: "approval",
-      request: approvalFor(id, request, this.options.launch.cwd),
+      request: approvalFor(id, request),
     });
   }
 

@@ -21,18 +21,20 @@ const RELEASE_MS = 2_000;
  */
 export async function openSession(
   codex: CodexConnection,
-  request: Pick<RunRequest, "nativeSessionId" | "copy" | "cwd">,
+  {
+    nativeSessionId: threadId,
+    cwd,
+  }: Pick<RunRequest, "nativeSessionId" | "cwd">,
 ): Promise<OpenedThread> {
-  const { nativeSessionId: threadId, copy, cwd } = request;
   const params = {
     ...(codex.shared ? RELEASE_AT_ONCE : {}),
     ...(threadId ? { threadId, excludeTurns: true } : { cwd }),
   };
-  const method = copy ? "thread/fork" : "thread/resume";
+  const method = threadId ? "thread/resume" : "thread/start";
   const giveUpAt = Date.now() + RELEASE_MS;
   for (;;) {
     try {
-      return await codex.request(threadId ? method : "thread/start", params);
+      return await codex.request(method, params);
     } catch (err) {
       const isClosing = /is closing; retry/.test(toRunError(err).message);
       if (!isClosing || Date.now() > giveUpAt) throw err;

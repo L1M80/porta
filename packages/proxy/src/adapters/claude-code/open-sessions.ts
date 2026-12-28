@@ -8,7 +8,7 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { hasAliveSignal } from "../../platform/shared.js";
-import { asText, parseLine, type Json } from "./json.js";
+import { asNumber, asText, parseLine, type Json } from "./json.js";
 
 /** How long a busy machine can hold up a program that writes a short file. */
 const WRITING_MS = 1_000;
@@ -17,9 +17,15 @@ export interface OpenSession {
   sessionId: string;
   pid: number;
   activity: "idle" | "running" | "unknown";
+  /** In milliseconds. Zero when nobody knows. */
+  startedAt: number;
   /** A run that Porta or another program started, not a window. */
   isHeadless: boolean;
 }
+
+/** For what Claude Code notes about a process, and in each message of a session. */
+export const isHeadless = ({ entrypoint }: Json): boolean =>
+  entrypoint === "sdk-cli";
 
 export async function readOpenSessions(
   configDir: string,
@@ -51,7 +57,8 @@ async function readOpenSession(
     // "waiting" means that a dialog is open in the middle of a turn.
     activity:
       status === "" ? "unknown" : status === "idle" ? "idle" : "running",
-    isHeadless: entry.entrypoint === "sdk-cli",
+    startedAt: asNumber(entry.startedAt),
+    isHeadless: isHeadless(entry),
   };
 }
 

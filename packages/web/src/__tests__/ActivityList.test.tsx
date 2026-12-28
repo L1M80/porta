@@ -38,6 +38,32 @@ describe("ActivityList", () => {
     },
   );
 
+  it("keeps what an agent says between its steps apart from its thoughts", () => {
+    render(
+      <ActivityList
+        activity={[
+          {
+            id: "1",
+            runId: "run-1",
+            item: {
+              kind: "agent_message",
+              text: "Now I know **enough**.",
+              reasoning: "The store reads the whole file.",
+            },
+          },
+        ]}
+        approvals={[]}
+      />,
+    );
+
+    const thoughts = screen.getByText("Thoughts").closest("details")!;
+    expect(thoughts).toHaveTextContent("The store reads the whole file.");
+    expect(thoughts.open).toBe(false);
+    const said = screen.getByText("enough").parentElement!;
+    expect(said).toHaveTextContent(/^Now I know enough\.$/);
+    expect(thoughts).not.toContainElement(said);
+  });
+
   describe("a request", () => {
     const renderDecision = (decision: Partial<ThreadApproval>) => {
       const approval: ThreadApproval = {
@@ -56,7 +82,7 @@ describe("ActivityList", () => {
         ...decision,
       };
       render(<ActivityList activity={[]} approvals={[approval]} />);
-      return document.querySelector(".run-decision")!.textContent;
+      return document.querySelector(".info-card-text")!.textContent;
     };
 
     it("shows what the human decided", () => {
