@@ -68,13 +68,13 @@ describe("RunOutcome", () => {
   ])("tells whether %s", (_case, startedAt) => {
     const notice = "Codex has finished this after all.";
     renderOutcome({ status: "canceled", startedAt, notice });
-    expect(screen.getByText(notice)).toBeInTheDocument();
-    const stopped = screen.queryByText("You stopped Codex.");
-    expect(stopped !== null).toBe(startedAt !== undefined);
+    expect(
+      screen.getByText(startedAt ? `You stopped Codex. ${notice}` : notice),
+    ).toBeInTheDocument();
   });
 
   it("says nothing about an ordinary answer", () => {
     renderOutcome({ status: "completed", replyId: "m2" });
-    expect(document.querySelector(".run-outcome")).toBeNull();
+    expect(document.querySelector(".info-card")).toBeNull();
   });
 });

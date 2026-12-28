@@ -39,22 +39,23 @@ interface PendingCall {
 export class EnvironmentLink {
   /** The machine's name, for messages to a person. */
   readonly name: string;
-  /** What the machine said about them last. */
-  agentsOff: Hello["agentsOff"];
   private readonly timing: LinkTiming;
   private readonly agents = new Map<string, RemoteAdapter>();
   private readonly runs = new Set<RemoteRun>();
   private readonly calls = new Map<number, PendingCall>();
   private lastCallId = 0;
   private connection: LinkConnection | undefined;
+  /** The machine has been here since Porta started. */
+  private wasConnected = false;
   private connectedInstance: string | undefined;
   private graceTimer: ReturnType<typeof setTimeout> | undefined;
-  private graceEndsAt = Infinity;
+  private graceEndsAt = 0;
 
   constructor(name: string, agents: OfferedAgent[], timing: LinkTiming) {
     this.name = name;
     this.timing = timing;
     this.offer(agents);
+    this.expectMachine(Date.now());
   }
 
   get connected(): boolean {
@@ -86,9 +87,9 @@ export class EnvironmentLink {
     // open long after its grace period.
     const isLate = Date.now() > this.graceEndsAt;
     this.connection = connection;
+    this.wasConnected = true;
     this.connectedInstance = hello.instanceId;
     this.offer(hello.agents);
-    this.agentsOff = hello.agentsOff;
     for (const run of [...this.runs]) run.deliver(isLate);
   }
 
@@ -98,9 +99,15 @@ export class EnvironmentLink {
    */
   detach(connection: LinkConnection): boolean {
     if (connection !== this.connection) return false;
-    const { graceMs } = this.timing;
-    this.graceEndsAt = connection.expiresAt + graceMs;
     this.disconnect();
+    this.expectMachine(connection.expiresAt);
+    return true;
+  }
+
+  /** What waits for the machine is given up when it does not come in time. */
+  private expectMachine(goneSince: number): void {
+    const { graceMs } = this.timing;
+    this.graceEndsAt = goneSince + graceMs;
     this.graceTimer = setTimeout(() => {
       const error: RunError = {
         code: "connection_lost",
@@ -108,7 +115,6 @@ export class EnvironmentLink {
       };
       for (const run of [...this.runs]) if (!run.stopped) run.interrupt(error);
     }, graceMs);
-    return true;
   }
 
   /** Gives the machine up. It may go on with what it is doing. */
@@ -147,8 +153,11 @@ export class EnvironmentLink {
       this.runs.delete(run),
     );
     this.runs.add(run);
+    // Porta asks for its runs as soon as it starts, and no machine connects as
+    // fast as that.
+    const isOnItsWay = !this.wasConnected && Date.now() < this.graceEndsAt;
     if (this.connected) run.deliver();
-    else run.refuse(this.offline());
+    else if (order.type === "start" || !isOnItsWay) run.refuse(this.offline());
     return run;
   }
 

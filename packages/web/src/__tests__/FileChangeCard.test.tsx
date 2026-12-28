@@ -19,13 +19,17 @@ const change: FileChangeItem = {
 };
 
 describe("FileChangeCard", () => {
-  it("shows the file, the description and the size of the change", () => {
+  it("shows the size of the change, the file and what it is for", () => {
     render(<FileChangeCard item={change} />);
 
-    expect(screen.getByText("main.ts")).toBeInTheDocument();
-    expect(screen.getByText("Rename the helper")).toBeInTheDocument();
-    expect(screen.getByText("+2")).toBeInTheDocument();
-    expect(screen.getByText("-1")).toBeInTheDocument();
+    const parts = screen.getByRole("button").children;
+    expect([...parts].map(({ textContent }) => textContent)).toEqual([
+      "",
+      "+2-1",
+      "main.ts",
+      "Rename the helper",
+      "▾",
+    ]);
   });
 
   it("opens the diff under the full path", async () => {
@@ -49,15 +53,19 @@ describe("FileChangeCard", () => {
     ]);
   });
 
-  it("has nothing to open without a diff", async () => {
-    render(
-      <FileChangeCard item={{ kind: "file_change", description: "Move" }} />,
-    );
+  it("has nothing to open without a diff", () => {
+    render(<FileChangeCard item={{ ...change, diff: undefined }} />);
 
-    await userEvent.click(screen.getByRole("button"));
-
-    expect(screen.queryByTitle("Toggle diff")).not.toBeInTheDocument();
     expect(screen.getByText("+0")).toBeInTheDocument();
+    expect(screen.queryByTitle(/Toggle/)).not.toBeInTheDocument();
+    expect(screen.queryByText("▾")).not.toBeInTheDocument();
+  });
+
+  it("says when the change was not made", () => {
+    render(<FileChangeCard item={{ ...change, status: "failed" }} />);
+
+    const card = screen.getByText("Failed").closest(".step-card");
+    expect(card).toHaveClass("cmd-fail");
   });
 
   it.each([

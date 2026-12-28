@@ -134,7 +134,7 @@ describe("starting a conversation", () => {
   });
 
   it("never grants access to files in advance", async () => {
-    expect(porta.adapter.capabilities.accessLevels).toBe(false);
+    expect(porta.adapter.capabilities.accessLevels).toEqual([]);
     await play(reply("Done."), { access: "edit" });
     for (const method of ["StartCascade", "SendUserCascadeMessage"]) {
       expect(bodyOf(method).metadata).toEqual({
@@ -143,6 +143,16 @@ describe("starting a conversation", () => {
         extensionVersion: expect.any(String),
       });
     }
+  });
+
+  it("lists the models by the names that Antigravity shows", async () => {
+    expect(await porta.adapter.models()).toEqual({
+      models: [
+        { id: "Small", name: "Small" },
+        { id: "Large", name: "Large" },
+      ],
+      usual: "Large",
+    });
   });
 
   it.each([
@@ -618,6 +628,7 @@ describe("the work of the agent", () => {
         plannerResponse: {
           modifiedResponse: "I look at the file first.",
           thinking: "Where is it?",
+          thinkingDuration: "1.5s",
         },
       });
       await agent.pause();
@@ -664,9 +675,11 @@ describe("the work of the agent", () => {
           kind: "agent_message",
           text: "I look at the file first.",
           reasoning: "Where is it?",
+          reasoningDuration: "1.5s",
+          plan: "Where is it?",
         },
       ],
-      ["step-2", { kind: "tool", summary: "Viewed **a.ts**" }],
+      ["step-2", { kind: "tool", summary: "Viewed **a\\.ts**" }],
       ["step-3", { kind: "tool", summary: "Searched the docs" }],
       ["step-4", { kind: "command", command: "make", status: "done" }],
     ]);
@@ -724,6 +737,73 @@ describe("the work of the agent", () => {
     ]);
   });
 
+  /** Words that come with a tool, or before one. */
+  const interim = (text: string, name = "run_command"): NativeStep => ({
+    ...answer(text),
+    plannerResponse: { modifiedResponse: text, toolCalls: [{ name }] },
+  });
+
+  it("has what the agent writes on the way as a step, not as its answer", async () => {
+    porta.next(async (agent) => {
+      const write = agent.add({
+        ...interim("I look "),
+        status: STATUS.generating,
+      });
+      await writing(recorder, "I look ");
+      write(answer("I look first."));
+      await writing(recorder, "I look first.");
+      const update = agent.add({
+        type: STEP.command,
+        status: STATUS.running,
+        runCommand: { commandLine: "ls" },
+      });
+      await writing(recorder, "");
+      update({ status: STATUS.done });
+      await agent.say("It is fine.");
+    });
+    const { recorder } = start();
+    expect((await recorder.result()).text).toBe("It is fine.");
+    expect(recorder.of("activity").map(({ id, item }) => [id, item])).toEqual([
+      ["step-1", expect.objectContaining({ text: "I look first." })],
+      ["step-2", expect.objectContaining({ status: "running" })],
+      ["step-2", expect.objectContaining({ status: "done" })],
+    ]);
+  });
+
+  it("does not make an answer of it when somebody stops the agent", async () => {
+    porta.next(async (agent) => {
+      agent.add(interim("I look first."));
+      await agent.pause(60_000);
+    });
+    const { run, recorder } = start();
+    await recorder.until(() => recorder.of("activity")[0]);
+    await run.cancel();
+    expect(await recorder.result()).toEqual({ status: "canceled", text: "" });
+  });
+
+  it("keeps the last words as the answer, even if they came with a tool", async () => {
+    const { result } = await play(async (agent) => {
+      agent.add(interim("It is fine.", "update_steps"));
+      agent.add({ type: STEP.response, status: STATUS.done });
+    });
+    expect(result).toEqual({ status: "completed", text: "It is fine." });
+  });
+
+  it("does not take away the answer when nothing to show follows, or an error", async () => {
+    const { recorder, result } = await play(async (agent) => {
+      agent.add(answer("It is fine."));
+      agent.add({ type: "CORTEX_STEP_TYPE_CHECKPOINT", status: STATUS.done });
+      await agent.pause();
+      agent.add({
+        type: "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+        status: STATUS.done,
+        errorMessage: { error: { userErrorMessage: "Overloaded" } },
+      });
+    });
+    expect(result).toMatchObject({ status: "failed", text: "It is fine." });
+    expect(recorder.of("draft")).toHaveLength(1);
+  });
+
   it("is followed over more steps than one look at them shows", async () => {
     const { recorder, result } = await play(async (agent) => {
       for (let count = 0; count < 60; count++) {
@@ -741,7 +821,7 @@ describe("the work of the agent", () => {
       .of("activity")
       .map(({ item }) => (item.kind === "tool" ? item.summary : ""));
     expect(shown).toEqual(
-      Array.from({ length: 60 }, (_, count) => `Viewed **${count}.ts**`),
+      Array.from({ length: 60 }, (_, count) => `Viewed **${count}\\.ts**`),
     );
   });
 
@@ -1063,8 +1143,8 @@ describe("a request of the agent", () => {
     });
     const { recorder } = start();
     expect(await recorder.approval()).toMatchObject({
+      title: "Antigravity is waiting for your answer:",
       subject,
-      detail: expect.stringContaining("Give it in Antigravity."),
       options: [],
     });
     porta.server.answer(conversationOf(recorder).id, {});
@@ -1406,6 +1486,28 @@ describe("the end of a run", () => {
     });
     expect(result.status).toBe("failed");
     expect(result.error?.message).toContain(message);
+  });
+
+  it("says once why an answer breaks off, and keeps what there is", async () => {
+    const { recorder, result } = await play(async (agent) => {
+      agent.add({
+        type: STEP.response,
+        status: STATUS.failed,
+        plannerResponse: {
+          modifiedResponse: "Half an ans",
+          thinking: "Let me see.",
+        },
+        error: { userErrorMessage: "Overloaded" },
+      });
+    });
+    expect(result).toEqual({
+      status: "failed",
+      text: "Half an ans",
+      error: { code: "agent_error", message: "Overloaded" },
+    });
+    expect(recorder.of("activity").map(({ item }) => item)).toEqual([
+      expect.not.objectContaining({ error: expect.anything() }),
+    ]);
   });
 
   it("goes on after a tool that failed", async () => {

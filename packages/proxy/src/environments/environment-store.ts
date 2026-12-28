@@ -1,10 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { AddEnvironmentResponse } from "../contract/index.js";
 import { offeredAgents, type OfferedAgent } from "./link-protocol.js";
-import { list, matching, object, parseJson, text } from "../parse.js";
+import { readDataFile, writeDataFile } from "../data-file.js";
+import { list, matching, object, text } from "../parse.js";
 
 interface StoredEnvironment {
   id: string;
@@ -122,21 +122,12 @@ export class EnvironmentStore extends EventEmitter<{ removed: [id: string] }> {
   }
 
   private load(): StoredEnvironment[] {
-    let content: string;
-    try {
-      content = readFileSync(this.file, "utf8");
-    } catch (err) {
-      const { code, message } = err as NodeJS.ErrnoException;
-      if (code === "ENOENT") return [];
-      throw new Error(`Porta cannot read ${this.file}: ${message}.`);
-    }
-    try {
-      return parseFile(parseJson(content, "file"), "file").environments;
-    } catch (err) {
-      throw new Error(
-        `Porta cannot read ${this.file}: ${(err as Error).message}. Repair the file, or delete it and add your machines again.`,
-      );
-    }
+    const stored = readDataFile(
+      this.file,
+      parseFile,
+      "add your machines again",
+    );
+    return stored?.environments ?? [];
   }
 
   private refresh(): void {
@@ -165,13 +156,7 @@ export class EnvironmentStore extends EventEmitter<{ removed: [id: string] }> {
   ): void {
     this.assertReadable();
     const environments = update(this.environments);
-    mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    const draft = `${this.file}.tmp`;
-    writeFileSync(draft, `${JSON.stringify({ environments }, null, 2)}\n`, {
-      mode: 0o600,
-      flush: true,
-    });
-    renameSync(draft, this.file);
+    writeDataFile(this.file, { environments });
     this.adopt(environments);
   }
 

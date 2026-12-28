@@ -8,9 +8,6 @@ workflow, conventions, and policies you need to know.
 See [Quick start](README.md#quick-start) in the README for prerequisites
 and setup instructions.
 
-[Architecture](docs/architecture.md) describes the parts of the server and the
-rules they follow.
-
 ## Branch strategy
 
 We use a **Git Flow** variant with two long-lived branches and

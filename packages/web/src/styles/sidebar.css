@@ -307,18 +307,6 @@
   line-height: 1.4;
 }
 
-/* What a list leaves out, or why it is empty */
-.list-note {
-  padding: 8px 12px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.list-note[role="alert"] {
-  color: rgb(var(--c-error));
-}
-
 .search-result-meta {
   font-size: 11px;
   color: var(--text-tertiary);
@@ -368,6 +356,23 @@
 .sidebar-item-content {
   flex: 1;
   min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Only a keyboard gets here. */
+.sidebar-item-content:focus-visible {
+  outline: none;
+}
+
+.sidebar-item:has(> .sidebar-item-content:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .sidebar-item-title {
@@ -443,6 +448,7 @@
   background: var(--text-tertiary);
 }
 
+/* An agent asks something */
 .item-dot.waiting {
   background: var(--accent);
 }
@@ -464,6 +470,23 @@
   justify-content: center;
   font-size: 14px;
   transition: all var(--transition-fast);
+}
+
+.sidebar-item:has(:focus-visible) .sidebar-item-menu-btn {
+  display: flex;
+}
+
+/* A finger cannot hover, so the button stands beside the sign. */
+@media (hover: none) {
+  .sidebar-item-right {
+    gap: 6px;
+    width: auto;
+  }
+
+  .sidebar-item-menu-btn {
+    display: flex;
+    opacity: 0.6;
+  }
 }
 
 .context-menu {
