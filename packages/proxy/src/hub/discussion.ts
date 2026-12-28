@@ -66,6 +66,7 @@ function newDiscussion(
     open,
     maxTurns,
     tokenBudget,
+    minConfidence,
   }: Extract<DiscussionRequest, { action: "start" }>,
 ): Discussion {
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > MAX_TURNS) {
@@ -74,6 +75,11 @@ function newDiscussion(
   if (tokenBudget !== undefined && !(tokenBudget >= 1)) {
     throw invalid("A token budget must be more than zero.");
   }
+  if (
+    minConfidence !== undefined &&
+    !(minConfidence >= 0 && minConfidence <= 1)
+  )
+    throw invalid("Choose a number from 0 to 1.");
   if (state.agents().length < 2)
     throw invalid("A discussion needs two agents.");
   return {
@@ -84,6 +90,7 @@ function newDiscussion(
     maxTurns,
     turnsUsed: 0,
     ...(tokenBudget ? { tokenBudget: Math.floor(tokenBudget) } : {}),
+    ...(minConfidence === undefined ? {} : { minConfidence }),
     tokensUsed: 0,
     waiting: openTurns(state),
   };
@@ -145,7 +152,9 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   const agents = state.agents();
   const { messages } = state;
   const runs = [...state.runs.values()];
-  const speaker = asked ? undefined : highestBid(agents, messages, runs);
+  const speaker = asked
+    ? undefined
+    : highestBid(agents, messages, runs, discussion);
   // Else the numbers could use up the whole budget, and nobody would speak.
   if (limitReached(discussion) && !speaker) return undefined;
   if (asked) return { turns: [asked], discussion: { ...discussion, waiting } };

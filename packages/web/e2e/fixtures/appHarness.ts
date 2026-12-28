@@ -353,9 +353,9 @@ class CdpPage {
   }
 
   /** Opens a drop-down list, and takes one of its options. */
-  async select(name: string, option: string) {
-    await this.click(`[role="combobox"][aria-label="${name}"]`);
-    await this.clickText('[role="option"]', option);
+  async select(name: string, option: string, within = "body") {
+    await this.click(`${within} [role="combobox"][aria-label="${name}"]`);
+    await this.clickText(".select-name", option);
   }
 
   async exists(selector: string) {

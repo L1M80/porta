@@ -181,12 +181,19 @@
   color: var(--text-accent);
 }
 
+/* A long note must not squeeze the name. */
+.select-name:not(:last-child) {
+  flex-shrink: 0;
+  max-width: 220px;
+}
+
 .select-note {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--text-tertiary);
   font-size: 11px;
+  text-align: end;
 }
 
 .select-note .low {

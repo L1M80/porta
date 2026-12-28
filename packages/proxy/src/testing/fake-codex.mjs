@@ -14,6 +14,7 @@
  * - `queues/`: one folder per session with the messages that wait there, one
  *   file each, in name order. The process that has the session open takes them.
  * - `unknown.json`: beginnings of the methods that this version does not know.
+ * - `config.json`: the user's settings, as far as `config/read` tells them.
  * - `account.json`: what `account/read` returns if nobody has signed in with
  *   OpenAI. Empty for a version that does not know this method. A process reads
  *   it only at its start.
@@ -65,7 +66,25 @@ const USER_SETTINGS = {
   activePermissionProfile: null,
   model: "the-users-model",
 };
-const ONE_REQUEST = { inputTokens: 100, outputTokens: 10, totalTokens: 110 };
+/** Most of what a session holds comes from the cache. */
+const ONE_REQUEST = {
+  inputTokens: 1_100,
+  cachedInputTokens: 1_000,
+  outputTokens: 10,
+  totalTokens: 1_110,
+};
+/** Codex leaves out the hidden ones unless somebody asks for them. */
+const MODELS = [
+  ["gpt-6.3-astra", "GPT-6.3-Astra", "Our most capable and intuitive model."],
+  ["gpt-6.2-sol", "GPT-6.2-Sol", "Fast, go-to model for everyday work."],
+].map(([id, displayName, description], index) => ({
+  id,
+  model: id,
+  displayName,
+  description,
+  hidden: false,
+  isDefault: index === 0,
+}));
 /** How long a turn takes to begin after its prompt was accepted. */
 const STARTING_MS = 20;
 /** How long the shared server needs to close a session. */
@@ -257,7 +276,12 @@ function newSession(fields) {
     updatedAt: now(),
     parentThreadId: null,
     settings: { ...USER_SETTINGS },
-    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    usage: {
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+    },
     turns: [],
     goal: null,
     ...fields,
@@ -370,6 +394,16 @@ const methods = {
     }
     if (!savedAccount) throw unknownMethod("account/read");
     return JSON.parse(savedAccount);
+  },
+
+  "model/list": (client, { cursor, limit }) => page(MODELS, cursor, limit),
+
+  "config/read": () => {
+    const file = join(folder, "config.json");
+    const settings = existsSync(file)
+      ? JSON.parse(readFileSync(file, "utf8"))
+      : {};
+    return { config: { model: null, ...settings }, origins: {}, layers: null };
   },
 
   "thread/start": (client, { cwd, ...params }) => {

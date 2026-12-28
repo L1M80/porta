@@ -138,6 +138,11 @@ export class CuttableLink implements AgentAdapter {
     return this.agent.status();
   }
 
+  async models() {
+    this.assertConnected();
+    return this.agent.models();
+  }
+
   async listSessions(query: SessionQuery) {
     this.assertConnected();
     return this.agent.listSessions(query);

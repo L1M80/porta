@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useState, type ComponentProps, type FormEvent } from "react";
+import { MIN_CONFIDENCE } from "../../../../proxy/src/hub/listeners.js";
 import { threadsApi } from "../../api/threads";
 import type { Discussion, DiscussionRequest } from "../../contract";
 import { useAction } from "../../hooks/useAction";
@@ -16,6 +17,8 @@ interface Props {
   openQuestion?: { from: string; to: string };
   /** An agent works, or is about to. */
   isWorking: boolean;
+  /** Agents have said how much they want to speak about the newest message. */
+  hasNumbers: boolean;
   /** The agents that read the newest messages, when nobody else works. */
   listeners: string[];
   /** Agents that Porta cannot tell to ask before they change something. */
@@ -30,14 +33,22 @@ export function DiscussionBar({
   discussion,
   openQuestion,
   isWorking,
+  hasNumbers,
   listeners,
   withoutLevels,
   hasAntigravity,
 }: Props) {
+  const {
+    maxTurns = DEFAULT_TURNS,
+    tokenBudget = "",
+    minConfidence = MIN_CONFIDENCE,
+  } = discussion ?? {};
   const [choosing, setChoosing] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [turns, setTurns] = useState(String(DEFAULT_TURNS));
-  const [budget, setBudget] = useState("");
+  // The next discussion begins with what the human chose for the last one.
+  const [open, setOpen] = useState(discussion?.open ?? false);
+  const [turns, setTurns] = useState(String(maxTurns));
+  const [budget, setBudget] = useState(String(tokenBudget));
+  const [least, setLeast] = useState(String(minConfidence));
   const { problem, busy, run } = useAction();
 
   const act = async (request: DiscussionRequest) => {
@@ -49,7 +60,7 @@ export function DiscussionBar({
     event.preventDefault();
     void act({
       action: "start",
-      ...(open ? { open } : {}),
+      ...(open ? { open, minConfidence: Number(least) } : {}),
       maxTurns: Number(turns),
       ...(budget ? { tokenBudget: Number(budget) } : {}),
     });
@@ -79,7 +90,7 @@ export function DiscussionBar({
     label: string,
     value: string,
     onChange: (value: string) => void,
-    more: { max?: number; required?: boolean; placeholder?: string },
+    more: Partial<ComponentProps<"input">>,
   ) => (
     <label className="discussion-limit">
       {label}
@@ -109,7 +120,7 @@ export function DiscussionBar({
                 <span className="hint">{progressOf(discussion)}</span>
               </>
             ) : (
-              restOf(discussion)
+              restOf(discussion, hasNumbers)
             )}
           </span>
           {isPaused && button("Resume", "resume")}
@@ -131,6 +142,13 @@ export function DiscussionBar({
           {limit("Token budget", budget, setBudget, {
             placeholder: "No limit",
           })}
+          {open &&
+            limit("Least number to speak", least, setLeast, {
+              min: 0,
+              max: 1,
+              step: 0.05,
+              required: true,
+            })}
           {hasAntigravity && (
             <span className="hint">
               Antigravity does not report its tokens. Porta can only guess them,
@@ -140,9 +158,10 @@ export function DiscussionBar({
           {open && (
             <span className="hint">
               The agents say how much they want to speak, from 0 to 1, and the
-              highest number goes first. This goes on until you stop it, and the
-              turns count again from each of your messages. Agents with nothing
-              to add stay silent, but reading along uses their quota as well.
+              highest number goes first. An agent below the least number stays
+              silent. This goes on until you stop it, and the turns count again
+              from each of your messages. Reading along uses the quota of the
+              agents as well.
             </span>
           )}
           <span className="hint">
@@ -200,10 +219,14 @@ function workOf({ open }: Discussion, listeners: string[]): string {
 }
 
 /** Why nobody works. Only a message of the human changes that. */
-function restOf(discussion: Discussion): string {
+function restOf(discussion: Discussion, hasNumbers: boolean): string {
   if (!discussion.open) return "No agent has a question to answer.";
   const limit = usedUp(discussion);
-  if (!limit) return "No agent has anything to add.";
+  const { minConfidence = MIN_CONFIDENCE } = discussion;
+  if (!limit)
+    return hasNumbers
+      ? `Nobody speaks, because all numbers are below ${minConfidence}.`
+      : "No agent has anything to add.";
   return limit === "turns"
     ? `All ${discussion.maxTurns} turns are used. Write a message to go on.`
     : "The budget is used up. Write a message to go on.";

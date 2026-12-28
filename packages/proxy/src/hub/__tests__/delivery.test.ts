@@ -336,6 +336,19 @@ describe("the access level", () => {
   const accessOf = (agent: ScriptedAdapter) =>
     agent.started.map(({ access }) => access);
 
+  it("is one that the agent offers", async () => {
+    const thread = await create([{ ...CODEX, access: "edit" }]);
+    const problem = "Codex does not have this access level.";
+    expect(() =>
+      hub.updateParticipant(thread.id, thread.participant("codex"), {
+        access: "full",
+      }),
+    ).toThrow(problem);
+    await expect(create([{ ...CODEX, access: "full" }])).rejects.toThrow(
+      problem,
+    );
+  });
+
   it("counts as it is when a question goes out, not when it was written", async () => {
     const thread = await create([{ ...CODEX, access: "edit" }]);
     const first = gate();

@@ -134,7 +134,7 @@ describe("starting a conversation", () => {
   });
 
   it("never grants access to files in advance", async () => {
-    expect(porta.adapter.capabilities.accessLevels).toBe(false);
+    expect(porta.adapter.capabilities.accessLevels).toEqual([]);
     await play(reply("Done."), { access: "edit" });
     for (const method of ["StartCascade", "SendUserCascadeMessage"]) {
       expect(bodyOf(method).metadata).toEqual({
@@ -143,6 +143,16 @@ describe("starting a conversation", () => {
         extensionVersion: expect.any(String),
       });
     }
+  });
+
+  it("lists the models by the names that Antigravity shows", async () => {
+    expect(await porta.adapter.models()).toEqual({
+      models: [
+        { id: "Small", name: "Small" },
+        { id: "Large", name: "Large" },
+      ],
+      usual: "Large",
+    });
   });
 
   it.each([

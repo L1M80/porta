@@ -34,7 +34,7 @@ const hello = {
       capabilities: {
         newSessions: true,
         searchContent: true,
-        accessLevels: true,
+        accessLevels: [],
       },
     },
   ],

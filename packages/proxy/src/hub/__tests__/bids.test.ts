@@ -88,7 +88,13 @@ const fails: AgentScript = () => {
   throw new Error("Out of credit");
 };
 
-const open = (more: { maxTurns?: number; tokenBudget?: number } = {}) =>
+const open = (
+  more: {
+    maxTurns?: number;
+    tokenBudget?: number;
+    minConfidence?: number;
+  } = {},
+) =>
   hub.discuss(thread.id, {
     action: "start",
     open: true,
@@ -182,6 +188,40 @@ describe("several agents that could speak", () => {
     expect(turns).toEqual([]);
     expect(numbers()).toEqual(["codex 0.2", "claude 0", "agy 0"]);
     expect(discussion()).toMatchObject({ status: "active", turnsUsed: 0 });
+  });
+
+  it.each([
+    [0.5, []],
+    [0.4, ["codex"]],
+    [0, ["codex", "claude", "agy"]],
+  ])(
+    "speak from the number on that the human has set: %d",
+    async (minConfidence, expected) => {
+      wants(codex, [0.4]);
+      open({ minConfidence });
+      await askAll("The list is slow.");
+      expect(turns).toEqual(expected);
+      expect(discussion()).toMatchObject({ minConfidence });
+    },
+  );
+
+  it("speak at once when the human lowers the number", async () => {
+    wants(codex, [0.2], "Then I say it anyway.");
+    open();
+    await askAll("The list is slow.");
+    expect(turns).toEqual([]);
+
+    open({ minConfidence: 0.1 });
+    await rest();
+    expect(turns).toEqual(["codex"]);
+    // Nobody had to say again how much they want to speak about the question.
+    expect(numbers().slice(0, 3)).toEqual(["codex 0.2", "claude 0", "agy 0"]);
+  });
+
+  it.each([-0.1, 1.1])("do not take %d for a number", (minConfidence) => {
+    expect(() => open({ minConfidence })).toThrow(
+      "Choose a number from 0 to 1.",
+    );
   });
 
   it.each(["passes", "fails"])(

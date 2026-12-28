@@ -222,6 +222,11 @@ export interface Discussion {
   turnsUsed: number;
   /** No new automatic run starts once this many tokens are used. */
   tokenBudget?: number;
+  /**
+   * An agent that wants to speak less than this stays silent, from 0 to 1. Left
+   * out, it is 0.3.
+   */
+  minConfidence?: number;
   tokensUsed: number;
   /** True when part of `tokensUsed` is an estimate or missing. */
   tokensEstimated?: boolean;

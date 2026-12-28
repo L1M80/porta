@@ -12,6 +12,7 @@ import { activeAgents } from "../../transforms/threadTimeline";
 import { findAgent, whyUnavailable } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
 import { AccessSelect } from "../AccessSelect";
+import { AgentModelSelect } from "../ModelSelect";
 import { AgentName } from "../ui/AgentName";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
 import { Field, TextField } from "../ui/Field";
@@ -98,11 +99,9 @@ function AgentSettings({
   environments,
 }: AgentSettingsProps) {
   const { id: threadId } = thread;
-  const { access, cwd, model = "" } = participant.agent!;
-  const [modelText, setModelText] = useState(model);
-  const nextModel = modelText.trim();
+  const { access, cwd, joinedAfterTurn, model } = participant.agent!;
   const [removing, setRemoving] = useState(false);
-  const { problem, busy, run } = useAction();
+  const { problem, run } = useAction();
   const found = findAgent(environments, participant.agent!);
   const unavailable = whyUnavailable(environments, participant.agent!);
   const ownChat = ownChatUrl(thread, participant.agent!);
@@ -137,34 +136,19 @@ function AgentSettings({
           Open its own chat
         </Link>
       )}
-      <AccessSelect
-        agent={found?.agent}
-        value={access}
-        onChange={(access) => update({ access })}
-      />
-      <form
-        className="field-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          update({ model: nextModel || null });
-        }}
-      >
-        <TextField
-          label={`Model of ${participant.name}`}
-          placeholder="Default model"
-          spellCheck={false}
-          autoCapitalize="off"
-          value={modelText}
-          onChange={({ target }) => setModelText(target.value)}
+      <div className="field-row">
+        <AgentModelSelect
+          agent={participant.agent!}
+          value={model}
+          onChange={(model) => update({ model })}
+          isGoingOn={!!joinedAfterTurn}
         />
-        <button
-          type="submit"
-          className="btn"
-          disabled={busy || nextModel === model}
-        >
-          Save
-        </button>
-      </form>
+        <AccessSelect
+          agent={found?.agent}
+          value={access}
+          onChange={(access) => update({ access })}
+        />
+      </div>
       {problem && <Problem>{problem}</Problem>}
       {removing && (
         <ConfirmDialog

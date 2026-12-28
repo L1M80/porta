@@ -165,6 +165,15 @@ export function describeAdapterContract(
       expect((await harness.adapter.status()).state).toBe("ready");
     });
 
+    it("says which models it has, and takes each of them", async () => {
+      const { models, usual } = await harness.adapter.models();
+      expect(models.map(({ id }) => id)).toContain(usual);
+      for (const { id, name } of models) {
+        expect(name).not.toBe("");
+        await complete("Done.", { model: id });
+      }
+    });
+
     it("streams a reply from a new session in order", async () => {
       const text =
         "The design holds.\n\nOne concern: the store has a **single** writer.";

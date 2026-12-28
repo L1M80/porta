@@ -5,7 +5,7 @@ import {
   type NewChatRequest,
   type StartedChat,
 } from "../api/outboxes";
-import type { AccessLevel, AgentRef } from "../contract";
+import type { AccessLevel, AgentInvite, AgentRef } from "../contract";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useDraft } from "../hooks/useDraft";
 import { placeStore, type NewChatPlace } from "../hooks/useDraftText";
@@ -19,11 +19,13 @@ import {
   isSameFolder,
 } from "../transforms/projectFolders";
 import {
+  accessFor,
   agentLabel,
   ANTIGRAVITY,
   findAgent,
   hasOtherAgents,
   isSameAgent,
+  joinNames,
   LOCAL_ANTIGRAVITY,
 } from "../utils/agents";
 import { hideKeyboard } from "../utils/hideKeyboard";
@@ -33,11 +35,14 @@ import { AgentSelect } from "./AgentSelect";
 import { AtWork } from "./AtWork";
 import { Composer } from "./Composer";
 import { FolderSelect } from "./FolderSelect";
-import { IconNewChat } from "./Icons";
-import { ModelControls } from "./ModelSelect";
+import { IconNewChat, IconPlus, IconX } from "./Icons";
+import { AgentModelSelect, ModelControls, ModelSelect } from "./ModelSelect";
 import { MoreAgentsHint } from "./MoreAgentsHint";
 import { OutgoingMessages } from "./OutgoingMessages";
 import { PageHeader } from "./PageHeader";
+import { InviteDialog } from "./thread/InviteDialog";
+import { AgentName } from "./ui/AgentName";
+import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
 
 interface Props {
@@ -92,8 +97,31 @@ export function NewChatPage({
     isSameAgent(ref, LOCAL_ANTIGRAVITY)
       ? ANTIGRAVITY
       : agentLabel(environments, ref);
+  const namesOf = ({
+    agent: first,
+    others: more = [],
+  }: Pick<NewChatRequest, "agent" | "others">) =>
+    joinNames([first, ...more].map(nameOf));
+  /** What the human chose for an agent when they invited it. */
+  const settingsOf = ({ access, cwd, model, ...ref }: AgentInvite) => {
+    const { accessLevels = [] } =
+      findAgent(environments, ref)?.agent.capabilities ?? {};
+    const level = accessLevels.find((option) => option.level === access);
+    return [cwd && lastPathSegment(cwd), model, level?.name]
+      .filter(Boolean)
+      .join(" · ");
+  };
 
-  const [access, setAccess] = useState<AccessLevel>("ask");
+  /** Empty for what is usual for the agent. */
+  const [settings, setSettings] = useState<{
+    access?: AccessLevel;
+    model?: string;
+  }>({});
+  const info = findAgent(environments, agent)?.agent;
+  const [others, setOthers] = useState(() => placeStore.get()?.others ?? []);
+  const [inviting, setInviting] = useState(false);
+  /** Antigravity has a page of its own only for a chat without anybody else. */
+  const isShared = !isAntigravity || others.length > 0;
   /** Other machines have other folders. */
   const [chosen, setChosen] = useState(() => placeStore.get()?.folder);
   const folders = isAntigravity
@@ -118,6 +146,7 @@ export function NewChatPage({
       // Before the list of agents is there, this one is only a guess.
       agent: environments.length > 0 ? agent : placeStore.get()?.agent,
       folder: chosen,
+      others,
       ...changes,
     });
   /**
@@ -138,7 +167,12 @@ export function NewChatPage({
   };
   const chooseAgent = (next: AgentRef) => {
     putPlace({ agent: next });
+    setSettings({});
     onAgentChange(next);
+  };
+  const changeOthers = (next: AgentInvite[]) => {
+    putPlace({ others: next });
+    setOthers(next);
   };
   const chooseFolder = (next: string) => {
     const place = { path: next, on: environmentId };
@@ -172,7 +206,7 @@ export function NewChatPage({
     const { path: used = "" } = request.folder ?? {};
     const isElsewhere =
       request.project !== project || (path !== "" && !isSameFolder(used, path));
-    return [hasChoice && nameOf(request.agent), isElsewhere && used]
+    return [hasChoice && namesOf(request), isElsewhere && used]
       .filter(Boolean)
       .join(", ");
   };
@@ -191,35 +225,80 @@ export function NewChatPage({
           ...message,
           agent,
           folder,
-          access,
+          access: accessFor(info, settings.access),
+          others,
           project,
-          model: modelChoice.model,
+          model: !isAntigravity
+            ? settings.model
+            : isShared
+              ? modelChoice.modelName
+              : modelChoice.model,
           plannerType: modelChoice.mode,
         }),
-      { asPixels: !isAntigravity },
+      { asPixels: isShared },
     );
   const edit = (request: NewChatRequest) => {
-    const { agent: to, project: earlier, folder: used } = request;
-    const place = { path: used?.path ?? "", on: to.environmentId };
+    const { agent: to, others: more = [], project: earlier } = request;
+    const place = { path: request.folder?.path ?? "", on: to.environmentId };
     onAgentChange(to);
     setChosen(place);
-    setAccess(request.access);
-    placeStore.set({ project: earlier, agent: to, folder: place });
+    setSettings({ access: request.access, model: request.model });
+    setOthers(more);
+    placeStore.set({
+      project: earlier,
+      agent: to,
+      folder: place,
+      others: more,
+    });
     draft.putBack(request);
   };
 
   // Antigravity can do without a folder, but if it knows any, it can take one of
   // them by itself.
   const mustChoose =
-    !folder && (!isAntigravity || (folders.length > 0 && !isFindingProject));
+    !folder && (isShared || (folders.length > 0 && !isFindingProject));
   const lacksFolder = mustChoose || (!folder && isFindingProject);
+  const chooseModel = (model: string | null) =>
+    model && modelChoice.setModel(model);
+  const controls = !isAntigravity ? (
+    <>
+      <AgentModelSelect
+        agent={agent}
+        value={settings.model}
+        onChange={(model) => setSettings({ ...settings, model })}
+      />
+      <AccessSelect
+        agent={info}
+        value={settings.access}
+        onChange={(access) => setSettings({ ...settings, access })}
+      />
+    </>
+  ) : isShared ? (
+    <ModelSelect
+      list={modelChoice.list}
+      value={modelChoice.model}
+      onChange={chooseModel}
+    />
+  ) : (
+    <ModelControls choice={modelChoice} />
+  );
   return (
     <>
       <PageHeader
         title="New Chat"
         project={project}
         onMenuToggle={onMenuToggle}
-      />
+      >
+        {hasChoice && (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => setInviting(true)}
+          >
+            <IconPlus size={12} /> Invite
+          </button>
+        )}
+      </PageHeader>
       <div className="chat-area" onTouchMove={hideKeyboard}>
         <div className="chat-area-inner">
           <OutgoingMessages
@@ -234,7 +313,7 @@ export function NewChatPage({
           />
           {isStarting && (
             <AtWork
-              name={nameOf(sent.agent)}
+              name={namesOf(sent)}
               adapterId={sent.agent.adapterId}
               state="Starting…"
             />
@@ -260,7 +339,21 @@ export function NewChatPage({
                 allowsOther={!isAntigravity}
                 placeholder={mustChoose ? undefined : "No folder"}
               />
+              {others.length > 0 && controls}
             </div>
+            {others.map((other, index) => (
+              <div key={index} className="field-row">
+                <AgentName name={nameOf(other)} adapterId={other.adapterId} />
+                <span className="hint one-line">{settingsOf(other)}</span>
+                <IconButton
+                  icon={<IconX size={12} />}
+                  label={`Remove ${nameOf(other)}`}
+                  onClick={() =>
+                    changeOthers(others.filter((one) => one !== other))
+                  }
+                />
+              </div>
+            ))}
             {problem && <Problem>{problem}</Problem>}
             {unavailable && (
               <>
@@ -277,19 +370,22 @@ export function NewChatPage({
         disabled={!!unavailable}
         isWaiting={lacksFolder || isStarting}
         placeholder={
-          mustChoose ? "Choose a folder first" : `Ask ${nameOf(agent)}`
+          mustChoose
+            ? "Choose a folder first"
+            : `Ask ${namesOf({ agent, others })}`
         }
       >
-        {isAntigravity ? (
-          <ModelControls choice={modelChoice} />
-        ) : (
-          <AccessSelect
-            agent={findAgent(environments, agent)?.agent}
-            value={access}
-            onChange={setAccess}
-          />
-        )}
+        {others.length === 0 && controls}
       </Composer>
+      {inviting && (
+        <InviteDialog
+          directory={directory}
+          project={project}
+          others={[{ ...agent, cwd: folder?.path }, ...others]}
+          onInvite={async (invite) => changeOthers([...others, invite])}
+          onClose={() => setInviting(false)}
+        />
+      )}
     </>
   );
 }

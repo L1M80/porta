@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { AdapterError } from "../adapters/types.js";
 import type {
   AddEnvironmentResponse,
   CreateThreadResponse,
@@ -218,6 +219,33 @@ describe("Porta server", () => {
       expect(seen).toEqual(
         Array.from({ length: seq }, (_, index) => index + 1),
       );
+    });
+  });
+
+  it("lists the models of an agent on any machine", async () => {
+    const claude = new ScriptedAdapter({ id: "claude-code" });
+    server = await startServer([new ScriptedAdapter({ id: "codex" })]);
+    const laptop = await connectMachine("laptop", claude);
+    claude.currentModels = {
+      models: [{ id: "opus", name: "Opus", description: "Big" }],
+      usual: "opus",
+    };
+    const models = (machine: string, agent: string) =>
+      call("GET", `/api/environments/${machine}/agents/${agent}/models`);
+
+    expect(await models("local", "codex")).toMatchObject({
+      models: [{ id: "large", name: "Large" }, { id: "small" }],
+    });
+    expect(await models(laptop, "claude-code")).toEqual(claude.currentModels);
+    await expect(models("local", "claude-code")).rejects.toMatchObject({
+      status: 404,
+    });
+
+    claude.models = () =>
+      Promise.reject(new AdapterError("agent_unavailable", "Not signed in."));
+    await expect(models(laptop, "claude-code")).rejects.toMatchObject({
+      status: 503,
+      message: "Not signed in.",
     });
   });
 

@@ -17,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Codex and Claude Code can be used next to Antigravity. Porta lists their
   sessions, goes on with them, even while they are open in a terminal or an
   editor, streams their answers, and passes their permission requests on to you.
-  Both are off until you set `PORTA_AGENTS=antigravity,codex,claude-code`. (#156)
+  They have the models and the permission levels of their own apps, under the same
+  names. Both are off until you set `PORTA_AGENTS=antigravity,codex,claude-code`.
+  (#156)
+- A new chat can begin with several agents. (#156)
 - The search covers threads and the sessions of all agents, by title, project
   and text. It says when it could not look everywhere. (#156)
 - Agents can answer each other when you allow it, up to a limit of turns and
@@ -25,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stop them at any time. (#156)
 - When several agents could join in, each first says how much it wants to speak,
   from 0 to 1, and the highest number goes first. The thread shows the numbers
-  below the message. What you write is for any of them then, unless you choose
-  one. (#156)
+  below the message. You set how high a number has to be. What you write is for any
+  of them then, unless you choose one. (#156)
 - Messages in a shared thread can have pictures. The pictures of a session or a
   chat come along when it becomes a thread. (#156)
 - Agents on other machines: `pnpm connect` offers the agents of one machine to

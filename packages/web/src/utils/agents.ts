@@ -1,6 +1,7 @@
 /** Names and looks up an agent on a machine, or a session of it. */
 
 import type {
+  AccessLevel,
   AgentInfo,
   AgentRef,
   EnvironmentInfo,
@@ -39,6 +40,17 @@ export function findAgent(
     ({ adapterId }) => adapterId === ref.adapterId,
   );
   return environment && agent && { environment, agent };
+}
+
+/** What the human lets an agent do. It starts with what is usual for the agent. */
+export function accessFor(
+  agent: AgentInfo | undefined,
+  chosen?: AccessLevel,
+): AccessLevel {
+  const levels = (agent?.capabilities.accessLevels ?? []).map(
+    ({ level }) => level,
+  );
+  return chosen && levels.includes(chosen) ? chosen : (levels[0] ?? "ask");
 }
 
 /** Everybody but the Antigravity next to the server. */

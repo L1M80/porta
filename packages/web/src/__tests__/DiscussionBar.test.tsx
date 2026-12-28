@@ -29,6 +29,7 @@ const show = (
       threadId="th_1"
       discussion={discussion}
       isWorking={isWorking}
+      hasNumbers={false}
       listeners={[]}
       withoutLevels={[]}
       hasAntigravity={false}
@@ -80,12 +81,49 @@ describe("DiscussionBar", () => {
     expect(bar()).toHaveTextContent("how much they want to speak");
     await userEvent.clear(screen.getByLabelText("Turns per message"));
     await userEvent.type(screen.getByLabelText("Turns per message"), "8");
+    const least = screen.getByLabelText("Least number to speak");
+    expect(least).toHaveValue(0.3);
+    await userEvent.clear(least);
+    await userEvent.type(least, "0.1");
     await click("Start");
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
       action: "start",
       open: true,
       maxTurns: 8,
+      minConfidence: 0.1,
     });
+  });
+
+  it("begins with what the human chose the last time", async () => {
+    show({
+      ...active,
+      status: "ended",
+      open: true,
+      maxTurns: 9,
+      tokenBudget: 5_000,
+      minConfidence: 0.15,
+    });
+    await click("Let them discuss");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      open: true,
+      maxTurns: 9,
+      tokenBudget: 5_000,
+      minConfidence: 0.15,
+    });
+  });
+
+  it.each([
+    [undefined, "0.3"],
+    [0.55, "0.55"],
+  ])("says that no number is high enough: %s", (minConfidence, least) => {
+    show({ ...active, open: true, minConfidence }, false, {
+      hasNumbers: true,
+    });
+    expect(bar()).toHaveTextContent(
+      `Nobody speaks, because all numbers are below ${least}.`,
+    );
   });
 
   it("names the agents that ask only when their own settings say so", async () => {

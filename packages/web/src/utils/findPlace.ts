@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
 /** A list with this much room does not need more. */
-const ENOUGH = 240;
+const ENOUGH = { height: 240, width: 360 };
 /** Between a list and what cuts it off. */
 const MARGIN = 8;
 
@@ -14,8 +14,8 @@ export function findPlace(button: Element): CSSProperties {
   const frame = visibleFrame(button);
   const [above, below] = [top - frame.top, frame.bottom - bottom];
   const [before, after] = [right - frame.left, frame.right - left];
-  const isBelow = below >= Math.min(above, ENOUGH);
-  const isAfter = after >= Math.min(before, ENOUGH);
+  const isBelow = below >= Math.min(above, ENOUGH.height);
+  const isAfter = after >= Math.min(before, ENOUGH.width);
   return {
     [isBelow ? "top" : "bottom"]: "100%",
     [isAfter ? "left" : "right"]: 0,

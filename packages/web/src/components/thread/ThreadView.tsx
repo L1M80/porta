@@ -5,6 +5,7 @@ import type {
   Message,
   Participant,
   PostMessageRequest,
+  UpdateParticipantRequest,
 } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import { useAddress } from "../../hooks/useAddress";
@@ -16,6 +17,7 @@ import { useOutbox } from "../../hooks/useOutbox";
 import { useThread } from "../../hooks/useThread";
 import { stateOfRun } from "../../transforms/agentState";
 import {
+  bidsOn,
   goesOn,
   isReadingAlong,
   openQuestion,
@@ -24,9 +26,11 @@ import { mentionedIn, suggestRecipients } from "../../transforms/recipients";
 import { activeAgents, liveRuns } from "../../transforms/threadTimeline";
 import { findAgent, LOCAL_ANTIGRAVITY } from "../../utils/agents";
 import { messagePreview } from "../../utils/messagePreview";
+import { AccessSelect } from "../AccessSelect";
 import { ChatArea } from "../ChatArea";
 import { Composer } from "../Composer";
 import { IconPlus, IconUsers } from "../Icons";
+import { AgentModelSelect } from "../ModelSelect";
 import { OutgoingMessages } from "../OutgoingMessages";
 import { PageHeader } from "../PageHeader";
 import { IconButton } from "../ui/IconButton";
@@ -157,9 +161,14 @@ export function ThreadView({
     working.length > 0 && working.every((run) => isReadingAlong(state, run));
   const withoutLevels = agents.filter(({ agent }) => {
     const found = findAgent(directory.environments, agent!);
-    return found?.agent.capabilities.accessLevels === false;
+    return found?.agent.capabilities.accessLevels.length === 0;
   });
   const question = working.length === 0 ? openQuestion(state) : undefined;
+  const numbers = bidsOn(
+    messages.at(-1)?.id ?? "",
+    Object.values(state.runs),
+    new Map(participants.map((person) => [person.id, person])),
+  );
 
   const stateOf = (agent: Participant) => {
     const run = working.find(({ participantId }) => participantId === agent.id);
@@ -193,6 +202,10 @@ export function ThreadView({
       chosen: request.to && asChoice(request.to),
     });
   };
+
+  const only = agents.length === 1 ? agents[0] : undefined;
+  const change = (request: UpdateParticipantRequest) =>
+    void act(() => threadsApi.updateParticipant(threadId, only!.id, request));
 
   const warning = problem ?? actionProblem;
   return (
@@ -262,6 +275,7 @@ export function ThreadView({
                   }
                 }
                 isWorking={working.length > 0 || goesOn(state)}
+                hasNumbers={numbers !== ""}
                 listeners={
                   isReading
                     ? working.map(({ participantId }) => nameOf(participantId))
@@ -298,20 +312,40 @@ export function ThreadView({
             : undefined
         }
       >
-        <Recipients
-          agents={agents}
-          value={recipients}
-          onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
-          isOpen={isOpen}
-        />
+        {only ? (
+          <>
+            <AgentModelSelect
+              agent={only.agent!}
+              value={only.agent!.model}
+              onChange={(model) => change({ model })}
+              isGoingOn={!!only.agent!.joinedAfterTurn}
+            />
+            <AccessSelect
+              agent={findAgent(directory.environments, only.agent!)?.agent}
+              value={only.agent!.access}
+              onChange={(access) => change({ access })}
+            />
+          </>
+        ) : (
+          <Recipients
+            agents={agents}
+            value={recipients}
+            onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
+            isOpen={isOpen}
+          />
+        )}
       </Composer>
       {dialog === "invite" && (
         <InviteDialog
-          state={state}
           directory={directory}
-          onLoadOlder={() => void act(loadOlder)}
-          onInvited={(participant) => {
-            setDialog(null);
+          project={state.thread.project?.name}
+          others={participants.flatMap(({ agent }) => agent ?? [])}
+          history={{ state, onLoadOlder: () => void act(loadOlder) }}
+          onInvite={async (invite, share) => {
+            const { participant } = await threadsApi.invite(threadId, {
+              ...invite,
+              share,
+            });
             setInvited(participant);
             changeAddress({ chosen: undefined });
           }}

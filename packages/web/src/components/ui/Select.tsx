@@ -113,7 +113,7 @@ export function Select({
             onChange(option.value);
           }}
         >
-          {option.label}
+          <span className="select-name">{option.label}</span>
           {option.note && <span className="select-note">{option.note}</span>}
         </button>
       ));

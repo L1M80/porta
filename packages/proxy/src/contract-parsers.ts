@@ -39,7 +39,13 @@ import {
 
 export const attachment = object<Attachment>({ mimeType: text, data: text });
 
-export const accessLevel = oneOf<AccessLevel>({ ask: true, edit: true });
+export const accessLevel = oneOf<AccessLevel>({
+  ask: true,
+  edit: true,
+  plan: true,
+  auto: true,
+  full: true,
+});
 
 const itemStatus = oneOf<ItemStatus>({
   queued: true,

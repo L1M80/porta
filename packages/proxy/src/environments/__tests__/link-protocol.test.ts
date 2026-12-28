@@ -308,14 +308,14 @@ describe("the link protocol", () => {
     expect(() => parseRunEvent(event)).toThrow(ParseError);
   });
 
-  it("refuses more access than Porta has levels for", () => {
+  it("refuses access that Porta does not know", () => {
     const order = {
       type: "start",
       agent: "codex",
-      request: { ...request, access: "full" },
+      request: { ...request, access: "everything" },
     };
     expect(() => parseServerMessage(order)).toThrow(
-      "message.request.access must be one of: ask, edit",
+      "message.request.access must be one of: ask, edit, plan, auto, full",
     );
   });
 
@@ -361,7 +361,9 @@ describe("the link protocol", () => {
       capabilities: {
         newSessions: true,
         searchContent: true,
-        accessLevels: false,
+        accessLevels: [
+          { level: "auto", name: "Auto", description: "Rarely asks" },
+        ],
       },
     };
     const hello = {

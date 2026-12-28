@@ -2,6 +2,7 @@
 
 import type {
   AccessLevel,
+  AgentModels,
   AgentRef,
   EnvironmentInfo,
   NativeSession,
@@ -57,6 +58,9 @@ export interface EnvironmentsResponse {
   /** Why machines are missing, when Porta cannot read the list of them. */
   problem?: string;
 }
+
+/** GET /api/environments/:environmentId/agents/:adapterId/models */
+export type AgentModelsResponse = AgentModels;
 
 /** POST /api/environments */
 export interface AddEnvironmentRequest {
@@ -145,7 +149,7 @@ export interface PostMessageRequest {
   /**
    * Agents that should answer. An empty list posts a note nobody answers.
    * Left out, Porta uses the mentions, then the agent being replied to, then
-   * the only agent in the thread.
+   * the only agent in the thread. The first message of a thread is for all.
    */
   to?: string[];
   replyTo?: MessageReply;
@@ -201,6 +205,7 @@ export type DiscussionRequest =
       open?: boolean;
       maxTurns: number;
       tokenBudget?: number;
+      minConfidence?: number;
     }
   | { action: "pause" }
   | { action: "resume" }

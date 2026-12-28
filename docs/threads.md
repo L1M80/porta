@@ -7,6 +7,7 @@ not stop an agent.
 
 - [What you need](#what-you-need)
 - [Talk to one agent](#talk-to-one-agent)
+- [Begin with several agents](#begin-with-several-agents)
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
 - [Let agents answer each other](#let-agents-answer-each-other)
@@ -42,8 +43,10 @@ command, set `PORTA_CODEX_COMMAND` or `PORTA_CLAUDE_COMMAND` to its full path.
 
 ## Talk to one agent
 
-Start a new chat, choose the agent and the project folder, and write. As long as
-there is only one agent, it gets exactly what you write.
+Start a new chat, choose the agent and the project folder, and write. The message
+field has the models and the [permissions](#permissions) of the agent, and you can
+change both at any time. As long as there is only one agent, it gets exactly what
+you write.
 
 The sidebar also lists the sessions that you have had with Codex and Claude Code
 in a terminal or an editor. Open one to go on with it in Porta. What you do in the
@@ -70,6 +73,12 @@ top of the chat. Plan mode is only available in the chat itself. To get back to
 it, open the list of participants at the top of the thread and choose **Open its
 own chat**.
 
+## Begin with several agents
+
+Choose **Invite** at the top of a new chat to add an agent before you write. You can
+add as many as you like, each with a folder, a model and permissions of its own. All
+of them answer your first message.
+
 ## Invite another agent
 
 Choose **Invite** at the top of a thread. You decide:
@@ -83,8 +92,8 @@ Choose **Invite** at the top of a thread. You decide:
   thread**.
 - **Folder**: where the agent works.
 - **Access**: what it may do without asking you. See [Permissions](#permissions).
-- **Model**: its name as the agent itself writes it. Leave it empty to use the
-  agent's default.
+- **Model**: one from the agent's own list. Until you choose one, the agent uses its
+  default, and Porta shows which one that is.
 
 From then on, each agent reads every new message in the thread, no matter who
 wrote it, the next time it is asked something. What you write to an agent in its own
@@ -118,18 +127,23 @@ change that in a thread. There are two ways:
 
   When several agents could speak, each first says how much it wants to, from 0 to
   1, and the highest number goes first. The thread shows the numbers below the
-  message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are low, nobody
-  speaks.
+  message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
+  number that you set, nobody speaks.
 
 You also set the limits:
 
 - **Turns**: how many answers the agents may give without you, from 1 to 50.
 - **Token budget** (optional): no further turn starts after this many tokens. Only
-  the agent that wants to speak most still has its turn. Antigravity does not report
+  the agent that wants to speak most still has its turn. What an agent reads again
+  from its cache does not count, as in Codex itself. Antigravity does not report
   its tokens, so Porta only guesses them from the length of question and answer. Rely
   on the limit of turns there.
+- **Least number to speak**, when agents join in by themselves: an agent stays silent
+  if it wants to speak less than this. It is 0.3 at first. With 0, each of them gets
+  its turn.
 
-When agents join in by themselves, both count again from each of your messages.
+When agents join in by themselves, turns and tokens count again from each of your
+messages.
 
 One agent answers at a time. You can pause, resume or stop the discussion while an
 agent works, and turn it off while nobody does. You can write at any time. If you
@@ -155,15 +169,17 @@ picture is missing.
 
 ## Permissions
 
-Each agent in a thread has one of two access levels:
+Each agent has the levels that it also offers in its own app, under the same names:
 
-- **Ask first**: the agent can read files and run commands that only read. It asks
-  you for the rest.
-- **Edit files**: it can also change files in its folder without asking. Codex can
-  then write to the system's folder for temporary files as well.
+| Agent       | Levels                                                                   |
+| ----------- | ------------------------------------------------------------------------ |
+| Codex       | **Ask for approval**, **Approve for me**, **Full access**, **Read Only** |
+| Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**                         |
 
-Porta has no level that allows everything. What you have allowed or forbidden in
-the settings of an agent itself stays that way.
+The list says what each of them means. The first one applies until you choose another
+one. With **Full access**, Codex can do everything on its computer without asking, so
+Porta asks you before it turns that on. What you have allowed or forbidden in the
+settings of an agent itself stays that way.
 
 Antigravity has no such levels. Its own settings decide when it asks you.
 
@@ -177,10 +193,10 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 
 A request appears on all your devices, apart from the messages. Only you can
 answer it. Nothing that an agent writes counts as permission. When Codex or Claude
-Code answers another agent, or joins in by itself, it always has the level **Ask
-before changing anything**, whatever you have chosen. A message of yours that any
-agent can answer is different: whoever answers it has the level you have chosen,
-unless another agent has said something since.
+Code answers another agent, or joins in by itself, it always has the level **Read
+Only** or **Manual**, whatever you have chosen. A message of yours that any agent can
+answer is different: whoever answers it has the level you have chosen, unless another
+agent has said something since.
 
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.

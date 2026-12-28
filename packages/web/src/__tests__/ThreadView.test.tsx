@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { threadsApi } from "../api/threads";
+import { agentsApi, threadsApi } from "../api/threads";
 import { ThreadView } from "../components/thread/ThreadView";
 import type {
   PostMessageResponse,
@@ -20,13 +20,14 @@ import type {
 import { useImagePicker } from "../hooks/useImagePicker";
 import { useThread } from "../hooks/useThread";
 import { image, pick, previews, uploaded } from "../test/images";
-import { choose, list } from "../test/select";
+import { choose, list, offered } from "../test/select";
 import {
   agent,
   at,
   environment,
   human,
   message,
+  MODELS,
   run,
   snapshot,
 } from "../test/threads";
@@ -170,6 +171,7 @@ const replyTo = (messageId: string) =>
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
   post.mockResolvedValue(stored);
 });
 
@@ -391,7 +393,9 @@ describe("ThreadView", () => {
 
     // Nobody answers, and the numbers say why.
     become(bid("codex", 0.1), bid("claude", 0));
-    expect(discussion()).toHaveTextContent("No agent has anything to add.");
+    expect(discussion()).toHaveTextContent(
+      "Nobody speaks, because all numbers are below 0.3.",
+    );
     expect(question.getByRole("note")).toHaveTextContent(
       "codex 0.1 · claude 0.0",
     );
@@ -503,10 +507,39 @@ describe("ThreadView", () => {
     });
   });
 
+  it("has the settings of a single agent in the message field, like a chat with Antigravity", async () => {
+    const controls = () =>
+      within(document.querySelector<HTMLElement>(".composer-controls")!)
+        .getAllByRole("combobox")
+        .map((element) => element.getAttribute("aria-label"));
+    const change = openThread({ thread: participants("codex") });
+    expect(controls()).toEqual(["Model", "Access"]);
+    await choose("Model", "Large 2");
+    await choose("Access", "Edit files");
+    expect(vi.mocked(threadsApi.updateParticipant).mock.calls).toEqual([
+      ["th_1", "codex", { model: "large" }],
+      ["th_1", "codex", { access: "edit" }],
+    ]);
+    act(() => change({ thread: participants("codex", "claude") }));
+    expect(controls()).toEqual(["Who answers"]);
+  });
+
+  it("does not say which model an agent has that goes on with its own session", async () => {
+    const goingOn = agent("codex", {
+      agent: { ...agent("codex").agent!, joinedAfterTurn: "t1" },
+    });
+    openThread({
+      thread: { ...snapshot().thread, participants: [human, goingOn] },
+    });
+    await userEvent.click(list("Model"));
+    expect(offered()).toEqual(["Large 2For complex work", "Small 2"]);
+    expect(list("Model")).toHaveTextContent(/^Model/);
+  });
+
   it("warns of an agent that Porta cannot tell to ask", async () => {
     const machine = environment();
     const [codex, claude] = machine.agents;
-    const capabilities = { ...claude.capabilities, accessLevels: false };
+    const capabilities = { ...claude.capabilities, accessLevels: [] };
     openThread({}, [
       { ...machine, agents: [codex, { ...claude, capabilities }] },
     ]);

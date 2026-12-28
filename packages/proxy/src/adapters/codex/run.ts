@@ -210,8 +210,6 @@ export class CodexRun implements AdapterRun {
         threadId: this.threadId,
         clientUserMessageId: promptId,
         input: inputOf(request),
-        // Codex can also let another agent approve. In Porta only the human may.
-        approvalsReviewer: "user",
         ...rulesFor(access, opened),
         ...(model ? { model } : {}),
       })
@@ -901,6 +899,7 @@ function settingsOf(opened: OpenedThread, withModel: boolean): object {
   };
 }
 
+const EVERYTHING: SandboxPolicy = { type: "dangerFullAccess" };
 const READ_ONLY: SandboxPolicy = { type: "readOnly", networkAccess: false };
 const PROJECT_ONLY: SandboxPolicy = {
   type: "workspaceWrite",
@@ -917,15 +916,29 @@ const PROJECT_ONLY: SandboxPolicy = {
 function rulesFor(
   access: AccessLevel,
   { sandbox, approvalPolicy, activePermissionProfile: profile }: OpenedThread,
-): { approvalPolicy: string; sandboxPolicy?: SandboxPolicy } {
+): {
+  approvalPolicy: string;
+  approvalsReviewer: string;
+  sandboxPolicy?: SandboxPolicy;
+} {
+  // Whom Codex asks. With "auto_review", another agent of its own comes first.
+  const approvalsReviewer = access === "auto" ? "auto_review" : "user";
+  if (access === "full") {
+    return {
+      approvalPolicy: "never",
+      approvalsReviewer,
+      sandboxPolicy: EVERYTHING,
+    };
+  }
   // Can hide files, and with a policy of Porta's Codex could read them all.
   const isUsersOwn = !!profile && !profile.id.startsWith(":");
-  if (access === "edit") {
+  if (access === "edit" || access === "auto") {
     const fits =
       sandbox.type === "workspaceWrite" ||
       (isUsersOwn && sandbox.type === "readOnly");
     return {
       approvalPolicy: "on-request",
+      approvalsReviewer,
       ...(fits ? {} : { sandboxPolicy: PROJECT_ONLY }),
     };
   }
@@ -934,6 +947,7 @@ function rulesFor(
   const asksForAll = approvalPolicy === "untrusted" || (isUsersOwn && !fits);
   return {
     approvalPolicy: asksForAll ? "untrusted" : "on-request",
+    approvalsReviewer,
     ...(fits || isUsersOwn ? {} : { sandboxPolicy: READ_ONLY }),
   };
 }

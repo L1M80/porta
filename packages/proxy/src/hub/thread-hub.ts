@@ -10,7 +10,6 @@
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import {
-  AdapterError,
   stopUnconfirmed,
   toRunError,
   type AdapterRun,
@@ -22,6 +21,7 @@ import {
   type SessionTurn,
 } from "../adapters/types.js";
 import type {
+  AccessLevel,
   AgentInvite,
   ApprovalResponse,
   Attachment,
@@ -71,7 +71,13 @@ import {
   openQuestion,
   stopConcerns,
 } from "./discussion.js";
-import { conflict, HubError, invalid, notFound } from "./errors.js";
+import {
+  conflict,
+  fromAdapter,
+  HubError,
+  invalid,
+  notFound,
+} from "./errors.js";
 import {
   checkImages,
   imagesOf,
@@ -683,6 +689,8 @@ export class ThreadHub {
     const thread = this.require(threadId);
     const participant = requireAgent(thread, participantId);
     const { model, ...agent } = participant.agent!;
+    const adapter = this.agents.find(agent);
+    if (adapter) checkAccess(adapter, request.access);
     const nextModel = request.model === undefined ? model : request.model;
     const updated: Participant = {
       ...participant,
@@ -1236,7 +1244,11 @@ export class ThreadHub {
       state.message(run.triggerId)!;
     const triggerId = trigger.id;
     const bid = run.optional
-      ? bidFor({ ...run, triggerId }, [...state.runs.values()])
+      ? bidFor(
+          { ...run, triggerId },
+          [...state.runs.values()],
+          state.discussion,
+        )
       : undefined;
     const { context, text, messageIds, ...prompt } = buildPrompt({
       state,
@@ -2053,6 +2065,7 @@ export class ThreadHub {
     const { nativeSessionId, cwd } = invite;
     if (!nativeSessionId && !adapter.capabilities.newSessions)
       throw invalid(`${adapter.name} cannot start a new session from Porta.`);
+    checkAccess(adapter, invite.access);
     try {
       if (!nativeSessionId) {
         // The folder cannot be changed any more once the agent is in a thread.
@@ -2235,6 +2248,17 @@ function newParticipant(
   };
 }
 
+/** An agent without levels goes by its own settings, whatever Porta says. */
+function checkAccess(
+  { name, capabilities }: AgentAdapter,
+  access: AccessLevel | undefined,
+): void {
+  const { accessLevels } = capabilities;
+  if (!access || accessLevels.length === 0) return;
+  if (!accessLevels.some(({ level }) => level === access))
+    throw invalid(`${name} does not have this access level.`);
+}
+
 function requireAgent(
   { state }: LiveThread,
   participantId: string,
@@ -2279,7 +2303,9 @@ function recipientsOf(
   const repliedTo =
     request.replyTo && state.message(request.replyTo.messageId)?.authorId;
   if (agents.some((agent) => agent.id === repliedTo)) return [repliedTo!];
-  return agents.length === 1 ? [agents[0].id] : [];
+  // Whoever brings several agents into a new thread wants to hear all of them.
+  const isFirst = state.messages.length === 0;
+  return agents.length === 1 || isFirst ? agents.map(({ id }) => id) : [];
 }
 
 function selectMessages(state: ThreadState, share: ShareSelection): string[] {
@@ -2637,19 +2663,4 @@ function around(text: string, lowerCaseMatch: string): string {
   const end = at + lowerCaseMatch.length + 100;
   const line = text.slice(start, end).replace(/\s+/g, " ").trim();
   return `${start > 0 ? "…" : ""}${line}${end < text.length ? "…" : ""}`;
-}
-
-function fromAdapter(err: unknown): HubError {
-  if (err instanceof HubError) return err;
-  const { code, message } = toRunError(err);
-  const unreachable =
-    code === "environment_offline" ||
-    code === "connection_lost" ||
-    code === "agent_unavailable";
-  const status = code === "session_not_found" ? 404 : unreachable ? 503 : 409;
-  return new HubError(
-    status,
-    err instanceof AdapterError ? code : "agent_error",
-    message,
-  );
 }

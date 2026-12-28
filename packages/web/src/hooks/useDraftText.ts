@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { NEW_CHAT } from "../api/outboxes";
-import type { AgentRef } from "../contract";
+import type { AgentInvite, AgentRef } from "../contract";
 
 /** Persist draft text per cascadeId across re-renders, HMR, and page reloads. */
 const DRAFT_PREFIX = "porta:draft:";
@@ -40,6 +40,8 @@ export interface NewChatPlace {
   agent?: AgentRef;
   /** Missing while the folder of the project will do. */
   folder?: { path: string; on: string };
+  /** More agents that take part from the start. */
+  others?: AgentInvite[];
 }
 
 const PLACE = "porta:draft-place";

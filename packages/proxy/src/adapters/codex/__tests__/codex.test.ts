@@ -162,8 +162,29 @@ describe("a session of the user", () => {
   });
 });
 
+it("lists its models as it shows them, and the one that the user has set", async () => {
+  const adapter = codex.adapter();
+  expect(await adapter.models()).toEqual({
+    models: [
+      {
+        id: "gpt-6.3-astra",
+        name: "GPT-6.3-Astra",
+        description: "Our most capable and intuitive model.",
+      },
+      {
+        id: "gpt-6.2-sol",
+        name: "GPT-6.2-Sol",
+        description: "Fast, go-to model for everyday work.",
+      },
+    ],
+    usual: "gpt-6.3-astra",
+  });
+  codex.configure({ model: "gpt-6.2-sol" });
+  expect((await adapter.models()).usual).toBe("gpt-6.2-sol");
+});
+
 describe("access", () => {
-  it("lets only the human approve, whatever the user's own settings are", async () => {
+  it("lets only the human approve unless they choose otherwise, whatever the user's own settings are", async () => {
     const adapter = codex.adapter();
     const { sessionId } = await codex.complete(adapter, reply("One."));
     await codex.complete(adapter, reply("Two."), {
@@ -200,6 +221,47 @@ describe("access", () => {
       type: "workspaceWrite",
       networkAccess: false,
     });
+  });
+
+  it.each([
+    [
+      "auto",
+      {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "auto_review",
+        sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+      },
+    ],
+    [
+      "full",
+      {
+        approvalPolicy: "never",
+        approvalsReviewer: "user",
+        sandboxPolicy: { type: "dangerFullAccess" },
+      },
+    ],
+    // Codex has no such level, so it is careful.
+    [
+      "plan",
+      {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      },
+    ],
+  ] as const)("knows the level %s", async (access, rules) => {
+    await codex.complete(codex.adapter(), reply("Done."), { access });
+    expect(codex.sent("turn/start")[0].params).toMatchObject(rules);
+  });
+
+  it("is called what Codex itself calls it", () => {
+    const { accessLevels } = codex.adapter().capabilities;
+    expect(accessLevels.map(({ level, name }) => [level, name])).toEqual([
+      ["edit", "Ask for approval"],
+      ["auto", "Approve for me"],
+      ["full", "Full access"],
+      ["ask", "Read Only"],
+    ]);
   });
 
   const readOnly = { type: "readOnly", networkAccess: false };
@@ -337,7 +399,7 @@ describe("a turn", () => {
     expect(history?.turns[0].answer).toBe("All is well.");
   });
 
-  it("counts the tokens of all its requests, and of no earlier turn", async () => {
+  it("counts the tokens of all its requests, but of no earlier turn, and not what comes from the cache", async () => {
     const adapter = codex.adapter();
     const { sessionId } = await codex.complete(adapter, reply("One."));
     const { recorder } = await codex.complete(
@@ -355,7 +417,12 @@ describe("a turn", () => {
     ["a new session", undefined],
     [
       "a copy of the session",
-      { inputTokens: 7_000, outputTokens: 700, totalTokens: 7_700 },
+      {
+        inputTokens: 7_000,
+        cachedInputTokens: 6_000,
+        outputTokens: 700,
+        totalTokens: 7_700,
+      },
     ],
   ])(
     "counts the tokens of a subagent as well, in %s",

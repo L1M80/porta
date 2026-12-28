@@ -46,6 +46,12 @@ describe("findPlace", () => {
     });
   });
 
+  it("has room for long descriptions beside a button near the edge", () => {
+    vi.stubGlobal("innerWidth", 1200);
+    expect(at(800, 100, 180, 26)).toMatchObject({ left: 0 });
+    expect(at(860, 100, 180, 26)).toMatchObject({ right: 0 });
+  });
+
   it("takes the side with more room where neither has enough", () => {
     vi.stubGlobal("innerHeight", 300);
     expect(at(20, 100, 100, 24)).toMatchObject({ top: "100%" });

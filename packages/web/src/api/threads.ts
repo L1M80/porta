@@ -3,6 +3,8 @@
 import type {
   AddEnvironmentRequest,
   AddEnvironmentResponse,
+  AgentModelsResponse,
+  AgentRef,
   ApprovalResponse,
   CreateThreadRequest,
   CreateThreadResponse,
@@ -87,6 +89,10 @@ export const agentsApi = {
     request(`/api/environments/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  models: ({ environmentId, adapterId }: AgentRef) =>
+    request<AgentModelsResponse>(
+      `/api/environments/${encodeURIComponent(environmentId)}/agents/${encodeURIComponent(adapterId)}/models`,
+    ),
   sessions: (query: Record<string, string> = {}) =>
     request<SessionsResponse>(`/api/sessions?${new URLSearchParams(query)}`),
 };

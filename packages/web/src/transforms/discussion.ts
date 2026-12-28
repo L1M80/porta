@@ -23,14 +23,14 @@ import { activeAgents, byStart, isOffer } from "./threadTimeline";
  * wants to speak, or was asked with the others, is at work on an answer.
  */
 export function isReadingAlong(
-  { activity, drafts, messages, runs }: ThreadState,
+  { activity, drafts, messages, runs, thread }: ThreadState,
   run: Run,
 ): boolean {
   const steps = activity[run.id] ?? [];
   const isAnswering =
     !run.bid &&
     (messages.some(({ id, toAnybody }) => toAnybody && id === run.triggerId) ||
-      bidFor(run, Object.values(runs)) !== undefined);
+      bidFor(run, Object.values(runs), thread.discussion) !== undefined);
   return (
     isOffer(run) &&
     !isAnswering &&
@@ -100,7 +100,7 @@ export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   const inOrder = Object.values(runs).sort(byStart);
   // Whoever wants to speak most still does, even when the budget is used up.
   return (
-    highestBid(agents, messages, inOrder) !== undefined ||
+    highestBid(agents, messages, inOrder, discussion) !== undefined ||
     (!isUsedUp && listeners(agents, messages, inOrder).length > 0)
   );
 }

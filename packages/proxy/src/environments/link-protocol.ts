@@ -20,8 +20,11 @@ import type {
   SessionTurn,
 } from "../adapters/types.js";
 import type {
+  AccessOption,
   AgentCapabilities,
   AgentInfo,
+  AgentModel,
+  AgentModels,
   ApprovalResponse,
   EnvironmentInfo,
   ProjectRef,
@@ -79,6 +82,7 @@ export type OfferedAgent = Pick<
 
 const agentName = matching(/^[a-z0-9][\w-]{0,63}$/i, "a short name");
 const displayName = matching(/^.{1,100}$/u, "a name");
+const shortText = matching(/^.{0,300}$/u, "a short text");
 
 /** Limited in size, because the server stores it. */
 export const offeredAgents: Parser<OfferedAgent[]> = list(
@@ -89,7 +93,14 @@ export const offeredAgents: Parser<OfferedAgent[]> = list(
     capabilities: object<AgentCapabilities>({
       newSessions: flag,
       searchContent: flag,
-      accessLevels: flag,
+      accessLevels: list(
+        object<AccessOption>({
+          level: accessLevel,
+          name: displayName,
+          description: shortText,
+        }),
+        10,
+      ),
     }),
   }),
   50,
@@ -99,6 +110,13 @@ const adapterStatus: Parser<AdapterStatus> = object({
   state: oneOf<AdapterStatus["state"]>({ ready: true, unavailable: true }),
   detail: optional(text),
   version: optional(text),
+});
+
+const agentModels: Parser<AgentModels> = object({
+  models: list(
+    object<AgentModel>({ id: text, name: text, description: optional(text) }),
+  ),
+  usual: optional(text),
 });
 
 const adapterSession: Parser<AdapterSession> = object({
@@ -152,6 +170,7 @@ const noResult: Parser<void> = () => undefined;
 /** What the server can ask a machine, and what it expects in return. */
 export const linkCalls = {
   status: { params: object<object>({}), result: adapterStatus },
+  models: { params: object<object>({}), result: agentModels },
   listSessions: {
     params: object<SessionQuery>({
       project: optional(text),
@@ -315,6 +334,7 @@ const serverMessage = variant<"type", ServerMessage>("type", {
     agent: text,
     method: oneOf<LinkMethod>({
       status: true,
+      models: true,
       listSessions: true,
       readSession: true,
       cancelRun: true,

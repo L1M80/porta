@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddEnvironmentResponse } from "../../contract/index.js";
 import { EnvironmentStore } from "../environment-store.js";
+import type { OfferedAgent } from "../link-protocol.js";
 
 const codex = {
   adapterId: "codex",
@@ -21,9 +22,11 @@ const codex = {
   capabilities: {
     newSessions: true,
     searchContent: true,
-    accessLevels: true,
+    accessLevels: [
+      { level: "ask", name: "Read only", description: "Always ask" },
+    ],
   },
-} as const;
+} satisfies OfferedAgent;
 
 describe("EnvironmentStore", { timeout: 20_000 }, () => {
   let parent: string;

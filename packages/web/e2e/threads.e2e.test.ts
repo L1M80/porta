@@ -1,7 +1,7 @@
 /** Shared threads: two clients, a real server and two scripted agents. */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CreateThreadResponse } from "../src/contract";
+import type { CreateThreadResponse, ThreadSnapshot } from "../src/contract";
 import { threadUrl } from "../src/utils/threadUrl";
 import { API_PORT, AppHarness } from "./fixtures/appHarness";
 import { shiftWhileOlderLoad } from "./fixtures/readingPlace";
@@ -238,5 +238,34 @@ describe("a shared thread", () => {
     await phone.navigate(harness.url(threadUrl(thread)));
     await phone.waitForText("Note 120");
     expect(await shiftWhileOlderLoad(phone)).toBeLessThan(2);
+  });
+
+  it("begins with several agents, each with its own model and access", async () => {
+    await phone.navigate(harness.url("/porta"));
+    await phone.clickText(".main-header button", "Invite");
+    await phone.select("Agent", "Claude Code", "dialog");
+    await phone.select("Model", "Large", "dialog");
+    await phone.clickText("dialog button", "Invite");
+    await phone.waitForText("Claude Code");
+    await phone.select("Access", "Writer", ".new-chat");
+    await send(phone, "How should we speed up the thread list?");
+    await phone.waitFor(`location.pathname.startsWith("/porta/th_")`);
+
+    await phone.waitForText("Put a small cache in front of the store.");
+    await phone.waitForText("Who invalidates it?");
+    const id = (await phone.path()).split("/").at(-1);
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
+    );
+    const { thread } = (await response.json()) as ThreadSnapshot;
+    expect(thread.participants.flatMap(({ agent }) => agent ?? [])).toEqual([
+      expect.objectContaining({ adapterId: "codex", access: "edit" }),
+      expect.objectContaining({
+        adapterId: "claude-code",
+        access: "ask",
+        model: "large",
+        cwd: "/work/porta",
+      }),
+    ]);
   });
 });

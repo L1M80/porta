@@ -4,14 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { chatOutbox, NEW_CHAT, newChatOutbox } from "../api/outboxes";
-import { threadsApi } from "../api/threads";
+import { agentsApi, threadsApi } from "../api/threads";
 import { NewChatPage } from "../components/NewChatPage";
 import type { AgentInfo, AgentRef, ThreadSummary } from "../contract";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { image, pick, previews, uploaded } from "../test/images";
 import { choose, list } from "../test/select";
-import { at, environment, snapshot } from "../test/threads";
+import { at, environment, MODELS, snapshot } from "../test/threads";
 
 vi.mock("../api/threads");
 
@@ -30,7 +30,7 @@ const antigravityInfo: AgentInfo = {
   ...codexInfo,
   adapterId: "antigravity",
   name: "Antigravity",
-  capabilities: { ...codexInfo.capabilities, accessLevels: false },
+  capabilities: { ...codexInfo.capabilities, accessLevels: [] },
 };
 const all = [antigravityInfo, codexInfo, claudeInfo];
 const agent = (adapterId: string): AgentRef => ({
@@ -41,6 +41,7 @@ const agent = (adapterId: string): AgentRef => ({
 const modelChoice = {
   list: { models: [], failed: false, load: () => {} },
   model: "MODEL_1",
+  modelName: "Large",
   setModel: () => {},
   mode: "conversational" as const,
   setMode: () => {},
@@ -109,6 +110,7 @@ beforeEach(() => {
   newChatOutbox.clear(NEW_CHAT);
   chatOutbox.clear("c2");
   vi.resetAllMocks();
+  vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
 });
 
 describe("NewChatPage", () => {
@@ -122,7 +124,7 @@ describe("NewChatPage", () => {
       await choose("Agent", name);
       expect(listsIn(".new-chat")).toEqual(["Agent", "Folder"]);
       expect(listsIn(".composer-box")).toEqual(
-        adapterId === "antigravity" ? ["Model", "Mode"] : ["Access"],
+        adapterId === "antigravity" ? ["Model", "Mode"] : ["Model", "Access"],
       );
       expect(field()).toHaveAttribute("placeholder", `Ask ${name}`);
     }
@@ -133,10 +135,18 @@ describe("NewChatPage", () => {
     render(<Page />);
     expect(list("Folder")).toHaveTextContent("website");
     await choose("Access", "Edit files");
+    await choose("Model", "Large 2");
     await say("Hello");
     expect(create).toHaveBeenCalledWith({
       project: { name: "website", path: "/work/website" },
-      agents: [{ ...agent("codex"), access: "edit", cwd: "/work/website" }],
+      agents: [
+        {
+          ...agent("codex"),
+          access: "edit",
+          cwd: "/work/website",
+          model: "large",
+        },
+      ],
       message: { text: "Hello", clientMessageId: expect.any(String) },
     });
     expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, "", false);
@@ -234,6 +244,139 @@ describe("NewChatPage", () => {
       expect(field()).toHaveValue(text);
     },
   );
+
+  it("goes back to what is usual when the human takes another agent", async () => {
+    create.mockResolvedValue(created);
+    render(<Page />);
+    await choose("Access", "Edit files");
+    await choose("Model", "Large 2");
+    await choose("Agent", "claude");
+    expect(list("Access")).toHaveTextContent("Ask first");
+    expect(list("Model")).toHaveTextContent("Small 2");
+    await say("Hello");
+    // The agent knows itself which model that is.
+    expect(create.mock.calls[0][0].agents).toEqual([
+      { ...agent("claude"), access: "ask", cwd: "/work/website" },
+    ]);
+  });
+
+  /** Uses the window that a thread has for this. */
+  const bringIn = async (name: string, model?: string) => {
+    await click("Invite");
+    const dialog = screen.getByRole("dialog");
+    await choose("Agent", name, dialog);
+    if (model) await choose("Model", model, dialog);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Invite" }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  };
+
+  it("begins with several agents, and asks all of them", async () => {
+    create.mockResolvedValue(created);
+    render(<Page />);
+    await bringIn("claude", "Large 2");
+    await bringIn("Antigravity");
+    expect(field()).toHaveAttribute(
+      "placeholder",
+      "Ask codex, claude, and Antigravity",
+    );
+    // What stands in the message field is for the chat, not for one of them.
+    expect(
+      within(document.querySelector<HTMLElement>(".composer-box")!).queryByRole(
+        "combobox",
+      ),
+    ).toBeNull();
+    expect(screen.getByText("website · large · Ask first")).toBeVisible();
+    await choose("Access", "Edit files");
+
+    await say("Hello");
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      project: { name: "website", path: "/work/website" },
+      agents: [
+        { ...agent("codex"), access: "edit", cwd: "/work/website" },
+        {
+          ...agent("claude"),
+          access: "ask",
+          cwd: "/work/website",
+          model: "large",
+        },
+        { ...agent("antigravity"), access: "ask", cwd: "/work/website" },
+      ],
+      message: { text: "Hello", clientMessageId: expect.any(String) },
+    });
+    expect(onStarted).toHaveBeenCalledExactlyOnceWith(started, "", false);
+  });
+
+  it("begins with Antigravity and others in a thread, which has no modes", async () => {
+    create.mockResolvedValue(created);
+    render(<Page first="antigravity" />);
+    await bringIn("codex");
+    expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull();
+    await say("Hello");
+    expect(create.mock.calls[0][0].agents).toEqual([
+      {
+        ...agent("antigravity"),
+        access: "ask",
+        cwd: "/work/website",
+        model: "Large",
+      },
+      { ...agent("codex"), access: "ask", cwd: "/work/website" },
+    ]);
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("leaves out an agent that was removed again", async () => {
+    startConversation.mockResolvedValue({ cascadeId: "c2" });
+    sendMessage.mockResolvedValue(undefined);
+    render(<Page first="antigravity" />);
+    await bringIn("codex");
+    await bringIn("claude");
+    await click("Remove codex");
+    expect(field()).toHaveAttribute(
+      "placeholder",
+      "Ask Antigravity and claude",
+    );
+    await click("Remove claude");
+    expect(list("Mode")).toBeVisible();
+    await say("Hello");
+    expect(startConversation).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("keeps the agents with the text, also when it was not sent", async () => {
+    create.mockRejectedValueOnce(lost).mockResolvedValue(created);
+    const { unmount } = render(<Page />);
+    await userEvent.type(field(), "Hello");
+    await bringIn("claude");
+    unmount();
+    localStorage.setItem("porta:draft:new", "Hello");
+    render(<Page />);
+    expect(screen.getByRole("button", { name: "Remove claude" })).toBeVisible();
+
+    await say("Hello");
+    await screen.findByRole("alert");
+    expect(screen.getByText("To codex and claude")).toBeVisible();
+    await click("Remove claude");
+    await click("Edit");
+    expect(screen.getByRole("button", { name: "Remove claude" })).toBeVisible();
+    await userEvent.type(field(), "{Enter}");
+    expect(create.mock.lastCall![0].agents).toHaveLength(2);
+  });
+
+  it("still shows a message that an earlier version could not send", async () => {
+    create.mockRejectedValue(lost);
+    const { unmount } = render(<Page />);
+    await say("Hello");
+    await screen.findByRole("alert");
+    const [{ request }] = newChatOutbox.list(NEW_CHAT);
+    delete request.others;
+    unmount();
+    render(<Page />);
+    expect(screen.getByText("To codex")).toBeVisible();
+    await click("Send again");
+    expect(create).toHaveBeenCalledTimes(2);
+  });
 
   it("puts a message back with its agent, its folder and its access", async () => {
     create.mockRejectedValue(lost);

@@ -86,7 +86,7 @@ export async function listSessions(
 }
 
 /** Reads pages until `limit` entries fit. `more` tells that there are others. */
-async function collect<T>(
+export async function collect<T>(
   codex: CodexConnection,
   method: string,
   params: object,

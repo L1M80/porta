@@ -44,6 +44,8 @@ const cwd = process.cwd();
  * - `write`: a tool call that puts `content` into the file with this path, for
  *   real. Then a hook looks at it until the turn is interrupted.
  * - `endTurn`: a result, although more steps follow. `idle` waits for them.
+ * - `unchecked`: a result that says that this tool did not run, because the mode
+ *   "auto" could not check it.
  * - `unstreamed`: from here on, messages come in one piece, because the
  *   service cannot stream.
  * - `print`, `wait`, `fail`: a raw line, some milliseconds, an API error.
@@ -119,6 +121,8 @@ function readArguments() {
         "permission-prompt-tool": text,
         "permission-mode": text,
         "session-id": text,
+        "no-session-persistence": flag,
+        "strict-mcp-config": flag,
         resume: text,
         model: text,
         disallowedTools: text,
@@ -141,9 +145,10 @@ if (!args.print || args["input-format"] !== "stream-json") {
     "Error: The fake only supports --print with --input-format=stream-json.",
   );
 }
-if (!MODES.includes(args["permission-mode"])) {
+const mode = args["permission-mode"];
+if (mode !== undefined && !MODES.includes(mode)) {
   exit(
-    `error: option '--permission-mode <mode>' argument '${args["permission-mode"]}' is invalid. Allowed choices are ${MODES.join(", ")}.`,
+    `error: option '--permission-mode <mode>' argument '${mode}' is invalid. Allowed choices are ${MODES.join(", ")}.`,
   );
 }
 if (!args.verbose) {
@@ -298,10 +303,7 @@ const init = () =>
   system("init", {
     cwd,
     model: args.model ?? "claude-fake",
-    permissionMode:
-      args["permission-mode"] === "manual"
-        ? "default"
-        : args["permission-mode"],
+    permissionMode: mode === "manual" ? "default" : mode,
     claude_code_version: VERSION,
   });
 
@@ -673,6 +675,13 @@ async function play(steps) {
     } else if ("endTurn" in step) {
       giveResultOfTurn({ result: lastText });
       if (step.idle) changeState("idle");
+    } else if ("unchecked" in step) {
+      const reason = `Auto mode could not check some actions Claude tried, so they did not run: ${step.unchecked}. To run them, use another permission mode. [auto_mode_unchecked]`;
+      giveResultOfTurn({
+        is_error: true,
+        result: lastText,
+        errors: [reason],
+      });
     }
   }
   if (needsResult) giveResultOfTurn({ result: lastText });
@@ -768,9 +777,69 @@ async function answer({ uuid, message }) {
 
 let turn;
 
+const MODELS = [
+  {
+    value: "default",
+    resolvedModel: "claude-opus-5-5",
+    displayName: "Default (recommended)",
+    description: "Use the default model (currently Opus 5.5)",
+  },
+  {
+    value: "opus",
+    resolvedModel: "claude-opus-5-5",
+    displayName: "Opus",
+    description: "Opus 5.5 · For complex work and everyday tasks",
+  },
+  {
+    value: "sonnet",
+    resolvedModel: "claude-sonnet-5-5",
+    displayName: "Sonnet 5.5",
+    description: "Most efficient for simpler tasks",
+  },
+];
+
+/** What the settings of the human say. */
+const chosenModel = process.env.FAKE_CLAUDE_MODEL;
+
+function settings() {
+  const { resolvedModel = chosenModel } =
+    MODELS.find(({ value }) => value === (chosenModel ?? "default")) ?? {};
+  return {
+    effective: chosenModel ? { model: chosenModel } : {},
+    sources: [],
+    applied: { model: resolvedModel },
+  };
+}
+
 function receive(line) {
   if (line.type === "user") {
     turn = answer(line);
+  } else if (
+    line.type === "control_request" &&
+    line.request.subtype === "initialize"
+  ) {
+    // A test wants to see what happens when it stays silent.
+    if (process.env.FAKE_CLAUDE_MODELS === "none") return;
+    print({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: line.request_id,
+        response: { commands: [], models: MODELS, account: {} },
+      },
+    });
+  } else if (
+    line.type === "control_request" &&
+    line.request.subtype === "get_settings"
+  ) {
+    print({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: line.request_id,
+        response: settings(),
+      },
+    });
   } else if (line.type === "control_response") {
     log({ kind: "answer", response: line.response });
     waiting.get(line.response.request_id)?.(line.response.response);
