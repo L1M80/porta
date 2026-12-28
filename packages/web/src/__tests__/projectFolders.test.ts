@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { NativeSession, Thread } from "../contract";
 import { agent, at, human, snapshot } from "../test/threads";
-import { foldersOn, pathFromUri } from "../transforms/projectFolders";
+import {
+  foldersInAntigravity,
+  foldersOn,
+  pathFromUri,
+} from "../transforms/projectFolders";
 
 const session = (environmentId: string, path: string, minute: number) =>
   ({
@@ -66,6 +70,25 @@ describe("foldersOn", () => {
       "/home/me/laptop-app",
       "/home/me/site",
     ]);
+  });
+
+  it("offers saved folders only locally, preserving the URI of open workspaces", () => {
+    const projects = [
+      { id: "a", name: "A", path: "C:\\work\\A", uri: "file:///C:/work/A" },
+      { id: "b", name: "B", path: "D:\\B", uri: "file:///D:/B" },
+    ];
+    const workspaces = [{ name: "A", uri: "file:///c%3A/work/a" }];
+    const data = { ...sources, projects, workspaces };
+    expect(foldersOn("local", data).map(({ name }) => name)).toEqual([
+      "porta",
+      "old",
+      "A",
+      "B",
+    ]);
+    expect(foldersOn("env_1", data)).toEqual(foldersOn("env_1", sources));
+    expect(
+      foldersInAntigravity(workspaces, projects).map(({ uri }) => uri),
+    ).toEqual([workspaces[0].uri, projects[1].uri]);
   });
 });
 

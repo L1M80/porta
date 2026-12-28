@@ -30,7 +30,7 @@ describe("Cloudflare Pages API function", () => {
 
   const send = (
     init: RequestInit = {},
-    path = "/api/conversations",
+    path = "/api/threads",
     env: Record<string, string> = {},
   ): Promise<Response> =>
     onRequest({
@@ -50,7 +50,7 @@ describe("Cloudflare Pages API function", () => {
         body: '{"text":"Hello"}',
         headers: { "Sec-Fetch-Site": "same-origin", Origin: PAGE },
       },
-      "/api/conversations/c-1/messages?x=1",
+      "/api/threads/th_1/messages?x=1",
     );
 
     expect(response.status).toBe(200);
@@ -58,7 +58,7 @@ describe("Cloudflare Pages API function", () => {
     expect(response.headers.get("Set-Cookie")).toBeNull();
     const [request] = upstream.mock.calls[0];
     expect(request.url).toBe(
-      "https://api.example.com/api/conversations/c-1/messages?x=1",
+      "https://api.example.com/api/threads/th_1/messages?x=1",
     );
     expect(request.headers.get("CF-Access-Client-Id")).toBe("id");
     expect(request.headers.get("CF-Access-Client-Secret")).toBe("secret");
@@ -86,13 +86,13 @@ describe("Cloudflare Pages API function", () => {
     const connect = (headers: Record<string, string>) =>
       send(
         { headers: { Upgrade: "websocket", ...headers } },
-        "/api/conversations/c-1/ws",
+        "/api/threads/th_1/ws?after=0",
       );
 
     it.each([
       ["the web app", { Origin: PAGE }],
       ["the web app under another name", { "Sec-Fetch-Site": "same-origin" }],
-      ["a client that is no browser", {}],
+      ["another machine", {}],
     ])("from %s is passed on without an origin", async (_from, headers) => {
       const answer = await connect(headers);
       expect(answer.status).toBe(200);
@@ -121,17 +121,18 @@ describe("Cloudflare Pages API function", () => {
   });
 
   it("shows the access token of a Porta that asks for one", async () => {
-    const env = { PORTA_ACCESS_TOKEN: "porta-token" };
-    await send({}, "/api/conversations", env);
-    // A client can have a token of its own.
-    const headers = { Authorization: "Bearer own" };
-    await send({ headers }, "/api/conversations", env);
+    await send({}, "/api/threads", { PORTA_ACCESS_TOKEN: "porta-token" });
+    // A machine that connects has a token of its own.
+    const headers = { Authorization: "Bearer machine" };
+    await send({ headers }, "/api/environments/connect", {
+      PORTA_ACCESS_TOKEN: "porta-token",
+    });
     await send();
     expect(
       upstream.mock.calls.map(([request]) =>
         request.headers.get("Authorization"),
       ),
-    ).toEqual(["Bearer porta-token", "Bearer own", null]);
+    ).toEqual(["Bearer porta-token", "Bearer machine", null]);
   });
 
   it("still answers when somebody follows a link to it", async () => {

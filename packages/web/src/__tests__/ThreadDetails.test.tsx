@@ -1,14 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { threadsApi } from "../api/threads";
+import { agentsApi, threadsApi } from "../api/threads";
 import { ThreadDetails } from "../components/thread/ThreadDetails";
-import { agent, environment, snapshot } from "../test/threads";
+import { choose, list } from "../test/select";
+import { agent, environment, MODELS, snapshot } from "../test/threads";
 
 vi.mock("../api/threads");
 
 const update = vi.mocked(threadsApi.updateParticipant);
+const remove = vi.mocked(threadsApi.removeParticipant);
+const onDelete = vi.fn();
 
 /** An agent that goes on with its session "c1". */
 const continuing = (id: string, environmentId = "local") =>
@@ -24,6 +27,7 @@ const continuing = (id: string, environmentId = "local") =>
 describe("ThreadDetails", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
     const { thread } = snapshot();
     render(
       <ThreadDetails
@@ -37,12 +41,15 @@ describe("ThreadDetails", () => {
         }}
         environments={[environment()]}
         onInvite={() => {}}
-        onDeleted={() => {}}
+        onDelete={onDelete}
         onClose={() => {}}
       />,
       { wrapper: MemoryRouter },
     );
   });
+
+  const settingsOf = (handle: string) =>
+    screen.getByText(`@${handle}`).closest<HTMLElement>(".agent-settings")!;
 
   it("leads to the chat that Antigravity has on this machine", () => {
     const [link, ...others] = screen.getAllByRole("link", {
@@ -53,31 +60,68 @@ describe("ThreadDetails", () => {
     expect(others).toEqual([]);
   });
 
-  it("changes the model only when the human saves it", async () => {
-    const model = screen.getByRole("textbox", { name: "Model of codex" });
-    await userEvent.type(model, " gpt-6 ");
-    await userEvent.tab();
-    expect(update).not.toHaveBeenCalled();
-    await userEvent.type(model, "{Enter}");
-    expect(update.mock.calls).toEqual([["th_1", "codex", { model: "gpt-6" }]]);
+  it("says how to switch on an agent that is off, and which machine is gone", () => {
+    expect(settingsOf("agy")).toHaveTextContent(
+      "set PORTA_AGENTS=codex,claude,antigravity in the .env file",
+    );
+    expect(settingsOf("agy-laptop")).toHaveTextContent(
+      "Its machine is not connected to Porta any more.",
+    );
+    expect(settingsOf("codex")).not.toHaveTextContent("PORTA_AGENTS");
+  });
+
+  it("changes the model and the access of each agent", async () => {
+    const settings = settingsOf("claude");
+    await choose("Model", "Large 2", settings);
+    await choose("Access", "Edit files", settings);
+    expect(update.mock.calls).toEqual([
+      ["th_1", "claude", { model: "large" }],
+      ["th_1", "claude", { access: "edit" }],
+    ]);
   });
 
   it("says what went wrong next to the agent", async () => {
     update.mockRejectedValue(new Error("codex does not have this model."));
-    const model = screen.getByRole("textbox", { name: "Model of codex" });
-    await userEvent.type(model, "x{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const settings = settingsOf("codex");
+    await choose("Model", "Large 2", settings);
+    expect(await within(settings).findByRole("alert")).toHaveTextContent(
       "codex does not have this model.",
     );
-    expect(model).toHaveValue("x");
+    expect(list("Model", settings)).toHaveTextContent("Small 2");
   });
 
-  it("asks once more before it deletes the thread", async () => {
-    const click = (name: string) =>
-      userEvent.click(screen.getByRole("button", { name }));
-    await click("Delete thread");
+  it("asks before it removes an agent", async () => {
+    const question = { name: "Remove codex from this thread?" };
+    const clickRemove = () =>
+      userEvent.click(
+        within(settingsOf("codex")).getByRole("button", { name: "Remove" }),
+      );
+    const answer = (name: string) =>
+      userEvent.click(
+        within(screen.getByRole("dialog", question)).getByRole("button", {
+          name,
+        }),
+      );
+    await clickRemove();
+    await answer("Cancel");
+    expect(screen.queryByRole("dialog", question)).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+
+    remove.mockRejectedValueOnce(new Error("No answer"));
+    await clickRemove();
+    await answer("Remove");
+    const dialog = screen.getByRole("dialog", question);
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("No answer");
+    await answer("Remove");
+    expect(remove).toHaveBeenLastCalledWith("th_1", "codex");
+    expect(screen.queryByRole("dialog", question)).toBeNull();
+  });
+
+  it("leaves it to the app to delete the thread", async () => {
+    await userEvent.click(
+      screen.getByRole("button", { name: "Delete thread" }),
+    );
+    expect(onDelete).toHaveBeenCalledOnce();
     expect(threadsApi.remove).not.toHaveBeenCalled();
-    await click("Delete");
-    expect(threadsApi.remove).toHaveBeenCalledWith("th_1");
   });
 });

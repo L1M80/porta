@@ -16,6 +16,8 @@ export class RunEmitter {
   private sessionId: string | undefined;
   private accepted = false;
   private ended = false;
+  /** Unknown at first: the listener can still have one from before. */
+  private hint: string | undefined;
   private draftText = "";
 
   constructor(listener: RunListener) {
@@ -43,6 +45,9 @@ export class RunEmitter {
     } else if (event.type === "accepted") {
       if (this.accepted) return;
       this.accepted = true;
+    } else if (event.type === "hint") {
+      if (this.hint === event.text) return;
+      this.hint = event.text;
     } else if (event.type === "draft") {
       const next = this.draftText.slice(0, event.offset) + event.text;
       if (next === this.draftText) return;

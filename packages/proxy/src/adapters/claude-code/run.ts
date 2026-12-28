@@ -1,0 +1,203 @@
+import type { ApprovalResponse, RunError } from "../../contract/index.js";
+import { AgentProcess, type AgentCommand } from "../agent-process.js";
+import { RunEmitter } from "../run-emitter.js";
+import {
+  AdapterError,
+  toRunError,
+  type AdapterRun,
+  type RunListener,
+  type RunRequest,
+  type RunResult,
+} from "../types.js";
+import { asText, asTexts, type Json } from "./json.js";
+import { LiveTurn } from "./live-turn.js";
+
+/** How to start Claude Code for a request. */
+export interface Launch extends AgentCommand {
+  sessionId: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  notice?: string;
+}
+
+export interface RunTiming {
+  /** How long an interrupted run may take to end. */
+  haltMs: number;
+  /** How long the end of background work may take to start another turn. */
+  followUpMs: number;
+}
+
+interface Ending {
+  status: "canceled" | "interrupted";
+  error?: RunError;
+}
+
+/** One turn of Claude Code. Its process starts and ends with it. */
+export class ClaudeRun implements AdapterRun {
+  /** Resolves after "finished" was reported. */
+  readonly ended: Promise<void>;
+  private readonly emitter: RunEmitter;
+  private live: { agent: AgentProcess; turn: LiveTurn } | undefined;
+  /** How the run ends when someone stops it. */
+  private halted: Ending | undefined;
+
+  constructor(
+    private readonly request: RunRequest,
+    listener: RunListener,
+    prepare: (request: RunRequest) => Promise<Launch>,
+    private readonly timing: RunTiming,
+  ) {
+    this.emitter = new RunEmitter(listener);
+    this.ended = this.run(prepare).then(
+      (result) => this.emitter.finish(result),
+      (err: unknown) => this.emitter.fail(err),
+    );
+  }
+
+  /** Missing until the process was started. */
+  get sessionId(): string | undefined {
+    return this.live?.turn.sessionId;
+  }
+
+  async cancel(): Promise<void> {
+    await this.halt({ status: "canceled" });
+  }
+
+  async close(): Promise<void> {
+    const message = "Porta was stopped while Claude Code was working.";
+    await this.halt({
+      status: "interrupted",
+      error: { code: "server_stopped", message },
+    });
+  }
+
+  async respond(approvalId: string, response: ApprovalResponse): Promise<void> {
+    if (!this.live || this.halted)
+      throw new Error("This request is no longer open.");
+    this.live.turn.respond(approvalId, response);
+  }
+
+  private async halt(ending: Ending): Promise<void> {
+    this.halted ??= ending;
+    // Work in the background ends only when the input is closed as well.
+    this.live?.turn.interrupt();
+    await this.live?.agent.stop(this.timing.haltMs);
+    await this.ended;
+  }
+
+  private async run(
+    prepare: (request: RunRequest) => Promise<Launch>,
+  ): Promise<RunResult> {
+    const { promptId } = this.request;
+    const launch = await prepare(this.request);
+    if (this.halted) return { ...this.halted, text: "" };
+
+    const exitReason = await new Promise<string>((onExit) => {
+      const agent = new AgentProcess({
+        ...launch,
+        onMessage: (line) => turn.receive(line),
+        onExit,
+      });
+      const turn = new LiveTurn({
+        launch,
+        promptId,
+        emitter: this.emitter,
+        send: (line) => agent.send(line),
+        onDone: () => void agent.stop(),
+        followUpMs: this.timing.followUpMs,
+      });
+      this.live = { agent, turn };
+      agent.send({
+        type: "user",
+        uuid: promptId,
+        session_id: "",
+        parent_tool_use_id: null,
+        message: { role: "user", content: contentOf(this.request) },
+      });
+    });
+
+    return this.conclude(launch, exitReason);
+  }
+
+  private conclude(launch: Launch, exitReason: string): RunResult {
+    this.live?.turn.close(this.halted?.status ?? "interrupted");
+    const text = this.emitter.draft.trimEnd();
+    const notice = this.noticeFor(launch);
+    const result = this.live?.turn.result;
+    const answer = asText(result?.result).trimEnd();
+    // It then also marks a good answer as an error.
+    const unchecked = answer && uncheckedActions(result?.errors);
+    if (result?.subtype === "success" && (!result.is_error || unchecked)) {
+      const tooLate =
+        this.halted && "The answer was complete before the agent was stopped.";
+      return {
+        status: "completed",
+        // The result only has the last block of the text. A command that
+        // Claude Code handles itself has no text apart from the result.
+        text: text.endsWith(answer) ? text : answer,
+        notice:
+          [tooLate, unchecked, notice].filter(Boolean).join(" ") || undefined,
+      };
+    }
+    if (this.halted) return { ...this.halted, text, notice };
+    const problem = result ? explain(result) : this.explainExit(exitReason);
+    return { status: "failed", text, error: toRunError(problem), notice };
+  }
+
+  /** What the human has to know, however the run ended. */
+  private noticeFor(launch: Launch): string | undefined {
+    if (this.sessionId !== launch.sessionId)
+      return "Claude Code started an empty session. It no longer knows what was said before.";
+    // With the prompt in the session, the next run does not say it again.
+    return this.emitter.promptAccepted ? launch.notice : undefined;
+  }
+
+  private explainExit(reason: string): Error {
+    if (this.emitter.promptAccepted) {
+      return new Error(`Claude Code stopped before it was done. ${reason}`);
+    }
+    // This is how it refuses arguments, which only older versions do.
+    const advice = reason.startsWith("error: ")
+      ? " Update Claude Code and try again."
+      : "";
+    return new Error(`Claude Code did not start. ${reason}${advice}`);
+  }
+}
+
+/** Claude Code only attaches the files that the last block mentions. */
+function contentOf({ context, images = [], prompt }: RunRequest): Json[] {
+  const inBlock = (text?: string) => (text ? [{ type: "text", text }] : []);
+  return [
+    ...inBlock(context),
+    ...images.map(({ mimeType, data }) => ({
+      type: "image",
+      source: { type: "base64", media_type: mimeType, data },
+    })),
+    ...inBlock(prompt),
+  ];
+}
+
+/** What it did not run in the mode "auto", because it could not check it. */
+function uncheckedActions(errors: unknown): string | undefined {
+  const mark = " [auto_mode_unchecked]";
+  const found = asTexts(errors).find((error) => error.endsWith(mark));
+  return found?.slice(0, -mark.length);
+}
+
+function explain({ result, errors }: Json): Error {
+  // Diagnostics are written for the developers of Claude Code.
+  const reasons = asTexts(errors).filter(
+    (error) => !error.startsWith("[ede_diagnostic]"),
+  );
+  const reason =
+    asText(result) ||
+    uncheckedActions(errors) ||
+    reasons.join(" ") ||
+    "Claude Code failed without saying why.";
+  return /\/login\b/.test(reason)
+    ? new AdapterError(
+        "agent_unavailable",
+        'Claude Code is not signed in. Run "claude" in a terminal on its machine, sign in there, and try again.',
+      )
+    : new Error(reason);
+}

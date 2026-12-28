@@ -1,5 +1,4 @@
 import type { Attachment } from "../contract";
-import type { MediaAttachment } from "../types";
 
 const SVG = "image/svg+xml";
 export const IMAGE_TYPES = [
@@ -19,7 +18,7 @@ const DRAWING_DIMENSION = 1024;
 const SCALE_STEPS = [1, 0.85, 0.7, 0.55];
 const QUALITY_STEPS = [0.86, 0.76, 0.66, 0.56];
 
-export interface PreparedAttachment extends MediaAttachment {
+export interface PreparedAttachment extends Attachment {
   bytes: number;
 }
 
@@ -136,7 +135,7 @@ async function transcodeRaster(file: File): Promise<PreparedAttachment> {
           return {
             // A browser that cannot write WebP makes a PNG of it.
             mimeType: blob.type || mimeType,
-            inlineData: await blobToBase64(blob),
+            data: await blobToBase64(blob),
             bytes: blob.size,
           };
         }
@@ -158,7 +157,7 @@ export async function prepareAttachment(
     if (file.size <= MAX_ATTACHMENT_BYTES) {
       return {
         mimeType: file.type,
-        inlineData: await blobToBase64(file),
+        data: await blobToBase64(file),
         bytes: file.size,
       };
     }
@@ -173,7 +172,7 @@ export async function prepareAttachment(
     }
     return {
       mimeType: file.type,
-      inlineData: await blobToBase64(file),
+      data: await blobToBase64(file),
       bytes: file.size,
     };
   }

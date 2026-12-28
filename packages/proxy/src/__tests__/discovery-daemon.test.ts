@@ -182,4 +182,33 @@ describe("daemon discovery validation", () => {
       await closeServer(server);
     }
   });
+
+  it("lists the processes in the same order, whichever answers first", async () => {
+    const info = JSON.stringify({ homeDirUri: "file:///home/user" });
+    const servers = [
+      await listen(200, info, "application/json"),
+      await listen(200, info, "application/json"),
+    ];
+    try {
+      const ports = { httpsPort: 0, httpPort: 0, lspPort: 0 };
+      platformMocks.discoverFromProcess.mockResolvedValue([
+        { pid: 1, csrfToken: "one", ...ports },
+        { pid: 2, csrfToken: "two", ...ports },
+      ]);
+      const { discoverInstances } = await import("../discovery.js");
+
+      for (const slow of [1, 2]) {
+        platformMocks.discoverPortsForPid.mockImplementation(async (pid) => {
+          if (pid === slow) await new Promise((done) => setTimeout(done, 20));
+          return [servers[pid - 1]!.port];
+        });
+        await expect(discoverInstances()).resolves.toMatchObject([
+          { pid: 1, httpsPort: servers[0]!.port },
+          { pid: 2, httpsPort: servers[1]!.port },
+        ]);
+      }
+    } finally {
+      for (const { server } of servers) await closeServer(server);
+    }
+  });
 });

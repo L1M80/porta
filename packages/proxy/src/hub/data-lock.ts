@@ -72,6 +72,10 @@ export class DataLock {
     return true;
   }
 
+  get isHeld(): boolean {
+    return heldTokens.has(this.token);
+  }
+
   release(): void {
     this.stopHeartbeat();
     if (this.isOwner()) rmSync(this.file, { force: true });

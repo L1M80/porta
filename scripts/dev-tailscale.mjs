@@ -59,7 +59,6 @@ const runners = [
     commandName("pnpm"),
     ["--filter", "@porta/proxy", "dev"],
     path.join(logsDir, "proxy.log"),
-    { env: process.env },
   ),
   spawnLoggedProcess(
     "web",

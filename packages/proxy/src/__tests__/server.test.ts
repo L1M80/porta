@@ -1,17 +1,31 @@
-/** A whole Porta server, as clients and other websites meet it. */
+/** A whole Porta server, with another machine connected to it. */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { AdapterError } from "../adapters/types.js";
 import type {
+  AddEnvironmentResponse,
   CreateThreadResponse,
+  EnvironmentsResponse,
+  FolderProject,
+  SessionsResponse,
   ThreadFrame,
   ThreadResponse,
 } from "../contract/index.js";
+import { EnvironmentHost } from "../environments/index.js";
 import type { LSInstance } from "../discovery.js";
 import { discovery } from "../routing.js";
 import {
@@ -19,6 +33,12 @@ import {
   type PortaServer,
   type PortaServerOptions,
 } from "../server.js";
+import { ChatFollower } from "../push/chat-follower.js";
+import { Notifier } from "../push/notifier.js";
+import { FakeBrowser } from "../testing/fake-browser.js";
+import { FakeLanguageServer } from "../testing/fake-language-server.js";
+import { FakePushService } from "../testing/fake-push-service.js";
+import { gate } from "../testing/hub-harness.js";
 import { ScriptedAdapter } from "../testing/scripted-adapter.js";
 
 const PROJECT = { name: "porta", path: "/work/porta" };
@@ -47,6 +67,10 @@ async function startServer(
   return started;
 }
 
+/** Only its ID matters here: the server has routes that belong to it. */
+const antigravity = () =>
+  new ScriptedAdapter({ id: "antigravity", name: "Antigravity" });
+
 /** What the tests know when Porta asks for a token. */
 let headers: Record<string, string> = {};
 
@@ -64,6 +88,38 @@ async function call<T>(
   if (!response.ok)
     throw Object.assign(new Error(answer.error), { status: response.status });
   return answer as T;
+}
+
+/** Starts Porta on another machine and waits until its agents are there. */
+async function connectMachine(
+  name: string,
+  adapter: ScriptedAdapter,
+): Promise<string> {
+  const { environment, token } = await call<AddEnvironmentResponse>(
+    "POST",
+    "/api/environments",
+    { name },
+  );
+  const machine = new EnvironmentHost({
+    url: `http://${base}`,
+    token,
+    adapters: [adapter],
+    onGiveUp: () => {},
+  });
+  closing.push(() => machine.close());
+  machine.start();
+  await vi.waitFor(async () => {
+    const { environments } = await call<EnvironmentsResponse>(
+      "GET",
+      "/api/environments",
+    );
+    expect(environments.find(({ id }) => id === environment.id)).toMatchObject({
+      name,
+      connected: true,
+      agents: [{ adapterId: adapter.id, state: "ready" }],
+    });
+  });
+  return environment.id;
 }
 
 const transcriptOf = ({ thread, messages }: ThreadResponse) =>
@@ -87,6 +143,79 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+describe("folder projects", () => {
+  const add = (path: string) =>
+    call<FolderProject>("POST", "/api/projects", { path });
+  const browse = (path: string) =>
+    call("POST", "/api/projects/browse", { path });
+
+  it("keeps empty projects by path, without Antigravity, across restarts", async () => {
+    const a = mkdtempSync(join(dataFolder, "first-"));
+    const b = mkdtempSync(join(dataFolder, "second-"));
+    const file = join(a, "notes");
+    writeFileSync(file, "keep me");
+    server = await startServer();
+    await expect(browse(dataFolder)).resolves.toMatchObject({
+      path: dataFolder,
+      folders: [
+        { name: expect.stringMatching(/^first-/), path: a },
+        { name: expect.stringMatching(/^second-/), path: b },
+      ],
+      truncated: false,
+    });
+    await expect(browse(a)).resolves.toMatchObject({
+      folders: [],
+      parent: dataFolder,
+    });
+    expect(existsSync(join(dataFolder, "projects.json"))).toBe(false);
+    const first = await add(a);
+    const second = await add(b);
+    expect(await add(a + "/.")).toEqual(first);
+    await server.close();
+    server = await startServer();
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      projects: [second, first],
+      threads: [],
+    });
+    await call("DELETE", "/api/projects/" + first.id);
+    expect(readFileSync(file, "utf8")).toBe("keep me");
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      projects: [second],
+      threads: [],
+    });
+  });
+
+  it("accepts only existing folders and never creates them", async () => {
+    server = await startServer();
+    const file = join(dataFolder, "file");
+    writeFileSync(file, "");
+    for (const path of ["", ".", file, join(dataFolder, "missing")]) {
+      await expect(add(path)).rejects.toMatchObject({ status: 400 });
+      await expect(browse(path)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(existsSync(join(dataFolder, "missing"))).toBe(false);
+    expect(existsSync(join(dataFolder, "projects.json"))).toBe(false);
+  });
+
+  it("leaves a damaged registry alone and still lists threads", async () => {
+    const file = join(dataFolder, "projects.json");
+    writeFileSync(file, "{");
+    server = await startServer();
+    await expect(call("GET", "/api/threads")).resolves.toMatchObject({
+      threads: [],
+      projectProblem: expect.stringContaining("projects.json"),
+    });
+    await expect(add(dataFolder)).rejects.toMatchObject({ status: 503 });
+    expect(readFileSync(file, "utf8")).toBe("{");
+  });
+
+  it("protects the folder picker like other changes", async () => {
+    server = await startServer([], { accessToken: "only-here" });
+    await expect(browse(dataFolder)).rejects.toMatchObject({ status: 401 });
+    await expect(add(dataFolder)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
 describe("Porta server", () => {
   it("works without Antigravity and tells clients its contract version", async () => {
     server = await startServer();
@@ -95,10 +224,27 @@ describe("Porta server", () => {
       contractVersion: 1,
       languageServers: [],
     });
-    await expect(call("GET", "/api/threads")).resolves.toEqual({ threads: [] });
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      threads: [],
+      projects: [],
+    });
   });
 
-  it("brings two agents into one thread", async () => {
+  it("leaves nothing behind until there is something to save", async () => {
+    const folder = join(dataFolder, "new");
+    server = await startServer([], { dataFolder: folder });
+    await call("GET", "/api/threads");
+    await call("GET", "/api/sessions");
+    await call("GET", "/api/environments");
+    expect(existsSync(folder)).toBe(false);
+    await call("POST", "/api/environments", { name: "laptop" });
+    expect(readdirSync(folder).sort()).toEqual([
+      "environments.json",
+      "server.lock",
+    ]);
+  });
+
+  it("brings agents on two machines into one thread", async () => {
     const codex = new ScriptedAdapter({
       id: "codex",
       name: "Codex",
@@ -109,7 +255,8 @@ describe("Porta server", () => {
       name: "Claude Code",
       script: () => "> Use a cache.\n\nWho invalidates it?",
     });
-    server = await startServer([codex, claude]);
+    server = await startServer([codex]);
+    const laptop = await connectMachine("laptop", claude);
 
     const { thread } = await call<CreateThreadResponse>(
       "POST",
@@ -139,8 +286,9 @@ describe("Porta server", () => {
       "POST",
       `/api/threads/${thread.id}/participants`,
       {
-        environmentId: "local",
+        environmentId: laptop,
         adapterId: "claude-code",
+        cwd: "/home/me/porta",
         share: { mode: "all" },
       },
     );
@@ -157,7 +305,7 @@ describe("Porta server", () => {
         "Claude Code: > Use a cache.\n\nWho invalidates it?",
       ]),
     );
-    expect(claude.started[0]).toMatchObject({ cwd: PROJECT.path });
+    expect(claude.started[0]).toMatchObject({ cwd: "/home/me/porta" });
     expect(claude.prompts[0]).toContain("Use a cache.");
 
     // The client that was connected all the time has seen the same.
@@ -172,9 +320,80 @@ describe("Porta server", () => {
     });
   });
 
-  it("keeps threads across a restart", async () => {
+  it("lists the models of an agent on any machine", async () => {
+    const claude = new ScriptedAdapter({ id: "claude-code" });
+    server = await startServer([new ScriptedAdapter({ id: "codex" })]);
+    const laptop = await connectMachine("laptop", claude);
+    claude.currentModels = {
+      models: [{ id: "opus", name: "Opus", description: "Big" }],
+      usual: "opus",
+    };
+    const models = (machine: string, agent: string) =>
+      call("GET", `/api/environments/${machine}/agents/${agent}/models`);
+
+    expect(await models("local", "codex")).toMatchObject({
+      models: [{ id: "large", name: "Large" }, { id: "small" }],
+    });
+    expect(await models(laptop, "claude-code")).toEqual(claude.currentModels);
+    await expect(models("local", "claude-code")).rejects.toMatchObject({
+      status: 404,
+    });
+
+    claude.models = () =>
+      Promise.reject(new AdapterError("agent_unavailable", "Not signed in."));
+    await expect(models(laptop, "claude-code")).rejects.toMatchObject({
+      status: 503,
+      message: "Not signed in.",
+    });
+  });
+
+  it("lists sessions of every machine and keeps equal IDs apart", async () => {
+    const session = { id: "s-1", cwd: PROJECT.path, turns: [] };
+    const local = new ScriptedAdapter({ id: "codex", name: "Codex" });
+    local.addSession({ ...session, title: "On the desktop" });
+    const remote = new ScriptedAdapter({ id: "codex", name: "Codex" });
+    remote.addSession({ ...session, title: "On the laptop" });
+    server = await startServer([local]);
+    const laptop = await connectMachine("laptop", remote);
+
+    const { sessions, problems } = await call<SessionsResponse>(
+      "GET",
+      "/api/sessions?project=porta",
+    );
+    expect(problems).toEqual([]);
+    expect(
+      sessions.map(({ environmentId, title }) => [environmentId, title]).sort(),
+    ).toEqual(
+      [
+        ["local", "On the desktop"],
+        [laptop, "On the laptop"],
+      ].sort(),
+    );
+  });
+
+  it("locks out a machine that was removed", async () => {
+    server = await startServer();
+    const laptop = await connectMachine(
+      "laptop",
+      new ScriptedAdapter({ id: "codex", name: "Codex" }),
+    );
+    await call("DELETE", `/api/environments/${laptop}`);
+    const { environments } = await call<EnvironmentsResponse>(
+      "GET",
+      "/api/environments",
+    );
+    expect(environments.map(({ name }) => name)).toEqual(["desktop"]);
+    await expect(
+      call("DELETE", `/api/environments/${laptop}`),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it("keeps threads and machines across a restart", async () => {
     const newCodex = () => new ScriptedAdapter({ id: "codex", name: "Codex" });
     server = await startServer([newCodex()]);
+    await call("POST", "/api/environments", { name: "laptop" });
     const { thread } = await call<CreateThreadResponse>(
       "POST",
       "/api/threads",
@@ -199,16 +418,28 @@ describe("Porta server", () => {
       "You: Hello",
       "Codex: Echo: Hello",
     ]);
+    const { environments } = await call<EnvironmentsResponse>(
+      "GET",
+      "/api/environments",
+    );
+    expect(
+      environments.map(({ name, connected }) => [name, connected]),
+    ).toEqual([
+      ["desktop", true],
+      ["laptop", false],
+    ]);
   });
 
-  it("lets only one server change the threads of a folder", async () => {
+  it("lets only one server change the threads and machines of a folder", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     server = await startServer();
     const second = await startServer();
     closing.push(() => second.close());
-    await expect(call("GET", "/api/threads")).rejects.toMatchObject({
-      status: 503,
-    });
+    for (const path of ["/api/threads", "/api/push"])
+      await expect(call("GET", path)).rejects.toMatchObject({ status: 503 });
+    await expect(
+      call("POST", "/api/environments", { name: "laptop" }),
+    ).rejects.toMatchObject({ status: 503 });
     // One-to-one conversations do not need the folder.
     await expect(call("GET", "/api/health")).resolves.toMatchObject({
       status: "ok",
@@ -248,8 +479,10 @@ describe("another website", () => {
   });
 
   it("cannot make an agent act, not in a one-to-one conversation either", async () => {
-    server = await startServer();
-    for (const path of ["/api/threads", "/api/conversations"]) {
+    server = await startServer([antigravity()]);
+    // Porta takes these. There is only no Antigravity, and no agent is named.
+    const taken = { "/api/threads": 400, "/api/conversations": 503 };
+    for (const [path, status] of Object.entries(taken)) {
       const post = (headers: Record<string, string>) =>
         fetch(`http://${base}${path}`, { method: "POST", headers, body: "{}" });
       const json = { "content-type": "application/json" };
@@ -264,12 +497,13 @@ describe("another website", () => {
       });
       expect(remove.status).toBe(403);
       const own = await post({ ...json, origin: "https://porta.example.com" });
-      expect(own.status).not.toBe(403);
+      expect(own.status).toBe(status);
+      expect((await post(json)).status).toBe(status);
     }
   });
 
   it("is told apart from the web app by its address", async () => {
-    server = await startServer();
+    server = await startServer([antigravity()]);
     const post = async (origin: string) => {
       const { status } = await fetch(`http://${base}/api/conversations`, {
         method: "POST",
@@ -324,7 +558,7 @@ describe("a Porta that asks for its access token", () => {
   const COOKIE = { cookie: "theme=dark; porta_access=a%20token%2F1" };
 
   it("tells others only that it is there", async () => {
-    server = await startServer([], { accessToken: "a token/1" });
+    server = await startServer([antigravity()], { accessToken: "a token/1" });
     for (const wrong of [
       {},
       { cookie: "porta_access=another" },
@@ -333,14 +567,21 @@ describe("a Porta that asks for its access token", () => {
       { authorization: "Basic a token/1" },
     ] as Record<string, string>[]) {
       headers = wrong;
-      for (const path of ["threads", "sessions", "conversations", "models"]) {
-        await expect(call("GET", `/api/${path}`)).rejects.toMatchObject({
+      for (const [method, path] of [
+        ["GET", "threads"],
+        ["GET", "sessions"],
+        ["GET", "push"],
+        ["GET", "conversations"],
+        ["GET", "models"],
+        ["GET", "files?uri=x.png"],
+        ["POST", "conversations"],
+        ["POST", "rpc/GetAllCascadeTrajectories"],
+      ]) {
+        const body = method === "POST" ? {} : undefined;
+        await expect(call(method, `/api/${path}`, body)).rejects.toMatchObject({
           status: 401,
         });
       }
-      await expect(
-        call("POST", "/api/rpc/GetAllCascadeTrajectories", {}),
-      ).rejects.toMatchObject({ status: 401 });
       // A program that watches Porta needs no more than that.
       expect(await call("GET", "/api/health")).toEqual({
         status: "ok",
@@ -354,11 +595,18 @@ describe("a Porta that asks for its access token", () => {
     ["a header", { authorization: "Bearer a token/1" }, ""],
     ["the address", {}, "access_token=a%20token%2F1"],
   ])("answers when it comes in %s", async (_name, known, query) => {
-    server = await startServer([], { accessToken: "a token/1" });
+    server = await startServer([antigravity()], { accessToken: "a token/1" });
     headers = known as Record<string, string>;
-    expect(await call("GET", `/api/threads?${query}`)).toEqual({ threads: [] });
+    expect(await call("GET", `/api/threads?${query}`)).toEqual({
+      threads: [],
+      projects: [],
+    });
     expect(await call("GET", `/api/health?${query}`)).toMatchObject({
       contractVersion: 1,
+    });
+    // There is only no Antigravity.
+    await expect(call("GET", `/api/models?${query}`)).rejects.toMatchObject({
+      status: 503,
     });
     const lines = Object.entries(known).map(
       ([key, value]) => `${key}: ${value}`,
@@ -366,13 +614,23 @@ describe("a Porta that asks for its access token", () => {
     expect(await upgrade(`/api/threads/th_1/ws?${query}`, lines)).toBe(
       "HTTP/1.1 404 Not Found",
     );
+    expect(await upgrade(`/api/conversations/c-1/ws?${query}`, lines)).toMatch(
+      / 101 /,
+    );
   });
 
   it("opens no WebSocket without it", async () => {
-    server = await startServer([], { accessToken: "a token/1" });
+    server = await startServer([antigravity()], { accessToken: "a token/1" });
     for (const path of ["threads/th_1/ws", "conversations/c-1/ws"]) {
       expect(await upgrade(`/api/${path}`)).toBe("HTTP/1.1 401 Unauthorized");
     }
+  });
+
+  it("lets another machine in with the token of that machine", async () => {
+    server = await startServer([], { accessToken: "a token/1" });
+    headers = COOKIE;
+    const codex = new ScriptedAdapter({ id: "codex", name: "Codex" });
+    await connectMachine("laptop", codex);
   });
 
   it("answers nobody when it was not told which one", async () => {
@@ -403,9 +661,22 @@ describe("the one-to-one conversations with Antigravity", () => {
     return status;
   };
 
-  it("are there next to the shared threads", async () => {
+  it("are not there when PORTA_AGENTS leaves Antigravity out", async () => {
     vi.mocked(discovery.getInstances).mockResolvedValue([instance]);
-    server = await startServer();
+    server = await startServer([
+      new ScriptedAdapter({ id: "codex", name: "Codex" }),
+    ]);
+    for (const path of paths) expect(await statusOf(path)).toBe(404);
+    expect(await call("GET", "/api/health")).toMatchObject({
+      status: "ok",
+      languageServers: [],
+    });
+    expect(await upgrade("/api/conversations/c-1/ws")).toBe("");
+  });
+
+  it("are there next to the shared threads otherwise", async () => {
+    vi.mocked(discovery.getInstances).mockResolvedValue([instance]);
+    server = await startServer([antigravity()]);
     for (const path of paths) expect(await statusOf(path)).not.toBe(404);
     expect(await call("GET", "/api/health")).toMatchObject({
       languageServers: [{ pid: 1 }],
@@ -414,19 +685,293 @@ describe("the one-to-one conversations with Antigravity", () => {
   });
 });
 
+describe("notifications", () => {
+  let pushes: FakePushService;
+  let phone: FakeBrowser;
+  let computer: FakeBrowser;
+
+  beforeEach(() => {
+    pushes = new FakePushService();
+    [phone, computer] = [new FakeBrowser(), new FakeBrowser()];
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Switches them on in both browsers. */
+  async function subscribeBoth(): Promise<void> {
+    for (const { subscription } of [phone, computer])
+      await call("POST", "/api/push/subscribe", {
+        ...subscription,
+        isNew: true,
+      });
+  }
+
+  /** Somebody at the computer looks at the page with this WebSocket. */
+  async function lookAt(path: string): Promise<void> {
+    const socket = new WebSocket(`ws://${base}${path}`);
+    closing.push(() => socket.terminate());
+    await once(socket, "open");
+    computer.showPage(socket);
+    socket.ping(); // The answer comes after Porta has read all of that.
+    await once(socket, "pong");
+  }
+
+  /** Waits until Porta is done with this many notifications. */
+  const waitForNotices = (count: number) =>
+    vi.waitFor(() => {
+      const lines = vi.mocked(console.log).mock.calls.map(([line]) => line);
+      const done = lines.filter((line) => /^\[push\] porta:.*sent/.test(line));
+      expect(done).toHaveLength(count);
+    }, 5_000);
+
+  it("tell about an agent on another machine wherever nobody sees it", async () => {
+    const claude = new ScriptedAdapter({
+      id: "claude-code",
+      name: "Claude Code",
+      script: async ({ ask }) => {
+        await ask({
+          id: "r1",
+          kind: "command",
+          title: "Run this command?",
+          subject: "pnpm test",
+          options: [{ id: "yes", intent: "allow", label: "Allow" }],
+        });
+        return "All green.";
+      },
+    });
+    server = await startServer();
+    const laptop = await connectMachine("laptop", claude);
+    await subscribeBoth();
+    const { thread } = await call<CreateThreadResponse>(
+      "POST",
+      "/api/threads",
+      {
+        project: PROJECT,
+        agents: [{ environmentId: laptop, adapterId: "claude-code" }],
+      },
+    );
+    await lookAt(`/api/threads/${thread.id}/ws?after=0`);
+
+    const path = `/api/threads/${thread.id}`;
+    const message = { text: "Run the tests.", clientMessageId: "m-1" };
+    const notify = vi.spyOn(Notifier.prototype, "notify");
+    await call("POST", `${path}/messages`, message);
+    await waitForNotices(1);
+    const isStillNews = notify.mock.lastCall![2]!;
+    expect(isStillNews()).toBe(true);
+    const { approvals } = await call<ThreadResponse>("GET", path);
+    const answer = `${path}/approvals/${approvals[0].id}`;
+    await call("POST", answer, { response: { optionId: "yes" } });
+    expect(isStillNews()).toBe(false);
+    await waitForNotices(2);
+
+    const navigate = `https://porta.example/porta/${thread.id}`;
+    expect(pushes.shownBy(phone)).toMatchObject([
+      { title: "Claude Code needs approval", body: "pnpm test", navigate },
+      { title: "Claude Code job finished", body: "All green.", navigate },
+    ]);
+    expect(pushes.shownBy(computer)).toEqual([]);
+  });
+
+  async function startLanguageServer(): Promise<FakeLanguageServer> {
+    const languageServer = new FakeLanguageServer();
+    await languageServer.start();
+    closing.push(() => languageServer.stop());
+    vi.mocked(discovery.getInstances).mockResolvedValue([
+      languageServer.instance!,
+    ]);
+    return languageServer;
+  }
+
+  /** The chats that Porta looks at. No page is open there. */
+  const followedIn = (languageServer: FakeLanguageServer) =>
+    languageServer
+      .bodiesOf("GetCascadeTrajectorySteps")
+      .map(({ cascadeId }) => cascadeId);
+
+  const ASKS = {
+    kind: "ask_command",
+    command: "pnpm test",
+    allowed: "Yes.",
+    denied: "No.",
+  } as const;
+
+  it("tell about a one-to-one conversation in the same way", async () => {
+    const languageServer = await startLanguageServer();
+    const { id } = languageServer.addConversation();
+    server = await startServer([antigravity()]);
+    await subscribeBoth();
+    await lookAt(`/api/conversations/${id}/ws`);
+
+    languageServer.next(ASKS);
+    await call("POST", `/api/conversations/${id}/messages`, {
+      items: [{ text: "Run the tests." }],
+      model: "MODEL_LARGE",
+    });
+    await waitForNotices(1);
+    expect(pushes.shownBy(phone)).toMatchObject([
+      { title: "Porta needs approval", body: "pnpm test" },
+    ]);
+    expect(pushes.shownBy(computer)).toEqual([]);
+  });
+
+  it("tell what Antigravity goes on with while Porta starts again", async () => {
+    const languageServer = await startLanguageServer();
+    const alone = languageServer.addConversation();
+    const shared = languageServer.addConversation();
+    const newAdapter = () => {
+      const adapter = antigravity();
+      adapter.addSession({ id: shared.id });
+      return adapter;
+    };
+    server = await startServer([newAdapter()]);
+    await subscribeBoth();
+    const agent = { environmentId: "local", adapterId: "antigravity" };
+    await call("POST", "/api/threads", {
+      agents: [{ ...agent, nativeSessionId: shared.id }],
+    });
+
+    const question = gate();
+    for (const { id } of [alone, shared]) {
+      languageServer.next(async (agent) => {
+        await question.opened;
+        await agent.ask({ metadata: { toolSummary: "Run the tests" } });
+      });
+      languageServer.write(id, "Test it.");
+    }
+    await vi.waitFor(() => {
+      for (const { status } of [alone, shared])
+        expect(status).toBe("CASCADE_RUN_STATUS_RUNNING");
+    });
+    await server.close();
+    server = await startServer([newAdapter()]);
+    const followed = () => followedIn(languageServer);
+    await vi.waitFor(() => expect(followed()).toContain(alone.id));
+    question.open();
+    await waitForNotices(1);
+    expect(pushes.shownBy(phone)).toMatchObject([
+      {
+        title: "Porta needs your answer",
+        body: "Run the tests",
+        navigate: `https://porta.example/unknown/${alone.id}`,
+      },
+    ]);
+    // The other one belongs to its thread.
+    expect(followed()).not.toContain(shared.id);
+  });
+
+  it("tell about a chat that was at work before anybody wanted them", async () => {
+    const languageServer = await startLanguageServer();
+    const chat = languageServer.addConversation();
+    const question = gate();
+    languageServer.next(async (agent) => {
+      await question.opened;
+      await agent.ask({ metadata: { toolSummary: "Run the tests" } });
+    });
+    languageServer.write(chat.id, "Test it.");
+    await vi.waitFor(() =>
+      expect(chat.status).toBe("CASCADE_RUN_STATUS_RUNNING"),
+    );
+    server = await startServer([antigravity()]);
+    await subscribeBoth();
+    await vi.waitFor(() =>
+      expect(followedIn(languageServer)).toContain(chat.id),
+    );
+    question.open();
+    await waitForNotices(1);
+    expect(pushes.shownBy(phone)).toHaveLength(1);
+  });
+
+  it("come from the server that has the threads, even without Antigravity", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const resume = vi
+      .spyOn(ChatFollower.prototype, "resume")
+      .mockRejectedValue(new Error("Antigravity is not running."));
+    server = await startServer([antigravity()]);
+    expect(resume).toHaveBeenCalledOnce();
+    const second = await startServer([antigravity()]);
+    closing.push(() => second.close());
+    expect(resume).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a list of machines that cannot be read", () => {
+  const list = () => call<EnvironmentsResponse>("GET", "/api/environments");
+  const reason = expect.stringMatching(
+    /Porta cannot read .*environments\.json/,
+  );
+  let error: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    error = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("does not stop anything else", async () => {
+    const file = join(dataFolder, "environments.json");
+    writeFileSync(file, "{");
+    server = await startServer([antigravity()]);
+    expect(await call("GET", "/api/health")).toMatchObject({ status: "ok" });
+    expect(await call("GET", "/api/threads")).toEqual({
+      threads: [],
+      projects: [],
+    });
+    expect(await upgrade("/api/conversations/c-1/ws")).toMatch(/ 101 /);
+
+    expect(await list()).toEqual({
+      environments: [expect.objectContaining({ name: "desktop" })],
+      problem: reason,
+    });
+    const refusal = { status: 503, message: reason };
+    await expect(
+      call("POST", "/api/environments", { name: "laptop" }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      call("DELETE", "/api/environments/env_0000000000000000"),
+    ).rejects.toMatchObject(refusal);
+    expect(readFileSync(file, "utf8")).toBe("{");
+    expect(error).toHaveBeenCalledOnce();
+
+    writeFileSync(file, '{"environments":[]}');
+    await call("POST", "/api/environments", { name: "laptop" });
+    const { environments, problem } = await list();
+    expect(environments.map(({ name }) => name)).toEqual(["desktop", "laptop"]);
+    expect(problem).toBeUndefined();
+  });
+
+  it("does not stop anything else when it is the whole folder", async () => {
+    rmSync(dataFolder, { recursive: true });
+    writeFileSync(dataFolder, "");
+    server = await startServer([antigravity()]);
+    expect(await call("GET", "/api/health")).toMatchObject({ status: "ok" });
+    expect(await upgrade("/api/conversations/c-1/ws")).toMatch(/ 101 /);
+    expect(await list()).toMatchObject({ environments: [{ name: "desktop" }] });
+    await expect(
+      call("POST", "/api/environments", { name: "laptop" }),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+});
+
 describe("a WebSocket request", () => {
   it.each([
     ["a path that nobody handles", "/api/nothing/ws", ""],
     ["a URL that cannot be parsed", "http://[", ""],
     ["an unknown thread", "/api/threads/th_none/ws", "HTTP/1.1 404 Not Found"],
+    [
+      "a machine without a token",
+      "/api/environments/connect",
+      "HTTP/1.1 401 Unauthorized",
+    ],
   ])("is refused for %s", async (_name, target, answer) => {
     server = await startServer();
     await expect(upgrade(target)).resolves.toBe(answer);
-    await expect(call("GET", "/api/threads")).resolves.toEqual({ threads: [] });
+    await expect(call("GET", "/api/threads")).resolves.toEqual({
+      threads: [],
+      projects: [],
+    });
   });
 
   it("is refused from a website that Porta does not know", async () => {
-    server = await startServer();
+    server = await startServer([antigravity()]);
     const from = (origin: string, ...more: string[]) =>
       upgrade("/api/conversations/c-1/ws", [`Origin: ${origin}`, ...more]);
     expect(await from("https://evil.example")).toBe("HTTP/1.1 403 Forbidden");

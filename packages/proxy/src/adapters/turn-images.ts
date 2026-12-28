@@ -13,7 +13,10 @@ export function countMissing(
   return { images, missingImages: stored.length - images.length };
 }
 
-/** Characters of base64 in one history. */
+/**
+ * Characters of base64 in one history. Half of what a connection between two
+ * machines carries at once, which leaves enough room for the texts.
+ */
 export const MAX_IMAGE_CHARS = 8 * 1024 * 1024;
 
 /**

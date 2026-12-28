@@ -9,14 +9,13 @@ import { run } from "../test/threads";
 
 vi.mock("../api/threads");
 
-function renderOutcome(overrides: Partial<Run>, canCopy = true) {
+function renderOutcome(overrides: Partial<Run>) {
   render(
     <RunOutcome
       threadId="th_1"
       run={run("r1", overrides)}
       name="Codex"
       canRetry
-      canCopy={canCopy}
       ownChat="/porta/c1"
     />,
     { wrapper: MemoryRouter },
@@ -34,23 +33,14 @@ beforeEach(() => {
 });
 
 describe("RunOutcome", () => {
-  it("offers a copy only while the session is in use elsewhere", async () => {
-    renderOutcome(failed("session_busy", "Codex is still working."));
-
-    await userEvent.click(button("Continue in a copy")!);
-    expect(threadsApi.retryRun).toHaveBeenLastCalledWith("th_1", "r1", true);
+  it("asks the agent again", async () => {
+    renderOutcome(failed("agent_error", "Overloaded"));
     await userEvent.click(button("Ask again")!);
-    expect(threadsApi.retryRun).toHaveBeenLastCalledWith("th_1", "r1", false);
-  });
-
-  it("does not offer a copy where the agent cannot make one", () => {
-    renderOutcome(failed("session_busy", "It is busy."), false);
-    expect(button("Continue in a copy")).toBeNull();
-    expect(button("Ask again")).toBeInTheDocument();
+    expect(threadsApi.retryRun).toHaveBeenLastCalledWith("th_1", "r1");
   });
 
   it("leads to the chat where the agent waits for the human", () => {
-    renderOutcome(failed("session_busy", "It waits for you there."), false);
+    renderOutcome(failed("session_busy", "It waits for you there."));
     expect(
       screen.getByRole("link", { name: "Open its own chat" }),
     ).toHaveAttribute("href", "/porta/c1");
@@ -64,7 +54,6 @@ describe("RunOutcome", () => {
         "Codex does not have it. To go on, remove Codex from this thread and invite it again.",
       ),
     ).toBeInTheDocument();
-    expect(button("Continue in a copy")).toBeNull();
   });
 
   it("does not call a turn that the human stopped a failure", () => {
@@ -73,8 +62,19 @@ describe("RunOutcome", () => {
     expect(button("Ask again")).toBeInTheDocument();
   });
 
+  it.each([
+    ["Porta did not ask at all", undefined],
+    ["the human stopped the agent", "2026-01-01T10:02:00.000Z"],
+  ])("tells whether %s", (_case, startedAt) => {
+    const notice = "Codex has finished this after all.";
+    renderOutcome({ status: "canceled", startedAt, notice });
+    expect(
+      screen.getByText(startedAt ? `You stopped Codex. ${notice}` : notice),
+    ).toBeInTheDocument();
+  });
+
   it("says nothing about an ordinary answer", () => {
     renderOutcome({ status: "completed", replyId: "m2" });
-    expect(document.querySelector(".run-outcome")).toBeNull();
+    expect(document.querySelector(".info-card")).toBeNull();
   });
 });

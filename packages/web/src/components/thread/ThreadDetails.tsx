@@ -12,14 +12,19 @@ import { activeAgents } from "../../transforms/threadTimeline";
 import { findAgent, whyUnavailable } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
 import { AccessSelect } from "../AccessSelect";
-import { Dialog } from "../Dialog";
-import { AuthorLabel } from "./AuthorLabel";
+import { IconPlus } from "../Icons";
+import { AgentModelSelect } from "../ModelSelect";
+import { AgentName } from "../ui/AgentName";
+import { ConfirmDialog, Dialog } from "../ui/Dialog";
+import { Field, TextField } from "../ui/Field";
+import { Problem } from "../ui/Problem";
 
 interface Props {
   thread: Thread;
   environments: EnvironmentInfo[];
   onInvite: () => void;
-  onDeleted: () => void;
+  /** Asks first. */
+  onDelete: () => void;
   onClose: () => void;
 }
 
@@ -28,47 +33,39 @@ export function ThreadDetails({
   thread,
   environments,
   onInvite,
-  onDeleted,
+  onDelete,
   onClose,
 }: Props) {
   const [title, setTitle] = useState(thread.title);
-  const [deleting, setDeleting] = useState(false);
   const { problem, busy, run } = useAction();
 
   const rename = (event: FormEvent) => {
     event.preventDefault();
     void run(() => threadsApi.rename(thread.id, title));
   };
-  const remove = async () => {
-    if (await run(() => threadsApi.remove(thread.id))) onDeleted();
-  };
 
   return (
-    <Dialog title="Thread" onClose={onClose}>
-      <form className="dialog-form" onSubmit={rename}>
-        <div className="field">
-          <label htmlFor="thread-title">Title</label>
+    <Dialog title="Thread" isForm onClose={onClose}>
+      <form onSubmit={rename}>
+        <Field label="Title">
           <div className="field-row">
-            <input
-              id="thread-title"
-              type="text"
-              className="text-field"
+            <TextField
+              label="Title"
               maxLength={200}
               value={title}
               onChange={({ target }) => setTitle(target.value)}
             />
             <button
               type="submit"
-              className="thread-btn"
+              className="main-header-btn"
               disabled={busy || !title.trim() || title === thread.title}
             >
               Rename
             </button>
           </div>
-        </div>
+        </Field>
       </form>
-      <div className="field">
-        <span>Agents</span>
+      <Field label="Agents">
         {activeAgents(thread.participants).map((participant) => (
           <AgentSettings
             key={participant.id}
@@ -77,43 +74,26 @@ export function ThreadDetails({
             environments={environments}
           />
         ))}
-        <button type="button" className="thread-btn" onClick={onInvite}>
-          Invite an agent
+        <button type="button" className="main-header-btn" onClick={onInvite}>
+          <IconPlus size={12} /> Invite
         </button>
-      </div>
-      {problem && <div role="alert">{problem}</div>}
-      <div className="dialog-actions">
-        {deleting ? (
-          <>
-            <span className="thread-hint">
-              The messages in this thread will be gone. The agents keep their
-              own sessions.
-            </span>
-            <button
-              type="button"
-              className="thread-btn"
-              onClick={() => setDeleting(false)}
-            >
-              Keep
-            </button>
-            <button
-              type="button"
-              className="thread-btn danger"
-              disabled={busy}
-              onClick={() => void remove()}
-            >
-              Delete
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="thread-btn danger"
-            onClick={() => setDeleting(true)}
-          >
-            Delete thread
-          </button>
-        )}
+      </Field>
+      {problem && <Problem>{problem}</Problem>}
+      <div className="modal-actions">
+        <button
+          type="button"
+          className="modal-btn modal-btn-secondary"
+          onClick={onDelete}
+        >
+          Delete thread
+        </button>
+        <button
+          type="button"
+          className="modal-btn modal-btn-primary"
+          onClick={onClose}
+        >
+          Close
+        </button>
       </div>
     </Dialog>
   );
@@ -131,12 +111,11 @@ function AgentSettings({
   environments,
 }: AgentSettingsProps) {
   const { id: threadId } = thread;
-  const { access, cwd, model = "" } = participant.agent!;
-  const [modelText, setModelText] = useState(model);
-  const nextModel = modelText.trim();
-  const { problem, busy, run } = useAction();
+  const { access, cwd, joinedAfterTurn, model } = participant.agent!;
+  const [removing, setRemoving] = useState(false);
+  const { problem, run } = useAction();
   const found = findAgent(environments, participant.agent!);
-  const unavailable = found && whyUnavailable(found);
+  const unavailable = whyUnavailable(environments, participant.agent!);
   const ownChat = ownChatUrl(thread, participant.agent!);
 
   const update = (change: UpdateParticipantRequest) =>
@@ -147,63 +126,55 @@ function AgentSettings({
   return (
     <div className="agent-settings">
       <div className="field-row">
-        <AuthorLabel participant={participant} />
-        <code className="thread-hint">@{participant.handle}</code>
+        <AgentName
+          name={participant.name}
+          adapterId={participant.agent!.adapterId}
+        />
+        <code className="hint">@{participant.handle}</code>
         <button
           type="button"
-          className="thread-btn danger"
-          disabled={busy}
-          onClick={() =>
-            void run(() =>
-              threadsApi.removeParticipant(threadId, participant.id),
-            )
-          }
+          className="main-header-btn"
+          onClick={() => setRemoving(true)}
         >
           Remove
         </button>
       </div>
-      <div className="thread-hint">
+      <div className="hint">
         {[found?.environment.name, cwd].filter(Boolean).join(" · ")}
       </div>
-      {unavailable && <div className="thread-hint">{unavailable}</div>}
+      {unavailable && <div className="hint">{unavailable}</div>}
       {ownChat && (
-        <Link className="thread-btn" to={ownChat}>
+        <Link className="main-header-btn" to={ownChat}>
           Open its own chat
         </Link>
       )}
       <div className="field-row">
+        <AgentModelSelect
+          agent={participant.agent!}
+          value={model}
+          onChange={(model) => update({ model })}
+          isGoingOn={!!joinedAfterTurn}
+        />
         <AccessSelect
           agent={found?.agent}
           value={access}
           onChange={(access) => update({ access })}
         />
       </div>
-      <form
-        className="field-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          update({ model: nextModel || null });
-        }}
-      >
-        <input
-          type="text"
-          className="text-field"
-          aria-label={`Model of ${participant.name}`}
-          placeholder="Default model"
-          spellCheck={false}
-          autoCapitalize="off"
-          value={modelText}
-          onChange={({ target }) => setModelText(target.value)}
-        />
-        <button
-          type="submit"
-          className="thread-btn"
-          disabled={busy || nextModel === model}
+      {problem && <Problem>{problem}</Problem>}
+      {removing && (
+        <ConfirmDialog
+          question={`Remove ${participant.name} from this thread?`}
+          action="Remove"
+          onConfirm={() =>
+            threadsApi.removeParticipant(threadId, participant.id)
+          }
+          onClose={() => setRemoving(false)}
         >
-          Save
-        </button>
-      </form>
-      {problem && <div role="alert">{problem}</div>}
+          If it is at work here, it stops. Its session stays, and you can invite
+          it again.
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

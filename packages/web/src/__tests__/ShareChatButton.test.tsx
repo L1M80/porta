@@ -1,6 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
+import { chatOutbox } from "../api/outboxes";
 import { threadsApi } from "../api/threads";
 import { ShareChatButton } from "../components/ShareChatButton";
 import type { ThreadSummary } from "../contract";
@@ -75,6 +77,21 @@ describe("ShareChatButton", () => {
       "Antigravity is still working in this chat.",
     );
     view.rerender(button(false));
+    expect(create).toBeEnabled();
+  });
+
+  it("leaves no message behind that was not sent", async () => {
+    vi.spyOn(api, "sendMessage").mockRejectedValue(new Error("offline"));
+    const message = { clientMessageId: "m1", text: "Go" };
+    await act(() =>
+      chatOutbox.send("conv-1", { ...message, plannerType: "conversational" }),
+    );
+    const create = screen.getByRole("button", { name: "Create thread" });
+    expect(create).toBeDisabled();
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "A message in this chat was not sent.",
+    );
+    act(() => chatOutbox.discard("conv-1", "m1"));
     expect(create).toBeEnabled();
   });
 

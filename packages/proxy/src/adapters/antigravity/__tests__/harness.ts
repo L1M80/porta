@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -122,14 +128,19 @@ export class AntigravityHarness implements AdapterContractHarness {
   }
 
   /** Adds a conversation that no Language Server has loaded yet. */
-  putOnDisk(conversation: Partial<FakeConversation>): FakeConversation {
+  putOnDisk(
+    conversation: Partial<FakeConversation>,
+    app = "antigravity",
+  ): FakeConversation {
     const added = this.server.addConversation({
       ...conversation,
       isUnloaded: true,
     });
-    const folder = join(this.home, ".gemini", "antigravity", "conversations");
+    const folder = join(this.home, ".gemini", app, "conversations");
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, `${added.id}.pb`), "");
+    const file = join(folder, `${added.id}.pb`);
+    writeFileSync(file, "");
+    utimesSync(file, new Date(), new Date(added.lastModifiedTime));
     return added;
   }
 

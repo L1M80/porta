@@ -8,7 +8,15 @@ import { once } from "node:events";
 import { getAllowedOrigins } from "../origins.js";
 import { discovery } from "../routing.js";
 import { createPortaServer } from "../server.js";
-import { ScriptedAdapter, type AgentScript } from "./scripted-adapter.js";
+import {
+  isBid,
+  ScriptedAdapter,
+  type AgentScript,
+} from "./scripted-adapter.js";
+
+/** Porta offers the turn, and nobody waits for an answer. */
+const isOffer = (prompt: string) => prompt.includes("reply only with [pass]");
+const PASS = "[pass]";
 
 const codexScript: AgentScript = async ({
   request: { images = [] },
@@ -20,8 +28,13 @@ const codexScript: AgentScript = async ({
 }) => {
   const says = (text: string) => prompt.includes(text);
 
+  if (isBid(prompt)) return "Confidence: 0.2";
+  if (isOffer(prompt)) return PASS;
   if (images.length > 0) {
     return `I see: ${images.map(({ mimeType }) => mimeType).join(", ")}`;
+  }
+  if (says("Who invalidates it?")) {
+    return "> Who invalidates it?\n\nEach entry stores a version, so a stale one is never used.";
   }
   if (says("Run the tests")) {
     const command = "pnpm test";
@@ -45,6 +58,9 @@ const codexScript: AgentScript = async ({
     });
     return "All 12 tests pass.";
   }
+  if (says("Is the cache tested?")) {
+    return "Yes, there are two tests.";
+  }
   if (says("Refactor everything")) {
     write("Working on it");
     await once(signal, "abort");
@@ -52,8 +68,19 @@ const codexScript: AgentScript = async ({
   return "Put a small cache in front of the store.";
 };
 
-const claudeScript: AgentScript = () =>
-  "> a small cache\n\nWho invalidates it?\n\n@codex Please answer.";
+const claudeScript: AgentScript = ({ prompt }) => {
+  if (isBid(prompt)) return "Confidence: 0.9";
+  // It has read the question before, so only its turn is in here.
+  if (prompt.includes("You want to speak most")) return "It has no limit.";
+  if (isOffer(prompt)) {
+    return prompt.includes("two tests")
+      ? "Neither of them covers a full cache."
+      : PASS;
+  }
+  return prompt.includes("stores a version")
+    ? "That settles it."
+    : "> a small cache\n\nWho invalidates it?\n\n@codex Please answer.";
+};
 
 const [port, dataFolder] = process.argv.slice(2);
 const project = { cwd: "/work/porta", turns: [] };
@@ -67,6 +94,16 @@ const claude = new ScriptedAdapter({
   id: "claude-code",
   name: "Claude Code",
   script: claudeScript,
+});
+codex.capabilities.accessLevels.push({
+  level: "auto",
+  name: "Approve for me",
+  description: "Review actions automatically",
+});
+claude.capabilities.accessLevels.push({
+  level: "auto",
+  name: "Auto",
+  description: "Review actions automatically",
 });
 codex.addSession({ ...project, id: "s-1", title: "Fix the reconnect test" });
 claude.addSession({ ...project, id: "s-1", title: "Explain the discovery" });

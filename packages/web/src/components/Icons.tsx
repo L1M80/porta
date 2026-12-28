@@ -264,3 +264,28 @@ export const IconEyeOff = ({ size = 16, className }: IconProps) =>
     "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z",
     "M3 3l18 18",
   ]);
+
+/** Greets on the page for a new chat, in the colors of the logo. */
+export const IconNewChat = ({ size = 16, className }: IconProps) => {
+  const bubble =
+    "M12 2C6.48 2 2 5.92 2 10.67c0 2.72 1.47 5.15 3.78 6.73L4.5 21.5l4.33-2.17c1.02.28 2.09.43 3.17.43 5.52 0 10-3.92 10-8.76S17.52 2 12 2z";
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+    >
+      <defs>
+        <linearGradient id="chatGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="var(--accent)" />
+          <stop offset="50%" stopColor="#a78bfa" />
+          <stop offset="100%" stopColor="#f472b6" />
+        </linearGradient>
+      </defs>
+      <path d={bubble} fill="url(#chatGrad)" opacity="0.25" />
+      <path d={bubble} stroke="url(#chatGrad)" strokeWidth="1.5" />
+    </svg>
+  );
+};

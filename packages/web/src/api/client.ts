@@ -29,6 +29,15 @@ export class ContractMismatchError extends Error {
   }
 }
 
+/** The server is up to date, but shows no conversations with Antigravity. */
+export class AntigravityOffError extends Error {
+  constructor() {
+    super(
+      "Antigravity is off on your Porta server. To use it, add antigravity to PORTA_AGENTS in the .env file of Porta there, and restart it.",
+    );
+  }
+}
+
 export function webSocketUrl(path: string): string {
   const origin = API_BASE || window.location.origin;
   return `${origin.replace(/^http/, "ws")}${path}`;
@@ -40,29 +49,13 @@ function previewBody(text: string): string {
   return `${singleLine.slice(0, 117)}...`;
 }
 
-function getTargetAppHeader(): string | undefined {
-  try {
-    const raw = localStorage.getItem("porta:settings");
-    if (!raw) return undefined;
-    const settings = JSON.parse(raw);
-    if (settings.targetApp && settings.targetApp !== "all") {
-      return settings.targetApp;
-    }
-  } catch {
-    // Ignore error
-  }
-  return undefined;
-}
-
 /** What a server says that does not know the path. Its own errors are JSON. */
 const UNKNOWN_PATH = "404 Not Found";
 
 /** Rejects with a `ContractMismatchError` when the server is too old for it. */
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const targetApp = getTargetAppHeader();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(targetApp ? { "x-porta-target-app": targetApp } : {}),
     ...((options.headers as Record<string, string>) ?? {}),
   };
 
@@ -107,7 +100,10 @@ export const api = {
   conversations: () =>
     request<import("../types").ConversationsResponse>("/api/conversations"),
 
-  /** Rejects with a `ContractMismatchError` when the versions do not match. */
+  /**
+   * Rejects with a `ContractMismatchError` when the versions do not match, and
+   * with an `AntigravityOffError` when only the other agents are on.
+   */
   getItems: async (
     cascadeId: string,
     offset?: number,
@@ -119,9 +115,19 @@ export const api = {
     if (limit !== undefined) params.set("limit", String(limit));
     if (tail !== undefined) params.set("tail", String(tail));
 
-    const page = await request<TranscriptPage>(
-      `/api/conversations/${cascadeId}/items?${params}`,
-    );
+    let page: TranscriptPage;
+    try {
+      page = await request<TranscriptPage>(
+        `/api/conversations/${cascadeId}/items?${params}`,
+      );
+    } catch (err) {
+      if (!(err instanceof ContractMismatchError)) throw err;
+      // A server that leaves out Antigravity does not know the path either.
+      const { contractVersion } = await api.health();
+      throw contractVersion === CONTRACT_VERSION
+        ? new AntigravityOffError()
+        : new ContractMismatchError(contractVersion);
+    }
     if (page.contractVersion !== CONTRACT_VERSION) {
       throw new ContractMismatchError(page.contractVersion);
     }
@@ -172,10 +178,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  revert: (cascadeId: string, stepIndex: number, model?: string) =>
+  revert: (cascadeId: string, stepIndex: number) =>
     request(`/api/conversations/${cascadeId}/revert`, {
       method: "POST",
-      body: JSON.stringify({ stepIndex, model }),
+      body: JSON.stringify({ stepIndex }),
     }),
 
   deleteConversation: (cascadeId: string) =>
@@ -183,14 +189,11 @@ export const api = {
 
   models: () =>
     request<{
-      clientModelConfigs: Array<{
-        label: string;
-        modelOrAlias: { model: string };
-        supportsImages: boolean;
-        isRecommended: boolean;
-        quotaInfo?: { remainingFraction: number };
-      }>;
-      defaultOverrideModelConfig?: { modelOrAlias: { model: string } };
+      clientModelConfigs?: import("../types").ModelInfo[];
+      defaultOverrideModelConfig?: Pick<
+        import("../types").ModelInfo,
+        "modelOrAlias"
+      >;
     }>("/api/models"),
 
   rpc: (method: string, body: Record<string, unknown> = {}) =>

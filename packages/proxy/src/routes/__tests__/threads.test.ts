@@ -14,6 +14,8 @@ import type {
   ThreadResponse,
 } from "../../contract/index.js";
 import type { ThreadHub } from "../../hub/thread-hub.js";
+import { Presence } from "../../push/presence.js";
+import { FakeBrowser } from "../../testing/fake-browser.js";
 import { CuttableLink, HubLab } from "../../testing/hub-harness.js";
 import { picture, upload } from "../../testing/pictures.js";
 import { ScriptedAdapter } from "../../testing/scripted-adapter.js";
@@ -35,6 +37,7 @@ let laptop: CuttableLink;
 let laptopCodex: ScriptedAdapter;
 let server: Server;
 let socket: ThreadSocket;
+let presence: Presence;
 let base: string;
 const clients: WebSocket[] = [];
 
@@ -52,7 +55,8 @@ beforeEach(async () => {
   app.route("/api/threads", threadRoutes(hub));
   app.route("/api/sessions", sessionRoutes(started.directory, hub));
   server = createAdaptorServer({ fetch: app.fetch }) as Server;
-  socket = createThreadSocket(hub);
+  presence = new Presence(300);
+  socket = createThreadSocket(hub, presence);
   handleUpgrades(server, [refuseOtherPages(isOwnPage), socket.handleUpgrade]);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -223,17 +227,18 @@ describe("the REST API", () => {
       }),
     ).toEqual([400, "model must be a valid ID or name."]);
     expect(
-      await wrong("POST", `/api/threads/${id}/participants`, {
-        environmentId: "local",
-        adapterId: "codex",
-        share: { mode: "some" },
-      }),
-    ).toEqual([400, "share.mode must be one of: none, all, selected."]);
+      await wrong("POST", `/api/threads/${id}/discussion`, { action: "go" }),
+    ).toEqual([
+      400,
+      "action must be one of: start, change, pause, resume, stop.",
+    ]);
     expect(
-      await wrong("POST", `/api/threads/${id}/runs/run_1/retry`, {
-        copy: "yes",
+      await wrong("POST", `/api/threads/${id}/discussion`, {
+        action: "start",
+        open: "yes",
+        maxTurns: 3,
       }),
-    ).toEqual([400, "copy must be true or false."]);
+    ).toEqual([400, "open must be true or false."]);
     expect(await wrong("GET", "/api/threads/th_unknown0000")).toEqual([
       404,
       "Porta could not find this thread.",
@@ -337,7 +342,31 @@ describe("the REST API", () => {
     expect((await read(id)).messages).toEqual([]);
   });
 
-  it("answers an approval and stops a run", async () => {
+  it("lets agents join in by themselves, and changes how much", async () => {
+    const id = await createThread();
+    const discuss = (body: object) =>
+      call("POST", `/api/threads/${id}/discussion`, body);
+    const settings = { open: true, maxTurns: 3 };
+    const started = await discuss({ action: "start", ...settings });
+    expect(started.status).toBe(200);
+    const { discussion } = (await read(id)).thread;
+    expect(discussion).toMatchObject({ ...settings, status: "active" });
+
+    const others = {
+      open: true,
+      maxTurns: 5,
+      tokenBudget: 9,
+      minConfidence: 0,
+    };
+    const changed = await discuss({ action: "change", ...others });
+    expect(changed.status).toBe(200);
+    expect((await read(id)).thread.discussion).toEqual({
+      ...discussion,
+      ...others,
+    });
+  });
+
+  it("answers an approval, stops a run and controls a discussion", async () => {
     const id = await createThread();
     codex.script = async ({ ask, signal }) => {
       await ask({
@@ -351,6 +380,10 @@ describe("the REST API", () => {
       );
       return "";
     };
+    await call("POST", `/api/threads/${id}/discussion`, {
+      action: "start",
+      maxTurns: 3,
+    });
     await post(id, "@codex go");
     const approval = await vi.waitFor(async () => {
       const [found] = (await read(id)).approvals;
@@ -374,8 +407,10 @@ describe("the REST API", () => {
     await vi.waitFor(async () => {
       expect((await read(id)).runs).toMatchObject([{ status: "canceled" }]);
     });
+    await call("POST", `/api/threads/${id}/discussion`, { action: "stop" });
     const after = await read(id);
     expect(after.approvals).toMatchObject([{ status: "allowed" }]);
+    expect(after.thread.discussion).toMatchObject({ status: "ended" });
   });
 });
 
@@ -439,6 +474,32 @@ describe("the WebSocket", () => {
     );
     finish("Built.");
     await vi.waitFor(() => expect(client.texts()).toContain("Built."));
+  });
+
+  it("knows which browser has the thread in front of somebody", async () => {
+    const id = await createThread();
+    const endpoint = `https://wns2.notify.windows.com/${"x".repeat(1_900)}`;
+    const browser = new FakeBrowser({ endpoint });
+    const isInFront = (expected: boolean) =>
+      vi.waitFor(async () =>
+        expect(await presence.isAt(id, endpoint)).toBe(expected),
+      );
+    const [one, two] = [follow(id, 0), follow(id, 0)];
+    await vi.waitFor(() => {
+      expect(one.frames).not.toEqual([]);
+      expect(two.frames).not.toEqual([]);
+    });
+    await isInFront(false);
+
+    const lookAway = browser.showPage(one.ws);
+    await isInFront(true);
+    lookAway();
+    await isInFront(false);
+
+    browser.showPage(two.ws);
+    await isInFront(true);
+    two.ws.terminate();
+    await isInFront(false);
   });
 
   it("ends when the thread is deleted", async () => {
@@ -526,6 +587,21 @@ describe("the list of sessions", () => {
       },
     ]);
     expect(sessions[0].threadId).toBeUndefined();
+  });
+
+  it("names an agent that a search has to do without", async () => {
+    const problem = { environmentId: "local", adapterId: "claude" };
+    claude.currentStatus = { state: "unavailable", detail: "Sign in first." };
+    expect(await list("q=cache")).toMatchObject({
+      sessions: [{ title: "Cache" }],
+      problems: [{ ...problem, message: "Sign in first." }],
+    });
+    claude.currentStatus = { state: "unavailable" };
+    expect(await list("q=cache")).toMatchObject({
+      problems: [{ ...problem, message: "Claude Code is not available." }],
+    });
+    // Nobody looks for something here, and the list of environments says it.
+    expect(await list("")).toMatchObject({ problems: [] });
   });
 
   it("still lists the others when one machine cannot answer", async () => {

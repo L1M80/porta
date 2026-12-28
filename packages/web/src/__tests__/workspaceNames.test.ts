@@ -55,7 +55,8 @@ describe("workspace name helpers", () => {
     ).toBe("playground");
   });
 
-  it("falls back to Others without workspace metadata", () => {
-    expect(workspaceNameFromMetadata(undefined)).toBe("Others");
+  it("knows no name for a chat without a project", () => {
+    expect(workspaceNameFromMetadata(undefined)).toBeUndefined();
+    expect(workspaceNameFromMetadata({})).toBeUndefined();
   });
 });

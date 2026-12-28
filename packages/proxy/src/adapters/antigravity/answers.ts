@@ -19,7 +19,6 @@ export async function answerRequest(
   cascadeId: string,
   approvalId: unknown,
   response: unknown,
-  targetApp?: string,
 ): Promise<unknown> {
   const interaction = buildInteraction(approvalId, response);
   const position = requestPosition(approvalId);
@@ -27,7 +26,6 @@ export async function answerRequest(
     const { steps = [] } = await askOwner<{ steps?: unknown[] }>(
       "GetCascadeTrajectorySteps",
       { cascadeId, stepOffset: position },
-      targetApp,
     );
     const [item] = stepsToItems(steps.slice(0, 1), { offset: position });
     const request = item && requestIn(item);
@@ -38,7 +36,7 @@ export async function answerRequest(
     // still waits for the answer.
     if (!isRecoverableStepError(err)) throw err;
   }
-  return answerInteraction(cascadeId, interaction, targetApp);
+  return answerInteraction(cascadeId, interaction);
 }
 
 export const requestGone = () =>

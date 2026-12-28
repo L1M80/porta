@@ -8,7 +8,7 @@
 import type { AccessLevel, ProjectRef, SessionRef } from "./agents.js";
 import type { ApprovalRequest } from "./approvals.js";
 import type { ActivityItem } from "./items.js";
-import type { RunError } from "./runs.js";
+import type { RunError, TokenUsage } from "./runs.js";
 
 // ── Participants ──
 
@@ -61,6 +61,8 @@ export interface Message {
   id: string;
   /** Position in the shared order. */
   seq: number;
+  /** Place in that order at which its text changed last, if it ever did. */
+  changedSeq?: number;
   authorId: string;
   /** Markdown. Empty when the message only has pictures. */
   text: string;
@@ -70,6 +72,8 @@ export interface Message {
   createdAt: string;
   /** Agents asked to answer this message. */
   to: string[];
+  /** The human asked whichever agent has something to say. Then `to` is empty. */
+  toAnybody?: boolean;
   /**
    * Agents that may see this message, apart from its author. A message is
    * never passed to an agent that is not listed here.
@@ -108,6 +112,17 @@ export interface Run {
   status: RunStatus;
   /** The message this run answers. */
   triggerId: string;
+  /** True when Porta started it in a discussion, not a question of the human. */
+  automatic: boolean;
+  /** The discussion in which Porta started it. Its tokens count there. */
+  discussionId?: string;
+  /** Nobody asked the agent. It could join in, or say nothing. */
+  optional?: boolean;
+  /**
+   * Porta only asked how much the agent wants to speak. From 0 to 1, as soon as
+   * it has said so.
+   */
+  bid?: { confidence?: number };
   /** What the agent may do. Decided when the run starts. */
   access: AccessLevel;
   /**
@@ -132,14 +147,18 @@ export interface Run {
   /** The message the run posted to the thread. */
   replyId?: string;
   error?: RunError;
+  /**
+   * What the human should know while the run goes on, such as what the agent
+   * waits for. Gone when the run has ended.
+   */
+  hint?: string;
   /** Something worth knowing that did not stop the run. */
   notice?: string;
+  usage?: TokenUsage;
   /** How many activity items the run recorded. Set when it ends. */
   steps?: number;
   /** The run this one repeats, when the human asked for a retry. */
   retryOf?: string;
-  /** The human chose to go on in a copy of the session. */
-  copy?: boolean;
 }
 
 export interface RunActivity {
@@ -176,6 +195,47 @@ export interface ThreadApproval {
   resolution?: string;
 }
 
+// ── Agent-to-agent discussion ──
+
+export type DiscussionEndReason =
+  | "stopped"
+  | "turn_limit"
+  | "token_budget"
+  /** The human removed an agent, and only one was left. */
+  | "too_few_agents";
+
+/** While active, agents may start each other by mention or quote. */
+export interface Discussion {
+  id: string;
+  /**
+   * Agents also join in when nobody asked them. This goes on until the human
+   * ends it. Turns and tokens then count from the human's last message, and
+   * only the turns in which an agent said something.
+   */
+  open?: boolean;
+  status: "active" | "paused" | "ended";
+  startedAt: string;
+  endedAt?: string;
+  endReason?: DiscussionEndReason;
+  /** Automatic runs allowed and started. Runs the human starts are free. */
+  maxTurns: number;
+  turnsUsed: number;
+  /** No new automatic run starts once this many tokens are used. */
+  tokenBudget?: number;
+  /**
+   * An agent that wants to speak less than this stays silent, from 0 to 1. Left
+   * out, it is 0.3.
+   */
+  minConfidence?: number;
+  tokensUsed: number;
+  /** True when part of `tokensUsed` is an estimate or missing. */
+  tokensEstimated?: boolean;
+  /** Why Porta paused it, when the human did not. */
+  note?: string;
+  /** Automatic turns that wait for their moment, or for a resume. */
+  waiting: { participantId: string; messageId: string }[];
+}
+
 // ── Threads ──
 
 export interface Thread {
@@ -185,6 +245,7 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   participants: Participant[];
+  discussion?: Discussion;
 }
 
 export interface ThreadSummary extends Thread {
@@ -232,7 +293,8 @@ export type ThreadEventBody =
   /** The human let one agent see earlier messages. */
   | { type: "messages.shared"; participantId: string; messageIds: string[] }
   | { type: "run.saved"; run: Run }
-  | { type: "approval.saved"; approval: ThreadApproval };
+  | { type: "approval.saved"; approval: ThreadApproval }
+  | { type: "discussion.saved"; discussion: Discussion };
 
 export type ThreadEvent = ThreadEventBody & {
   /** Starts at 1 and grows by exactly 1. */

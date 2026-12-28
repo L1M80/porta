@@ -21,6 +21,10 @@ export function findOnDisk(
   return scanDiskConversations(folders.length > 0 ? folders : undefined);
 }
 
+/** Conversations that Porta is loading now, by ID. */
+const loading = new Set<string>();
+export const isLoading = (id: string): boolean => loading.has(id);
+
 /** When Porta last tried to load a conversation, by its ID. */
 const triedAt = new Map<string, number>();
 /**
@@ -45,16 +49,19 @@ export async function loadFromDisk(
   const now = Date.now();
   const pending = ids.filter((id) => now - (triedAt.get(id) ?? 0) > TRIED_MS);
   if (pending.length === 0 || instances.length === 0) return 0;
-  for (const id of pending) triedAt.set(id, now);
+  for (const id of pending) {
+    triedAt.set(id, now);
+    loading.add(id);
+  }
   console.log(
     `[warm-up] loading ${pending.length} disk-only conversation(s) across ${instances.length} LS(es)`,
   );
 
   let loaded = 0;
   for (let i = 0; i < pending.length; i += AT_ONCE) {
-    const results = await Promise.all(
-      pending.slice(i, i + AT_ONCE).map((id) => load(id, instances)),
-    );
+    const batch = pending.slice(i, i + AT_ONCE);
+    const results = await Promise.all(batch.map((id) => load(id, instances)));
+    for (const id of batch) loading.delete(id);
     loaded += results.filter(Boolean).length;
   }
   const failed = pending.length - loaded;

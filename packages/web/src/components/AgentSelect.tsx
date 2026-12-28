@@ -5,6 +5,8 @@ import {
   findAgent,
   whyUnavailable,
 } from "../utils/agents";
+import { AgentDot } from "./ui/AgentName";
+import { Select } from "./ui/Select";
 
 interface Props {
   environments: EnvironmentInfo[];
@@ -14,41 +16,36 @@ interface Props {
 
 /** Chooses an agent, and its machine where more than one has agents. */
 export function AgentSelect({ environments, value, onChange }: Props) {
-  const optionsOf = ({ id: environmentId, agents }: EnvironmentInfo) =>
+  const options = environments.flatMap(({ id: environmentId, name, agents }) =>
     agents.map(({ adapterId }) => {
       const ref = { environmentId, adapterId };
-      const name = agentLabel(environments, ref);
-      const unavailable = whyUnavailable(findAgent(environments, ref)!);
-      return (
-        <option
-          key={adapterId}
-          value={agentKey(ref)}
-          disabled={!!unavailable}
-          title={unavailable}
-        >
-          {unavailable ? `${name} (unavailable)` : name}
-        </option>
-      );
-    });
-
+      const label = agentLabel(environments, ref);
+      const unavailable = whyUnavailable(environments, ref);
+      return {
+        value: agentKey(ref),
+        label,
+        note: unavailable && "unavailable",
+        disabled: !!unavailable,
+        title: unavailable,
+        group: environments.length > 1 ? name : undefined,
+      };
+    }),
+  );
   return (
-    <select
-      className="settings-select"
-      aria-label="Agent"
+    <Select
+      label="Agent"
+      icon={
+        <AgentDot
+          adapterId={value && findAgent(environments, value)?.agent.adapterId}
+        />
+      }
+      options={options}
       value={value ? agentKey(value) : ""}
-      onChange={({ target }) => {
-        const [environmentId, adapterId] = target.value.split("/");
+      placeholder="Choose an agent"
+      onChange={(key) => {
+        const [environmentId, adapterId] = key.split("/");
         onChange({ environmentId, adapterId });
       }}
-    >
-      {!value && <option value="">Choose an agent</option>}
-      {environments.length === 1
-        ? optionsOf(environments[0])
-        : environments.map((environment) => (
-            <optgroup key={environment.id} label={environment.name}>
-              {optionsOf(environment)}
-            </optgroup>
-          ))}
-    </select>
+    />
   );
 }

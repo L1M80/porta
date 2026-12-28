@@ -37,6 +37,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   emptyDisk();
   vi.restoreAllMocks();
   lab.dispose();
@@ -158,6 +159,7 @@ describe("while the disk is full", () => {
       new Promise((_, reject) =>
         signal.addEventListener("abort", () => reject()),
       );
+    hub.discuss(thread.id, { action: "start", maxTurns: 5 });
     thread.post("@codex hello");
     await thread.waitFor(() =>
       expect(thread.runs[0].nativeTurnId).toBeDefined(),
@@ -169,12 +171,56 @@ describe("while the disk is full", () => {
     expect(thread.runs[0].status).toBe("canceled");
   });
 
+  it("an agent works on when only its token count cannot be saved", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const next = gate();
+    codex.script = async ({ usage }) => {
+      await next.opened;
+      usage({ inputTokens: 900, outputTokens: 100, totalTokens: 1_000 });
+      return "Done.";
+    };
+    thread.post("@codex hello");
+    await thread.waitFor(() =>
+      expect(thread.runs[0].nativeTurnId).toBeDefined(),
+    );
+    vi.advanceTimersByTime(60_000);
+    fillDisk('"usage"');
+    next.open();
+    await failures(2); // The count, and then the answer with it.
+    emptyDisk();
+    await thread.settled();
+    const [run] = thread.runs;
+    expect(run).toMatchObject({ status: "completed" });
+    expect(run.usage?.totalTokens).toBe(1_000);
+    expect(run.notice).toBeUndefined();
+  });
+
+  it("Porta can still be stopped", async () => {
+    codex.script = ({ usage, signal }) => {
+      usage({ inputTokens: 900, outputTokens: 100, totalTokens: 1_000 });
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject()),
+      );
+    };
+    thread.post("@codex hello");
+    await thread.waitFor(() =>
+      expect(thread.runs[0].nativeTurnId).toBeDefined(),
+    );
+    fillDisk();
+    hub.stop();
+    expect(failed).toBe(1);
+    emptyDisk();
+    const again = await lab.start({ local: [codex, claude] });
+    expect(again.hub.list()).toHaveLength(1);
+  });
+
   it("Porta starts, but keeps its hands off the threads", async () => {
     const slow = gate();
     codex.script = async () => {
       await slow.opened;
       return "Done.";
     };
+    hub.discuss(thread.id, { action: "start", maxTurns: 5 });
     thread.post("@codex first");
     await thread.waitFor(() =>
       expect(thread.runs[0].nativeTurnId).toBeDefined(),
@@ -195,6 +241,23 @@ describe("while the disk is full", () => {
       "completed",
       "interrupted",
     ]);
+    expect(after.snapshot.thread.discussion?.status).toBe("paused");
     expect(codex.started).toHaveLength(1);
+  });
+
+  it("a discussion waits, and goes on afterwards", async () => {
+    codex.script = () => "@claude your turn.";
+    hub.discuss(thread.id, { action: "start", maxTurns: 1 });
+    fillDisk('"automatic":true');
+    thread.post("@codex begin.");
+    await failures(3);
+    // Looking for news works on, although the next turn cannot start.
+    await hub.refresh(thread.id);
+    expect(claude.started).toEqual([]);
+
+    emptyDisk();
+    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+    await thread.settled();
+    expect(thread.snapshot.thread.discussion).toMatchObject({ turnsUsed: 1 });
   });
 });
