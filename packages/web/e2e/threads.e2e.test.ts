@@ -327,9 +327,9 @@ describe("a shared thread", () => {
     await phone.waitFor(
       `document.querySelectorAll('dialog .agent-settings').length === 2`,
     );
-    await phone.select("Access", "Approve for me", "dialog .agent-settings");
+    await phone.select("Access", "Auto", "dialog .agent-settings");
     await phone.waitFor(
-      `document.querySelector('dialog [aria-label="Access"]')?.textContent.includes("Approve for me")`,
+      `document.querySelector('dialog [aria-label="Access"]')?.textContent.includes("Auto")`,
     );
     await phone.select(
       "Access",

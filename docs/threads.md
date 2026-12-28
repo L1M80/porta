@@ -134,10 +134,10 @@ change that in a thread. There are two ways:
   number that you set, nobody speaks.
 
 To let an agent review its own actions during a discussion, open **Participants
-and settings** and choose **Auto** for Claude Code or **Approve for me** for
-Codex. This works in both kinds of discussion, including when an agent joins in on
-its own. The setting applies from the agent's next turn. You do not have to stop
-the discussion. [See what the agent can do](#permissions).
+and settings**. Tap the agent's current access level, such as **Full access**,
+and choose **Auto**. This works in both kinds of discussion, including when an
+agent joins in on its own. The setting applies from the agent's next turn. You
+do not have to stop the discussion. [See what the agent can do](#permissions).
 
 You also set the limits:
 
@@ -182,12 +182,13 @@ picture is missing.
 
 ## Permissions
 
-Each agent has the levels that it also offers in its own app, under the same names:
+Each agent has the levels it offers in its own app. Porta calls automatic review
+**Auto** for both agents. Codex calls it **Approve for me**.
 
-| Agent       | Levels                                                                   |
-| ----------- | ------------------------------------------------------------------------ |
-| Codex       | **Ask for approval**, **Approve for me**, **Full access**, **Read Only** |
-| Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**                         |
+| Agent       | Levels                                                         |
+| ----------- | -------------------------------------------------------------- |
+| Codex       | **Ask for approval**, **Auto**, **Full access**, **Read Only** |
+| Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**               |
 
 The list says what each of them means. The first one applies until you choose another
 one. With **Full access**, Codex can do everything on its computer without asking, so
@@ -208,11 +209,11 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 A request appears on all your devices, apart from the messages. Only you can
 answer it. Nothing that an agent writes counts as permission.
 
-When Codex or Claude Code answers another agent or joins in by itself, it can use
-**Approve for me** or **Auto** if you chose that level for it. It can then make
-changes within your request without asking you first. It can still refuse an
-action or ask you to decide. No other level carries over: even with **Full
-access**, the agent switches to **Read Only** or **Manual** for these turns.
+When you choose **Auto**, Codex or Claude Code can make changes within your
+request without asking you first, even when it answers another agent or joins
+in by itself. It can still refuse an action or ask you to decide. No other
+level carries over: even with **Full access**, the agent switches to **Read
+Only** or **Manual** for these turns.
 Giving a number to speak always uses **Read Only** or **Manual**.
 
 A message of yours that any agent can answer is different: whoever answers it

@@ -122,10 +122,10 @@ export function DiscussionForm({
         {autoReviewers.length > 0 && (
           <>Automatic review: {joinNames(autoReviewers)}. </>
         )}
-        Agents set to Auto or Approve for me in Participants and settings can
-        act without asking you when they reply to each other or join in. Other
-        levels, including Full access, do not carry over.{" "}
-        {withoutLevels.length > 0 && warningOf(withoutLevels)}
+        In Participants and settings, tap an agent's current access level to
+        choose Auto. It can then act without asking you when it replies to
+        another agent or joins in. Other levels, including Full access, do not
+        carry over. {withoutLevels.length > 0 && warningOf(withoutLevels)}
       </span>
       <div className="modal-actions">
         <button

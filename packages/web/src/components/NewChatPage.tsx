@@ -18,6 +18,7 @@ import {
   isSameFolder,
 } from "../transforms/projectFolders";
 import {
+  accessChoices,
   accessFor,
   agentLabel,
   ANTIGRAVITY,
@@ -258,9 +259,7 @@ export function NewChatPage({
     [
       cwd && lastPathSegment(cwd),
       model,
-      infoOf(ref)?.capabilities.accessLevels.find(
-        ({ level }) => level === access,
-      )?.name,
+      accessChoices(infoOf(ref)).find(({ level }) => level === access)?.name,
     ]
       .filter(Boolean)
       .join(" · ");
