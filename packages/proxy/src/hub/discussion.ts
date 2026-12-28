@@ -440,10 +440,14 @@ export function discussionAfterRestart(
   const over = expiredDiscussion(discussion);
   if (over) return over;
   const unfinished = state.unfinishedRuns();
-  // An agent asked for these, and Porta stopped before it passed that on.
+  // Non-open policies charge when a turn is queued, including a rotation
+  // offer the agent may pass on. Only direct questions need re-queuing.
   const unsent = unfinished.filter(
-    ({ status, automatic, optional }) =>
-      status === "queued" && automatic && !optional,
+    ({ status, automatic, discussionId, bid }) =>
+      status === "queued" &&
+      automatic &&
+      discussionId === discussion.id &&
+      !bid,
   );
   const next: Discussion = {
     ...discussion,
@@ -452,6 +456,7 @@ export function discussionAfterRestart(
       ...unsent
         .filter(
           (run) =>
+            !run.optional &&
             !run.goalStep &&
             !discussion.roundRobin &&
             run.goalMessageId === discussion.goalState?.messageId,

@@ -931,6 +931,32 @@ describe("a restart of Porta", () => {
     thread = new ThreadUnderTest(hub, thread.id);
   };
 
+  it("refunds a queued rotation offer and waits for Resume before offering it again", async () => {
+    codex.script = () => "Here is a suggestion.";
+    claude.script = () => "[pass]";
+    await thread.ask("@codex begin.");
+    hub.discuss(thread.id, { action: "start", roundRobin: true, maxTurns: 1 });
+    expect(thread.runs.at(-1)).toMatchObject({
+      status: "queued",
+      optional: true,
+    });
+    expect(discussion().turnsUsed).toBe(1);
+    await restart();
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      turnsUsed: 0,
+      waiting: [],
+    });
+    expect(claude.started).toHaveLength(0);
+    hub.discuss(thread.id, { action: "resume" });
+    await ended("turn_limit");
+    expect(claude.started).toHaveLength(1);
+    expect(thread.runs.at(-1)).toMatchObject({
+      status: "completed",
+      optional: true,
+    });
+  });
+
   it.each(["active", "paused"])(
     "keeps a question that it did not pass on in time, when it is %s",
     async (status) => {
