@@ -308,7 +308,11 @@ function ChatView() {
   };
   const startIn = (folder: FolderProject) => {
     setNewChatCount((count) => count + 1);
-    setNewChatChoice({});
+    // A moved draft may leave this page again before the next keystroke.
+    // Keep the destination, not the previous agent or its permissions.
+    setNewChatChoice({
+      folder: { path: folder.path, on: "local", project: folder.name },
+    });
     goTo(newChatPath(folder.name, folder.id));
   };
   const openProjectFolder = (folder: FolderProject) => {

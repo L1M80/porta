@@ -178,6 +178,34 @@ describe("a prompt for a session that another window has open", () => {
     expect(codex.sent("turn/start")).toHaveLength(1);
   });
 
+  it("does not report a handed-off answer as lost after a long gap between polls", async () => {
+    const window = await codex.window(sessionId);
+    codex.next(reply("Two."));
+    after("thread/queue/add", async () => {
+      await untilTaken();
+      await until(async () =>
+        expect(await answers()).toEqual(["One.", "Two."]),
+      );
+      await window.close();
+      // The client completed more than one page before Porta looked again.
+      codex.edit(sessionId, ({ turns }) => ({
+        turns: [
+          ...turns,
+          ...Array.from({ length: 101 }, (_, i) => ({
+            ...turns[0],
+            id: `later-${i}`,
+          })),
+        ],
+      }));
+    });
+    const { recorder } = ask();
+    expect(await recorder.result()).toMatchObject({
+      status: "completed",
+      text: "Two.",
+    });
+    expect(codex.sent("turn/start")).toHaveLength(1);
+  });
+
   it("waits for the work that Codex has there already", async () => {
     const window = await busyWindow();
     codex.next(reply("Two."));
