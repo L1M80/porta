@@ -14,6 +14,7 @@ import {
   rpcForConversation,
   getStepCount,
   extractTargetAppDataDir,
+  servesAllProjects,
 } from "../routing.js";
 import {
   extractConversationWorkspaces,
@@ -232,13 +233,12 @@ export function registerConversationRoutes(app: Hono): void {
               }
 
               // Skip conversations whose workspace isn't served by any scoped
-              // running LS. Antigravity 2.x exposes a hub LS with no
-              // workspaceId; in that mode GetWorkspaceInfos has no
-              // workspaceInfos, but GetAllCascadeTrajectories still contains
-              // conversation workspace metadata. Such unscoped LS results must
-              // pass through.
+              // running LS. Antigravity 2.x exposes a hub LS for all projects:
+              // GetWorkspaceInfos has only the folder that it was started
+              // with, or none, but GetAllCascadeTrajectories contains
+              // conversations of the others, too. These must pass through.
               if (
-                inst.workspaceId &&
+                !servesAllProjects(inst) &&
                 wsUri &&
                 !knownWsIds.has(normalizeWorkspaceId(uriToWorkspaceId(wsUri)))
               )
@@ -558,8 +558,8 @@ export function registerConversationRoutes(app: Hono): void {
             (i) => i.workspaceId && normalizeWorkspaceId(i.workspaceId) === wsId,
           ) ?? undefined;
         targetInstance ??=
-          instances.filter((i) => !i.workspaceId).length === 1
-            ? instances.find((i) => !i.workspaceId)
+          instances.filter(servesAllProjects).length === 1
+            ? instances.find(servesAllProjects)
             : undefined;
 
         // Workspace was explicitly requested but no LS owns it — fail clearly
@@ -612,7 +612,7 @@ export function registerConversationRoutes(app: Hono): void {
       } else if (newId && targetInstance?.workspaceId) {
         conversationAffinity.set(newId, targetInstance.workspaceId);
       }
-      if (newId && targetInstance && !targetInstance.workspaceId) {
+      if (newId && targetInstance && servesAllProjects(targetInstance)) {
         conversationInstanceAffinity.set(newId, targetInstance);
       }
 
