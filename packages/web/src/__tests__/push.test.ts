@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keepSubscribed } from "../api/push";
+import { keepSubscribed, stopPush } from "../api/push";
 import { FakePush, KEYS, REFUSED } from "../test/push";
 
 vi.mock("../basePath", () => ({ PORTA_BASE_PATH: "/porta/" }));
@@ -23,6 +23,14 @@ describe("when the page starts", () => {
     push.remove();
     await keepSubscribed();
     expect(push.log).toEqual([]);
+  });
+
+  it("cleans up an old desktop subscription without registering again", async () => {
+    push.subscribeFor(KEYS[0]);
+    await stopPush();
+    await stopPush();
+    expect(push.subscription).toBeFalsy();
+    expect(push.log).toEqual(["unsubscribe", "/api/push/unsubscribe"]);
   });
 
   it("tells the server about this browser again", async () => {

@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../api/client";
+import { LastAnswer } from "../hooks/useApprovalResponse";
 import { ApprovalCard } from "../components/ApprovalCard";
 import type {
   ApprovalOption,
@@ -52,6 +53,38 @@ const commandRequest: ApprovalRequest = {
     { ...allow, label: "Approve" },
   ],
 };
+
+it("does not let a second tap approve a different agent's request", async () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+  try {
+    render(
+      <LastAnswer.Provider value={{ current: null }}>
+        <ApprovalCard
+          request={commandRequest}
+          status="waiting"
+          onRespond={first}
+        />
+        <ApprovalCard
+          request={commandRequest}
+          status="waiting"
+          onRespond={second}
+        />
+      </LastAnswer.Provider>,
+    );
+    await userEvent.click(screen.getAllByText("Approve")[1]);
+    now.mockReturnValue(1200);
+    await userEvent.click(screen.getByText("Approve"));
+    expect(second).toHaveBeenCalledOnce();
+    expect(first).not.toHaveBeenCalled();
+    now.mockReturnValue(1600);
+    await userEvent.click(screen.getByText("Approve"));
+    expect(first).toHaveBeenCalledOnce();
+  } finally {
+    now.mockRestore();
+  }
+});
 
 const changeRequest: ApprovalRequest = {
   id: "change-1",

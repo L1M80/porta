@@ -47,6 +47,29 @@ describe("EnvironmentStore", { timeout: 20_000 }, () => {
   /** Makes every write fail, whichever system the test runs on. */
   const breakWrites = () => mkdirSync(`${file}.tmp`);
 
+  it.each([true, false])(
+    "reads an old registration with accessLevels: %s",
+    (enabled) => {
+      const store = new EnvironmentStore(folder);
+      const { environment, token } = store.add("Laptop");
+      store.saveAgents(environment.id, [codex]);
+      const data = JSON.parse(readFileSync(file, "utf8"));
+      data.environments[0].agents[0].capabilities.accessLevels = enabled;
+      writeFileSync(file, JSON.stringify(data));
+      const reopened = new EnvironmentStore(folder);
+      expect(reopened.problem).toBeUndefined();
+      expect(reopened.authenticate(token)?.id).toBe(environment.id);
+      const [agent] = reopened.list()[0].agents;
+      expect(agent.capabilities.accessLevels.map(({ level }) => level)).toEqual(
+        enabled ? ["ask", "edit"] : [],
+      );
+      reopened.add("Desktop");
+      expect(new EnvironmentStore(folder).authenticate(token)?.id).toBe(
+        environment.id,
+      );
+    },
+  );
+
   it("shows a token once and keeps only its hash", () => {
     const { environment, token } = new EnvironmentStore(folder).add("Laptop");
     expect(environment).toEqual({

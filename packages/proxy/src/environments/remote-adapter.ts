@@ -48,6 +48,8 @@ export class RemoteAdapter implements AgentAdapter {
   }
 
   models(): Promise<AgentModels> {
+    // An unknown call would make an older host close the connection.
+    if (this.agent.legacy) return Promise.resolve({ models: [] });
     return this.link.call(this.id, "models", {});
   }
 

@@ -155,6 +155,21 @@ describe("InviteDialog", () => {
     expect(body.cwd).toBeUndefined();
   });
 
+  it("does not offer a session already invited to the new chat", async () => {
+    render(
+      <InviteDialog
+        directory={directory}
+        project="porta"
+        others={[session("review", "porta")]}
+        onInvite={invite}
+        onClose={onClose}
+      />,
+    );
+    await chooseAgent();
+    await userEvent.click(list("Session"));
+    expect(offered()).toEqual(["New session", "notes"]);
+  });
+
   it("offers first what the agent had here before it left", async () => {
     const { thread } = snapshot();
     const [human, codex, claude] = thread.participants;
