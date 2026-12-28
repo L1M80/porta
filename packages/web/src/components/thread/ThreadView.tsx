@@ -91,7 +91,7 @@ export function ThreadView({
   const [dialog, setDialog] = useState<"invite" | "details" | null>(
     startsWithInvite ? "invite" : null,
   );
-  const [{ reply, chosen }, changeAddress] = useAddress(
+  const [{ reply, chosen, everyone }, changeAddress] = useAddress(
     threadId,
     draftText !== "" || picker.images.length > 0,
   );
@@ -169,7 +169,18 @@ export function ThreadView({
   });
   // Nobody is a choice too, but only where the human can see it.
   const asksNobody = chosen?.length === 0 && agents.length > 1;
-  const recipients = choice.length > 0 || asksNobody ? choice : suggested;
+  // Keep Everyone between messages, but do not silently add a new invitee
+  // or override a reply or a mention in the next message.
+  const sameGroup =
+    isOpen &&
+    everyone?.length === agents.length &&
+    agents.every(({ id }) => everyone.includes(id));
+  const recipients =
+    choice.length > 0 || asksNobody
+      ? choice
+      : sameGroup && suggested.length === 0
+        ? everyone
+        : suggested;
   /**
    * Where any agent can answer, to choose nobody is no choice. Else nobody would
    * answer once the discussion pauses or ends.
@@ -326,6 +337,13 @@ export function ThreadView({
           }
         }
         onCancelReply={() => changeAddress({ reply: undefined })}
+        stopLabel={
+          isOpen
+            ? "Stop current replies without pausing the discussion"
+            : discussion?.status === "active"
+              ? "Stop current replies and pause the discussion"
+              : undefined
+        }
         onStop={
           working.length > 0
             ? () =>
@@ -355,7 +373,12 @@ export function ThreadView({
           <Recipients
             agents={agents}
             value={recipients}
-            onChange={(ids) => changeAddress({ chosen: asChoice(ids) })}
+            onChange={(ids) =>
+              changeAddress({
+                chosen: asChoice(ids),
+                everyone: ids.length === agents.length ? ids : undefined,
+              })
+            }
             isOpen={isOpen}
           />
         )}

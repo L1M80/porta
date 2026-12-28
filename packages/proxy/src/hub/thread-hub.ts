@@ -848,9 +848,14 @@ export class ThreadHub {
     const run = thread.state.runs.get(runId);
     if (!run) throw notFound("run");
 
-    // Whoever stops an agent wants to step in. No other agent may start then.
+    // Stopping a reply in an open discussion only skips that turn.
+    // Pause and Stop in the discussion bar still apply to the whole group.
     const { discussion } = thread.state;
-    if (discussion?.status === "active" && stopConcerns(discussion, run)) {
+    if (
+      discussion?.status === "active" &&
+      !discussion.open &&
+      stopConcerns(discussion, run)
+    ) {
       // A full disk must not keep the human from stopping an agent.
       this.attempt("pause a discussion", () =>
         this.commit(thread, {

@@ -465,12 +465,35 @@ describe("ThreadView", () => {
       await ask("Everyone");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      expect(receiver()).toBe("Everyone");
 
       await write("@codex is wrong");
       expect(receiver()).toBe("codex");
       await ask("Whoever wants to");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual([]);
+      expect(receiver()).toBe("Whoever wants to");
+    });
+
+    it("remembers Everyone without a draft until a different choice is made", async () => {
+      openThread({ thread: joining });
+      await ask("Everyone");
+      await write("First");
+      await click("Send");
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Everyone");
+      await write("Again");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      await ask("Whoever wants to");
+      expect(receiver()).toBe("Whoever wants to");
+      await write("Next");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Whoever wants to");
     });
 
     it("suggests an agent again when they pause", async () => {

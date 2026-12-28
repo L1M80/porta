@@ -649,7 +649,7 @@ describe("an agent that passes", () => {
     expect(hub.activity(thread.id, run.id)).toHaveLength(2);
   });
 
-  it("does not leave the word behind when it is stopped", async () => {
+  it("stops a reply without leaking a partial pass or pausing everyone", async () => {
     says(codex, "One.");
     claude.script = (tools) => {
       tools.write("[pa");
@@ -664,14 +664,13 @@ describe("an agent that passes", () => {
     await hub.cancelRun(thread.id, thread.runs[1].id);
     await thread.settled();
     expect(thread.transcript).toHaveLength(2);
-    expect(discussion()).toMatchObject({
-      status: "paused",
-      note: "You stopped a turn.",
-    });
+    expect(discussion().status).toBe("active");
     // Whoever is stopped should stay quiet until the human wants something.
-    hub.discuss(thread.id, { action: "resume" });
     await rest();
     expect(claude.started).toHaveLength(1);
+    says(claude, "Back.");
+    await ask("@claude carry on.");
+    expect(claude.started).toHaveLength(2);
   });
 
   it("does not say so when its session is opened as a thread", async () => {
