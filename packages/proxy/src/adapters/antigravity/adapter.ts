@@ -3,7 +3,7 @@
  * finds but does not start.
  */
 
-import type { AgentCapabilities } from "../../contract/index.js";
+import type { AgentCapabilities, AgentModels } from "../../contract/index.js";
 import { discovery } from "../../routing.js";
 import {
   toRunError,
@@ -18,6 +18,7 @@ import {
   type SessionPage,
   type SessionQuery,
 } from "../types.js";
+import { listModels } from "./conversations.js";
 import { NOT_RUNNING, explain } from "./errors.js";
 import { AntigravityRun, type RunTiming, type Task } from "./run.js";
 import { listSessions, readSession } from "./sessions.js";
@@ -42,9 +43,8 @@ export class AntigravityAdapter implements AgentAdapter {
   readonly handle = "antigravity";
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
-    copySessions: false,
     searchContent: false,
-    accessLevels: false,
+    accessLevels: [],
   };
 
   private readonly timing: RunTiming & typeof TIMING;
@@ -61,6 +61,10 @@ export class AntigravityAdapter implements AgentAdapter {
       this.checked = { at: now, status: this.check() };
     }
     return this.checked.status;
+  }
+
+  models(): Promise<AgentModels> {
+    return explained(listModels());
   }
 
   listSessions(query: SessionQuery): Promise<SessionPage> {

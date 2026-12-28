@@ -144,8 +144,8 @@ async function discoverFromProcess(): Promise<LSInstance[]> {
     }
 
     if (pendingInstances.length > 0) {
-      await Promise.allSettled(
-        pendingInstances.map(async (pending) => {
+      const found = await Promise.allSettled(
+        pendingInstances.map(async (pending): Promise<LSInstance> => {
           const allPorts = await platformAdapter.discoverPortsForPid(pending.pid);
           const knownPorts = new Set<number>();
           if (pending.httpPort) knownPorts.add(pending.httpPort);
@@ -157,7 +157,7 @@ async function discoverFromProcess(): Promise<LSInstance[]> {
             pending.csrfToken,
           );
 
-          instances.push({
+          return {
             pid: pending.pid,
             httpsPort: rpcPort,
             httpPort: pending.httpPort,
@@ -166,9 +166,13 @@ async function discoverFromProcess(): Promise<LSInstance[]> {
             workspaceId: pending.workspaceId,
             appDataDir: pending.appDataDir,
             source: "process",
-          });
+          };
         }),
       );
+      // In the order of the processes, whichever answers first.
+      for (const one of found) {
+        if (one.status === "fulfilled") instances.push(one.value);
+      }
     }
   } catch {
     // No matching processes
@@ -433,55 +437,45 @@ export class LSDiscovery {
     this.lastDiscovery = 0;
   }
 
-  async getInstances(
-    forceRefresh = false,
-    targetAppDataDir?: string,
-  ): Promise<LSInstance[]> {
+  async getInstances(forceRefresh = false): Promise<LSInstance[]> {
     const now = Date.now();
     const cacheFresh =
       !forceRefresh &&
       this.instances.length > 0 &&
       now - this.lastDiscovery <= this.ttlMs;
 
-    let instances: LSInstance[];
     if (cacheFresh) {
-      instances = this.instances;
-    } else if (!forceRefresh && this.pendingDiscovery) {
-      instances = await this.pendingDiscovery;
-    } else {
-      const generation = ++this.discoveryGeneration;
-      const pending = this.discover()
-        .then((discovered) => {
-          if (generation === this.discoveryGeneration) {
-            this.instances = discovered;
-            this.lastDiscovery = Date.now();
-          }
-          return discovered;
-        })
-        .finally(() => {
-          if (this.pendingDiscovery === pending) {
-            this.pendingDiscovery = null;
-          }
-        });
-
-      this.pendingDiscovery = pending;
-      instances = await pending;
+      return this.instances;
     }
 
-    if (targetAppDataDir && targetAppDataDir !== "all") {
-      return instances.filter((inst) => inst.appDataDir === targetAppDataDir);
+    if (!forceRefresh && this.pendingDiscovery) {
+      return this.pendingDiscovery;
     }
-    return instances;
+
+    const generation = ++this.discoveryGeneration;
+    const pending = this.discover()
+      .then((instances) => {
+        if (generation === this.discoveryGeneration) {
+          this.instances = instances;
+          this.lastDiscovery = Date.now();
+        }
+        return instances;
+      })
+      .finally(() => {
+        if (this.pendingDiscovery === pending) {
+          this.pendingDiscovery = null;
+        }
+      });
+
+    this.pendingDiscovery = pending;
+    return pending;
   }
 
   /**
    * Get the first available instance (or a specific workspace).
    */
-  async getInstance(
-    workspaceId?: string,
-    targetAppDataDir?: string,
-  ): Promise<LSInstance | null> {
-    const instances = await this.getInstances(false, targetAppDataDir);
+  async getInstance(workspaceId?: string): Promise<LSInstance | null> {
+    const instances = await this.getInstances();
 
     if (workspaceId) {
       return instances.find((inst) => inst.workspaceId === workspaceId) ?? null;

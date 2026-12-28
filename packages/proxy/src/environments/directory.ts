@@ -17,7 +17,6 @@ interface EnvironmentDirectoryOptions {
   name: string;
   /** The agents on this machine. The directory closes them. */
   adapters: AgentAdapter[];
-  agentsOff?: EnvironmentInfo["agentsOff"];
   store: EnvironmentStore;
   links: LinkServer;
   /** How long an agent may take to report its status. */
@@ -27,7 +26,6 @@ interface EnvironmentDirectoryOptions {
 export class EnvironmentDirectory implements AgentDirectory {
   private readonly name: string;
   private readonly adapters: AgentAdapter[];
-  private readonly agentsOff: EnvironmentInfo["agentsOff"];
   private readonly store: EnvironmentStore;
   private readonly links: LinkServer;
   private readonly statusMs: number;
@@ -35,7 +33,6 @@ export class EnvironmentDirectory implements AgentDirectory {
   constructor(options: EnvironmentDirectoryOptions) {
     this.name = options.name;
     this.adapters = options.adapters;
-    this.agentsOff = options.agentsOff;
     this.store = options.store;
     this.links = options.links;
     this.statusMs = options.statusMs ?? 2_500;
@@ -53,7 +50,6 @@ export class EnvironmentDirectory implements AgentDirectory {
         kind: "local",
         connected: true,
         agents,
-        agentsOff: this.agentsOff,
       }),
     );
     const remote = this.store
@@ -65,7 +61,6 @@ export class EnvironmentDirectory implements AgentDirectory {
           kind: "remote",
           connected: link.connected,
           agents: await this.describeAll(link.adapters()),
-          agentsOff: link.agentsOff,
         };
       });
     return Promise.all([local, ...remote]);

@@ -23,19 +23,23 @@ import {
   type Turn,
 } from "../../environments/__tests__/link-lab.js";
 import { ThreadUnderTest } from "../../testing/hub-harness.js";
-import { ThreadHub } from "../thread-hub.js";
+import { ThreadHub, type ThreadNews } from "../thread-hub.js";
 
-/** A run waits for its machine this long, and for the end of a stop. */
-const TIMING = { graceMs: 60, cancelMs: 30 };
+/** How long a run waits for its machine, for the end of a stop, and for its session. */
+const TIMING = { graceMs: 60, cancelMs: 30, busyMs: 20 };
 
 let lab: LinkLab;
 let agent: DrivenAgent;
 let laptop: Machine;
 let hub: ThreadHub;
 let thread: ThreadUnderTest;
+let news: ThreadNews[];
 
-beforeEach(async () => {
-  lab = await LinkLab.open({ graceMs: TIMING.graceMs });
+beforeEach(() => open(TIMING.graceMs));
+
+async function open(graceMs: number): Promise<void> {
+  lab = await LinkLab.open({ graceMs });
+  news = [];
   agent = new DrivenAgent({ id: "codex", name: "Codex" });
   laptop = await lab.connectMachine("Laptop", [agent]);
   await startHub();
@@ -43,18 +47,25 @@ beforeEach(async () => {
     agents: [{ environmentId: laptop.id, adapterId: "codex" }],
   });
   thread = new ThreadUnderTest(hub, created.id);
-});
+}
 
-afterEach(async () => {
+afterEach(close);
+
+async function close(): Promise<void> {
   hub.stop();
   await lab.close();
-});
+}
 
 async function startHub(): Promise<void> {
   hub = new ThreadHub({
     dataFolder: join(lab.folder, "threads"),
     agents: lab.directory,
-    timing: { cancelMs: TIMING.cancelMs, refreshMs: 0 },
+    onNews: (item) => news.push(item),
+    timing: {
+      cancelMs: TIMING.cancelMs,
+      refreshMs: 0,
+      busyMs: TIMING.busyMs,
+    },
   });
   await hub.start();
 }
@@ -125,7 +136,7 @@ describe("a stop while the machine is away", () => {
       "Codex: Everything is clean.",
     ]);
     // Asking again would do the work twice.
-    expect(() => hub.retryRun(thread.id, run().id, false)).toThrow();
+    expect(() => hub.retryRun(thread.id, run().id)).toThrow();
     expect(agent.started).toHaveLength(1);
   });
 
@@ -215,6 +226,98 @@ describe("a stop while the machine is away", () => {
     expect(inspect(link, { depth: 12 })).not.toContain("Clean up.");
     await comeBack();
     await aborted(turn);
+  });
+});
+
+it("does not go on saying what an agent waited for while Porta was away", async () => {
+  thread.post("Clean up.");
+  const turn = await agent.turn();
+  turn.hint("Codex is still busy in its other window.");
+  await thread.waitFor(() => expect(run().hint).toBeDefined());
+  hub.stop();
+  await lab.links.close();
+  turn.hint("");
+  await restartPorta(() => laptop.online());
+  await thread.waitFor(() => expect(run().hint).toBeUndefined());
+  expect(run().status).toBe("running");
+  turn.finish("Everything is clean.");
+  await thread.settled();
+});
+
+describe("a message that waits for a session", () => {
+  it.each(["isInUse", "refusal"] as const)(
+    "is still there when its machine was away for a moment (%s)",
+    async (how) => {
+      agent.addSession({ id: "s-1" });
+      const session = agent.sessions.get("s-1")!;
+      if (how === "refusal") session.refusal = "session_busy";
+      else session.isInUse = true;
+      const { thread: created } = await hub.create({
+        agents: [
+          {
+            environmentId: laptop.id,
+            adapterId: "codex",
+            nativeSessionId: "s-1",
+          },
+        ],
+      });
+      thread = new ThreadUnderTest(hub, created.id);
+      thread.post("Clean up.");
+      await thread.waitFor(() =>
+        expect(run().hint).toContain("still working in this session"),
+      );
+
+      laptop.network.cut();
+      await thread.waitFor(() =>
+        expect(run()).toMatchObject({
+          status: "queued",
+          hint: "Laptop is offline. Codex gets this message when it is back.",
+        }),
+      );
+      session.refusal = undefined;
+      session.isInUse = false;
+      await comeBack();
+      (await agent.turn()).finish("Everything is clean.");
+      await thread.settled();
+      expect(thread.transcript).toEqual([
+        "You: Clean up.",
+        "Codex: Everything is clean.",
+      ]);
+      expect(session.turns).toHaveLength(1);
+    },
+  );
+});
+
+describe("a restart of Porta while the agent works", () => {
+  it("is no news, because the machine needs a moment to come back", async () => {
+    await close();
+    await open(60_000);
+    const turn = await loseMachine();
+    await restartPorta();
+    await comeBack();
+    turn.finish("Everything is clean.");
+    await thread.settled();
+    expect(news).toMatchObject([
+      { type: "finished", run: { status: "completed" } },
+    ]);
+  });
+
+  it("is news when the machine stays away", async () => {
+    await loseMachine();
+    await restartPorta();
+    await thread.settled();
+    expect(news).toMatchObject([
+      { type: "finished", run: { status: "interrupted" } },
+    ]);
+  });
+
+  it("does not make new work wait for the machine", async () => {
+    await close();
+    await open(60_000);
+    laptop.network.cut();
+    await restartPorta();
+    await thread.ask("Are you there?");
+    expect(run().error?.code).toBe("environment_offline");
   });
 });
 

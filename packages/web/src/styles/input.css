@@ -58,6 +58,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .chat-input {
@@ -248,6 +249,7 @@
 
 .model-selector {
   position: relative;
+  min-width: 0;
 }
 
 .model-selector-btn {
@@ -282,7 +284,12 @@
   text-align: left;
 }
 
-.model-selector-btn:hover {
+.model-selector-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.model-selector-btn:hover:not(:disabled) {
   color: var(--text-primary);
   background: rgb(var(--c-lift) / 0.08);
   border-color: var(--border-focus);
@@ -306,6 +313,16 @@
   width: max-content;
   padding: 4px;
   z-index: 100;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Options of the same kind stand below their name. */
+.model-group {
+  padding: 8px 12px 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .model-option {
@@ -325,7 +342,7 @@
   text-align: left;
 }
 
-.model-option:hover {
+.model-option:hover:not(:disabled) {
   background: rgb(var(--c-lift) / 0.05);
 }
 
@@ -334,14 +351,28 @@
   color: var(--text-accent);
 }
 
+.model-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.model-option.retry {
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+/* A long text beside it must not squeeze the name. */
 .model-option-label {
-  flex: 1;
+  flex: 1 0 auto;
+  max-width: 100%;
 }
 
 .model-option-meta {
+  min-width: 0;
   font-size: 11px;
   color: var(--text-tertiary);
   margin-left: 8px;
+  text-align: right;
 }
 
 .model-quota {

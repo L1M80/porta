@@ -14,6 +14,8 @@ import type {
   ThreadResponse,
 } from "../../contract/index.js";
 import type { ThreadHub } from "../../hub/thread-hub.js";
+import { Presence } from "../../push/presence.js";
+import { FakeBrowser } from "../../testing/fake-browser.js";
 import { CuttableLink, HubLab } from "../../testing/hub-harness.js";
 import { picture, upload } from "../../testing/pictures.js";
 import { ScriptedAdapter } from "../../testing/scripted-adapter.js";
@@ -35,6 +37,7 @@ let laptop: CuttableLink;
 let laptopCodex: ScriptedAdapter;
 let server: Server;
 let socket: ThreadSocket;
+let presence: Presence;
 let base: string;
 const clients: WebSocket[] = [];
 
@@ -52,7 +55,8 @@ beforeEach(async () => {
   app.route("/api/threads", threadRoutes(hub));
   app.route("/api/sessions", sessionRoutes(started.directory, hub));
   server = createAdaptorServer({ fetch: app.fetch }) as Server;
-  socket = createThreadSocket(hub);
+  presence = new Presence(300);
+  socket = createThreadSocket(hub, presence);
   handleUpgrades(server, [refuseOtherPages(isOwnPage), socket.handleUpgrade]);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -224,7 +228,10 @@ describe("the REST API", () => {
     ).toEqual([400, "model must be a valid ID or name."]);
     expect(
       await wrong("POST", `/api/threads/${id}/discussion`, { action: "go" }),
-    ).toEqual([400, "action must be one of: start, pause, resume, stop."]);
+    ).toEqual([
+      400,
+      "action must be one of: start, change, pause, resume, stop.",
+    ]);
     expect(
       await wrong("POST", `/api/threads/${id}/discussion`, {
         action: "start",
@@ -335,18 +342,27 @@ describe("the REST API", () => {
     expect((await read(id)).messages).toEqual([]);
   });
 
-  it("lets agents join in by themselves", async () => {
+  it("lets agents join in by themselves, and changes how much", async () => {
     const id = await createThread();
-    const started = await call("POST", `/api/threads/${id}/discussion`, {
-      action: "start",
-      open: true,
-      maxTurns: 3,
-    });
+    const discuss = (body: object) =>
+      call("POST", `/api/threads/${id}/discussion`, body);
+    const settings = { open: true, maxTurns: 3 };
+    const started = await discuss({ action: "start", ...settings });
     expect(started.status).toBe(200);
-    expect((await read(id)).thread.discussion).toMatchObject({
+    const { discussion } = (await read(id)).thread;
+    expect(discussion).toMatchObject({ ...settings, status: "active" });
+
+    const others = {
       open: true,
-      status: "active",
-      maxTurns: 3,
+      maxTurns: 5,
+      tokenBudget: 9,
+      minConfidence: 0,
+    };
+    const changed = await discuss({ action: "change", ...others });
+    expect(changed.status).toBe(200);
+    expect((await read(id)).thread.discussion).toEqual({
+      ...discussion,
+      ...others,
     });
   });
 
@@ -458,6 +474,32 @@ describe("the WebSocket", () => {
     );
     finish("Built.");
     await vi.waitFor(() => expect(client.texts()).toContain("Built."));
+  });
+
+  it("knows which browser has the thread in front of somebody", async () => {
+    const id = await createThread();
+    const endpoint = `https://wns2.notify.windows.com/${"x".repeat(1_900)}`;
+    const browser = new FakeBrowser({ endpoint });
+    const isInFront = (expected: boolean) =>
+      vi.waitFor(async () =>
+        expect(await presence.isAt(id, endpoint)).toBe(expected),
+      );
+    const [one, two] = [follow(id, 0), follow(id, 0)];
+    await vi.waitFor(() => {
+      expect(one.frames).not.toEqual([]);
+      expect(two.frames).not.toEqual([]);
+    });
+    await isInFront(false);
+
+    const lookAway = browser.showPage(one.ws);
+    await isInFront(true);
+    lookAway();
+    await isInFront(false);
+
+    browser.showPage(two.ws);
+    await isInFront(true);
+    two.ws.terminate();
+    await isInFront(false);
   });
 
   it("ends when the thread is deleted", async () => {

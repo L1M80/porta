@@ -132,7 +132,7 @@ describe("a message with pictures", () => {
     };
     await thread.ask("Look.", { images: upload(picture("plan")) });
     codex.script = () => "A plan.";
-    hub.retryRun(thread.id, thread.runs[0].id, false);
+    hub.retryRun(thread.id, thread.runs[0].id);
     await thread.settled();
     expect(codex.started.map(seen)).toEqual([
       [picture("plan")],
@@ -284,6 +284,20 @@ describe("a lost picture", () => {
     lose(thread);
     await thread.ask("What is 2 + 2?");
     expect(thread.runs.at(-1)!.notice).toBeUndefined();
+  });
+
+  it("is no news either when the agent did not get the question at all", async () => {
+    const thread = await threadWith(CODEX);
+    codex.onStart = () => {
+      throw new AdapterError("session_busy", "Codex is busy.");
+    };
+    thread.post("What is this?", { to: [], images: upload(picture("cat")) });
+    lose(thread);
+    thread.post("What is 2 + 2?");
+    await thread.waitFor(() => expect(thread.runs[0].hint).toBeDefined());
+    await hub.cancelRun(thread.id, thread.runs[0].id);
+    expect(thread.runs).toMatchObject([{ status: "canceled" }]);
+    expect(thread.runs[0].notice).toBeUndefined();
   });
 
   it("counts once, however many messages show it", async () => {

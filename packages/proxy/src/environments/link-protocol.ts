@@ -6,6 +6,7 @@
  * machine can be compromised without the other.
  */
 
+import { accessOptions } from "../access-options.js";
 import type {
   AdapterSession,
   AdapterStatus,
@@ -20,10 +21,12 @@ import type {
   SessionTurn,
 } from "../adapters/types.js";
 import type {
+  AccessOption,
   AgentCapabilities,
   AgentInfo,
+  AgentModel,
+  AgentModels,
   ApprovalResponse,
-  EnvironmentInfo,
   ProjectRef,
   RunError,
 } from "../contract/index.js";
@@ -75,31 +78,66 @@ export const CLOSE_REPLACED = 4000;
 export type OfferedAgent = Pick<
   AgentInfo,
   "adapterId" | "name" | "handle" | "capabilities"
->;
+> & { legacy?: boolean };
 
 const agentName = matching(/^[a-z0-9][\w-]{0,63}$/i, "a short name");
 const displayName = matching(/^.{1,100}$/u, "a name");
+const shortText = matching(/^.{0,300}$/u, "a short text");
+
+type WireCapabilities = Omit<AgentCapabilities, "accessLevels"> & {
+  accessLevels: boolean | AccessOption[];
+};
+const levels = list(
+  object<AccessOption>({
+    level: accessLevel,
+    name: displayName,
+    description: shortText,
+  }),
+  10,
+);
 
 /** Limited in size, because the server stores it. */
-export const offeredAgents: Parser<OfferedAgent[]> = list(
-  object<OfferedAgent>({
+const offers = list(
+  object<
+    Omit<OfferedAgent, "capabilities" | "legacy"> & {
+      capabilities: WireCapabilities;
+    }
+  >({
     adapterId: agentName,
     name: displayName,
     handle: agentName,
-    capabilities: object<AgentCapabilities>({
+    capabilities: object<WireCapabilities>({
       newSessions: flag,
-      copySessions: flag,
       searchContent: flag,
-      accessLevels: flag,
+      accessLevels: (value, path) =>
+        typeof value === "boolean" ? value : levels(value, path),
     }),
   }),
   50,
 );
 
+/** Both a saved registration and a live greeting can predate the model list. */
+export const offeredAgents: Parser<OfferedAgent[]> = (value, path) =>
+  offers(value, path).map(({ capabilities, ...agent }) => ({
+    ...agent,
+    ...(typeof capabilities.accessLevels === "boolean" ? { legacy: true } : {}),
+    capabilities: {
+      ...capabilities,
+      accessLevels: accessOptions(capabilities.accessLevels),
+    },
+  }));
+
 const adapterStatus: Parser<AdapterStatus> = object({
   state: oneOf<AdapterStatus["state"]>({ ready: true, unavailable: true }),
   detail: optional(text),
   version: optional(text),
+});
+
+const agentModels: Parser<AgentModels> = object({
+  models: list(
+    object<AgentModel>({ id: text, name: text, description: optional(text) }),
+  ),
+  usual: optional(text),
 });
 
 const adapterSession: Parser<AdapterSession> = object({
@@ -113,7 +151,6 @@ const adapterSession: Parser<AdapterSession> = object({
     running: true,
     unknown: true,
   }),
-  openElsewhere: optional(flag),
   snippet: optional(text),
 });
 
@@ -142,6 +179,8 @@ const sessionHistory: Parser<SessionHistory> = object({
   session: adapterSession,
   turns: list(sessionTurn),
   truncated: flag,
+  isInUse: optional(flag),
+  beside: optional(list(text)),
   revision: text,
 });
 
@@ -152,6 +191,7 @@ const noResult: Parser<void> = () => undefined;
 /** What the server can ask a machine, and what it expects in return. */
 export const linkCalls = {
   status: { params: object<object>({}), result: adapterStatus },
+  models: { params: object<object>({}), result: agentModels },
   listSessions: {
     params: object<SessionQuery>({
       project: optional(text),
@@ -215,6 +255,7 @@ const runEvent = variant<"type", RunEvent>("type", {
     cwd: optional(text),
     provisional: optional(flag),
   }),
+  hint: object({ text }),
   accepted: object({ nativeTurnId: text }),
   draft: object({ offset: count, text }),
   activity: object({ id: text, item: activityItem }),
@@ -233,13 +274,14 @@ export const parseRunEvent = (value: unknown): RunEvent =>
 const runRequest: Parser<RunRequest> = object({
   runId: text,
   nativeSessionId: optional(text),
-  copy: optional(flag),
   cwd: optional(text),
   context: optional(text),
   prompt: text,
   images: optional(list(attachment)),
   promptId: text,
   access: accessLevel,
+  unasked: optional(flag),
+  optional: optional(flag),
   model: optional(text),
 });
 
@@ -262,8 +304,6 @@ export interface Hello {
    */
   instanceId: string;
   agents: OfferedAgent[];
-  /** The ones that somebody could switch on there. */
-  agentsOff?: EnvironmentInfo["agentsOff"];
 }
 
 /** The server's answer to it. */
@@ -313,6 +353,7 @@ const serverMessage = variant<"type", ServerMessage>("type", {
     agent: text,
     method: oneOf<LinkMethod>({
       status: true,
+      models: true,
       listSessions: true,
       readSession: true,
       cancelRun: true,
@@ -341,9 +382,6 @@ const hello = object<Hello>({
   version: count,
   instanceId: agentName,
   agents: offeredAgents,
-  agentsOff: optional(
-    list(object({ adapterId: agentName, name: displayName }), 50),
-  ),
 });
 
 export const parseHello = (value: unknown): Hello => hello(value, "hello");

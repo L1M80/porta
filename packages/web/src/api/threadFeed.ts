@@ -8,14 +8,14 @@ import { CONTRACT_VERSION, type ThreadFrame } from "../contract";
 import {
   addOlderPage,
   applyFrame,
-  refresh,
+  fromSnapshot,
   type ThreadState,
 } from "../transforms/threadState";
-import { describeError } from "../utils/describeError";
+import { describeRetry, retryPause } from "../utils/retry";
 import { ContractMismatchError, HttpError, webSocketUrl } from "./client";
+import { reportPresence } from "./presence";
 import { threadsApi } from "./threads";
 
-const RETRY_MS = [1_000, 2_000, 5_000, 10_000];
 /** Frames that arrive together are shown together. */
 const FLUSH_MS = 16;
 
@@ -54,6 +54,8 @@ export class ThreadFeed {
   /** Connects, or connects again: a socket can be dead without knowing it. */
   readonly start = (): void => {
     if (this.view.ended) return;
+    // After a break, nobody knows yet whether the line is still down.
+    if (!this.active && this.view.problem) this.show({ problem: null });
     this.stop();
     this.active = true;
     this.attempts = 0;
@@ -86,14 +88,16 @@ export class ThreadFeed {
   private async load(): Promise<void> {
     this.closeSocket();
     const generation = ++this.generation;
+    // Anything on the page can have changed in the meantime.
+    const oldest = this.view.state?.messages[0]?.seq;
     try {
-      const snapshot = await threadsApi.get(this.threadId);
+      const snapshot = await threadsApi.get(this.threadId, oldest);
       if (generation !== this.generation) return;
       if (snapshot.contractVersion !== CONTRACT_VERSION) {
         this.showMismatch(snapshot.contractVersion);
         return;
       }
-      this.show({ state: refresh(this.view.state, snapshot), problem: null });
+      this.show({ state: fromSnapshot(snapshot), problem: null });
       this.connect();
     } catch (err) {
       if (generation !== this.generation) return;
@@ -105,7 +109,7 @@ export class ThreadFeed {
         this.show({ problem: err.message, ended: true });
         return;
       }
-      this.show({ problem: `${describeError(err)} Trying again…` });
+      this.show({ problem: describeRetry(err) });
       this.retry(() => void this.load());
     }
   }
@@ -118,6 +122,7 @@ export class ThreadFeed {
       webSocketUrl(`/api/threads/${this.threadId}/ws?after=${state.seq}`),
     );
     this.socket = socket;
+    reportPresence(socket);
     let accepted = false;
     socket.onmessage = ({ data }) => {
       if (socket !== this.socket) return;
@@ -169,9 +174,8 @@ export class ThreadFeed {
   private retry(work: () => void): void {
     if (!this.active) return;
     clearTimeout(this.retryTimer);
-    const delay = RETRY_MS[Math.min(this.attempts, RETRY_MS.length - 1)];
+    this.retryTimer = setTimeout(work, retryPause(this.attempts));
     this.attempts += 1;
-    this.retryTimer = setTimeout(work, delay);
   }
 
   private closeSocket(): void {

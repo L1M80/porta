@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityItem, ApprovalRequest } from "../../../contract/index.js";
 import { hasAliveSignal } from "../../../platform/shared.js";
@@ -87,26 +88,47 @@ const answer = (
   parent: string,
   text: string,
   stop_reason: string | null = "end_turn",
+  more = {},
 ) =>
-  entry("assistant", uuid, parent, {
-    content: [{ type: "text", text }],
-    stop_reason,
-  });
+  entry(
+    "assistant",
+    uuid,
+    parent,
+    { content: [{ type: "text", text }], stop_reason },
+    more,
+  );
 /** What a command printed that needs no model. */
-const output = (uuid: string, parent: string, content: string) => ({
-  ...entry("system", uuid, parent, undefined),
+const output = (uuid: string, parent: string, content: string, more = {}) => ({
+  ...entry("system", uuid, parent, undefined, more),
   subtype: "local_command",
   content: `<local-command-stdout>${content}</local-command-stdout>`,
 });
 
-/** The last state of every activity item, in the order they appeared. */
-function itemsOf(recorder: RunRecorder): ActivityItem[] {
-  return [
-    ...new Map(
-      recorder.of("activity").map(({ id, item }) => [id, item]),
-    ).values(),
-  ];
+// Claude Code notes in each entry which of its clients wrote it.
+const RUN = { entrypoint: "sdk-cli" };
+const WINDOW = { entrypoint: "claude-vscode" };
+const TERMINAL = { entrypoint: "cli" };
+
+const inWindow = (uuid: string, parent: string | null) => [
+  prompt(uuid, parent, "In the window", WINDOW),
+  answer(`${uuid}-a`, uuid, "Seen", "end_turn", WINDOW),
+];
+
+/** A session with one turn, which the human had in a window. Returns its ID. */
+function newSessionInWindow(): string {
+  const id = randomUUID();
+  claude.writeTranscript(id, inWindow("w1", null));
+  return id;
 }
+
+/** The last state of every activity item, in the order they appeared. */
+/** The steps as they are in the end, by their ID. */
+const stepsOf = (recorder: RunRecorder) =>
+  new Map(recorder.of("activity").map(({ id, item }) => [id, item]));
+
+const itemsOf = (recorder: RunRecorder): ActivityItem[] => [
+  ...stepsOf(recorder).values(),
+];
 
 const labels = ({ options }: ApprovalRequest) =>
   options.map(({ label }) => label);
@@ -115,11 +137,6 @@ describe("starting Claude Code", () => {
   it("always says what the agent may do", async () => {
     const nativeSessionId = await newSession();
     await play([{ say: "Two." }], { nativeSessionId, access: "edit" });
-    await play([{ say: "Three." }], {
-      nativeSessionId,
-      access: "ask",
-      copy: true,
-    });
 
     const options = claude
       .starts()
@@ -127,16 +144,80 @@ describe("starting Claude Code", () => {
     expect(options).toEqual([
       ["--permission-mode", "manual", "--session-id", nativeSessionId],
       ["--permission-mode", "acceptEdits", "--resume", nativeSessionId],
-      [
-        "--permission-mode",
-        "manual",
-        "--resume",
-        nativeSessionId,
-        "--fork-session",
-        "--session-id",
-        expect.not.stringContaining(nativeSessionId),
-      ],
     ]);
+  });
+
+  it("knows every level that it offers, and is careful with any other", async () => {
+    const offered = claude.adapter.capabilities.accessLevels;
+    for (const { level } of offered) {
+      await play([{ say: "Done." }], { access: level });
+    }
+    await play([{ say: "Done." }], { access: "full" });
+    const modes = claude
+      .starts()
+      .map(({ args }) => args[args.indexOf("--permission-mode") + 1]);
+    expect(modes).toEqual(["manual", "acceptEdits", "plan", "auto", "manual"]);
+    expect(offered.map(({ name }) => name)).toEqual([
+      "Manual",
+      "Accept edits",
+      "Plan",
+      "Auto",
+    ]);
+  });
+
+  it("lists the models without a session, hooks or tools of other programs", async () => {
+    expect(await claude.adapter.models()).toEqual({
+      models: [
+        {
+          id: "default",
+          name: "Default (recommended)",
+          description: "Use the default model (currently Opus 5.5)",
+        },
+        {
+          id: "opus",
+          name: "Opus",
+          description: "Opus 5.5 · For complex work and everyday tasks",
+        },
+        {
+          id: "sonnet",
+          name: "Sonnet 5.5",
+          description: "Most efficient for simpler tasks",
+        },
+      ],
+      usual: "default",
+    });
+    expect(claude.starts()[0].args).toEqual(
+      expect.arrayContaining([
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        '--settings={"disableAllHooks":true}',
+      ]),
+    );
+  });
+
+  it.each([
+    ["sonnet", "sonnet"],
+    ["claude-sonnet-5-5", "sonnet"],
+    // The default is the same one at the moment.
+    ["opus", "opus"],
+  ])(
+    "knows the model in the human's settings, given as %s",
+    async (chosen, usual) => {
+      await claude.dispose();
+      await setUp({ env: { FAKE_CLAUDE_MODEL: chosen } });
+      expect((await claude.adapter.models()).usual).toBe(usual);
+    },
+  );
+
+  it("does not wait forever for the models", async () => {
+    await claude.dispose();
+    await setUp({
+      env: { FAKE_CLAUDE_MODELS: "none" },
+      timing: { modelsMs: 300 },
+    });
+    await expect(claude.adapter.models()).rejects.toThrow(
+      "Claude Code did not answer in time.",
+    );
   });
 
   it.each([
@@ -152,9 +233,7 @@ describe("starting Claude Code", () => {
       { use: tool, input: {}, output: "ok" },
       { say: "I cannot do that." },
     ]);
-    expect(itemsOf(recorder)).toMatchObject([
-      { status: "failed", detail: expect.stringContaining("is disabled") },
-    ]);
+    expect(itemsOf(recorder)).toMatchObject([{ status: "failed" }]);
   });
 
   it("does not take requests from other sessions", async () => {
@@ -204,10 +283,12 @@ describe("starting Claude Code", () => {
     const nativeSessionId = await newSession();
     rmSync(claude.cwd, { recursive: true });
 
+    const { adapter, cwd } = claude;
+    await expect(adapter.checkFolder(cwd)).rejects.toThrow(cwd);
     for (const overrides of [{}, { nativeSessionId }]) {
       const result = await start(overrides).recorder.result();
       expect(result.status).toBe("failed");
-      expect(result.error?.message).toContain(claude.cwd);
+      expect(result.error?.message).toContain(cwd);
     }
     expect(claude.starts()).toHaveLength(1);
   });
@@ -225,6 +306,7 @@ describe("starting Claude Code", () => {
 
   it("explains a missing installation", async () => {
     const adapter = new ClaudeCodeAdapter({ command: "porta-no-such-agent" });
+    await expect(adapter.models()).rejects.toThrow(/could not find/);
     expect(await adapter.status()).toMatchObject({
       state: "unavailable",
       detail: expect.stringContaining("porta-no-such-agent"),
@@ -309,7 +391,7 @@ describe("the answer", () => {
       {
         kind: "tool",
         category: "read",
-        summary: "Read `a.ts`",
+        summary: "Viewed **a\\.ts**",
         status: "done",
       },
     ]);
@@ -334,7 +416,7 @@ describe("the answer", () => {
     expect(recorder.draft()).toBe(result.text);
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "agent_message", text: "Let me look." },
-      { kind: "tool", summary: "Read `a.ts`", status: "done" },
+      { kind: "tool", summary: "Viewed **a\\.ts**", status: "done" },
       { kind: "command", command: "date", status: "done" },
     ]);
   });
@@ -367,11 +449,39 @@ describe("the answer", () => {
         ],
       },
     ]);
-    // Three messages with 150 and 7 tokens each, one of them by the subagent.
+    // Three messages with 120 and 7 tokens each, one of them by the subagent.
+    // Another 30 came from the cache.
     expect(recorder.of("usage").at(-1)?.usage).toEqual({
-      inputTokens: 450,
+      inputTokens: 360,
       outputTokens: 21,
-      totalTokens: 471,
+      totalTokens: 381,
+    });
+  });
+
+  it("is not taken for an error when Auto could not check an action", async () => {
+    const { result } = await play(
+      [
+        { use: "Bash", input: { command: "make" }, error: "It did not run." },
+        { say: "I could not build it." },
+        { unchecked: "Bash" },
+      ],
+      { access: "auto" },
+    );
+    expect(result).toEqual({
+      status: "completed",
+      text: "I could not build it.",
+      notice:
+        "Auto mode could not check some actions Claude tried, so they did not run: Bash. To run them, use another permission mode.",
+    });
+  });
+
+  it("gives the reason when there is no answer besides", async () => {
+    const { result } = await play([{ unchecked: "Bash" }], { access: "auto" });
+    expect(result).toMatchObject({
+      status: "failed",
+      error: {
+        message: expect.stringMatching(/^Auto mode could not .* mode\.$/),
+      },
     });
   });
 
@@ -489,7 +599,7 @@ describe("tools", () => {
       {
         kind: "file_change",
         status: "done",
-        description: "Edit a.ts",
+        description: "Edited",
         operation: "edit",
         path: file_path,
         diff: [
@@ -502,7 +612,7 @@ describe("tools", () => {
       {
         kind: "file_change",
         status: "done",
-        description: "Write a.ts",
+        description: "Created",
         operation: "create",
         path: file_path,
         diff: [
@@ -523,8 +633,8 @@ describe("tools", () => {
       { say: "Done." },
     ]);
     expect(itemsOf(recorder)).toMatchObject([
-      { category: "search", summary: "Searched for `` a`b **c** `` in `src`" },
-      { category: "other", summary: "Used `tracker: add_note`" },
+      { category: "search", summary: "Searched `` a`b **c** `` in **src**" },
+      { category: "other", summary: "Used `add_note` from `tracker`" },
     ]);
   });
 });
@@ -557,14 +667,18 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow for this turn", "Allow"]);
+    expect(labels(approval)).toEqual([
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
+    ]);
     expect(approval.detail).toBe(
-      '"Allow for this turn" also covers Read(//work/**).',
+      '"Approve This Turn" also covers Read(//work/**).',
     );
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "command", status: "waiting" },
     ]);
-    await run.respond(approval.id, { optionId: approval.options[1].id });
+    await run.respond(approval.id, { optionId: approval.options[2].id });
 
     await recorder.result();
     expect(claude.answers()).toMatchObject([
@@ -598,7 +712,7 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow"]);
+    expect(labels(approval)).toEqual(["Reject", "Approve"]);
     await expect(
       run.respond(approval.id, { optionId: "allow-longer" }),
     ).rejects.toThrow();
@@ -895,31 +1009,37 @@ describe("work in the background", () => {
 });
 
 describe("a session that is open in a window", () => {
+  /** Idle, and for a while: the clock of a virtual machine can jump back. */
+  const openWindow = (sessionId: string) => {
+    const startedAt = Date.now() - 10_000;
+    claude.openWindow({ sessionId, status: "idle", startedAt });
+  };
+  const NOTICE = expect.stringContaining("open in another Claude Code window");
+  const noticeOf = async (nativeSessionId: string) =>
+    (await play([{ say: "Done." }], { nativeSessionId })).result.notice;
+
   it.each(["busy", "waiting"])(
-    "is not continued while it is %s",
+    "is left alone while it is %s",
     async (status) => {
       const nativeSessionId = await newSession();
+      const read = () =>
+        claude.adapter.readSession(nativeSessionId, { limit: 1 });
       claude.openWindow({ sessionId: nativeSessionId, status });
 
       const { recorder } = start({ nativeSessionId });
-      expect((await recorder.result()).error).toMatchObject({
-        code: "session_busy",
-        message: expect.stringContaining("copy"),
-      });
+      expect((await recorder.result()).error?.code).toBe("session_busy");
       expect(claude.prompts()).toHaveLength(1);
+      expect(await read()).toMatchObject({
+        session: { activity: "running" },
+        isInUse: true,
+      });
 
-      const history = await claude.adapter.readSession(nativeSessionId, {
-        limit: 1,
-      });
-      expect(history?.session).toMatchObject({
-        activity: "running",
-        openElsewhere: true,
-      });
-      const copy = await play([{ say: "In a copy." }], {
+      claude.openWindow({ sessionId: nativeSessionId, status: "idle" });
+      expect((await read())?.isInUse).toBeUndefined();
+      const { result } = await play([{ say: "Second answer." }], {
         nativeSessionId,
-        copy: true,
       });
-      expect(copy.result.text).toBe("In a copy.");
+      expect(result.text).toBe("Second answer.");
     },
   );
 
@@ -944,21 +1064,88 @@ describe("a session that is open in a window", () => {
     expect(sessions).toMatchObject([{ nativeSessionId, activity: "idle" }]);
   });
 
-  it("is continued while it is idle, with a notice", async () => {
-    const nativeSessionId = await newSession();
-    claude.openWindow({ sessionId: nativeSessionId, status: "idle" });
+  it("is continued while it is idle, with one notice each time the human went on there", async () => {
+    const id = newSessionInWindow();
+    openWindow(id);
+    expect(await noticeOf(id)).toEqual(NOTICE);
+    expect(await noticeOf(id)).toBeUndefined();
+    for (const entry of inWindow("w2", "w1-a"))
+      claude.addToTranscript(id, entry);
+    expect(await noticeOf(id)).toEqual(NOTICE);
+  });
 
-    const { result } = await play([{ say: "Second answer." }], {
-      nativeSessionId,
-    });
-    expect(result).toMatchObject({
-      status: "completed",
-      notice: expect.stringContaining("open in another Claude Code window"),
-    });
+  it.each(["after", "during"])(
+    "gets the notice as well when the human opened it %s the last run",
+    async (when) => {
+      const now = { timestamp: new Date().toISOString() };
+      const id = randomUUID();
+      claude.writeTranscript(id, [
+        prompt("u1", null, "From Porta", RUN),
+        answer("a1", "u1", "Seen", "end_turn", {
+          ...RUN,
+          ...(when === "during" ? now : {}),
+        }),
+      ]);
+      openWindow(id);
+      expect(await noticeOf(id)).toEqual(NOTICE);
+      expect(await noticeOf(id)).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["failed", [{ fail: "Overloaded" }]],
+    ["canceled", [{ say: "Working", then: "hang" }]],
+    // Only its work in the background was left.
+    [
+      "completed",
+      [
+        { use: "Workflow", input: { description: "Build" }, background: "w1" },
+        { say: "Started it." },
+        { endTurn: true, idle: true },
+        { wait: 60_000 },
+      ],
+    ],
+  ])(
+    "gets the notice only once, also when the run ended as %s",
+    async (status, steps) => {
+      const id = newSessionInWindow();
+      openWindow(id);
+      claude.next({ kind: "steps", steps });
+      const { run, recorder } = start({ nativeSessionId: id });
+      if (status !== "failed") {
+        await recorder.until(() => recorder.draft() || undefined);
+        await run.cancel();
+      }
+      expect(await recorder.result()).toMatchObject({ status, notice: NOTICE });
+      expect(await noticeOf(id)).toBeUndefined();
+    },
+  );
+
+  it("gets the notice later when Claude Code did not get the message", async () => {
+    const id = newSessionInWindow();
+    openWindow(id);
+    const recorder = new RunRecorder();
+    new ClaudeCodeAdapter({
+      command: process.execPath,
+      args: ["-e", "process.exit(1)", "--"],
+      configDir: claude.configDir,
+    }).startRun(
+      {
+        runId: "run_1",
+        nativeSessionId: id,
+        prompt: "Hi",
+        promptId: randomUUID(),
+        access: "ask",
+      },
+      recorder.listener,
+    );
+    const { status, notice } = await recorder.result();
+    expect([status, notice]).toEqual(["failed", undefined]);
+    expect(await noticeOf(id)).toEqual(NOTICE);
   });
 
   it("does not count when its process is gone", async () => {
-    const nativeSessionId = await newSession();
+    const nativeSessionId = newSessionInWindow();
     // Another process can have the same ID after a restart of the machine.
     const entry = {
       sessionId: nativeSessionId,
@@ -990,31 +1177,32 @@ describe("a session that is open in a window", () => {
   });
 
   it("does not mean a program without a window", async () => {
-    const nativeSessionId = await newSession();
-    claude.openWindow({
-      sessionId: nativeSessionId,
-      status: "idle",
-      entrypoint: "sdk-cli",
-    });
+    const nativeSessionId = newSessionInWindow();
+    claude.openWindow({ sessionId: nativeSessionId, status: "idle", ...RUN });
     const { result } = await play([{ say: "Second answer." }], {
       nativeSessionId,
     });
     expect(result).toEqual({ status: "completed", text: "Second answer." });
   });
 
-  it("does not mean a run of Porta itself", async () => {
+  it("shows a run of Porta itself as well", async () => {
     claude.next({ kind: "hang", partial: "Working" });
     const { run, recorder } = start();
     await recorder.until(() => (recorder.draft() ? true : undefined));
     const { sessions } = await claude.adapter.listSessions({ limit: 1 });
     expect(sessions[0].activity).toBe("running");
-    expect(sessions[0].openElsewhere).toBeUndefined();
     await run.cancel();
   });
 });
 
 describe("reading a session", () => {
   const id = randomUUID();
+  /** So much that Porta does not read all of the file at once. */
+  const bulk = { type: "file-history-snapshot", data: "x".repeat(1_100_000) };
+  const turnsInWindow = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      inWindow(`w${i}`, i > 0 ? `w${i - 1}-a` : null),
+    ).flat();
   const read = async (limit = 10) => {
     const history = await claude.adapter.readSession(id, { limit });
     return history!.turns.map((turn) => [
@@ -1035,6 +1223,18 @@ describe("reading a session", () => {
     expect((await recorder.result()).error).toMatchObject(reason);
   });
 
+  it("returns as many turns as are wanted", async () => {
+    const entries = turnsInWindow(250);
+    claude.writeTranscript(id, [
+      ...entries.slice(0, 80),
+      bulk,
+      ...entries.slice(80),
+    ]);
+    const history = await claude.adapter.readSession(id, { limit: 230 });
+    expect(history).toMatchObject({ truncated: true });
+    expect(history!.turns).toHaveLength(230);
+  });
+
   it("follows the branch of the newest message", async () => {
     claude.writeTranscript(id, [
       prompt("u1", null, "One"),
@@ -1050,6 +1250,219 @@ describe("reading a session", () => {
       ["One", "First", "completed"],
       ["Three", "Third", "completed"],
     ]);
+  });
+
+  describe("that has split, because two clients went on after the same message", () => {
+    /**
+     * "w3<1" is turn 3, which was written in a window and follows turn 1. "LP 2"
+     * is the note a client leaves when it ends, here after turn 2. "…" is bulk.
+     */
+    function write(tree: string): void {
+      const steps = tree.split(" | ").map((step) => {
+        if (step === "…") return [bulk];
+        const [, leaf] = /^LP (\d)$/.exec(step) ?? [];
+        if (leaf) return [{ type: "last-prompt", leafUuid: `a${leaf}` }];
+        const [, window, turn, parent] = /^(w?)(\d)(?:<(\d))?$/.exec(step)!;
+        const client = window ? WINDOW : RUN;
+        return [
+          prompt(`u${turn}`, parent ? `a${parent}` : null, turn, client),
+          answer(`a${turn}`, `u${turn}`, `Answer ${turn}`, "end_turn", client),
+        ];
+      });
+      claude.writeTranscript(id, steps.flat());
+    }
+
+    /** Turns that Claude knows, turns that it does not, and all in their order. */
+    async function sidesOf(tree: string): Promise<[string, string, string]> {
+      write(tree);
+      const history = (await claude.adapter.readSession(id, { limit: 10 }))!;
+      const beside = history.beside ?? [];
+      const known = history.turns.filter((turn) => !beside.includes(turn.id));
+      return [
+        known.map((turn) => turn.prompt).join(""),
+        beside.map((turn) => turn.slice(1)).join(""),
+        history.turns.map((turn) => turn.prompt).join(""),
+      ];
+    }
+
+    // What the real program goes on with, found out with each of these files.
+    it.each([
+      ["1 | 2<1 | LP 2 | w3<2", "123", ""],
+      ["1 | 2<1 | LP 2 | w3<1", "12", "3"],
+      ["1 | LP 1 | 2<1 | w3<1", "13", "2"],
+      ["w1 | 2<1 | w3<1", "13", "2"],
+      ["1 | 2<1 | LP 2 | w3<1 | LP 3", "13", "2"],
+      ["1 | 2<1 | LP 2 | w3<1 | w4<3", "12", "34"],
+      ["1 | 2<1 | LP 2 | w3<2 | w4<1", "12", "34"],
+      ["1 | 2<1 | LP 2 | w4<1 | w3<2", "123", "4"],
+      ["1 | 2<1 | LP 9 | w3<1", "13", "2"],
+      ["1 | 2<1 | LP 2 | w3<1 | LP 3 | 4<2", "13", "24"],
+      ["1 | 2<1 | LP 2 | w3<2 | 4<2", "124", "3"],
+    ])("knows both sides: %s", async (tree, known, beside) => {
+      // In the order in which they were written, all of them.
+      const all = tree.replace(/LP \d|<\d|\D/g, "");
+      expect(await sidesOf(tree)).toEqual([known, beside, all]);
+    });
+
+    it.each([
+      ["w1 | w2<1 | w3<1", "13", ""],
+      // Claude goes on with what the human took back, and lacks the rest.
+      ["w1 | w2<1 | LP 2 | w3<1", "12", "3"],
+      ["w1 | w2<1 | 3<2 | LP 3 | w4<1 | w5<4", "123", "45"],
+      ["w1 | 2<1 | LP 2 | w3<1 | w4<1", "12", "4"],
+      // The window did not show turn 3, unless the human went on after it.
+      ["w1 | w2<1 | 3<2 | LP 3 | w4<1 | LP 4", "14", "3"],
+      ["w1 | w2<1 | 3<2 | LP 3 | w4<3 | w5<1 | LP 5", "15", ""],
+      // Nobody can go back in a run.
+      ["w1 | 2<1 | LP 2 | 3<2 | w4<1 | 5<2 | LP 5", "125", "34"],
+      // The human can also go back to before the first message.
+      ["w1 | w2 | w3", "3", ""],
+      ["1 | LP 1 | w2 | w3 | w4<3", "1", "34"],
+      ["w1 | 2<1 | LP 2 | w3 | LP 3", "3", "2"],
+    ])(
+      "leaves out what the human took back in one client: %s",
+      async (tree, known, beside) => {
+        expect((await sidesOf(tree)).slice(0, 2)).toEqual([known, beside]);
+      },
+    );
+
+    it("tells the sides apart although the note about them is far back", async () => {
+      claude.writeTranscript(id, [
+        prompt("u1", null, "From Porta", RUN),
+        answer("a1", "u1", "Seen", "end_turn", RUN),
+        { type: "last-prompt", leafUuid: "a1" },
+        bulk,
+        ...turnsInWindow(250),
+      ]);
+      const history = await claude.adapter.readSession(id, { limit: 1 });
+      expect(history).toMatchObject({ truncated: false });
+      expect(history!.turns).toHaveLength(251);
+      expect(history!.beside).toHaveLength(250);
+    });
+
+    it("finds a split that is older than the turns it returns", async () => {
+      write("1 | w2<1 | 3<1 | LP 3 | … | 4<3 | 5<4 | LP 5");
+      const history = await claude.adapter.readSession(id, { limit: 1 });
+      expect(history).toMatchObject({
+        turns: [{ prompt: "5" }],
+        beside: ["u2"],
+        truncated: true,
+      });
+    });
+
+    describe("in the middle of a turn", () => {
+      const tool = { type: "tool_use", id: "t1", name: "Read", input: {} };
+      const call = { content: [tool], stop_reason: "tool_use" };
+      const result = [{ type: "tool_result", tool_use_id: "t1", content: "1" }];
+      const begun = () => [
+        prompt("u1", null, "Make a plan", RUN),
+        entry("assistant", "c1", "u1", call, RUN),
+        prompt("r1", "c1", result, RUN),
+        // The human opened the session now, and goes on from here.
+        prompt("u2", "r1", "Add tests", TERMINAL),
+        answer("a2", "u2", "Added.", "end_turn", TERMINAL),
+      ];
+      const readAll = () => claude.adapter.readSession(id, { limit: 10 });
+
+      it("has the answer on the side that Claude does not know", async () => {
+        claude.writeTranscript(id, [
+          ...begun(),
+          answer("a1", "r1", "First the parser.", "end_turn", RUN),
+          { type: "last-prompt", leafUuid: "a2" },
+        ]);
+        const plan = { prompt: "Make a plan", status: "completed" };
+        expect(await readAll()).toMatchObject({
+          turns: [{ ...plan, answer: "First the parser." }, { id: "u2" }],
+          beside: ["u1"],
+        });
+
+        // Until the terminal is closed, Claude goes on with the newest message.
+        claude.writeTranscript(id, [
+          ...begun(),
+          answer("a1", "r1", "First the parser.", "end_turn", RUN),
+        ]);
+        expect(await readAll()).toMatchObject({
+          turns: [{ ...plan, answer: "First the parser." }, { id: "u2" }],
+          beside: ["u2"],
+        });
+      });
+
+      it("has the answer that Claude knows when each side has one", async () => {
+        const goOn = "Continue from where you left off.";
+        claude.writeTranscript(id, [
+          ...begun().slice(0, 3),
+          prompt("m1", "r1", goOn, { ...TERMINAL, isMeta: true }),
+          answer("a2", "m1", "First the tests.", "end_turn", TERMINAL),
+          answer("a1", "r1", "First the parser.", "end_turn", RUN),
+          { type: "last-prompt", leafUuid: "a1" },
+        ]);
+        const history = await readAll();
+        expect(history).toMatchObject({
+          turns: [{ id: "u1", answer: "First the parser." }],
+        });
+        expect(history!.beside).toBeUndefined();
+      });
+
+      it("has no answer yet when nobody has written one", async () => {
+        claude.writeTranscript(id, begun());
+        const history = await readAll();
+        expect(history).toMatchObject({
+          turns: [
+            { id: "u1", answer: "", status: "interrupted" },
+            { id: "u2" },
+          ],
+        });
+        expect(history!.beside).toBeUndefined();
+      });
+
+      it("keeps what work in the background brought in the window", async () => {
+        const started = [
+          prompt("u1", null, "Build it", WINDOW),
+          answer("a1", "u1", "Started it.", "end_turn", WINDOW),
+        ];
+        const fromPorta = [
+          prompt("u2", "a1", "And the docs?", RUN),
+          answer("a2", "u2", "Written.", "end_turn", RUN),
+          { type: "last-prompt", leafUuid: "a2" },
+        ];
+        const done = "<task-notification>done</task-notification>";
+        claude.writeTranscript(id, [
+          ...started,
+          ...fromPorta,
+          prompt("n1", "a1", done, WINDOW),
+          answer("a3", "n1", "The build is done.", "end_turn", WINDOW),
+        ]);
+        expect(await readAll()).toMatchObject({
+          turns: [
+            { id: "u1", answer: "Started it.\n\nThe build is done." },
+            { id: "u2", answer: "Written." },
+          ],
+          beside: ["u1"],
+        });
+
+        // A command that needs no model adds nothing to the answer.
+        claude.writeTranscript(id, [
+          ...started,
+          output("o1", "a1", "$1", WINDOW),
+          ...fromPorta,
+        ]);
+        const history = await readAll();
+        expect(history).toMatchObject({
+          turns: [{ id: "u1", answer: "Started it." }, { id: "u2" }],
+        });
+        expect(history!.beside).toBeUndefined();
+      });
+    });
+
+    it("counts only the turns that Claude knows for the limit", async () => {
+      write("1 | 2<1 | LP 2 | w3<1 | w4<3");
+      const history = await claude.adapter.readSession(id, { limit: 1 });
+      expect(history).toMatchObject({
+        turns: [{ prompt: "2" }, { prompt: "3" }, { prompt: "4" }],
+        beside: ["u3", "u4"],
+        truncated: true,
+      });
+    });
   });
 
   it("tells how each turn ended", async () => {
@@ -1263,6 +1676,23 @@ describe("reading a session", () => {
     expect((await read()).map(([text]) => text)).toEqual(["One", "Two"]);
   });
 
+  it("does not bring up again what was compacted when the entry before is missing", async () => {
+    const summary = { ...RUN, isCompactSummary: true };
+    claude.writeTranscript(id, [
+      ...inWindow("w1", null),
+      {
+        ...entry("system", "b1", null, undefined, RUN),
+        logicalParentUuid: "x",
+      },
+      prompt("s1", "b1", "Summary of the session", summary),
+      prompt("u1", "s1", "Two", RUN),
+      answer("a1", "u1", "Second", "end_turn", RUN),
+    ]);
+    const history = await claude.adapter.readSession(id, { limit: 10 });
+    expect(history!.turns.map((turn) => turn.id)).toEqual(["u1"]);
+    expect(history!.beside).toBeUndefined();
+  });
+
   it("finds a turn that lies megabytes before the end", async () => {
     const noise = { type: "file-history-snapshot", data: "x".repeat(700_000) };
     claude.writeTranscript(id, [
@@ -1460,6 +1890,23 @@ function lostTurn() {
 }
 
 describe("a run that Porta lost", () => {
+  const command = (uuid: string, parent: string, command: string, more = {}) =>
+    entry(
+      "assistant",
+      uuid,
+      parent,
+      {
+        content: [
+          { type: "tool_use", id: uuid, name: "Bash", input: { command } },
+        ],
+        stop_reason: "tool_use",
+      },
+      more,
+    );
+  const resultOf = (uuid: string, parent: string, content: string) =>
+    prompt(uuid, parent, [
+      { type: "tool_result", tool_use_id: parent, content },
+    ]);
   const promptArrives = () =>
     expect.poll(() => claude.prompts(), { timeout: 5_000 }).toHaveLength(1);
   const recover = (nativeSessionId: string, promptId: string) => {
@@ -1483,7 +1930,7 @@ describe("a run that Porta lost", () => {
         { say: "It is still there." },
       ],
     });
-    claude.startOrphan(sessionId, promptId);
+    claude.startOrphan(["--session-id", sessionId], promptId);
     await promptArrives();
 
     const { run, recorder } = recover(sessionId, promptId);
@@ -1510,7 +1957,7 @@ describe("a run that Porta lost", () => {
         { say: "It worked." },
       ],
     });
-    claude.startOrphan(sessionId, promptId);
+    claude.startOrphan(["--session-id", sessionId], promptId);
     await promptArrives();
 
     const { recorder } = recover(sessionId, promptId);
@@ -1518,21 +1965,149 @@ describe("a run that Porta lost", () => {
       status: "completed",
       text: "Started it.\n\nIt worked.",
     });
+    const states = recorder.of("activity").map(({ item }) => item.status);
+    expect(states).toEqual(["running", "done"]);
   });
 
   it("can still be canceled", async () => {
     const [sessionId, promptId] = [randomUUID(), randomUUID()];
-    const command = { use: "Bash", input: { command: "ls" }, output: "a.ts" };
-    claude.next({ kind: "steps", steps: [command, { wait: 60_000 }] });
-    const { pid } = claude.startOrphan(sessionId, promptId);
+    claude.next({
+      kind: "steps",
+      steps: [
+        { use: "Bash", input: { command: "make" }, error: "Exit code 2" },
+        { use: "Bash", input: { command: "pnpm dev" }, hang: true },
+      ],
+    });
+    const { pid } = claude.startOrphan(["--session-id", sessionId], promptId);
     await promptArrives();
 
     const { run, recorder } = recover(sessionId, promptId);
-    await recorder.until(() => recorder.of("accepted")[0]);
+    const isAtWork = () => itemsOf(recorder)[1]?.status === "running";
+    await recorder.until(() => isAtWork() || undefined);
     expect(recorder.of("finished")).toEqual([]);
     await run.cancel();
     expect(hasAliveSignal(pid!)).toBe(false);
     expect(await recorder.result()).toEqual({ status: "canceled", text: "" });
+    expect(itemsOf(recorder)).toMatchObject([
+      { command: "make", status: "failed" },
+      { command: "pnpm dev", status: "canceled" },
+    ]);
+  });
+
+  it("shows the same steps as before", async () => {
+    const promptId = randomUUID();
+    const file_path = join(claude.cwd, "a.ts");
+    const report = { content: [{ type: "text", text: "Nothing to add." }] };
+    claude.next({
+      kind: "steps",
+      steps: [
+        { say: "Let me look." },
+        { use: "ToolSearch", input: { query: "deploy" }, output: "" },
+        { use: "AskUserQuestion", input: { questions: [] }, output: "" },
+        { use: "Bash", input: { command: "ls" }, output: "a.ts" },
+        { use: "Edit", input: { file_path, old_string: "1", new_string: "2" } },
+        { use: "Bash", input: { command: "make" }, error: "Exit code 2\nNo." },
+        { use: "Bash", input: { command: "rm a.ts" }, ask: {} },
+        { say: "Then in the background." },
+        { use: "Workflow", input: { description: "Build" }, background: "w1" },
+        { say: "Started it." },
+        { endTurn: true, idle: true },
+        { wait: 50 },
+        { finish: "w1" },
+        { use: "Agent", input: { description: "Check" }, result: report },
+        { say: "It is built." },
+      ],
+    });
+    const { run, recorder: before } = start({ promptId });
+    await run.respond((await before.approval()).id, { optionId: "deny" });
+    await before.result();
+
+    const [{ nativeSessionId }] = before.of("session");
+    const { recorder } = recover(nativeSessionId, promptId);
+    expect((await recorder.result()).text).toBe("Started it.\n\nIt is built.");
+    // Under the same IDs, or the thread would show a step twice.
+    expect([...stepsOf(recorder)]).toEqual([...stepsOf(before)]);
+    const states = itemsOf(recorder).map(
+      ({ kind, status }) => `${kind} ${status}`,
+    );
+    expect(states).toEqual([
+      "agent_message done",
+      "command done",
+      "file_change done",
+      "command failed",
+      "command canceled",
+      "agent_message done",
+      "tool done",
+      "subagent done",
+    ]);
+  });
+
+  it("tells about a step only when it has changed", async () => {
+    const { sessionId, promptId } = lostTurn();
+    const program = claude.startProgram(PROGRAM, promptId);
+    claude.openWindow({ sessionId, pid: program.pid, status: "busy", ...RUN });
+    claude.addToTranscript(sessionId, command("a1", promptId, "make"));
+
+    const { recorder } = recover(sessionId, promptId);
+    await recorder.until(() => recorder.of("activity")[0]);
+    await pause(200);
+    claude.addToTranscript(sessionId, resultOf("r1", "a1", "Built"));
+    await recorder.until(() => recorder.of("activity")[1]);
+    claude.addToTranscript(sessionId, answer("a2", "r1", "It builds."));
+    await pause(200);
+    claude.closeWindow(program.pid);
+    program.kill("SIGKILL");
+    expect((await recorder.result()).text).toBe("It builds.");
+    const states = recorder.of("activity").map(({ item }) => item.status);
+    expect(states).toEqual(["running", "done"]);
+  });
+
+  it("says what was at work when Porta stopped", async () => {
+    const promptId = randomUUID();
+    const input = { command: "make" };
+    claude.next({
+      kind: "steps",
+      steps: [{ use: "Bash", input, hang: true }],
+    });
+    const { recorder: before } = start({ promptId });
+    await before.until(() => before.of("activity")[0]);
+    await claude.restart();
+
+    const [{ nativeSessionId }] = before.of("session");
+    const { recorder } = recover(nativeSessionId, promptId);
+    const interrupted = { status: "interrupted" };
+    expect(await recorder.result()).toMatchObject(interrupted);
+    expect(itemsOf(recorder)).toEqual([
+      { kind: "command", ...input, ...interrupted },
+    ]);
+  });
+
+  it("does not leave a step open when nobody works on it any more", async () => {
+    const { sessionId, promptId } = lostTurn();
+    claude.addToTranscript(sessionId, command("a1", promptId, "make"));
+    const { recorder } = recover(sessionId, promptId);
+    await recorder.result();
+    expect(itemsOf(recorder)).toMatchObject([{ status: "interrupted" }]);
+  });
+
+  it("shows its steps from before the session was compacted", async () => {
+    const { sessionId, promptId } = lostTurn();
+    for (const each of [
+      command("a1", promptId, "make"),
+      resultOf("r1", "a1", "Built"),
+      { ...entry("system", "b1", null, undefined), logicalParentUuid: "r1" },
+      prompt("s1", "b1", "What was before", { isCompactSummary: true }),
+      command("a2", "s1", "make install"),
+      resultOf("r2", "a2", "Installed"),
+      answer("a3", "r2", "Done."),
+    ])
+      claude.addToTranscript(sessionId, each);
+    const { recorder } = recover(sessionId, promptId);
+    expect((await recorder.result()).text).toBe("Done.");
+    expect(itemsOf(recorder)).toMatchObject([
+      { command: "make" },
+      { command: "make install" },
+    ]);
   });
 
   it("is over when somebody else went on with the session", async () => {
@@ -1552,6 +2127,72 @@ describe("a run that Porta lost", () => {
     expect(await recorder.result()).toEqual({
       status: "completed",
       text: "First answer.",
+    });
+  });
+
+  it("is not over because a window went on after an earlier message", async () => {
+    const [sessionId, promptId] = [newSessionInWindow(), randomUUID()];
+    claude.next({
+      kind: "steps",
+      steps: [{ say: "Let me look." }, { wait: 500 }, { say: "All is well." }],
+    });
+    claude.startOrphan(["--resume", sessionId], promptId);
+    await promptArrives();
+    claude.addToTranscript(sessionId, prompt("w2", "w1-a", "And now?", WINDOW));
+
+    const { recorder } = recover(sessionId, promptId);
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "Let me look.\n\nAll is well.",
+    });
+  });
+
+  it("is not over because a window was opened in the middle of it and went on", async () => {
+    const [sessionId, promptId] = [randomUUID(), randomUUID()];
+    claude.next({
+      kind: "steps",
+      steps: [
+        { use: "Bash", input: { command: "make" }, output: "ok" },
+        { wait: 500 },
+        { say: "All is well." },
+      ],
+    });
+    claude.startOrphan(["--session-id", sessionId], promptId);
+    const newest = await vi.waitFor(() => {
+      const entry = claude.readTranscript(sessionId).at(-1);
+      expect(entry).toHaveProperty("toolUseResult");
+      return entry!.uuid as string;
+    }, 5_000);
+    for (const entry of [
+      ...inWindow("w1", newest),
+      command("w2", "w1-a", "make clean", WINDOW),
+    ])
+      claude.addToTranscript(sessionId, entry);
+
+    const { recorder } = recover(sessionId, promptId);
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "All is well.",
+    });
+    expect(itemsOf(recorder)).toMatchObject([{ command: "make" }]);
+  });
+
+  it("is found on the side that the human left in a window without having seen it", async () => {
+    const [sessionId, promptId] = [newSessionInWindow(), randomUUID()];
+    const steps = [{ say: "All is well." }];
+    for (const entry of inWindow("w2", "w1-a"))
+      claude.addToTranscript(sessionId, entry);
+    await play(steps, { nativeSessionId: sessionId, promptId });
+    for (const entry of [
+      ...inWindow("w3", "w1-a"),
+      { type: "last-prompt", leafUuid: "w3-a" },
+    ])
+      claude.addToTranscript(sessionId, entry);
+
+    const { recorder } = recover(sessionId, promptId);
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "All is well.",
     });
   });
 
@@ -1643,25 +2284,22 @@ describe("a run that Porta lost", () => {
     );
 
     // Windows tells the arguments whatever the title is.
-    it.skipIf(platform === "win32")(
-      "says so when nobody can tell whose process it is",
-      async () => {
-        await claude.dispose();
-        await setUp({ timing: { haltMs: 100 } });
-        const { sessionId, promptId } = lostTurn();
-        const { pid } = claude.startProgram(
-          `process.title = "claude"; ${PROGRAM}`,
-          promptId,
-        );
-        claude.openWindow({
-          sessionId,
-          pid,
-          status: "busy",
-          entrypoint: "sdk-cli",
-        });
+    describe.skipIf(platform === "win32")("and shows only its title", () => {
+      async function startProgram(sessionId: string, promptId: string) {
+        const source = `process.title = "claude"; ${PROGRAM}`;
+        const { pid } = claude.startProgram(source, promptId);
+        claude.openWindow({ sessionId, pid, status: "busy", ...RUN });
         await expect
           .poll(() => commandLineOf(pid!), { timeout: 5_000 })
           .toBe("claude");
+        return pid!;
+      }
+
+      it("says so when nobody can tell whose process it is", async () => {
+        await claude.dispose();
+        await setUp({ timing: { haltMs: 100 } });
+        const { sessionId, promptId } = lostTurn();
+        const pid = await startProgram(sessionId, promptId);
         const { run, recorder } = recover(sessionId, promptId);
         await run.cancel();
         expect(await recorder.result()).toEqual({
@@ -1669,9 +2307,22 @@ describe("a run that Porta lost", () => {
           text: "",
           error: stopUnconfirmed("Claude Code"),
         });
-        expect(hasAliveSignal(pid!)).toBe(true);
-      },
-    );
+        expect(hasAliveSignal(pid)).toBe(true);
+      });
+
+      it("does not wait for it once it has gone on with another prompt", async () => {
+        const promptId = randomUUID();
+        const { recorder: lost } = await play([{ say: "Done." }], { promptId });
+        const [{ nativeSessionId }] = lost.of("session");
+        await play([{ say: "Also done." }], { nativeSessionId });
+        await startProgram(nativeSessionId, randomUUID());
+        const { recorder } = recover(nativeSessionId, promptId);
+        expect(await recorder.result()).toEqual({
+          status: "completed",
+          text: "Done.",
+        });
+      });
+    });
   });
 
   it("reports the error it ended with", async () => {

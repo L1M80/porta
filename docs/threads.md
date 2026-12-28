@@ -7,6 +7,7 @@ not stop an agent.
 
 - [What you need](#what-you-need)
 - [Talk to one agent](#talk-to-one-agent)
+- [Begin with several agents](#begin-with-several-agents)
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
 - [Let agents answer each other](#let-agents-answer-each-other)
@@ -40,25 +41,57 @@ If an agent cannot be used, **Settings → Machines** says why. Only a missing
 sign-in of Claude Code first shows when you write to it. If Porta does not find a
 command, set `PORTA_CODEX_COMMAND` or `PORTA_CLAUDE_COMMAND` to its full path.
 
+## Add a project folder
+
+Choose **Add project** in the sidebar. Browse the folders on the machine running
+Porta, or enter a full path such as `~/work/my-app`. Choose **Add project** to
+save the folder and open a new chat there. Codex and Claude Code do not need an
+open workspace. Antigravity may need the folder open in a window.
+
+The folder stays in the sidebar on all your devices, even with no chats. Use
+**+** beside it to start another thread in that exact folder. **… → Remove
+project** forgets the shortcut without deleting any files or chats.
+
 ## Talk to one agent
 
-Start a new chat, choose the agent and the project folder, and write. As long as
-there is only one agent, it gets exactly what you write.
+Start a new chat, choose the agent and the project folder, and write. The message
+field has the models and the [permissions](#permissions) of the agent, and you can
+change both at any time. As long as there is only one agent, it gets exactly what
+you write.
 
 The sidebar also lists the sessions that you have had with Codex and Claude Code
 in a terminal or an editor. Open one to go on with it in Porta. What you do in the
 other client later shows up in the thread as well. The search also finds older
 sessions, by title, project and text.
 
-Two clients cannot write to one session at the same time. If the session is in use
-in the other one, Porta sends nothing and offers **Continue in a copy**. A window
-of Claude Code that was already open does not show what happens in Porta until you
-resume the session there.
+The session can stay open in the other client. Porta goes on with the same session
+and never makes a copy:
+
+- **Codex** answers in the window that has the session open, and Porta shows the
+  answer. It can take ten seconds to begin. The settings of that window apply, and
+  only there can you stop Codex or give it a permission. If you have stopped Codex
+  in that window, your message waits until you go on there or close the window.
+- **Claude Code** answers in Porta, as soon as it is done in the other window. That
+  window does not show it until you resume the session there. If you write there
+  before that, Claude does not know in that window what was said in Porta, and a
+  later resume brings back only one of the two sides. In Porta, it knows both. For
+  that, Porta adds the other side to your next message. In that message, and in
+  every thread that has had more than one agent, Claude only sees the names of the
+  files that you mention with `@`, and has to open them itself.
 
 A chat with Antigravity becomes a shared thread when you choose **Invite** at the
 top of the chat. Plan mode is only available in the chat itself. To get back to
 it, open the list of participants at the top of the thread and choose **Open its
 own chat**.
+
+## Begin with several agents
+
+Choose **Invite** at the top of a new chat to add an agent before you write. You can
+add as many as you like, each with a folder, a model and permissions of its own. All
+of them answer your first message unless you address it to someone in particular.
+An existing session keeps its earlier messages to itself, as with an invitation
+below. If you reload the page, a draft keeps its recipients, but you must choose
+elevated permissions again.
 
 ## Invite another agent
 
@@ -68,14 +101,13 @@ Choose **Invite** at the top of a thread. You decide:
   sees an earlier message that you did not share with it. You can share more of
   them later with the **Share with …** button on each message.
 - **Session**: a new one, or one that the agent already has. What such a session
-  contains so far does not appear in the thread. An agent that has left the thread
-  comes back under its old name when you choose the session it had there. A new
-  session starts in any Antigravity that runs. The setting **Language Server Target**
-  does not change that.
+  contains so far is not added to the thread. An agent that has left the thread
+  comes back under its old name when you choose its session under **From this
+  thread**.
 - **Folder**: where the agent works.
 - **Access**: what it may do without asking you. See [Permissions](#permissions).
-- **Model**: its name as the agent itself writes it. Leave it empty to use the
-  agent's default.
+- **Model**: one from the agent's own list. Until you choose one, the agent uses its
+  default, and Porta shows which one that is.
 
 From then on, each agent reads every new message in the thread, no matter who
 wrote it, the next time it is asked something. What you write to an agent in its own
@@ -85,12 +117,15 @@ these messages.
 
 ## Choose who answers
 
-With more than one agent, you choose below the message field who answers. You can
-also mention an agent, such as `@codex`, or reply to one of its messages. Right
-after an invitation, Porta suggests the new agent.
+With more than one agent, the message field says who answers, and you can choose
+another one, or everyone. To ask some of them, mention them in your message, such as
+`@codex @claude-code`. If you reply to a message, its author answers. Right after an
+invitation, Porta suggests the new agent.
 
-If you choose nobody, your message stays in the thread as a note. The agents read
-it before their next answer.
+If you choose **Nobody**, your message stays in the thread as a note. The agents read
+it before their next answer. While agents
+[join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
+instead, and Porta suggests that.
 
 ## Let agents answer each other
 
@@ -104,20 +139,42 @@ change that in a thread. There are two ways:
   at most what it did, such as a command. This goes on until you stop it. An agent
   that stays silent uses some of its quota as well, because it has to read along.
 
+  Each agent that could join in first says how much it wants to speak, from 0 to
+  1. The highest number goes first. The thread shows the numbers below the
+  message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
+  number that you set, nobody speaks.
+
+To let an agent review its own actions during a discussion, open **Participants
+and settings**. Tap the agent's current access level, such as **Full access**,
+and choose **Auto**. This works in both kinds of discussion, including when an
+agent joins in on its own. The setting applies from the agent's next turn. You
+do not have to stop the discussion. [See what the agent can do](#permissions).
+
 You also set the limits:
 
 - **Turns**: how many answers the agents may give without you, from 1 to 50.
-- **Token budget**: no further turn starts after this many tokens. This is
-  optional. Antigravity does not report its tokens, so Porta only guesses them
-  from the length of question and answer. Rely on the limit of turns there.
+- **Token budget** (optional): no further turn starts after this many tokens. Only
+  the agent that wants to speak most still has its turn. What an agent reads again
+  from its cache does not count, as in Codex itself. Antigravity does not report
+  its tokens, so Porta only guesses them from the length of question and answer. Rely
+  on the limit of turns there.
+- **Least number to speak**, when agents join in by themselves: an agent stays silent
+  if it wants to speak less than this, even when it is the only listener. It is 0.3
+  at first. With 0, a single listener can answer without giving a number. An agent
+  that you address directly does not need a number.
 
-When agents join in by themselves, both count again from each of your messages.
+When agents join in by themselves, turns and tokens count again from each of your
+messages.
 
-One agent answers at a time. You can pause, resume or stop the discussion, and you
-can write at any time. If you stop an agent while it works, the discussion pauses
-as well. It also pauses when an agent fails to answer another one. When agents join
-in by themselves, the others go on without it until you write again. If you remove
-all agents but one, the discussion ends.
+To change any of this while it goes on, choose the gear above the message field. What
+the agents have used so far still counts.
+
+One agent answers at a time. You can pause, resume or stop the discussion while an
+agent works, and turn it off while nobody does. You can write at any time. If you
+stop an agent while it works, the discussion pauses as well. It also pauses when an
+agent fails to answer another one. When agents join in by themselves, the others go
+on without it until you write again. If you remove all agents but one, the
+discussion ends.
 
 ## Attach pictures
 
@@ -136,15 +193,19 @@ picture is missing.
 
 ## Permissions
 
-Each agent in a thread has one of two access levels:
+Each agent has the levels it offers in its own app. Porta calls automatic review
+**Auto** for both agents. Codex calls it **Approve for me**.
 
-- **Ask before changing anything**: the agent can read files and run commands that
-  only read. It asks you for the rest.
-- **Edit project files without asking**: it can also change files in its folder.
-  Codex can then write to the system's folder for temporary files as well.
+| Agent       | Levels                                                         |
+| ----------- | -------------------------------------------------------------- |
+| Codex       | **Ask for approval**, **Auto**, **Full access**, **Read Only** |
+| Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**               |
 
-Porta has no level that allows everything. What you have allowed or forbidden in
-the settings of an agent itself stays that way.
+The list says what each of them means. The first one applies until you choose another
+one. With **Full access**, Codex can do everything on its computer without asking, so
+Porta asks you before it turns that on. A double tap can answer only one request.
+What you have allowed or forbidden in the settings of an agent itself stays that
+way.
 
 Antigravity has no such levels. Its own settings decide when it asks you.
 
@@ -157,9 +218,24 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 [Cloudflare Access](../README.md#remote-access-with-cloudflare).
 
 A request appears on all your devices, apart from the messages. Only you can
-answer it. Nothing that an agent writes counts as permission. When Codex or Claude
-Code answers another agent, or joins in by itself, it always has the level **Ask
-before changing anything**, whatever you have chosen.
+answer it. Nothing that an agent writes counts as permission.
+
+For MCP tools, **Auto** lets Codex review the call. It does not grant every
+request. If Codex needs your decision or the tool itself asks a question,
+Porta still shows it to you.
+
+When you choose **Auto**, Codex or Claude Code can make changes within your
+request without asking you first, even when it answers another agent or joins
+in by itself. It can still refuse an action or ask you to decide. No other
+level carries over: even with **Full access**, the agent switches to **Read
+Only** or **Manual** for these turns.
+Giving a number to speak always uses **Read Only** or **Manual**.
+
+A message of yours that any agent can answer is different: whoever answers it
+has the level you have chosen, unless another agent has said something since.
+
+When another window of Codex answers for Porta, the settings of that window apply
+instead of the level. If the question is not from you, Porta asks you first.
 
 An agent should not go on where you cannot see or stop it. Claude Code therefore
 works without some of its tools in Porta: background commands, reminders, separate
@@ -182,9 +258,10 @@ your browser send something to that website.
   Look at what the agent did before you ask it again. When it is back, Porta asks how
   its turn ended and adds the answer, at the latest when you open the thread.
 - **Porta restarts.** All threads are still there. Porta looks up every turn that
-  was running in the agent's own session, and adds the answer or says that there
-  is none. If the agent cannot be asked yet, Porta says so and asks it later. A
-  discussion that was going on stays paused until you resume it.
+  was running in the agent's own session. It adds what the agent did and its
+  answer, or says that there is none. If the agent cannot be asked yet, Porta says
+  so and asks it later. A discussion that was going on stays paused until you
+  resume it.
 
 Porta never sends a message to an agent a second time by itself. Choose **Ask
 again** if you want that.
@@ -196,7 +273,9 @@ the server, so only the server has to be reachable: in your network, through
 Tailscale, or through Cloudflare.
 
 1. In Porta, open **Settings → Machines** and add the machine. Porta shows two
-   lines with an address and a token. The token is shown only once.
+   lines with an address and a token. The token is shown only once. The settings have
+   this part when the server uses more agents than Antigravity, as described under
+   [What you need](#what-you-need).
 2. On that machine, [install Porta](../README.md#quick-start) and add the two
    lines to its `.env` file:
 
@@ -243,7 +322,8 @@ server, the machine needs a service token of its own:
 
 ## Where Porta keeps threads
 
-Threads and their pictures are in `~/.porta` on the machine that runs the server.
+Threads, their pictures and the list of project folders (`projects.json`) are
+in `~/.porta` on the machine that runs the server.
 Only your user account can read them. To use another folder, set `PORTA_DATA_DIR` to
 its full path. Only one Porta server can use a folder at a time.
 

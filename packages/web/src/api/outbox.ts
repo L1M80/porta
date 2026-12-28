@@ -1,25 +1,38 @@
 /**
- * Messages on their way into a thread. Each one stays here until the thread
- * shows it, also when the human opens another thread or closes the page.
+ * Messages on their way to a chat. Each one stays here until the chat shows it,
+ * also when the human opens another chat or closes the page.
  */
 
-import type { PostMessageRequest } from "../contract";
-import type { ThreadState } from "../transforms/threadState";
+import type { Attachment, MessageReply } from "../contract";
 import { describeError } from "../utils/describeError";
-import { threadsApi } from "./threads";
 
-export interface OutgoingMessage {
-  request: PostMessageRequest;
-  /** Why it is not in the thread, or why nobody knows. */
+/** What a message has, whoever gets it. */
+export interface OutgoingRequest {
+  /** Tells the message from every other one, also when it is sent again. */
+  clientMessageId: string;
+  text: string;
+  images?: Attachment[];
+  replyTo?: MessageReply;
+}
+
+export interface OutgoingMessage<
+  R extends OutgoingRequest = OutgoingRequest,
+  A = unknown,
+> {
+  request: R;
+  /** Why it did not arrive, or why nobody knows. */
   problem?: string;
-  /** Its place in the thread, once Porta has stored it. */
-  seq?: number;
+  /** What came back when the message arrived. The chat shows it in a moment. */
+  accepted?: A;
   /** There was no room for its pictures. As it is, it must not be sent. */
   lostImages?: boolean;
 }
 
 /** A message as the browser keeps it. */
-interface StoredMessage extends OutgoingMessage {
+interface StoredMessage<R extends OutgoingRequest> extends OutgoingMessage<
+  R,
+  never
+> {
   /** Its place among the others. */
   order: number;
 }
@@ -27,14 +40,16 @@ interface StoredMessage extends OutgoingMessage {
 let lastOrder = 0;
 
 /** Each message has a key of its own, because other tabs store some as well. */
-const keyOf = (threadId: string, clientMessageId: string) =>
-  `porta:outbox:${threadId}:${clientMessageId}`;
+const keyOf = (chatId: string, clientMessageId: string) =>
+  `porta:outbox:${chatId}:${clientMessageId}`;
 
-function read(threadId: string): OutgoingMessage[] {
+function read<R extends OutgoingRequest>(
+  chatId: string,
+): OutgoingMessage<R, never>[] {
   try {
     return Object.keys(localStorage)
-      .filter((key) => key.startsWith(keyOf(threadId, "")))
-      .map((key): StoredMessage => JSON.parse(localStorage.getItem(key)!))
+      .filter((key) => key.startsWith(keyOf(chatId, "")))
+      .map((key): StoredMessage<R> => JSON.parse(localStorage.getItem(key)!))
       .sort((a, b) => a.order - b.order)
       .map(({ request, problem, lostImages }) => {
         // The page was closed before the answer came.
@@ -52,14 +67,12 @@ function read(threadId: string): OutgoingMessage[] {
 }
 
 /** Without storage, messages last as long as the page. */
-function write(threadId: string, message: OutgoingMessage): void {
-  const key = keyOf(threadId, message.request.clientMessageId);
+function write(chatId: string, message: OutgoingMessage): void {
+  const key = keyOf(chatId, message.request.clientMessageId);
   try {
     const known = localStorage.getItem(key);
     lastOrder = Math.max(lastOrder + 1, Date.now());
-    const { order }: StoredMessage = known
-      ? JSON.parse(known)
-      : { order: lastOrder };
+    const { order } = known ? JSON.parse(known) : { order: lastOrder };
     const store = (kept: OutgoingMessage) =>
       localStorage.setItem(key, JSON.stringify({ ...kept, order }));
     try {
@@ -74,17 +87,26 @@ function write(threadId: string, message: OutgoingMessage): void {
   }
 }
 
-function forget(threadId: string, { request }: OutgoingMessage): void {
+function forget(chatId: string, { request }: OutgoingMessage): void {
   try {
-    localStorage.removeItem(keyOf(threadId, request.clientMessageId));
+    localStorage.removeItem(keyOf(chatId, request.clientMessageId));
   } catch {
     // Then it was not stored either.
   }
 }
 
-export class Outbox {
-  private readonly byThread = new Map<string, OutgoingMessage[]>();
+export class Outbox<R extends OutgoingRequest, A> {
+  private readonly byChat = new Map<string, OutgoingMessage<R, A>[]>();
   private readonly listeners = new Set<() => void>();
+  private readonly deliver: (chatId: string, request: R) => Promise<A>;
+
+  /**
+   * @param deliver Hands over a message. The one who gets it twice, with the
+   *   same ID, must take it only once.
+   */
+  constructor(deliver: (chatId: string, request: R) => Promise<A>) {
+    this.deliver = deliver;
+  }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -92,82 +114,73 @@ export class Outbox {
   };
 
   /** Returns the same list until something in it changes. */
-  list(threadId: string): OutgoingMessage[] {
-    let messages = this.byThread.get(threadId);
+  list(chatId: string): OutgoingMessage<R, A>[] {
+    let messages = this.byChat.get(chatId);
     if (!messages) {
-      messages = read(threadId);
-      this.byThread.set(threadId, messages);
+      messages = read<R>(chatId);
+      this.byChat.set(chatId, messages);
     }
     return messages;
   }
 
-  /** Sends a message, or the same one again. Porta stores it only once. */
-  async send(threadId: string, request: PostMessageRequest): Promise<void> {
-    const { clientMessageId } = request;
-    this.discard(threadId, clientMessageId);
-    this.save(threadId, [...this.list(threadId), { request }]);
+  /**
+   * Sends a message, or the same one again. Resolves to what came back, or to
+   * undefined when it failed.
+   */
+  async send(chatId: string, request: R): Promise<A | undefined> {
+    this.discard(chatId, request.clientMessageId);
+    this.save(chatId, [...this.list(chatId), { request }]);
 
-    let result: Partial<OutgoingMessage>;
+    let result: Partial<OutgoingMessage<R, A>>;
     try {
-      const { message } = await threadsApi.post(threadId, request);
-      result = { seq: message.seq };
+      result = { accepted: await this.deliver(chatId, request) };
     } catch (err) {
-      result = { problem: `Not sent. ${describeError(err)}` };
+      result = { problem: `Failed to send: ${describeError(err)}` };
     }
-    // The thread can show a message before this answer comes. It is gone then.
+    // The chat can show a message before this answer comes. It is gone then.
     this.save(
-      threadId,
-      this.list(threadId).map((entry) =>
+      chatId,
+      this.list(chatId).map((entry) =>
         entry.request === request ? { request, ...result } : entry,
       ),
     );
+    return result.accepted;
   }
 
-  discard(threadId: string, clientMessageId: string): void {
-    this.keep(
-      threadId,
-      ({ request }) => request.clientMessageId !== clientMessageId,
+  discard(chatId: string, clientMessageId: string): void {
+    this.settle(
+      chatId,
+      ({ request }) => request.clientMessageId === clientMessageId,
     );
   }
 
-  /** For a thread that does not exist any more. */
-  clear(threadId: string): void {
-    this.keep(threadId, () => false);
+  /** For a chat that does not exist any more. */
+  clear(chatId: string): void {
+    this.settle(chatId, () => true);
   }
 
-  /** Forgets what the thread has by now. */
-  settle(threadId: string, { seq: last, messages }: ThreadState): void {
-    const arrived = new Set(messages.map((message) => message.clientMessageId));
-    this.keep(
-      threadId,
-      ({ request, seq = Infinity }) =>
-        seq > last && !arrived.has(request.clientMessageId),
-    );
-  }
-
-  private keep(
-    threadId: string,
-    isKept: (message: OutgoingMessage) => boolean,
+  /** Forgets the messages that the chat has by now. */
+  settle(
+    chatId: string,
+    hasArrived: (message: OutgoingMessage<R, A>) => boolean,
   ): void {
-    const all = this.list(threadId);
-    const kept = all.filter(isKept);
-    if (kept.length < all.length) this.save(threadId, kept);
+    const all = this.list(chatId);
+    const kept = all.filter((message) => !hasArrived(message));
+    if (kept.length < all.length) this.save(chatId, kept);
   }
 
-  private save(threadId: string, messages: OutgoingMessage[]): void {
-    const before = this.list(threadId);
-    this.byThread.set(threadId, messages);
+  private save(chatId: string, messages: OutgoingMessage<R, A>[]): void {
+    const before = this.list(chatId);
+    this.byChat.set(chatId, messages);
     const ids = new Set(messages.map((entry) => entry.request.clientMessageId));
     for (const entry of before) {
-      if (!ids.has(entry.request.clientMessageId)) forget(threadId, entry);
+      if (!ids.has(entry.request.clientMessageId)) forget(chatId, entry);
     }
     for (const entry of messages) {
       if (before.includes(entry)) continue;
-      if (entry.seq === undefined) write(threadId, entry);
-      else forget(threadId, entry);
+      if (entry.accepted === undefined) write(chatId, entry);
+      else forget(chatId, entry);
     }
     for (const listener of this.listeners) listener();
   }
 }
-
-export const outbox = new Outbox();

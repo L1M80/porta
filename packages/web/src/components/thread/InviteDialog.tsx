@@ -1,48 +1,60 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { threadsApi } from "../../api/threads";
 import type {
   AccessLevel,
+  AgentInvite,
   AgentRef,
   NativeSession,
-  Participant,
   ShareSelection,
 } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import type { AgentDirectory } from "../../hooks/useAgentDirectory";
 import { useIsMounted } from "../../hooks/useIsMounted";
 import { foldersOn } from "../../transforms/projectFolders";
+import { NO_PROJECT } from "../../transforms/sidebarEntries";
 import type { ThreadState } from "../../transforms/threadState";
-import { findAgent, isSameAgent, sessionKey } from "../../utils/agents";
+import {
+  accessFor,
+  findAgent,
+  isSameAgent,
+  sessionKey,
+} from "../../utils/agents";
 import { AccessSelect } from "../AccessSelect";
 import { AgentSelect } from "../AgentSelect";
-import { Dialog } from "../Dialog";
 import { FolderSelect } from "../FolderSelect";
-import { MoreAgentsHint } from "../MoreAgentsHint";
+import { AgentModelSelect } from "../ModelSelect";
+import { Dialog } from "../ui/Dialog";
+import { Field } from "../ui/Field";
+import { Problem } from "../ui/Problem";
+import { Select } from "../ui/Select";
 import { ShareChoice } from "./ShareChoice";
 
 interface Props {
-  state: ThreadState;
   directory: AgentDirectory;
-  onLoadOlder: () => void;
-  onInvited: (participant: Participant) => void;
+  /** The name of the project that the chat is about. */
+  project?: string;
+  /** Who takes part or did so before, and in which folder. */
+  others: (AgentRef & Pick<AgentInvite, "nativeSessionId" | "cwd">)[];
+  /** What was said before, for the agent to read. A new chat has nothing yet. */
+  history?: { state: ThreadState; onLoadOlder: () => void };
+  onInvite: (invite: AgentInvite, share: ShareSelection) => Promise<unknown>;
   onClose: () => void;
 }
 
-/** Adds an agent to the thread, and decides what it gets to read. */
+/** Adds an agent to a chat, and decides what it gets to read. */
 export function InviteDialog({
-  state,
   directory,
-  onLoadOlder,
-  onInvited,
+  project,
+  others: present,
+  history,
+  onInvite,
   onClose,
 }: Props) {
-  const { id: threadId, participants, project } = state.thread;
   const { environments, sessions } = directory;
   const [agent, setAgent] = useState<AgentRef>();
   const [session, setSession] = useState<NativeSession>();
   const [folder, setFolder] = useState("");
-  const [access, setAccess] = useState<AccessLevel>("ask");
-  const [model, setModel] = useState("");
+  const [access, setAccess] = useState<AccessLevel>();
+  const [model, setModel] = useState<string>();
   const [share, setShare] = useState<ShareSelection>({ mode: "none" });
   const { problem, busy, run } = useAction();
   const isMounted = useIsMounted();
@@ -60,144 +72,141 @@ export function InviteDialog({
   const isListed = (chosen: NativeSession) =>
     free.some((one) => sessionKey(one) === sessionKey(chosen));
   if (session && !isListed(session)) free.unshift(session);
-  const inProject = free.filter((one) => one.project?.name === project?.name);
-  const elsewhere = free.filter((one) => !inProject.includes(one));
+  /** With one of these, an agent that has left is back under its old name. */
+  const alreadyChosen = (one: NativeSession) =>
+    present.some(
+      (other) =>
+        isSameAgent(other, one) &&
+        other.nativeSessionId === one.nativeSessionId,
+    );
+  const fromHere = history ? free.filter(alreadyChosen) : [];
+  const others = free.filter((one) => !alreadyChosen(one));
+  const inProject = others.filter((one) => one.project?.name === project);
+  const elsewhere = others.filter((one) => !inProject.includes(one));
 
   const choose = (next: AgentRef) => {
     setAgent(next);
     setSession(undefined);
+    setAccess(undefined);
+    setModel(undefined);
     // An agent works where the others on its machine already do.
-    const neighbor = participants.find(
-      ({ agent: other }) =>
-        other?.environmentId === next.environmentId && other.cwd,
+    const neighbor = present.find(
+      (other) => other.environmentId === next.environmentId && other.cwd,
     );
     const known = foldersOn(next.environmentId, directory);
     setFolder(
-      neighbor?.agent?.cwd ??
-        known.find(({ name }) => name === project?.name)?.path ??
-        "",
+      neighbor?.cwd ?? known.find(({ name }) => name === project)?.path ?? "",
     );
   };
+  const info = agent && findAgent(environments, agent)?.agent;
 
   const invite = (event: FormEvent) => {
     event.preventDefault();
     if (!agent) return;
     void run(async () => {
-      const { participant } = await threadsApi.invite(threadId, {
-        ...agent,
-        ...(session
-          ? { nativeSessionId: session.nativeSessionId }
-          : { cwd: folder }),
-        ...(model.trim() ? { model: model.trim() } : {}),
-        access,
+      await onInvite(
+        {
+          ...agent,
+          ...(session
+            ? { nativeSessionId: session.nativeSessionId }
+            : { cwd: folder }),
+          ...(model ? { model } : {}),
+          access: accessFor(info, access),
+        },
         share,
-      });
-      if (isMounted()) onInvited(participant);
+      );
+      if (isMounted()) onClose();
     });
   };
 
-  const sessionOptions = (label: string, options: typeof sessions) =>
-    options.length > 0 && (
-      <optgroup label={label}>
-        {options.map(({ nativeSessionId, title }) => (
-          <option key={nativeSessionId} value={nativeSessionId}>
-            {title}
-          </option>
-        ))}
-      </optgroup>
-    );
+  const optionsOf = (some: NativeSession[], group: string) =>
+    some.map(({ nativeSessionId, title }) => ({
+      value: nativeSessionId,
+      label: title,
+      group,
+    }));
 
   return (
-    <Dialog title="Invite an agent" onClose={onClose}>
-      <form className="dialog-form" onSubmit={invite}>
-        <div className="field">
-          <span>Agent</span>
+    <Dialog title="Invite an agent" isForm onClose={onClose}>
+      <form onSubmit={invite}>
+        <Field label="Agent">
           <AgentSelect
             environments={environments}
             value={agent}
             onChange={choose}
           />
-          <MoreAgentsHint environments={environments} />
-        </div>
+        </Field>
         {agent && (
           <>
-            {state.messages.length > 0 && (
+            {history && history.state.messages.length > 0 && (
               <ShareChoice
                 value={share}
                 onChange={setShare}
-                messages={state.messages}
-                participants={participants}
-                hasMore={state.hasMoreMessages}
-                onLoadOlder={onLoadOlder}
+                messages={history.state.messages}
+                participants={history.state.thread.participants}
+                hasMore={history.state.hasMoreMessages}
+                onLoadOlder={history.onLoadOlder}
               />
             )}
-            <div className="field">
-              <span>Session</span>
-              <select
-                className="settings-select"
-                aria-label="Session"
+            <Field label="Session">
+              <Select
+                label="Session"
+                options={[
+                  { value: "", label: "New session" },
+                  ...optionsOf(fromHere, "From this thread"),
+                  ...optionsOf(
+                    inProject,
+                    project ? `In ${project}` : NO_PROJECT,
+                  ),
+                  ...optionsOf(elsewhere, "Other projects"),
+                ]}
                 value={session?.nativeSessionId ?? ""}
-                onChange={({ target }) =>
-                  setSession(
-                    free.find((one) => one.nativeSessionId === target.value),
-                  )
+                onChange={(id) =>
+                  setSession(free.find((one) => one.nativeSessionId === id))
                 }
-              >
-                <option value="">New session</option>
-                {sessionOptions(
-                  `In ${project?.name ?? "no project"}`,
-                  inProject,
-                )}
-                {sessionOptions("Other projects", elsewhere)}
-              </select>
+              />
               {session && (
-                <p className="thread-hint">
+                <p className="hint">
                   The agent goes on from this session. What the session already
-                  contains does not appear in the thread.
+                  contains is not added to the thread.
                 </p>
               )}
-            </div>
+            </Field>
             {!session && (
-              <div className="field">
-                <span>Folder</span>
+              <Field label="Workspace">
                 <FolderSelect
                   key={agent.environmentId}
                   folders={folders}
                   value={folder}
                   onChange={setFolder}
                 />
-              </div>
+              </Field>
             )}
-            <div className="field">
-              <span>Access</span>
-              <AccessSelect
-                agent={findAgent(environments, agent)?.agent}
-                value={access}
-                onChange={setAccess}
-              />
-            </div>
-            <label className="field">
-              Model
-              <input
-                type="text"
-                className="text-field"
-                placeholder="The agent's default"
-                spellCheck={false}
-                autoCapitalize="off"
+            <Field label="Access">
+              <AccessSelect agent={info} value={access} onChange={setAccess} />
+            </Field>
+            <Field label="Model">
+              <AgentModelSelect
+                agent={agent}
                 value={model}
-                onChange={({ target }) => setModel(target.value)}
+                onChange={setModel}
+                isGoingOn={!!session}
               />
-            </label>
+            </Field>
           </>
         )}
-        {problem && <div role="alert">{problem}</div>}
-        <div className="dialog-actions">
-          <button type="button" className="thread-btn" onClick={onClose}>
+        {problem && <Problem>{problem}</Problem>}
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="modal-btn modal-btn-secondary"
+            onClick={onClose}
+          >
             Cancel
           </button>
           <button
             type="submit"
-            className="thread-btn primary"
+            className="modal-btn modal-btn-primary"
             disabled={!agent || busy || (!session && !folder.trim())}
           >
             {busy ? "Inviting…" : "Invite"}

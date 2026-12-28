@@ -10,7 +10,7 @@ import type {
   SessionPage,
   SessionQuery,
 } from "../adapters/types.js";
-import type { AgentCapabilities } from "../contract/index.js";
+import type { AgentCapabilities, AgentModels } from "../contract/index.js";
 import type { EnvironmentLink } from "./environment-link.js";
 import type { OfferedAgent } from "./link-protocol.js";
 
@@ -45,6 +45,12 @@ export class RemoteAdapter implements AgentAdapter {
 
   status(): Promise<AdapterStatus> {
     return this.link.call(this.id, "status", {});
+  }
+
+  models(): Promise<AgentModels> {
+    // An unknown call would make an older host close the connection.
+    if (this.agent.legacy) return Promise.resolve({ models: [] });
+    return this.link.call(this.id, "models", {});
   }
 
   listSessions(query: SessionQuery): Promise<SessionPage> {

@@ -86,7 +86,7 @@ export async function listSessions(
 }
 
 /** Reads pages until `limit` entries fit. `more` tells that there are others. */
-async function collect<T>(
+export async function collect<T>(
   codex: CodexConnection,
   method: string,
   params: object,
@@ -203,6 +203,30 @@ function isRunning(turn: Turn, thread: Thread): boolean {
   );
 }
 
+/** A turn that another process works on looks as if it was broken off. */
+export const hasEnded = ({ status, completedAt }: Turn): boolean =>
+  status === "completed" ||
+  status === "failed" ||
+  (status === "interrupted" && completedAt !== null);
+
+/** The newest turn, and whether another process seems to work on it. */
+export async function newestTurn(
+  codex: CodexConnection,
+  threadId: string,
+): Promise<{ thread: Thread; turn?: Turn; isRunning: boolean }> {
+  const [{ thread }, { data }] = await Promise.all([
+    codex.request<{ thread: Thread }>("thread/read", { threadId }),
+    codex.request<Page<Turn>>("thread/turns/list", {
+      threadId,
+      itemsView: "summary",
+      limit: 1,
+    }),
+  ]);
+  const turn = data.at(0);
+  const isAtWork = turn !== undefined && isRunning(turn, thread);
+  return { thread, turn, isRunning: isAtWork };
+}
+
 function toTurn(turn: Turn, running: boolean): SessionTurn {
   return {
     id: turn.id,
@@ -231,13 +255,13 @@ async function withDetails(
 
 // ── One turn ──
 
-/** Looks through the whole session, newest turns first. */
+/** Searches the session newest first, optionally continuing after a first page. */
 export async function findTurn(
   codex: CodexConnection,
   threadId: string,
   isWanted: (turn: Turn) => boolean,
+  cursor: string | null = null,
 ): Promise<Turn | undefined> {
-  let cursor: string | null = null;
   do {
     const page: Page<Turn> = await codex.request("thread/turns/list", {
       threadId,
