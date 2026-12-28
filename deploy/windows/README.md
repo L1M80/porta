@@ -37,16 +37,18 @@ no authentication means anyone who learns the hostname can do the same.** Use bo
    `PORTA_CORS_ORIGINS` is the full `https://` origin used by the browser and WebSocket client.
    Do not use `PORTA_ALLOWED_HOSTS=*` for a public deployment.
 
-   Every request — page, `/api`, and WebSocket — is then rejected unless it carries the token.
+   The web app, API and chat WebSockets then require the token. The proxy can still
+   report minimal health information without a token.
    Sign in once by visiting `https://<your-host>/?access_token=<TOKEN>`; that sets an HttpOnly
    cookie for all later requests. The gate is **fail-closed**: enabled with no token = deny all.
    The managed runner pins these validated values into its process environment, so an inherited
    variable or a higher-priority Vite `.env.local`/mode file cannot disable the gate.
 
-2. **Cloudflare Access (strongly recommended, edge).** Put a Zero Trust *Self-hosted*
-   application in front of the hostname and an *Allow* policy scoped to your email. This blocks
-   unauthorized traffic at Cloudflare's edge so it never reaches your machine at all. Porta is
-   built for this — it forwards `CF-Access-Client-Id/Secret` service-token headers to the proxy.
+2. **Cloudflare Access (strongly recommended, edge).** Protect the public hostname
+   with a self-hosted application and an *Allow* policy scoped to your email.
+   Access checks requests to that hostname; it does not protect other routes to the
+   same server. This Windows setup points the tunnel at the web server, not the
+   [Pages Function](../../README.md#remote-access-with-cloudflare).
 
 ## The two halves
 
@@ -75,7 +77,8 @@ no authentication means anyone who learns the hostname can do the same.** Use bo
 
 ## Install
 
-Prerequisites: [Node.js](https://nodejs.org) (includes corepack) and
+Prerequisites: a current patch release of [Node.js](https://nodejs.org) 22 or 24
+with Corepack, and
 [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
 with a tunnel already created. Its `%USERPROFILE%\.cloudflared\config.yml` must route the same
 public hostname to Porta's web port:
