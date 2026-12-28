@@ -45,6 +45,9 @@ describe("web e2e", () => {
     expect(await page!.path()).toBe("/porta");
     expect(await page!.exists('button[title="Select workspace"]')).toBe(true);
     expect(await page!.bodyText()).toContain("New Chat");
+    expect(
+      await page!.evaluate(`getComputedStyle(document.querySelector(".app-layout")).display`),
+    ).toBe("flex");
   });
 
   it("creates a conversation and renders the mocked assistant reply", async () => {

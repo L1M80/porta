@@ -201,6 +201,17 @@ describe("vite build", () => {
 
   afterEach(() => rmSync(outDir, { recursive: true }));
 
+  it("ships the layout with the app, without a second request for its CSS", async () => {
+    await build({ ...COMMON, base: "/porta/", build: { outDir } });
+    const page = readFileSync(join(outDir, "index.html"), "utf8");
+    expect(page).not.toMatch(/href="[^"]+\.css"/);
+    const entry = page.match(/src="\/porta\/(assets\/[^"]+\.js)"/)?.[1];
+    expect(entry).toBeDefined();
+    const app = readFileSync(join(outDir, entry!), "utf8");
+    expect(app).toMatch(/\.app-layout\s*\{/);
+    expect(app).toMatch(/\.sidebar\s*\{/);
+  });
+
   it("makes a service worker that shows notifications, always in their newest version", async () => {
     await build({ ...COMMON, build: { outDir } });
     const file = readFileSync(join(outDir, "push-worker.js"));
