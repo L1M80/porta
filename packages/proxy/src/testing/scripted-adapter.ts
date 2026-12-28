@@ -27,6 +27,7 @@ import {
 import type {
   ActivityItem,
   AgentCapabilities,
+  AgentModels,
   ApprovalRequest,
   ApprovalResponse,
   Attachment,
@@ -58,6 +59,10 @@ export interface ScriptTools {
 /** Returns the final answer. Throwing fails the run. */
 export type AgentScript = (tools: ScriptTools) => Promise<string> | string;
 
+/** Porta only asks how much the agent wants to speak. */
+export const isBid = (prompt: string): boolean =>
+  prompt.includes('Reply only with "Confidence: "');
+
 interface StoredSession {
   id: string;
   title: string;
@@ -88,7 +93,10 @@ export class ScriptedAdapter implements AgentAdapter {
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
     searchContent: true,
-    accessLevels: true,
+    accessLevels: [
+      { level: "ask", name: "Careful", description: "Asks for everything" },
+      { level: "edit", name: "Writer", description: "Edits project files" },
+    ],
   };
 
   /** Every request to start a run, in order. */
@@ -104,7 +112,16 @@ export class ScriptedAdapter implements AgentAdapter {
   onStart: () => void = () => {};
   /** A new session is gone unless its first prompt gets through. */
   forgetsEmptySessions = false;
+  /** Its folders do not have to exist, unless a test says so. */
+  checkFolder: AgentAdapter["checkFolder"];
   currentStatus: AdapterStatus = { state: "ready", version: "1.0.0" };
+  currentModels: AgentModels = {
+    models: [
+      { id: "large", name: "Large", description: "For complex work" },
+      { id: "small", name: "Small" },
+    ],
+    usual: "small",
+  };
 
   private readonly live = new Map<
     string,
@@ -176,6 +193,10 @@ export class ScriptedAdapter implements AgentAdapter {
 
   async status(): Promise<AdapterStatus> {
     return this.currentStatus;
+  }
+
+  async models(): Promise<AgentModels> {
+    return this.currentModels;
   }
 
   async listSessions(query: SessionQuery): Promise<SessionPage> {

@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
+  Navigate,
   Routes,
   Route,
   useParams,
@@ -7,33 +8,41 @@ import {
   useLocation,
 } from "react-router-dom";
 import { Sidebar } from "./components/Sidebar";
+import { AddProjectDialog } from "./components/AddProjectDialog";
 import { ConversationPage } from "./components/ConversationPage";
-import { NewChatPage } from "./components/NewChatPage";
+import { NewChatPage, type NewChatChoice } from "./components/NewChatPage";
+import { PageHeader } from "./components/PageHeader";
 import { SearchModal } from "./components/SearchModal";
 import { SessionOpener } from "./components/SessionOpener";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ShareChatButton } from "./components/ShareChatButton";
 import { ThreadView } from "./components/thread/ThreadView";
 import { ConfirmDialog } from "./components/ui/Dialog";
+import { useAction } from "./hooks/useAction";
 import { addressStore } from "./hooks/useAddress";
 import { useAgentDirectory } from "./hooks/useAgentDirectory";
 import { useConversations } from "./hooks/useConversations";
 import { usePolling } from "./hooks/usePolling";
 import { useWorkspaces, slugFromUri } from "./hooks/useWorkspaces";
-import { draftStore, useDraftText } from "./hooks/useDraftText";
+import { draftStore, placeStore, useDraftText } from "./hooks/useDraftText";
 import { useImagePicker } from "./hooks/useImagePicker";
 import { useClientSettings } from "./hooks/useClientSettings";
 import { useModelChoice } from "./hooks/useModelChoice";
-import { useNewChatAgent } from "./hooks/useNewChatAgent";
 import { useNotificationClicks } from "./hooks/useNotificationClicks";
-import { api } from "./api/client";
+import { api, ContractMismatchError } from "./api/client";
 import {
   chatOutbox,
+  NEW_CHAT,
   threadOutbox,
   type StartedChat,
 } from "./api/outboxes";
-import { agentsApi, threadsApi } from "./api/threads";
+import { agentsApi, projectsApi, threadsApi } from "./api/threads";
 import { CONTRACT_VERSION } from "./contract";
+import {
+  localThreadPath,
+  newChatPath,
+  projectAt,
+} from "./transforms/projectFolders";
 import {
   findEntry,
   toSidebarEntries,
@@ -43,17 +52,18 @@ import {
   agentLabel,
   canAskOthers,
   findAgent,
-  isSameAgent,
+  hasOtherAgents,
   LOCAL_ANTIGRAVITY,
   sessionKey,
   whyUnavailable,
 } from "./utils/agents";
+import { isPhone } from "./utils/isPhone";
+import { retryPause } from "./utils/retry";
 import { threadUrl } from "./utils/threadUrl";
-import type { NativeSession, ThreadSummary } from "./contract";
+import type { FolderProject, NativeSession, ThreadSummary } from "./contract";
 import type { HealthResponse } from "./types";
 
 export default function App() {
-  useNotificationClicks();
   return (
     <Routes>
       <Route path="/" element={<ChatView />} />
@@ -64,31 +74,49 @@ export default function App() {
         path="/:projectSlug/session/:environmentId/:adapterId/:sessionId"
         element={<ChatView />}
       />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
 // ── Start page: goes on to the new-chat page of a project ──
 
-/** The first Antigravity workspace, else the project that was used last. */
+/**
+ * The first Antigravity workspace, else the project that was used last. Rejects
+ * when there is none, but not every question got an answer.
+ */
 async function findProject(): Promise<string | undefined> {
   const attempts = [
     async () => {
       const first = (await api.getWorkspaces()).workspaceInfos?.[0];
-      return first && slugFromUri(first.workspaceUri);
+      return first && newChatPath(slugFromUri(first.workspaceUri));
     },
-    async () =>
-      (await threadsApi.list()).threads.find(({ project }) => project)?.project
-        ?.name,
-    async () =>
-      (await agentsApi.sessions()).sessions.find(({ project }) => project)
-        ?.project?.name,
+    async () => {
+      const { threads, projects } = await threadsApi.list();
+      const recent = threads.find(({ project }) => project);
+      const folder = recent
+        ? projectAt(projects, localThreadPath(recent))
+        : projects?.[0];
+      if (folder) return newChatPath(folder.name, folder.id);
+      return recent?.project && newChatPath(recent.project.name);
+    },
+    async () => {
+      const { sessions } = await agentsApi.sessions();
+      const project = sessions.find((one) => one.project)?.project;
+      return project && newChatPath(project.name);
+    },
   ];
+  let failure: unknown;
   for (const attempt of attempts) {
-    // Without Antigravity or shared threads, one of them fails.
-    const project = await attempt().catch(() => undefined);
-    if (project) return project;
+    try {
+      const project = await attempt();
+      if (project) return project;
+    } catch (err) {
+      // Without Antigravity or shared threads, there is nothing to ask for.
+      if (!(err instanceof ContractMismatchError)) failure = err;
+    }
   }
+  if (failure) throw failure;
   return undefined;
 }
 
@@ -101,15 +129,25 @@ function useStartPage(projectSlug: string | undefined) {
   useEffect(() => {
     if (projectSlug) return;
     let hasLeft = false;
-    void findProject().then((project) => {
-      if (hasLeft) return;
-      // ChatView handles the empty state, so always go there.
-      navigate(`/${encodeURIComponent(project ?? "unknown")}`, {
-        replace: true,
-      });
-    });
+    let timer: ReturnType<typeof setTimeout>;
+    const look = async (failedBefore = 0) => {
+      try {
+        const project = await findProject();
+        if (hasLeft) return;
+        // ChatView handles the empty state, so always go there.
+        navigate(project ?? "/unknown", { replace: true });
+      } catch {
+        if (hasLeft) return;
+        timer = setTimeout(
+          () => void look(failedBefore + 1),
+          retryPause(failedBefore),
+        );
+      }
+    };
+    void look();
     return () => {
       hasLeft = true;
+      clearTimeout(timer);
     };
   }, [projectSlug, navigate]);
 }
@@ -131,20 +169,32 @@ function ChatView() {
     }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const isSettingsPage = location.pathname.endsWith("/settings");
+  const isSettingsPage = /^\/[^/]+\/settings\/?$/.test(location.pathname);
+  const folderId =
+    new URLSearchParams(location.search).get("folder") ?? undefined;
   const threadId = chatId?.startsWith("th_") ? chatId : null;
   /** The open conversation with Antigravity. */
   const activeId = threadId ? null : (chatId ?? null);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 480);
   const [isSearching, setSearching] = useState(false);
-  const { conversations, error, loading, refresh, optimisticRemove } = useConversations(15_000);
-  const { data: health, error: healthError } = usePolling<HealthResponse>(api.health, 30_000);
+  const [addingProject, setAddingProject] = useState(false);
+  const [removingProject, setRemovingProject] = useState<FolderProject>();
+  const [movingDraft, setMovingDraft] = useState<FolderProject>();
+  const { conversations, error, loading, refresh, optimisticRemove } =
+    useConversations(15_000);
+  const { data: health, error: healthError } = usePolling<HealthResponse>(
+    api.health,
+    30_000,
+  );
+
+  const connected = !!health && health.languageServers.length > 0;
 
   // ── Hooks ──
   useStartPage(projectSlug);
   const { workspaces, currentWorkspaceUri, isLoaded } = useWorkspaces(
     conversations,
     projectSlug,
+    connected,
   );
   /** A new chat would not belong to the project that is about to appear. */
   const isFindingProject =
@@ -153,13 +203,20 @@ function ChatView() {
   const { draftText, handleDraftChange } = useDraftText(activeId);
   const picker = useImagePicker(chatId ?? null);
   const { settings, updateSettings } = useClientSettings();
-  const connected = !!health && health.languageServers.length > 0;
-  const modelChoice = useModelChoice(settings, connected);
+  /** The server sends the notifications to phones. */
+  const browserNotificationsEnabled =
+    settings.browserNotificationsEnabled && !isPhone();
+  const modelChoice = useModelChoice(settings, connected, isSettingsPage);
 
   // ── Shared threads: only with a server that has them ──
   const hasThreads = health?.contractVersion === CONTRACT_VERSION;
   const directory = useAgentDirectory(hasThreads, workspaces);
-  const { environments, sessions, threads, refresh: refreshThreads } = directory;
+  const {
+    environments,
+    sessions,
+    threads,
+    refresh: refreshThreads,
+  } = directory;
   /** Without it, the server has no conversations to load. */
   const hasAntigravity =
     !hasThreads || !!findAgent(environments, LOCAL_ANTIGRAVITY);
@@ -182,11 +239,12 @@ function ChatView() {
     () => toSidebarEntries({ conversations, threads, sessions, nameOf }),
     [conversations, threads, sessions, nameOf],
   );
-  /** What is wrong with the whole list. What explains the most comes first. */
+  /** Porta can ask more than Antigravity, so it matters who does something. */
+  const hasOthers = hasOtherAgents(environments);
+  /** Why the list is empty. What explains the most comes first. */
   const problem =
     healthError ??
-    directory.problem ??
-    (hasAntigravity && entries.length === 0 ? error : null) ??
+    (hasAntigravity ? error : null) ??
     (nobodyRuns ? "No agent is running." : undefined);
   /** What is open, as the list has it: a chat can go on in a thread. */
   const listed = chatId
@@ -201,18 +259,67 @@ function ChatView() {
   const project = projectSlug === "unknown" ? undefined : projectSlug;
   /** An address can name the project that was open before. */
   const openProject = listed ? listed.project : project;
-  const projectUrl = `/${encodeURIComponent(projectSlug ?? "unknown")}`;
-  /** The start page looks for a project when there is none yet. */
-  const newChatUrl = projectUrl === "/unknown" ? "/" : projectUrl;
-  /** Each one begins on a page of its own. */
+  const projectUrl = newChatPath(projectSlug ?? "unknown");
+  const listedFolder = projectAt(directory.projects, listed?.localPath);
+  const currentFolderId = listedFolder?.id ?? folderId;
+  const currentName = listedFolder?.name ?? projectSlug ?? "unknown";
+  /** The start page stays until it knows a project. */
+  const newChatUrl = projectSlug
+    ? newChatPath(currentName, currentFolderId)
+    : "/";
+  /** Each new chat begins on a page of its own. */
   const [newChatCount, setNewChatCount] = useState(0);
+  const [newChatChoice, setNewChatChoice] = useState<NewChatChoice>(
+    placeStore.get,
+  );
+  useEffect(() => {
+    if (!chatId && !sessionId && !isSettingsPage)
+      placeStore.set(newChatChoice, !!draftText.trim());
+  }, [chatId, sessionId, isSettingsPage, draftText, newChatChoice]);
   const goTo = (url: string) => {
     navigate(url);
     if (isMobile()) setSidebarOpen(false);
   };
+  const hasNewDraft = () => !!draftStore.get(NEW_CHAT) || picker.hasForNewChat;
+  const draftFolder =
+    newChatChoice.folder?.on === "local"
+      ? projectAt(directory.projects, newChatChoice.folder.path)
+      : undefined;
   const handleNew = () => {
     setNewChatCount((count) => count + 1);
+    // What is being written stays with those that it is for.
+    if (!hasNewDraft()) {
+      setNewChatChoice({});
+      if (
+        folderId &&
+        directory.projects &&
+        !directory.projects.some((one) => one.id === folderId)
+      )
+        return goTo("/");
+    } else if (draftFolder || (currentFolderId && newChatChoice.folder)) {
+      return goTo(
+        newChatPath(
+          draftFolder?.name ?? newChatChoice.folder?.project ?? "unknown",
+          draftFolder?.id,
+        ),
+      );
+    }
     goTo(newChatUrl);
+  };
+  const startIn = (folder: FolderProject) => {
+    setNewChatCount((count) => count + 1);
+    // A moved draft may leave this page again before the next keystroke.
+    // Keep the destination, not the previous agent or its permissions.
+    setNewChatChoice({
+      folder: { path: folder.path, on: "local", project: folder.name },
+    });
+    goTo(newChatPath(folder.name, folder.id));
+  };
+  const openProjectFolder = (folder: FolderProject) => {
+    if (!hasNewDraft()) startIn(folder);
+    else if (draftFolder?.id === folder.id)
+      goTo(newChatPath(folder.name, folder.id));
+    else setMovingDraft(folder);
   };
 
   const chatUrl = (id: string): string => {
@@ -246,16 +353,42 @@ function ChatView() {
     handleDraftChange("");
     picker.moveTo(id);
   };
-  const handleStarted = ({ id, url }: StartedChat, text?: string) => {
+  const handleStarted = (
+    { id, url }: StartedChat,
+    text?: string,
+    isForNext?: boolean,
+  ) => {
     refresh();
     refreshThreads();
-    if (text === undefined) return;
-    moveDraft(id, text);
+    if (text === undefined) {
+      // The sender left while the chat started. Do not navigate back or
+      // overwrite a choice they have since made for a different chat.
+      if (!isForNext && !draftStore.get(NEW_CHAT))
+        setNewChatChoice((current) =>
+          current === newChatChoice ? {} : current,
+        );
+      return;
+    }
+    if (!isForNext) {
+      moveDraft(id, text);
+      setNewChatChoice({});
+    }
     navigate(url, { replace: true });
   };
 
   // ── Delete ──
+  const { problem: deleteProblem, run: act } = useAction();
+  /** A thread that is about to be deleted. */
   const [deleting, setDeleting] = useState<Deletable>();
+  // Nothing may cover the page that opens.
+  useNotificationClicks(() => {
+    if (isMobile()) setSidebarOpen(false);
+    setSearching(false);
+    setDeleting(undefined);
+    setAddingProject(false);
+    setRemovingProject(undefined);
+    setMovingDraft(undefined);
+  });
   const handleDeleted = (id: string) => {
     draftStore.delete(id);
     addressStore.delete(id);
@@ -275,22 +408,16 @@ function ChatView() {
     handleDeleted(id);
   };
 
+  const handleDelete = (entry: SidebarEntry) => {
+    if (entry.kind === "thread") setDeleting(entry);
+    else void act(() => deleteForGood(entry));
+  };
+
   // The invitation opens once, not again after a reload or on the way back.
   const startsWithInvite = location.state?.invite === true;
   useEffect(() => {
     if (startsWithInvite) navigate(location.pathname, { replace: true });
   }, [startsWithInvite, navigate, location.pathname]);
-
-  // ── Agent for a new chat ──
-  const [newChatAgent, setNewChatAgent] = useNewChatAgent({
-    environments,
-    // It counts until the server says that it has no such agent.
-    chosen: !health || hasThreads ? settings.newChatAgent : undefined,
-    isWriting: chatId
-      ? undefined
-      : draftText !== "" || picker.images.length > 0,
-    onChoose: (agent) => updateSettings({ newChatAgent: agent }),
-  });
 
   // ── Mobile Swipe Gestures ──
   const touchStartX = useRef(0);
@@ -330,25 +457,26 @@ function ChatView() {
 
   /** The way to the other agents. */
   const headerButton = (conversationId: string) => {
-    const summary = conversations.find(({ id }) => id === conversationId)?.summary;
+    const summary = conversations.find(
+      ({ id }) => id === conversationId,
+    )?.summary;
     if (listed?.kind === "thread") {
       return (
         <button
           type="button"
-          className="btn small"
+          className="main-header-btn"
           onClick={() => navigate(urlOf(listed))}
         >
           Open thread
         </button>
       );
     }
-    if (!hasThreads || !summary) return null;
+    if (!hasOthers || !summary) return null;
     return (
       <ShareChatButton
         conversationId={conversationId}
         model={modelChoice.modelName}
         isRunning={summary.status === "CASCADE_RUN_STATUS_RUNNING"}
-        environments={environments}
         onShared={(thread) => {
           refreshThreads();
           moveDraft(thread.id, draftText);
@@ -361,14 +489,20 @@ function ChatView() {
   const page = () => {
     if (isSettingsPage) {
       return (
-        <SettingsPanel
-          settings={settings}
-          onUpdate={updateSettings}
-          models={modelChoice.list}
-          onMenuToggle={onMenuToggle}
-          onBack={() => navigate(newChatUrl)}
-          hasMachines={hasThreads}
-        />
+        <>
+          <PageHeader
+            title="New Chat"
+            project={projectSlug}
+            onMenuToggle={onMenuToggle}
+          />
+          <SettingsPanel
+            settings={settings}
+            onUpdate={updateSettings}
+            models={modelChoice.list}
+            onBack={() => navigate(newChatUrl)}
+            hasMachines={hasOthers || environments.length > 1}
+          />
+        </>
       );
     }
     if (threadId) {
@@ -378,6 +512,7 @@ function ChatView() {
           threadId={threadId}
           project={openProject}
           directory={directory}
+          browserNotificationsEnabled={browserNotificationsEnabled}
           picker={picker}
           startsWithInvite={startsWithInvite}
           onMenuToggle={onMenuToggle}
@@ -411,7 +546,10 @@ function ChatView() {
           conversationId={activeId}
           summary={conversations.find(({ id }) => id === activeId)?.summary}
           project={openProject}
+          isConnected={connected}
           unavailable={antigravityProblem}
+          hasOthers={hasOthers}
+          browserNotificationsEnabled={browserNotificationsEnabled}
           {...composer}
           onMenuToggle={onMenuToggle}
           onChanged={refresh}
@@ -423,17 +561,14 @@ function ChatView() {
     return (
       <NewChatPage
         key={newChatCount}
-        agent={newChatAgent}
-        onAgentChange={setNewChatAgent}
-        unavailable={
-          isSameAgent(newChatAgent, LOCAL_ANTIGRAVITY)
-            ? antigravityProblem
-            : whyUnavailable(environments, newChatAgent)
-        }
-        project={project}
-        onProjectChange={(name) =>
-          navigate(`/${encodeURIComponent(name)}`, { replace: true })
-        }
+        choice={newChatChoice}
+        onChoose={setNewChatChoice}
+        isConnected={connected}
+        problem={healthError ?? undefined}
+        antigravityProblem={antigravityProblem}
+        projectSlug={projectSlug}
+        folderId={folderId}
+        onProjectChange={(name, id) => navigate(newChatPath(name, id))}
         isFindingProject={isFindingProject}
         directory={directory}
         {...composer}
@@ -451,14 +586,24 @@ function ChatView() {
     >
       <Sidebar
         entries={entries}
+        projects={
+          directory.projects && {
+            folders: directory.projects,
+            add: () => setAddingProject(true),
+            open: openProjectFolder,
+            remove: setRemovingProject,
+          }
+        }
         activeId={chatId ?? null}
         onOpen={openEntry}
         onNew={handleNew}
         onSearch={() => setSearching(true)}
-        onDelete={setDeleting}
-        onSettings={() => goTo(`${projectUrl}/settings`)}
+        onDelete={handleDelete}
+        onSettings={() => goTo(newChatPath(currentName, currentFolderId, true))}
         problem={problem}
-        missing={directory.missing}
+        notes={[deleteProblem, directory.problem, ...directory.missing]}
+        showsAgents={hasOthers}
+        connected={connected}
         loading={loading}
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen((v) => !v)}
@@ -471,10 +616,46 @@ function ChatView() {
         />
       )}
       <main className="main-panel">{page()}</main>
+      {addingProject && (
+        <AddProjectDialog
+          onClose={() => setAddingProject(false)}
+          onAdded={(folder) => {
+            setAddingProject(false);
+            refreshThreads();
+            openProjectFolder(folder);
+          }}
+        />
+      )}
+      {movingDraft && (
+        <ConfirmDialog
+          question="Move your new chat draft?"
+          action="Move draft"
+          onConfirm={async () => startIn(movingDraft)}
+          onClose={() => setMovingDraft(undefined)}
+        >
+          Keep the text and attachments in {movingDraft.path}, and start with
+          the default agent and permissions.
+        </ConfirmDialog>
+      )}
+      {removingProject && (
+        <ConfirmDialog
+          question={`Remove “${removingProject.name}” from projects?`}
+          action="Remove project"
+          onConfirm={async () => {
+            await projectsApi.remove(removingProject.id);
+            refreshThreads();
+          }}
+          onClose={() => setRemovingProject(undefined)}
+        >
+          The folder {removingProject.path} and all chats stay where they are.
+          Existing chats will still appear in the sidebar.
+        </ConfirmDialog>
+      )}
       {isSearching && (
         <SearchModal
           entries={entries}
           nameOf={nameOf}
+          showsAgents={hasOthers}
           onOpen={openEntry}
           onClose={() => setSearching(false)}
         />
@@ -486,9 +667,7 @@ function ChatView() {
           onConfirm={() => deleteForGood(deleting)}
           onClose={() => setDeleting(undefined)}
         >
-          {deleting.kind === "thread"
-            ? "The agents keep their own sessions."
-            : "It will be gone in Antigravity, too."}
+          The agents keep their own sessions.
         </ConfirmDialog>
       )}
     </div>

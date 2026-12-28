@@ -19,19 +19,24 @@ const change: FileChangeItem = {
 };
 
 describe("FileChangeCard", () => {
-  it("shows the file, the description and the size of the change", () => {
+  it("shows the size of the change, the file and what it is for", () => {
     render(<FileChangeCard item={change} />);
 
-    expect(screen.getByRole("button")).toHaveTextContent(
-      "main.ts +2 −1 Rename the helper",
-    );
+    const parts = screen.getByRole("button").children;
+    expect([...parts].map(({ textContent }) => textContent)).toEqual([
+      "",
+      "+2-1",
+      "main.ts",
+      "Rename the helper",
+      "▾",
+    ]);
   });
 
   it("opens the diff under the full path", async () => {
     const { container } = render(<FileChangeCard item={change} />);
     expect(screen.queryByText("renamed();")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button"));
+    await userEvent.click(screen.getByTitle("Toggle diff"));
 
     expect(screen.getByText("/work/porta/src/main.ts")).toBeInTheDocument();
     expect(
@@ -48,22 +53,19 @@ describe("FileChangeCard", () => {
     ]);
   });
 
-  it("does not count lines that it does not know", async () => {
+  it("has nothing to open without a diff", () => {
     render(<FileChangeCard item={{ ...change, diff: undefined }} />);
-    expect(screen.queryByText("+0")).not.toBeInTheDocument();
 
-    // Two files can have the same name.
-    await userEvent.click(screen.getByRole("button"));
-    expect(screen.getByText("/work/porta/src/main.ts")).toBeInTheDocument();
+    expect(screen.getByText("+0")).toBeInTheDocument();
+    expect(screen.queryByTitle(/Toggle/)).not.toBeInTheDocument();
+    expect(screen.queryByText("▾")).not.toBeInTheDocument();
   });
 
-  it("has nothing to open when there is no more to see", () => {
-    render(
-      <FileChangeCard item={{ kind: "file_change", description: "Move" }} />,
-    );
+  it("says when the change was not made", () => {
+    render(<FileChangeCard item={{ ...change, status: "failed" }} />);
 
-    expect(screen.getByText("Move")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const card = screen.getByText("Failed").closest(".step-card");
+    expect(card).toHaveClass("cmd-fail");
   });
 
   it.each([

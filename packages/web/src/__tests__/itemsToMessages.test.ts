@@ -76,27 +76,30 @@ describe("itemsToMessages", () => {
   describe("agent messages", () => {
     const reasoning = { reasoning: "Let me think", reasoningDuration: "2.5s" };
 
-    it("shows the thoughts above the text", () => {
-      const item: TranscriptItem = {
-        ...reasoning,
-        kind: "agent_message",
-        text: "Done.",
-      };
+    const thoughts = { text: "Let me think", duration: "2.5s", isPlan: false };
 
-      expect(toMessages(item)).toEqual([
-        { role: "system", stepIndex: 0, item },
-        { role: "assistant", stepIndex: 0, content: "Done." },
-      ]);
-    });
+    it.each(["Done.", ""])(
+      "has the thoughts that led to the text %j",
+      (text) => {
+        expect(
+          toMessages({ ...reasoning, kind: "agent_message", text }),
+        ).toEqual([
+          { role: "assistant", stepIndex: 0, content: text, thoughts },
+        ]);
+      },
+    );
 
-    it("shows thoughts that have led to no text yet", () => {
+    it("tells whether they are a plan", () => {
       const item: TranscriptItem = {
         ...reasoning,
         kind: "agent_message",
         text: "",
+        plan: "Let me think",
       };
 
-      expect(toMessages(item).map(itemOf)).toEqual([item]);
+      expect(toMessages(item)).toMatchObject([
+        { thoughts: { ...thoughts, isPlan: true } },
+      ]);
     });
 
     it("leaves out a message without text and thoughts", () => {
@@ -253,19 +256,6 @@ describe("itemsToMessages", () => {
     );
 
     expect(messages.map(({ stepIndex }) => stepIndex)).toEqual([150, 152, 153]);
-  });
-
-  it("passes on when something was said or done", () => {
-    const createdAt = "2026-01-01T10:00:00.000Z";
-    const messages = toMessages(
-      { ...user("q1"), createdAt },
-      { ...read("a.ts"), createdAt },
-      { ...agent("a1"), createdAt },
-    );
-
-    expect(messages.map((entry) => entry.createdAt)).toEqual(
-      Array(3).fill(createdAt),
-    );
   });
 
   it("ignores kinds it does not know", () => {

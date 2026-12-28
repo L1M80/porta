@@ -10,9 +10,10 @@ import type {
 import { useAction } from "../../hooks/useAction";
 import { isHeldUp, STOPPING } from "../../transforms/agentState";
 import { ApprovalCard } from "../ApprovalCard";
-import { AtWork } from "../AtWork";
-import { Bubble } from "../Message";
-import { Outcome } from "../Outcome";
+import { Bubble, Turn, TurnHeader } from "../Message";
+import { InfoCard } from "../StepCard";
+import { Typing } from "../ui/Busy";
+import { CopyButton } from "../ui/CopyButton";
 import { Problem } from "../ui/Problem";
 import { ActivityList } from "./ActivityList";
 
@@ -33,6 +34,8 @@ interface Props {
   draft?: string;
   /** Address of the page where the human is alone with the agent. */
   ownChat?: string;
+  /** More than one agent has taken part, so it matters who works. */
+  isShared: boolean;
   /** Others work as well, and the button below the messages stops them all. */
   isOneOfMany: boolean;
 }
@@ -48,6 +51,7 @@ export function LiveRun({
   approvals,
   draft = "",
   ownChat,
+  isShared,
   isOneOfMany,
 }: Props) {
   /** From this step on, all stay where the reader has found them. */
@@ -67,44 +71,46 @@ export function LiveRun({
 
   // It can have been stopped on another device.
   const isStopping = stopping || (!!run.stopRequestedAt && !problem);
+  const stateNow = isStopping ? STOPPING : state;
   const stop = async () => {
     setStopping(true);
     setStopping(await act(() => threadsApi.cancelRun(threadId, run.id)));
   };
 
   return (
-    <AtWork
-      name={participant.name}
-      adapterId={participant.agent?.adapterId}
-      state={isStopping ? STOPPING : state}
-      notes={
-        <>
-          {run.automatic && <span>automatic turn</span>}
+    <Turn aria-label={`${participant.name}: ${stateNow}`}>
+      {isShared && (
+        <TurnHeader
+          name={participant.name}
+          adapterId={participant.agent?.adapterId}
+          state={stateNow}
+          notes={[run.automatic && "automatic turn"]}
+        >
           {isOneOfMany && !isStopping && (
             <button
               type="button"
-              className="btn small stop-btn"
+              className="main-header-btn"
               onClick={() => void stop()}
             >
               Stop
             </button>
           )}
-        </>
-      }
-    >
+        </TurnHeader>
+      )}
       {problem && <Problem>{problem}</Problem>}
       {run.hint && (
-        <Outcome
-          text={run.hint}
+        <InfoCard
           actions={
             isHeldUp(run) &&
             ownChat && (
-              <Link className="btn small" to={ownChat}>
+              <Link className="main-header-btn" to={ownChat}>
                 Open its own chat
               </Link>
             )
           }
-        />
+        >
+          {run.hint}
+        </InfoCard>
       )}
       {hidden > 0 && (
         <button
@@ -116,25 +122,34 @@ export function LiveRun({
         </button>
       )}
       {/* Whoever opens a step wants to read it. */}
-      <div className="steps" onClick={() => setFirstShown(hidden)}>
+      <div
+        style={{ display: "contents" }}
+        onClick={() => setFirstShown(hidden)}
+      >
         <ActivityList
           activity={steps.slice(hidden)}
           approvals={[]}
           machine={machine}
         />
       </div>
-      {draft && <Bubble text={draft} machine={machine} />}
+      {draft && (
+        <Bubble
+          text={draft}
+          machine={machine}
+          actions={<CopyButton text={draft} />}
+        />
+      )}
       {pending.map(({ id, request }) => (
         <ApprovalCard
           key={id}
           request={request}
           status="waiting"
-          machine={machine}
           onRespond={async (response) => {
             await threadsApi.respond(threadId, id, response);
           }}
         />
       ))}
-    </AtWork>
+      {pending.length === 0 && <Typing />}
+    </Turn>
   );
 }

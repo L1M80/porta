@@ -6,8 +6,6 @@ export interface Address {
   reply?: MessageReply;
   /** Undefined while the suggestion is good enough. */
   chosen?: string[];
-  /** The agent that has joined since the last message. */
-  invited?: string;
 }
 
 const keyOf = (threadId: string) => `porta:draft-address:${threadId}`;
@@ -45,8 +43,11 @@ export const addressStore = {
  */
 export function useAddress(
   threadId: string,
+  hasMessage: boolean,
 ): [Address, (changes: Partial<Address>) => void] {
-  const [address, setAddress] = useState(() => addressStore.get(threadId));
+  const [address, setAddress] = useState(() =>
+    hasMessage ? addressStore.get(threadId) : {},
+  );
   useEffect(() => addressStore.set(threadId, address), [threadId, address]);
   const change = useCallback(
     (changes: Partial<Address>) =>

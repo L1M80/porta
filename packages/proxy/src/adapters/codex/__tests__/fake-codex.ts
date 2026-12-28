@@ -133,6 +133,11 @@ export class FakeCodex {
     };
   }
 
+  /** The user's settings, as far as Codex tells them. */
+  configure(settings: { model?: string }): void {
+    writeFileSync(join(this.folder, "config.json"), JSON.stringify(settings));
+  }
+
   /** Makes it an older version, which lacks the methods that begin like this. */
   forget(...methods: string[]): void {
     writeFileSync(join(this.folder, "unknown.json"), JSON.stringify(methods));

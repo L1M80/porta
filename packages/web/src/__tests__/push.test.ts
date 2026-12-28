@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keepSubscribed } from "../api/push";
+import { keepSubscribed, stopPush } from "../api/push";
 import { FakePush, KEYS, REFUSED } from "../test/push";
 
 vi.mock("../basePath", () => ({ PORTA_BASE_PATH: "/porta/" }));
@@ -23,6 +23,14 @@ describe("when the page starts", () => {
     push.remove();
     await keepSubscribed();
     expect(push.log).toEqual([]);
+  });
+
+  it("cleans up an old desktop subscription without registering again", async () => {
+    push.subscribeFor(KEYS[0]);
+    await stopPush();
+    await stopPush();
+    expect(push.subscription).toBeFalsy();
+    expect(push.log).toEqual(["unsubscribe", "/api/push/unsubscribe"]);
   });
 
   it("tells the server about this browser again", async () => {
@@ -50,7 +58,10 @@ describe("when the page starts", () => {
       "subscribe",
       "/api/push/subscribe",
     ]);
-    expect(push.told?.endpoint).toBe(push.subscription!.endpoint);
+    expect(push.told).toMatchObject({
+      endpoint: push.subscription!.endpoint,
+      isNew: true,
+    });
   });
 
   it("subscribes again when the push service has dropped the old one", async () => {
@@ -80,7 +91,7 @@ describe("when the page starts", () => {
       {
         title: "Notifications are off",
         body: expect.stringMatching(reason),
-        tag: "porta:on",
+        tag: "porta:off",
         icon: "/porta/icons/icon-192.png",
         data: { url: "http://localhost:3000/porta/unknown/settings" },
       },

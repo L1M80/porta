@@ -63,6 +63,12 @@ const settings = (
 });
 /** What clients answered to the requests of Codex. */
 const answers = () => codex.sent().filter(({ method }) => !method);
+/** How far each step is, and when Codex asks. */
+const stepsOf = ({ events }: RunRecorder) =>
+  events.flatMap((event) => {
+    if (event.type === "approval") return ["asks"];
+    return event.type === "activity" ? (event.item.status ?? []) : [];
+  });
 
 /** Turns that were made later, in another client. */
 const laterTurns = (count: number) =>
@@ -156,8 +162,29 @@ describe("a session of the user", () => {
   });
 });
 
+it("lists its models as it shows them, and the one that the user has set", async () => {
+  const adapter = codex.adapter();
+  expect(await adapter.models()).toEqual({
+    models: [
+      {
+        id: "gpt-6.3-astra",
+        name: "GPT-6.3-Astra",
+        description: "Our most capable and intuitive model.",
+      },
+      {
+        id: "gpt-6.2-sol",
+        name: "GPT-6.2-Sol",
+        description: "Fast, go-to model for everyday work.",
+      },
+    ],
+    usual: "gpt-6.3-astra",
+  });
+  codex.configure({ model: "gpt-6.2-sol" });
+  expect((await adapter.models()).usual).toBe("gpt-6.2-sol");
+});
+
 describe("access", () => {
-  it("lets only the human approve, whatever the user's own settings are", async () => {
+  it("lets only the human approve unless they choose otherwise, whatever the user's own settings are", async () => {
     const adapter = codex.adapter();
     const { sessionId } = await codex.complete(adapter, reply("One."));
     await codex.complete(adapter, reply("Two."), {
@@ -194,6 +221,47 @@ describe("access", () => {
       type: "workspaceWrite",
       networkAccess: false,
     });
+  });
+
+  it.each([
+    [
+      "auto",
+      {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "auto_review",
+        sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+      },
+    ],
+    [
+      "full",
+      {
+        approvalPolicy: "never",
+        approvalsReviewer: "user",
+        sandboxPolicy: { type: "dangerFullAccess" },
+      },
+    ],
+    // Codex has no such level, so it is careful.
+    [
+      "plan",
+      {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      },
+    ],
+  ] as const)("knows the level %s", async (access, rules) => {
+    await codex.complete(codex.adapter(), reply("Done."), { access });
+    expect(codex.sent("turn/start")[0].params).toMatchObject(rules);
+  });
+
+  it("is called what Codex itself calls it", () => {
+    const { accessLevels } = codex.adapter().capabilities;
+    expect(accessLevels.map(({ level, name }) => [level, name])).toEqual([
+      ["edit", "Ask for approval"],
+      ["auto", "Approve for me"],
+      ["full", "Full access"],
+      ["ask", "Read Only"],
+    ]);
   });
 
   const readOnly = { type: "readOnly", networkAccess: false };
@@ -287,6 +355,14 @@ describe("a turn", () => {
     ]);
   });
 
+  it("does not go on writing once a comment is done", async () => {
+    const comment = { say: "I run the tests first.", phase: "commentary" };
+    codex.next(script(comment, { hang: true }));
+    const { recorder } = start(codex.adapter(), codex);
+    await recorder.until(() => recorder.of("activity")[0]);
+    expect(recorder.draft()).toBe("");
+  });
+
   it("keeps an unfinished comment, but not as the answer", async () => {
     codex.next(
       script({ write: "I look at", phase: "commentary" }, { hang: true }),
@@ -323,7 +399,7 @@ describe("a turn", () => {
     expect(history?.turns[0].answer).toBe("All is well.");
   });
 
-  it("counts the tokens of all its requests, and of no earlier turn", async () => {
+  it("counts the tokens of all its requests, but of no earlier turn, and not what comes from the cache", async () => {
     const adapter = codex.adapter();
     const { sessionId } = await codex.complete(adapter, reply("One."));
     const { recorder } = await codex.complete(
@@ -341,7 +417,12 @@ describe("a turn", () => {
     ["a new session", undefined],
     [
       "a copy of the session",
-      { inputTokens: 7_000, outputTokens: 700, totalTokens: 7_700 },
+      {
+        inputTokens: 7_000,
+        cachedInputTokens: 6_000,
+        outputTokens: 700,
+        totalTokens: 7_700,
+      },
     ],
   ])(
     "counts the tokens of a subagent as well, in %s",
@@ -415,9 +496,17 @@ describe("a turn", () => {
     expect(codex.prompts()).toHaveLength(1);
   });
 
+  it("starts in the full path of the folder", async () => {
+    codex.next(reply("Done."));
+    const cwd = join(codex.cwd, "/");
+    await start(codex.adapter(), codex, { cwd }).recorder.result();
+    expect(codex.sent("thread/start")[0].params).toEqual({ cwd: codex.cwd });
+  });
+
   it("does not start in a folder that is not there", async () => {
     const adapter = codex.adapter();
     const cwd = join(codex.folder, "gone");
+    await expect(adapter.checkFolder(cwd)).rejects.toThrow(cwd);
     const { recorder } = start(adapter, codex, { cwd });
     expect((await recorder.result()).error?.message).toContain(cwd);
     expect(codex.started()).toEqual([]);
@@ -440,16 +529,19 @@ describe("a request of Codex", () => {
     const { run, recorder } = start(codex.adapter(), codex);
     const first = await recorder.approval();
     expect(first.options.map(({ label }) => label)).toEqual([
-      "Deny",
-      "Allow for this turn",
-      "Allow",
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
     ]);
-    await run.respond(first.id, { optionId: first.options[1].id });
+    await run.respond(first.id, { optionId: first.options[2].id });
 
     const second = await recorder.until(
       () => recorder.of("approval")[1]?.request,
     );
-    expect(second.options.map(({ label }) => label)).toEqual(["Deny", "Allow"]);
+    expect(second.options.map(({ label }) => label)).toEqual([
+      "Reject",
+      "Approve",
+    ]);
     await run.respond(second.id, { optionId: second.options[0].id });
 
     expect((await recorder.result()).text).toBe("I did not run it.");
@@ -459,15 +551,125 @@ describe("a request of Codex", () => {
     ]);
   });
 
-  it("names the files that would change", async () => {
+  const deletesNote = (server: string) => ({
+    type: "mcpToolCall",
+    server,
+    tool: "delete_note",
+    status: "completed",
+  });
+  const askToDeleteNote = {
+    item: deletesNote("notes"),
+    ask: {
+      method: "mcpServer/elicitation/request",
+      params: {
+        serverName: "notes",
+        mode: "form",
+        message: "Allow notes to run delete_note?",
+        _meta: { tool_name: "delete_note" },
+      },
+    },
+  };
+
+  it("keeps Auto for MCP calls in an otherwise manual session", async () => {
+    const adapter = codex.adapter();
+    const { sessionId } = await codex.complete(adapter, reply("First."));
+    codex.edit(sessionId, {
+      settings: {
+        ...settings({ type: "readOnly", networkAccess: false }),
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+      },
+    });
+    const read = {
+      ask: {
+        method: "mcpServer/elicitation/request",
+        params: {
+          serverName: "notes",
+          mode: "form",
+          message: "Allow notes to run list_notes?",
+          _meta: { tool_name: "list_notes" },
+        },
+      },
+    };
+    codex.next(script(read, read, { say: "Two lists." }));
+    const { recorder } = start(adapter, codex, {
+      nativeSessionId: sessionId,
+      access: "auto",
+    });
+    await recorder.until(
+      () => recorder.of("approval")[0] ?? recorder.of("finished")[0],
+    );
+    expect(recorder.of("approval")).toEqual([]);
+    expect(answers()).toEqual([]); // Porta did not answer for the user.
+    expect((await recorder.result()).text).toBe("Two lists.");
+    expect(codex.sent("thread/settings/update").at(-1)?.params).toEqual({
+      threadId: sessionId,
+      approvalsReviewer: "user",
+    });
+  });
+
+  it.each([
+    [
+      "a command",
+      { ...askTo("rm -rf dist"), item: command("rm -rf dist"), yes: [] },
+    ],
+    ["a tool of an MCP server", askToDeleteNote],
+  ])("holds %s until it is answered", async (_, step) => {
+    codex.next(script(step, { say: "Done." }));
+    const { run, recorder } = start(codex.adapter(), codex);
+    const { id } = await recorder.approval();
+    expect(stepsOf(recorder)).toEqual(["running", "waiting", "asks"]);
+    await run.respond(id, { optionId: "allow" });
+    await recorder.result();
+    expect(stepsOf(recorder).slice(3)).toEqual(["running", "done"]);
+  });
+
+  it("holds only the call of a tool that it asks about", async () => {
+    codex.next(
+      script(
+        { item: deletesNote("mail"), leaveRunning: true },
+        { item: deletesNote("notes") },
+        askToDeleteNote,
+      ),
+    );
+    const { recorder } = start(codex.adapter(), codex);
+    await recorder.approval();
+    const latest = new Map(
+      recorder.of("activity").map(({ id, item }) => [id, item.status]),
+    );
+    expect([...latest.values()]).toEqual(["running", "done", "waiting"]);
+  });
+
+  it("does not hold a command that only gets some input", async () => {
+    const input = askTo("write_stdin yes", { kind: "writeStdin" });
+    codex.next(script({ ...input, item: command("npm init") }));
+    const { run, recorder } = start(codex.adapter(), codex);
+    const { id } = await recorder.approval();
+    await run.respond(id, { optionId: "allow" });
+    await recorder.result();
+    expect(stepsOf(recorder)).toEqual(["running", "asks", "done"]);
+  });
+
+  it("shows what would change in which files", async () => {
     codex.next(script(askToChangeFiles));
     const { run, recorder } = start(codex.adapter(), codex);
-    const { id, kind, subject } = await recorder.approval();
-    expect({ kind, subject }).toEqual({
+    const { id, kind, subject, detail } = await recorder.approval();
+    expect({ kind, subject, detail }).toEqual({
       kind: "file_change",
       subject:
-        "/work/porta/a.ts, /work/porta/b.ts (delete), /work/porta/c.ts → /home/dev/.bashrc",
+        "/work/porta/a.ts (new), /work/porta/b.ts (delete), /work/porta/c.ts → /home/dev/.bashrc",
+      detail: [
+        "/work/porta/a.ts (new)\n+ one",
+        "/work/porta/b.ts (delete)\n- two",
+        "/work/porta/c.ts → /home/dev/.bashrc\n@@-1 +1\n- three\n+ four",
+      ].join("\n\n"),
     });
+    const shown = recorder.of("activity").slice(-3);
+    expect(shown.map(({ item }) => item.status)).toEqual([
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
 
     await run.respond(id, { optionId: "deny" });
     expect((await recorder.result()).text).toBe("I left them alone.");
@@ -476,6 +678,24 @@ describe("a request of Codex", () => {
       "canceled",
       "canceled",
       "canceled",
+    ]);
+  });
+
+  it("does not take the place of the steps when it cannot show all of it", async () => {
+    const changes = ["a", "b", "c"].map((name) => ({
+      path: `/work/porta/${name}.ts`,
+      kind: { type: "add" },
+      diff: "x\n".repeat(5_000),
+    }));
+    const item = { ...askToChangeFiles.item, changes };
+    codex.next(script({ ...askToChangeFiles, item }));
+    const { recorder } = start(codex.adapter(), codex);
+    expect((await recorder.approval()).detail).toContain("Porta left out");
+    expect(stepsOf(recorder)).toEqual([
+      "running",
+      "running",
+      "running",
+      "asks",
     ]);
   });
 
@@ -816,7 +1036,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       model: "another-model",
     });
     const { id, options } = await recorder.approval();
-    expect(options.map(({ label }) => label)).toEqual(["Deny", "Allow"]);
+    expect(options.map(({ label }) => label)).toEqual(["Reject", "Approve"]);
     const { approvalPolicy, approvalsReviewer, model, sandbox } = before;
     const usersOwn = { approvalPolicy, approvalsReviewer, model, sandbox };
     expect(await look()).toMatchObject(usersOwn);
@@ -831,6 +1051,63 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       ...usersOwn,
       model: "the-users-new-model",
     });
+  });
+
+  it.each(["cancel", "disconnect"])(
+    "returns to manual review on %s without reverting a later model choice",
+    async (how) => {
+      await codex.serve();
+      const { connection, sessionId: threadId } = await desktopSession();
+      const look = () =>
+        connection.request<OpenedThread>("thread/resume", { threadId });
+      const before = await look();
+      const adapter = codex.adapter();
+      codex.next({ kind: "hang", partial: "Thinking" });
+      const { run, recorder } = start(adapter, codex, {
+        nativeSessionId: threadId,
+        access: "auto",
+        model: "on-the-phone",
+      });
+      await recorder.until(() => recorder.draft() || undefined);
+      expect(await look()).toMatchObject({
+        approvalsReviewer: "auto_review",
+        approvalPolicy: before.approvalPolicy,
+        sandbox: before.sandbox,
+        model: before.model,
+      });
+      await connection.request("thread/settings/update", {
+        threadId,
+        model: "new-on-desktop",
+      });
+      if (how === "cancel") await run.cancel();
+      else await adapter.close();
+      await recorder.result();
+      expect(await look()).toMatchObject({
+        approvalsReviewer: "user",
+        model: "new-on-desktop",
+      });
+    },
+  );
+
+  it("does not turn on Auto for a manual turn that outlives Porta", async () => {
+    await codex.serve();
+    const { connection, sessionId: threadId } = await desktopSession();
+    await connection.request("thread/settings/update", {
+      threadId,
+      approvalsReviewer: "auto_review",
+    });
+    const adapter = codex.adapter();
+    codex.next({ kind: "hang", partial: "Thinking" });
+    const { recorder } = start(adapter, codex, {
+      nativeSessionId: threadId,
+      access: "ask",
+    });
+    await recorder.until(() => recorder.draft() || undefined);
+    await adapter.close();
+    const resumed = await connection.request<OpenedThread>("thread/resume", {
+      threadId,
+    });
+    expect(resumed.approvalsReviewer).toBe("user");
   });
 
   it("goes on with a turn while Porta restarts, and repeats its request", async () => {
@@ -1115,7 +1392,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
   it("closes a request that the desktop client answered", async () => {
     await codex.serve();
     const desktop = await desktopSession();
-    codex.next(script(askTo("npm test")));
+    codex.next(script({ ...askTo("npm test"), item: command("npm test") }));
     const { run, recorder } = start(codex.adapter(), codex, {
       nativeSessionId: desktop.sessionId,
     });
@@ -1130,6 +1407,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       "no longer open",
     );
     expect((await recorder.result()).text).toBe("I ran it.");
+    expect(stepsOf(recorder).slice(3)).toEqual(["running", "done"]);
   });
 
   it("leaves a request to the desktop client that Porta does not know", async () => {

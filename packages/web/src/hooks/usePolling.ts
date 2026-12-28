@@ -77,6 +77,7 @@ export function usePolling<T>(
     mountedRef.current = true;
 
     // Always fetch on mount / when deps change
+    setLoading(true);
     doFetch();
 
     const id = setInterval(() => {

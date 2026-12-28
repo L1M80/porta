@@ -7,14 +7,7 @@ import type {
   ItemStatus,
   TranscriptItem,
 } from "../../contract/index.js";
-import {
-  amountOf,
-  code,
-  fileWord,
-  line,
-  nameOf,
-  toolLine,
-} from "../step-words.js";
+import { code, fileName, line, plain, toolLine } from "../step-words.js";
 import { approvalFromStep, commandApproval } from "./approvals.js";
 import {
   DONE,
@@ -61,7 +54,10 @@ interface StepWindow {
   offset?: number;
   /** The steps right before the window. They explain it but become no items. */
   before?: unknown[];
-  /** Only what a step did. A thread keeps the requests itself. */
+  /**
+   * For a thread. It keeps the requests itself, and shows every tool as it does
+   * for the other agents. A chat shows only those that people know from there.
+   */
   asWork?: boolean;
 }
 
@@ -124,7 +120,7 @@ function stepToItem(
   if (asked && step.status === WAITING) return asked;
   const work = workOf(step, position, nextAnnounced);
   if (work) return work;
-  if (asked && !asWork) return asked;
+  if (!asWork) return asked;
   // The answer to a question is all there was to do.
   return request?.kind === "question" ? undefined : otherTool(step);
 }
@@ -256,14 +252,13 @@ function fileChange(step: NativeStep): TranscriptItem | undefined {
   const { codeAction } = step;
   if (!codeAction) return undefined;
   const { actionSpec, actionResult: { edit } = {} } = codeAction;
-  const operation = operationOf(step);
   // A change that was refused or that failed has no result.
   const asked = step.filePermissionRequest ?? codeAction.filePermissionRequest;
   const wanted = actionSpec?.command?.file ?? actionSpec?.createFile?.path;
   return {
     kind: "file_change",
-    description: codeAction.description ?? fileWord(operation),
-    operation,
+    description: codeAction.description ?? "Code change",
+    operation: operationOf(step),
     path: edit?.absoluteUri ?? asked?.absolutePathUri ?? wanted?.absoluteUri,
     diff: edit?.diff?.unifiedDiff?.lines?.map(({ type, text = "" }) => ({
       type: DIFF_LINE_TYPES.get(type) ?? "context",
@@ -292,15 +287,9 @@ function tool(step: NativeStep): TranscriptItem | undefined {
 
   switch (step.type) {
     case "CORTEX_STEP_TYPE_SEND_COMMAND_INPUT":
-      return (
-        step.sendCommandInput &&
-        line(
-          "other",
-          step.sendCommandInput.terminate
-            ? "Stopped a running command"
-            : "Sent input to a running command",
-        )
-      );
+      return step.sendCommandInput?.terminate
+        ? line("other", "⏹ Sending termination to command")
+        : undefined;
     case "CORTEX_STEP_TYPE_GREP_SEARCH": {
       if (!step.grepSearch) return undefined;
       const { query = "", results, searchPathUri: place } = step.grepSearch;
@@ -311,8 +300,6 @@ function tool(step: NativeStep): TranscriptItem | undefined {
       const { pattern = "*", results } = step.find;
       return toolLine.findFiles(pattern, { found: amount(results) });
     }
-    case "CORTEX_STEP_TYPE_SEARCH_WEB":
-      return step.searchWeb && toolLine.searchWeb(step.searchWeb.query);
     case "CORTEX_STEP_TYPE_VIEW_FILE":
       return step.viewFile && readFile(step.viewFile);
     case "CORTEX_STEP_TYPE_VIEW_FILE_OUTLINE":
@@ -320,25 +307,22 @@ function tool(step: NativeStep): TranscriptItem | undefined {
         step.viewFileOutline &&
         line(
           "outline",
-          `Read the outline of ${nameOf(step.viewFileOutline.absolutePathUri ?? "")}`,
+          `Outlined ${fileName(step.viewFileOutline.absolutePathUri ?? "")}`,
         )
       );
     case "CORTEX_STEP_TYPE_VIEW_CODE_ITEM": {
       if (!step.viewCodeItem) return undefined;
       const { absoluteUri = "", nodePaths = [] } = step.viewCodeItem;
-      const file = nameOf(absoluteUri);
-      const nodes = nodePaths.map(code).join(", ");
+      const nodes = nodePaths.map(plain).join(", ");
       return line(
         "inspect",
-        nodes ? `Read ${nodes} in ${file}` : `Read ${file}`,
+        `Analyzed ${fileName(absoluteUri)}${nodes && ` → ${nodes}`}`,
       );
     }
     case "CORTEX_STEP_TYPE_LIST_DIRECTORY": {
       if (!step.listDirectory) return undefined;
       const { directoryPathUri = "", results } = step.listDirectory;
-      const found = amount(results);
-      const items = found === undefined ? "" : ` — ${amountOf(found, "item")}`;
-      return line("list", `Listed ${nameOf(directoryPathUri)}${items}`);
+      return toolLine.list(directoryPathUri, amount(results));
     }
     default:
       return undefined;
@@ -358,8 +342,11 @@ function readFile({
     : toolLine.read(absolutePathUri, startLine + 1, last);
 }
 
-/** A tool without words of its own, such as one of an MCP server. */
+/** What a chat does not show, such as a tool of an MCP server. */
 function otherTool(step: NativeStep): TranscriptItem | undefined {
+  if (step.sendCommandInput)
+    return line("other", "Sent input to a running command");
+  if (step.searchWeb) return toolLine.searchWeb(step.searchWeb.query);
   const name = step.metadata?.toolCall?.name;
   if (!name) return undefined;
   // Only its end tells whether it is a note that Antigravity does not show.

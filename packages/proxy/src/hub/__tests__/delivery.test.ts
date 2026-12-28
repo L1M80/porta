@@ -336,6 +336,19 @@ describe("the access level", () => {
   const accessOf = (agent: ScriptedAdapter) =>
     agent.started.map(({ access }) => access);
 
+  it("is one that the agent offers", async () => {
+    const thread = await create([{ ...CODEX, access: "edit" }]);
+    const problem = "Codex does not have this access level.";
+    expect(() =>
+      hub.updateParticipant(thread.id, thread.participant("codex"), {
+        access: "full",
+      }),
+    ).toThrow(problem);
+    await expect(create([{ ...CODEX, access: "full" }])).rejects.toThrow(
+      problem,
+    );
+  });
+
   it("counts as it is when a question goes out, not when it was written", async () => {
     const thread = await create([{ ...CODEX, access: "edit" }]);
     const first = gate();
@@ -362,24 +375,35 @@ describe("the access level", () => {
     expect(thread.runs.map(({ access }) => access)).toEqual(accessOf(codex));
   });
 
-  it("never extends to a question from another agent, not even in a retry", async () => {
-    const thread = await create([
-      { ...CODEX, access: "edit" },
-      { ...CLAUDE, access: "edit" },
-    ]);
-    codex.script = () => "@claude your turn.";
-    claude.script = () => {
-      throw new Error("Overloaded");
-    };
-    hub.discuss(thread.id, { action: "start", maxTurns: 1 });
-    await thread.ask("@codex begin.");
-    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
-    await thread.settled();
-    hub.retryRun(thread.id, thread.runs.at(-1)!.id);
-    await thread.settled();
-    expect(codex.started).toMatchObject([{ access: "edit" }]);
-    expect(codex.started[0].unasked).toBeUndefined();
-    const notFromHuman = { access: "ask", unasked: true };
-    expect(claude.started).toMatchObject([notFromHuman, notFromHuman]);
-  });
+  it.each([
+    ["edit", "ask"],
+    ["auto", "auto"],
+  ] as const)(
+    "uses the same rule for an agent's question and a retry with %s",
+    async (access, expected) => {
+      claude.capabilities.accessLevels.push({
+        level: "auto",
+        name: "Auto",
+        description: "",
+      });
+      const thread = await create([
+        { ...CODEX, access: "edit" },
+        { ...CLAUDE, access },
+      ]);
+      codex.script = () => "@claude your turn.";
+      claude.script = () => {
+        throw new Error("Overloaded");
+      };
+      hub.discuss(thread.id, { action: "start", maxTurns: 1 });
+      await thread.ask("@codex begin.");
+      await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+      await thread.settled();
+      hub.retryRun(thread.id, thread.runs.at(-1)!.id);
+      await thread.settled();
+      expect(codex.started).toMatchObject([{ access: "edit" }]);
+      expect(codex.started[0].unasked).toBeUndefined();
+      const notFromHuman = { access: expected, unasked: true };
+      expect(claude.started).toMatchObject([notFromHuman, notFromHuman]);
+    },
+  );
 });

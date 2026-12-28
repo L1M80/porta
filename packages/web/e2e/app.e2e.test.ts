@@ -38,11 +38,12 @@ describe("web e2e", () => {
     await page!.waitForPath("/porta");
     await page!.waitForText("Start a conversation");
     await page!.waitFor(
-      `document.querySelector('select[aria-label="Folder"]')?.value === "/tmp/porta"`,
-      { timeoutMs: 10_000, description: "the folder of the workspace" },
+      `Boolean(document.querySelector('button[title="Select workspace"]'))`,
+      { timeoutMs: 10_000, description: "workspace selector to appear" },
     );
 
     expect(await page!.path()).toBe("/porta");
+    expect(await page!.exists('button[title="Select workspace"]')).toBe(true);
     expect(await page!.bodyText()).toContain("New Chat");
   });
 
@@ -77,14 +78,14 @@ describe("web e2e", () => {
 
     expect(await page!.count(".message.user")).toBe(1);
     expect(await page!.count(".message.assistant")).toBe(1);
-    expect(await page!.count(".step-card")).toBe(1);
-    expect(await page!.exists(".step-details")).toBe(false);
+    expect(await page!.count(".implementation-plan-block")).toBe(1);
 
-    await page!.click(".step-line");
+    await page!.click(".implementation-plan-header");
     await page!.waitFor(
-      `document.querySelector(".step-details")?.innerText.trim() === "Inspecting mock conversation state."`,
+      `Boolean(document.querySelector(".implementation-plan-block[open]"))`,
       { timeoutMs: 5_000, description: "implementation plan to expand" },
     );
+    expect(await page!.bodyText()).toContain("Inspecting mock conversation state.");
   });
 
   it("keeps a message that fails while something else is open", async () => {
@@ -114,18 +115,18 @@ describe("web e2e", () => {
       (place) => `.sidebar-action-btn:${place}-of-type`,
     );
     /** The address changes at once, but the page only when it is ready. */
-    const open = async (button: string, title: string) => {
+    const open = async (button: string, title: string, place: string) => {
       await page!.click(button);
       await page!.waitFor(
-        `document.querySelector(".main-header-title")?.textContent === ${JSON.stringify(title)}`,
+        `document.querySelector(${JSON.stringify(place)})?.textContent === ${JSON.stringify(title)}`,
         { timeoutMs: 10_000, description: `page ${title}` },
       );
     };
-    await open(settings, "Settings");
+    await open(settings, "Settings", ".settings-title");
     await page!.evaluate("window.breakLine()");
-    await open(".sidebar-item", "Another chat");
-    await open(newChat, "New Chat");
-    await page!.waitForText("Not sent. offline");
+    await open(".sidebar-item", "Another chat", ".main-header-title");
+    await open(newChat, "New Chat", ".main-header-title");
+    await page!.waitForText("Failed to send: offline");
     expect(await page!.bodyText()).toContain("Do not lose me");
 
     // It stays until somebody has decided about it, also after a reload.
@@ -136,7 +137,7 @@ describe("web e2e", () => {
       `document.querySelector(".chat-input").value === "Do not lose me"`,
       { description: "the message in the composer" },
     );
-    expect(await page!.bodyText()).not.toContain("Not sent.");
+    expect(await page!.bodyText()).not.toContain("Failed to send");
   });
 
   it("lets a finger open the list, and delete a chat there", async () => {
@@ -149,21 +150,18 @@ describe("web e2e", () => {
     await page!.tap(".mobile-menu-btn");
     await page!.tap(".sidebar-item-menu-btn");
     // A tap next to the menu shuts it, and does nothing else.
-    await page!.waitFor(`Boolean(document.querySelector(".menu"))`);
-    await page!.tap(".sidebar-action-btn");
-    await page!.waitFor(`!document.querySelector(".menu")`);
+    await page!.waitFor(`Boolean(document.querySelector(".context-menu"))`);
+    await page!.tap(".sidebar-header");
+    await page!.waitFor(`!document.querySelector(".context-menu")`);
     await delay(200);
     expect(await page!.path()).toBe("/porta/conv-old");
 
     await page!.tap(".sidebar-item-menu-btn");
-    await page!.tap(".menu-item");
-    await page!.waitForText("Delete “An old chat”?");
-    await page!.tap("dialog .btn.danger");
+    await page!.tap(".context-menu-item");
     await page!.waitForPath("/porta");
-    await page!.waitFor(
-      `!document.querySelector("dialog, .sidebar-item")`,
-      { description: "the chat to be gone" },
-    );
+    await page!.waitFor(`!document.querySelector(".sidebar-item")`, {
+      description: "the chat to be gone",
+    });
   });
 
   const TASK: TranscriptItem = { kind: "user_message", text: "Run the tests" };
@@ -178,8 +176,8 @@ describe("web e2e", () => {
       title: "Run this command?",
       subject: "pnpm test",
       options: [
-        { id: "deny", intent: "deny", label: "Deny" },
-        { id: "allow", intent: "allow", label: "Allow" },
+        { id: "deny", intent: "deny", label: "Reject" },
+        { id: "allow", intent: "allow", label: "Approve" },
       ],
     },
   };
@@ -191,17 +189,17 @@ describe("web e2e", () => {
     });
 
     await page!.navigate(app.url("/porta/conv-approval"));
-    await page!.waitForText("Run this command?");
-    await page!.clickText(".request button", "Allow");
+    await page!.waitForText("Waiting for approval");
+    await page!.clickText(".approve-btn", "Approve");
     await page!.waitFor(
-      `document.querySelector(".step-card:not(.request)")?.innerText.trim() === "pnpm test"`,
+      `document.querySelector(".command-card:not(.cmd-wait)")?.innerText.trim() === "pnpm test"`,
       { timeoutMs: 5_000, description: "the command to finish" },
     );
 
     expect(app.api.answers).toEqual([
       { approvalId: "command-1", response: { optionId: "allow" } },
     ]);
-    expect(await page!.exists(".request")).toBe(false);
+    expect(await page!.exists(".approve-btn")).toBe(false);
   });
 
   it("closes a request that somebody else has answered", async () => {
@@ -211,16 +209,16 @@ describe("web e2e", () => {
     });
 
     await page!.navigate(app.url("/porta/conv-answered"));
-    await page!.waitForText("Run this command?");
+    await page!.waitForText("Waiting for approval");
     app.api.setConversationItems("conv-answered", [
       TASK,
       { kind: "command", status: "canceled", command: "pnpm test" },
     ]);
-    await page!.clickText(".request button", "Allow");
+    await page!.clickText(".approve-btn", "Approve");
     await page!.waitForText("Canceled");
 
     expect(app.api.answers).toEqual([]);
-    expect(await page!.exists(".request")).toBe(false);
+    expect(await page!.exists(".approve-btn")).toBe(false);
   });
 
   it("keeps a card in its place that opens at the end", async () => {
@@ -231,7 +229,7 @@ describe("web e2e", () => {
       { kind: "agent_message", text: "My plan", reasoning: plan.join("\n") },
     ];
     app.api.createConversation("conv-plan", { items });
-    const HEADER = ".step-line";
+    const HEADER = ".implementation-plan-header";
     const placeOf = (selector: string) =>
       page!.evaluate<number>(
         `[...document.querySelectorAll("${selector}")].at(-1).getBoundingClientRect().top`,
@@ -242,7 +240,7 @@ describe("web e2e", () => {
     const place = await placeOf(HEADER);
     await page!.click(HEADER);
     await page!.waitFor(
-      `Boolean(document.querySelector(".step-details"))`,
+      `Boolean(document.querySelector(".implementation-plan-block[open]"))`,
       { description: "the plan to open" },
     );
     await delay(200);

@@ -94,10 +94,14 @@ describe("Composer", () => {
   it("offers to stop an agent only while one works", async () => {
     const onStop = vi.fn();
     const { rerender } = render(<Page onStop={onStop} />);
-    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Stop generation" }),
+    );
     expect(onStop).toHaveBeenCalledOnce();
     rerender(<Page />);
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Stop generation" }),
+    ).toBeNull();
   });
 
   describe("pictures", () => {
@@ -107,7 +111,7 @@ describe("Composer", () => {
       pick(image("a"));
       const file = image("b", "image/jpeg");
       expect(paste(field(), [file], { "text/plain": "b.jpg" })).toBe(false);
-      const area = container.querySelector(".composer")!;
+      const area = container.querySelector(".chat-input-area")!;
       fireEvent.dragOver(area);
       expect(area).toHaveClass("drag-over");
       fireEvent.drop(area, {

@@ -8,11 +8,13 @@ import {
 import { reportPresence } from "../api/presence";
 import { CONTRACT_VERSION } from "../contract";
 import type { TranscriptFrame, TranscriptItem } from "../contract";
-import { describeRetry, retryPause } from "../utils/retry";
+import { describeRetry } from "../utils/retry";
 import { useAppResume } from "./useAppResume";
 
 /** How many items to fetch on initial load and each lazy-load page. */
 const PAGE_SIZE = 100;
+
+const RECONNECT_MS = 2_000;
 
 /** Items without a gap, so that each one has its position in the transcript. */
 interface ItemWindow {
@@ -139,19 +141,20 @@ export function useTranscriptStream(
   cascadeId: string,
   totalStepCount?: number,
   onIdleTransition?: () => void,
+  /** For notifications that this page shows. */
+  keepAliveWhenHidden = false,
 ): TranscriptStream {
   const [loaded, setLoaded] = useState(() => readCachedWindow(cascadeId));
   const [loading, setLoading] = useState(loaded.items.length === 0);
   const [problem, setProblem] = useState<string>();
   const [versionProblem, setVersionProblem] = useState<string | null>(null);
   const [wsRunning, setWsRunning] = useState(false);
-  const wsRunningRef = useRef(false);
 
   const mountedRef = useRef(true);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** How many tries have failed since the last connection. */
-  const failedRef = useRef(0);
+  /** Whether a try has failed since the last connection. */
+  const hasFailedRef = useRef(false);
   const loadedRef = useRef(loaded);
   /** Where each frame began that has changed the items. */
   const frameOffsetsRef = useRef<number[]>([]);
@@ -172,10 +175,6 @@ export function useTranscriptStream(
     },
     [cascadeId],
   );
-  const reportRunning = useCallback((running: boolean) => {
-    wsRunningRef.current = running;
-    setWsRunning(running);
-  }, []);
   const bumpGeneration = useCallback(() => {
     genRef.current += 1;
   }, []);
@@ -185,6 +184,12 @@ export function useTranscriptStream(
 
   const onIdleRef = useRef(onIdleTransition);
   onIdleRef.current = onIdleTransition;
+  const keepAliveRef = useRef(keepAliveWhenHidden);
+  keepAliveRef.current = keepAliveWhenHidden;
+  const isAsleep = useCallback(
+    () => document.hidden && !keepAliveRef.current,
+    [],
+  );
 
   const clearReconnectTimer = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -204,17 +209,17 @@ export function useTranscriptStream(
   const retryLater = useCallback(
     (retry: () => void) => {
       const gen = genRef.current;
-      if (document.hidden) return;
+      if (isAsleep()) return;
 
       clearReconnectTimer();
       reconnectTimerRef.current = setTimeout(() => {
         reconnectTimerRef.current = null;
         if (!mountedRef.current || gen !== genRef.current) return;
-        if (!document.hidden && !isAlive(wsRef.current)) retry();
-      }, retryPause(failedRef.current));
-      failedRef.current += 1;
+        if (!isAsleep() && !isAlive(wsRef.current)) retry();
+      }, RECONNECT_MS);
+      hasFailedRef.current = true;
     },
-    [clearReconnectTimer],
+    [clearReconnectTimer, isAsleep],
   );
 
   /** Returns whether another try can help. */
@@ -300,7 +305,7 @@ export function useTranscriptStream(
             const frame = JSON.parse(event.data) as TranscriptFrame;
 
             if (frame.type === "ready") {
-              failedRef.current = 0;
+              hasFailedRef.current = false;
               // We already have initial data from HTTP. Only the version
               // matters: a reconnect can reach a server that was replaced.
               if (frame.contractVersion !== CONTRACT_VERSION) {
@@ -316,9 +321,8 @@ export function useTranscriptStream(
 
             if (frame.type === "status") {
               // Instant running state from the proxy's adaptive polling.
-              const wasRunning = wsRunningRef.current;
-              reportRunning(frame.running);
-              if (wasRunning && !frame.running) {
+              setWsRunning(frame.running);
+              if (!frame.running) {
                 // Agent just went idle — trigger sidebar refresh for metadata update
                 onIdleRef.current?.();
               }
@@ -365,7 +369,6 @@ export function useTranscriptStream(
       cascadeId,
       clearReconnectTimer,
       closeSocket,
-      reportRunning,
       retryLater,
       saveWindow,
     ],
@@ -412,12 +415,20 @@ export function useTranscriptStream(
         // means nothing while there is something to read. What fails while
         // nobody looks can be over at the next look.
         const isEmpty = loadedRef.current.items.length === 0;
-        if (isEmpty || (failedRef.current > 0 && !document.hidden))
+        if (isEmpty || (hasFailedRef.current && !isAsleep()))
           setProblem(describeRetry(err));
         retryLater(() => void load(total, keepsLoaded));
       }
     },
-    [cascadeId, connectWs, fetchLatest, reportFailure, retryLater, saveWindow],
+    [
+      cascadeId,
+      connectWs,
+      fetchLatest,
+      isAsleep,
+      reportFailure,
+      retryLater,
+      saveWindow,
+    ],
   );
 
   // ── Lifecycle: fetch + connect ──
@@ -441,11 +452,11 @@ export function useTranscriptStream(
     if (typeof document === "undefined") return;
 
     const onVisibilityChange = () => {
-      if (!document.hidden) return;
+      if (!isAsleep()) return;
       // After the break, nobody knows yet whether the line is still down.
       if (loadedRef.current.items.length > 0) setProblem(undefined);
 
-      reportRunning(false);
+      setWsRunning(false);
       closeSocket();
     };
 
@@ -453,7 +464,7 @@ export function useTranscriptStream(
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [closeSocket, reportRunning]);
+  }, [closeSocket, isAsleep]);
 
   // ── Lazy load older items ──
   const loadOlder = useCallback(async (): Promise<number> => {
@@ -494,7 +505,7 @@ export function useTranscriptStream(
   // externally-started runs. If the tab was backgrounded, always restore
   // that channel on resume instead of waiting for the next mutation.
   const resume = useCallback(() => {
-    failedRef.current = 0;
+    hasFailedRef.current = false;
     refresh();
   }, [refresh]);
   useAppResume(resume);

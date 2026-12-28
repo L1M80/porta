@@ -3,7 +3,7 @@ import { threadsApi } from "../../api/threads";
 import type { Message, Participant } from "../../contract";
 import { messagePreview } from "../../utils/messagePreview";
 import { IconEyeOff, IconReply } from "../Icons";
-import { Bubble, MessageFrame, MessageHeader } from "../Message";
+import { Bubble, Turn, TurnHeader } from "../Message";
 import { Quote } from "../Quote";
 import { CopyButton } from "../ui/CopyButton";
 import { IconButton } from "../ui/IconButton";
@@ -16,8 +16,10 @@ interface Props {
   machine?: string;
   /** The message this one answers, unless it stands right above. */
   answers?: { message: Message; author: Participant };
-  /** Names of the agents that were asked, where that is not obvious. */
+  /** Names of the agents that were asked. */
   askedAgents?: string;
+  /** More than one agent has taken part, so it matters who speaks to whom. */
+  isShared: boolean;
   /** Agents that have not been shown this message. */
   hiddenFrom: Participant[];
   /** Porta started the turn in a discussion, not a question of the human. */
@@ -56,6 +58,7 @@ export function ThreadMessage({
   machine,
   answers,
   askedAgents,
+  isShared,
   hiddenFrom,
   automatic,
   onReply,
@@ -65,19 +68,25 @@ export function ThreadMessage({
   const { id, text, images, missingImages, createdAt, status } = message;
   const isHuman = author.kind === "human";
   const quote = message.replyTo?.quote;
+  const isUnfinished = status === "interrupted";
 
   return (
-    <MessageFrame id={id} isOwn={isHuman}>
-      <MessageHeader
-        name={isHuman ? undefined : author.name}
-        adapterId={author.agent?.adapterId}
-        to={askedAgents}
-        time={createdAt}
-      >
-        {automatic && <span>automatic turn</span>}
-        {status === "interrupted" && <span>not finished</span>}
-      </MessageHeader>
+    <Turn id={id}>
+      {(isShared || isUnfinished) && (
+        <TurnHeader
+          isOwn={isHuman}
+          name={isHuman ? undefined : author.name}
+          adapterId={author.agent?.adapterId}
+          to={askedAgents}
+          time={createdAt}
+          notes={[
+            automatic && "automatic turn",
+            isUnfinished && "not finished",
+          ]}
+        />
+      )}
       <Bubble
+        isOwn={isHuman}
         quote={
           answers ? (
             <Quote
@@ -118,7 +127,7 @@ export function ThreadMessage({
               </div>
             )}
             <IconButton
-              icon={<IconReply size={14} />}
+              icon={<IconReply size={13} />}
               label="Reply"
               title="Reply. Select text first to quote it."
               // Keeps the selection that is about to be quoted.
@@ -130,6 +139,6 @@ export function ThreadMessage({
         }
       />
       {children}
-    </MessageFrame>
+    </Turn>
   );
 }

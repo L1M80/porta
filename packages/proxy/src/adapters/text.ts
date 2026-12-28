@@ -22,7 +22,18 @@ export function limitDiff(lines: DiffLine[]): DiffLine[] {
   return [...lines.slice(0, end), { type: "hunk", text: note }];
 }
 
-export function oneLine(text: string, maxChars: number): string {
+const DIFF_PREFIX: Record<DiffLine["type"], string> = {
+  context: "  ",
+  add: "+ ",
+  remove: "- ",
+  hunk: "@@",
+};
+
+/** For a request, which shows a change as plain text. */
+export const diffText = (lines: DiffLine[]): string =>
+  lines.map(({ type, text }) => DIFF_PREFIX[type] + text).join("\n");
+
+export function oneLine(text: string, maxChars = Infinity): string {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > maxChars
     ? `${line.slice(0, maxChars - 1).trimEnd()}…`

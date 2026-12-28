@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import type { ActivityItem, ItemStatus } from "../../contract/index.js";
 import { hasAliveSignal } from "../../platform/shared.js";
 import { commandLineOf } from "../agent-process.js";
 import { RunEmitter } from "../run-emitter.js";
@@ -8,6 +10,7 @@ import {
   type RunListener,
 } from "../types.js";
 import { readOpenSessions } from "./open-sessions.js";
+import { readSteps } from "./steps.js";
 import type { Transcripts } from "./transcripts.js";
 import { readTurns, type Turn } from "./turns.js";
 
@@ -18,6 +21,10 @@ export interface RecoveryTiming {
   pollMs: number;
   /** How long an interrupted run may take to end. */
   haltMs: number;
+}
+
+interface FoundTurn extends Turn {
+  steps: Map<string, ActivityItem>;
 }
 
 /** The process that works on the session although its Porta is gone. */
@@ -44,6 +51,8 @@ export class RecoveredRun implements AdapterRun {
   private readonly promptId: string;
   private readonly turnId: string;
   private readonly emitter: RunEmitter;
+  /** Steps as they were last reported, by ID. */
+  private readonly shown = new Map<string, ActivityItem>();
   private canceledAt: number | undefined;
   private isClosed = false;
   private wake = () => {};
@@ -90,6 +99,7 @@ export class RecoveredRun implements AdapterRun {
       if (found) {
         this.emitter.emit({ type: "session", nativeSessionId: this.sessionId });
         this.emitter.emit({ type: "accepted", nativeTurnId: this.turnId });
+        for (const [id, item] of found.steps) this.show(id, item);
         this.emitter.setDraft(found.answer);
       }
       if (
@@ -108,14 +118,36 @@ export class RecoveredRun implements AdapterRun {
       if (isCanceled && !worker.isIdle) {
         const isOverdue = Date.now() - this.canceledAt! > this.timing.haltMs;
         // The other processes are not Porta's to stop.
-        if (worker.isOurs) stop(worker.pid, isOverdue);
-        else if (isOverdue) return this.finish(found, true);
+        if (worker.isOurs) {
+          stop(worker.pid, isOverdue);
+          this.endSteps("canceled");
+        } else if (isOverdue) {
+          return this.finish(found, true);
+        }
       }
       await this.pause(isCanceled ? STOPPING_POLL_MS : this.timing.pollMs);
     }
   }
 
+  private show(id: string, item: ActivityItem): void {
+    const known = this.shown.get(id);
+    // A tool that Porta stopped says that it failed.
+    const wasStopped = known?.status === "canceled" && item.status !== "done";
+    if (wasStopped || isDeepStrictEqual(known, item)) return;
+    this.shown.set(id, item);
+    this.emitter.emit({ type: "activity", id, item });
+  }
+
+  /** For the steps that are still going on. */
+  private endSteps(status: ItemStatus): void {
+    for (const [id, item] of this.shown) {
+      if (item.status === "running") this.show(id, { ...item, status });
+    }
+  }
+
   private finish(turn: Turn | undefined, goesOn = false): void {
+    // Only work in the background can do without a result.
+    this.endSteps(turn?.status === "completed" ? "done" : "interrupted");
     if (turn?.status === "failed")
       return this.emitter.fail(new Error(turn.error));
     const text = turn?.answer ?? "";
@@ -168,11 +200,13 @@ export class RecoveredRun implements AdapterRun {
     return commandLine.includes(this.promptId);
   }
 
-  private async findTurn(): Promise<Turn | undefined> {
+  private async findTurn(): Promise<FoundTurn | undefined> {
     const transcript = await this.transcripts.find(this.sessionId);
     if (!transcript) return undefined;
+    const { path } = transcript;
     const find = (turns: Turn[]) => turns.find(({ id }) => id === this.turnId);
-    return find(await readTurns(transcript.path, (turns) => !!find(turns)));
+    const turn = find(await readTurns(path, (turns) => !!find(turns)));
+    return turn && { ...turn, steps: await readSteps(path, turn.id) };
   }
 
   private pause(ms: number): Promise<void> {

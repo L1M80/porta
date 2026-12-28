@@ -228,7 +228,10 @@ describe("the REST API", () => {
     ).toEqual([400, "model must be a valid ID or name."]);
     expect(
       await wrong("POST", `/api/threads/${id}/discussion`, { action: "go" }),
-    ).toEqual([400, "action must be one of: start, pause, resume, stop."]);
+    ).toEqual([
+      400,
+      "action must be one of: start, change, pause, resume, stop.",
+    ]);
     expect(
       await wrong("POST", `/api/threads/${id}/discussion`, {
         action: "start",
@@ -339,18 +342,27 @@ describe("the REST API", () => {
     expect((await read(id)).messages).toEqual([]);
   });
 
-  it("lets agents join in by themselves", async () => {
+  it("lets agents join in by themselves, and changes how much", async () => {
     const id = await createThread();
-    const started = await call("POST", `/api/threads/${id}/discussion`, {
-      action: "start",
-      open: true,
-      maxTurns: 3,
-    });
+    const discuss = (body: object) =>
+      call("POST", `/api/threads/${id}/discussion`, body);
+    const settings = { open: true, maxTurns: 3 };
+    const started = await discuss({ action: "start", ...settings });
     expect(started.status).toBe(200);
-    expect((await read(id)).thread.discussion).toMatchObject({
+    const { discussion } = (await read(id)).thread;
+    expect(discussion).toMatchObject({ ...settings, status: "active" });
+
+    const others = {
       open: true,
-      status: "active",
-      maxTurns: 3,
+      maxTurns: 5,
+      tokenBudget: 9,
+      minConfidence: 0,
+    };
+    const changed = await discuss({ action: "change", ...others });
+    expect(changed.status).toBe(200);
+    expect((await read(id)).thread.discussion).toEqual({
+      ...discussion,
+      ...others,
     });
   });
 

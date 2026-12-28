@@ -83,7 +83,7 @@ describe("the first message of a chat", () => {
   const start = (more: Partial<NewChatRequest> = {}) =>
     newChatOutbox.send(NEW_CHAT, { ...request, ...more });
 
-  it("begins a thread with every agent but Antigravity", async () => {
+  it("begins a thread with every agent but Antigravity alone", async () => {
     vi.mocked(threadsApi.create).mockResolvedValue({
       thread: snapshot().thread as ThreadSummary,
       created: true,
@@ -92,7 +92,14 @@ describe("the first message of a chat", () => {
     expect(await start({ images })).toEqual({ id: "th_1", url: "/porta/th_1" });
     expect(threadsApi.create).toHaveBeenCalledWith({
       project: { name: "porta", path: "/work/porta" },
-      agents: [{ ...request.agent, access: "ask", cwd: "/work/porta" }],
+      agents: [
+        {
+          ...request.agent,
+          access: "ask",
+          cwd: "/work/porta",
+          model: "MODEL_1",
+        },
+      ],
       message: { clientMessageId: "c1", text: "Speed it up", images },
     });
 
@@ -101,6 +108,17 @@ describe("the first message of a chat", () => {
     const [body] = vi.mocked(threadsApi.create).mock.lastCall!;
     expect(body).not.toHaveProperty("project");
     expect(body.agents[0].cwd).toBe("/work/mobile");
+
+    const agent = { environmentId: "local", adapterId: "antigravity" };
+    const others = [
+      { ...request.agent, access: "edit", cwd: "/work" } as const,
+    ];
+    await start({ agent, others, model: undefined });
+    expect(vi.mocked(threadsApi.create).mock.lastCall![0].agents).toEqual([
+      { ...agent, access: "ask", cwd: "/work/porta" },
+      ...others,
+    ]);
+    expect(startConversation).not.toHaveBeenCalled();
   });
 
   describe("with Antigravity", () => {
@@ -122,7 +140,7 @@ describe("the first message of a chat", () => {
         expect(chatOutbox.list("chat")).toEqual([
           {
             request: { clientMessageId, text, model, plannerType },
-            problem: "Not sent. The connection was lost.",
+            problem: "Failed to send: The connection was lost.",
           },
         ]),
       );
@@ -133,7 +151,7 @@ describe("the first message of a chat", () => {
       expect(await start({ agent, folder })).toBeUndefined();
       expect(sendMessage).not.toHaveBeenCalled();
       expect(newChatOutbox.list(NEW_CHAT).at(-1)?.problem).toBe(
-        "Not sent. The connection was lost.",
+        "Failed to send: The connection was lost.",
       );
     });
   });

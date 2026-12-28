@@ -17,6 +17,12 @@ import { Problem } from "./ui/Problem";
 
 const MAX_HEIGHT = 200;
 
+/**
+ * Whether the human was writing in the field that has just gone. A chat takes
+ * the place of the page that it began on, and they go on writing there.
+ */
+let wasWriting = false;
+
 interface Props {
   draft: Draft;
   onSend: () => void;
@@ -24,7 +30,7 @@ interface Props {
   disabled?: boolean;
   /** The human can write already, but not send yet. */
   isWaiting?: boolean;
-  placeholder: string;
+  placeholder?: string;
   /** Present while an agent works. */
   onStop?: () => void;
   /** What the message answers. */
@@ -32,9 +38,7 @@ interface Props {
   onCancelReply?: () => void;
   /** What stands above the field, such as a problem. */
   above?: ReactNode;
-  /** Who gets the message. */
-  recipients?: ReactNode;
-  /** How the agent goes about it. */
+  /** Who gets the message, and how the agent goes about it. */
   children?: ReactNode;
 }
 
@@ -44,12 +48,11 @@ export function Composer({
   onSend,
   disabled = false,
   isWaiting = false,
-  placeholder,
+  placeholder = "Send a message...",
   onStop,
   reply,
   onCancelReply,
   above,
-  recipients,
   children,
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -61,6 +64,16 @@ export function Composer({
     !isWaiting &&
     !isPreparing &&
     (text.trim() !== "" || images.length > 0);
+
+  useLayoutEffect(() => {
+    const element = field.current!;
+    if (wasWriting) element.focus();
+    return () => {
+      wasWriting = document.activeElement === element;
+      // Only for a page that is there at once.
+      queueMicrotask(() => (wasWriting = false));
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const element = field.current!;
@@ -89,13 +102,15 @@ export function Composer({
 
   /** Wherever the box is touched, the human wants to write. */
   const focusText = ({ target }: MouseEvent) => {
-    const isControl = (target as Element).closest("button, select, input");
+    const isControl = (target as Element).closest(
+      "button, input, .model-selector",
+    );
     if (!isControl) field.current?.focus();
   };
 
   return (
     <div
-      className={`composer ${isDropTarget ? "drag-over" : ""}`}
+      className={`chat-input-area ${isDropTarget ? "drag-over" : ""}`}
       onDragOver={(event) => {
         event.preventDefault();
         setDropTarget(true);
@@ -106,13 +121,13 @@ export function Composer({
         setDropTarget(false);
         picker.add(event.dataTransfer.files);
       }}
-      onPaste={onPaste}
     >
       {above}
       {problem && <Problem>{problem}</Problem>}
-      <div className="composer-box" onClick={focusText}>
+      <Previews picker={picker} />
+      <div className="chat-input-wrap" onClick={focusText}>
         {reply && (
-          <div className="composer-reply">
+          <div className="chat-input-reply">
             <IconReply size={13} />
             <span className="one-line">
               <strong>{reply.author}</strong> {reply.preview}
@@ -124,40 +139,45 @@ export function Composer({
             />
           </div>
         )}
-        <Previews picker={picker} />
-        <textarea
-          ref={field}
-          className="chat-input"
-          aria-label="Message"
-          placeholder={placeholder}
-          value={text}
-          onChange={({ target }) => setText(target.value)}
-          onKeyDown={onKeyDown}
-          rows={1}
-          disabled={disabled}
-          // Unlike a disabled one, it keeps the focus.
-          readOnly={isPreparing}
-        />
-        <div className="composer-controls">
-          <AttachButton picker={picker} disabled={disabled || isPreparing} />
-          <div className="composer-recipients">{recipients}</div>
-          {children}
-          {onStop && (
-            <IconButton
-              className="chat-stop-btn"
-              icon="■"
-              label="Stop"
-              onClick={onStop}
-            />
-          )}
-          <IconButton
-            className="chat-send-btn"
-            icon="↑"
-            label="Send"
-            title={isPreparing ? "The pictures are not ready yet" : undefined}
-            disabled={!canSend}
-            onClick={onSend}
+        <div className="chat-input-top">
+          <textarea
+            ref={field}
+            className="chat-input"
+            aria-label="Message"
+            placeholder={placeholder}
+            value={text}
+            onChange={({ target }) => setText(target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            rows={1}
+            disabled={disabled}
+            // Unlike a disabled one, it keeps the focus.
+            readOnly={isPreparing}
           />
+        </div>
+        <div className="chat-input-bottom">
+          <div className="chat-input-bottom-left">
+            <AttachButton picker={picker} disabled={disabled || isPreparing} />
+          </div>
+          <div className="chat-input-bottom-right">
+            {children}
+            {onStop && (
+              <IconButton
+                className="chat-stop-btn"
+                icon="■"
+                label="Stop generation"
+                onClick={onStop}
+              />
+            )}
+            <IconButton
+              className="chat-send-btn"
+              icon="↑"
+              label="Send"
+              title={isPreparing ? "Processing images..." : "Send (Enter)"}
+              disabled={!canSend}
+              onClick={onSend}
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -182,7 +202,7 @@ function Previews({ picker: { images, remove } }: { picker: ImagePicker }) {
           <img src={image.url} alt="attachment" />
           <IconButton
             className="attachment-remove"
-            icon={<IconX size={10} />}
+            icon="×"
             label="Remove picture"
             onClick={() => remove([image])}
           />
@@ -203,6 +223,7 @@ function AttachButton({ picker, disabled }: AttachButtonProps) {
   return (
     <>
       <IconButton
+        className="chat-action-icon-btn"
         icon={<IconPaperclip size={18} />}
         label="Attach image"
         disabled={disabled}

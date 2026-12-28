@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 describe("a message from the Porta server", () => {
-  it("is shown as it is, with a sound even if it takes the place of another", async () => {
+  it("takes the place of an older one about the same thing, with a sound", async () => {
     const notification = {
       title: "Codex needs your answer",
       body: "pnpm test",

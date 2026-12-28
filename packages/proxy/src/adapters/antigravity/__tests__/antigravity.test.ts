@@ -134,7 +134,7 @@ describe("starting a conversation", () => {
   });
 
   it("never grants access to files in advance", async () => {
-    expect(porta.adapter.capabilities.accessLevels).toBe(false);
+    expect(porta.adapter.capabilities.accessLevels).toEqual([]);
     await play(reply("Done."), { access: "edit" });
     for (const method of ["StartCascade", "SendUserCascadeMessage"]) {
       expect(bodyOf(method).metadata).toEqual({
@@ -143,6 +143,16 @@ describe("starting a conversation", () => {
         extensionVersion: expect.any(String),
       });
     }
+  });
+
+  it("lists the models by the names that Antigravity shows", async () => {
+    expect(await porta.adapter.models()).toEqual({
+      models: [
+        { id: "Small", name: "Small" },
+        { id: "Large", name: "Large" },
+      ],
+      usual: "Large",
+    });
   });
 
   it.each([
@@ -669,7 +679,7 @@ describe("the work of the agent", () => {
           plan: "Where is it?",
         },
       ],
-      ["step-2", { kind: "tool", summary: "Read `a.ts`" }],
+      ["step-2", { kind: "tool", summary: "Viewed **a\\.ts**" }],
       ["step-3", { kind: "tool", summary: "Searched the docs" }],
       ["step-4", { kind: "command", command: "make", status: "done" }],
     ]);
@@ -811,7 +821,7 @@ describe("the work of the agent", () => {
       .of("activity")
       .map(({ item }) => (item.kind === "tool" ? item.summary : ""));
     expect(shown).toEqual(
-      Array.from({ length: 60 }, (_, count) => `Read \`${count}.ts\``),
+      Array.from({ length: 60 }, (_, count) => `Viewed **${count}\\.ts**`),
     );
   });
 
