@@ -672,7 +672,7 @@ function startTurn(session) {
   session.hasBegun = false;
   /** Messages for this turn that wait until its own first one is recorded. */
   session.added = [];
-  // A turn keeps the settings it was started with, whatever changes later.
+  // A turn keeps its initial rules, except for the reviewer of an MCP call.
   session.rules = { ...session.data.settings };
   session.stopped = new Promise((_, reject) => {
     session.interrupt = () => reject(new Error("interrupted"));
@@ -840,7 +840,12 @@ function listenersOf(session) {
 }
 
 async function ask(session, turn, { method, params }, itemId) {
-  const { approvalPolicy, approvalsReviewer } = session.rules;
+  const { approvalPolicy } = session.rules;
+  // Like Codex 0.177, look up the session reviewer when the tool is called.
+  const { approvalsReviewer } =
+    method === "mcpServer/elicitation/request"
+      ? session.data.settings
+      : session.rules;
   if (approvalPolicy === "never" || approvalsReviewer !== "user") {
     return { result: { decision: "accept", action: "accept" } };
   }

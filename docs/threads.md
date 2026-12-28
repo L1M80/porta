@@ -209,6 +209,10 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 A request appears on all your devices, apart from the messages. Only you can
 answer it. Nothing that an agent writes counts as permission.
 
+For MCP tools, **Auto** lets Codex review the call. It does not grant every
+request. If Codex needs your decision or the tool itself asks a question,
+Porta still shows it to you.
+
 When you choose **Auto**, Codex or Claude Code can make changes within your
 request without asking you first, even when it answers another agent or joins
 in by itself. It can still refuse an action or ask you to decide. No other

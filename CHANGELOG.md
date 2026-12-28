@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Codex keeps the reviewer you chose for MCP calls until the turn ends. (#156)
 - A double tap cannot answer another agent's request. Permissions chosen for
   a new chat do not carry over to the next one. (#156)
 - Drafts keep their recipients across reloads. An invited session keeps its
