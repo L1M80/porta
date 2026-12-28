@@ -19,6 +19,8 @@ interface Hit {
   entry: SidebarEntry;
   /** The places in the text. */
   snippets: string[];
+  /** How many there are in all. Only Antigravity's chats have the number. */
+  matchCount?: number;
 }
 
 export interface SearchResult extends Hit {
@@ -49,9 +51,10 @@ const sources = (nameOf: (session: NativeSession) => string) => [
   async (text: string): Promise<Found> => {
     const { results } = await api.search(text);
     return {
-      hits: results.map(({ id, title, snippets }) => ({
+      hits: results.map(({ id, title, snippets, matchCount }) => ({
         entry: chatEntry(id, title),
         snippets,
+        matchCount,
       })),
     };
   },
@@ -74,17 +77,15 @@ function nothingFound(err: unknown): Found {
 }
 
 /** Takes the entry of the list, if it has one. So the two never disagree. */
-function toResult(
-  { entry, snippets }: Hit,
-  list: SidebarEntry[],
-): SearchResult {
+function toResult(hit: Hit, list: SidebarEntry[]): SearchResult {
+  const { entry } = hit;
   const listed = findEntry(list, entry.key);
   const { kind, project } = listed ?? entry;
   // The search in the chats with Antigravity does not tell their projects.
   const isKnown = listed || kind !== "conversation";
   return {
+    ...hit,
     entry: listed ?? entry,
-    snippets,
     project: project ?? (isKnown ? NO_PROJECT : undefined),
   };
 }

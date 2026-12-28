@@ -39,8 +39,6 @@ interface PendingCall {
 export class EnvironmentLink {
   /** The machine's name, for messages to a person. */
   readonly name: string;
-  /** What the machine said about them last. */
-  agentsOff: Hello["agentsOff"];
   private readonly timing: LinkTiming;
   private readonly agents = new Map<string, RemoteAdapter>();
   private readonly runs = new Set<RemoteRun>();
@@ -92,7 +90,6 @@ export class EnvironmentLink {
     this.wasConnected = true;
     this.connectedInstance = hello.instanceId;
     this.offer(hello.agents);
-    this.agentsOff = hello.agentsOff;
     for (const run of [...this.runs]) run.deliver(isLate);
   }
 

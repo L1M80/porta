@@ -5,7 +5,7 @@ import type {
   SubagentEntry,
   SubagentItem,
 } from "../../contract/index.js";
-import { subagentTitle } from "../step-words.js";
+import { SUBAGENT, subagentTitle } from "../step-words.js";
 import {
   isRecord,
   isSubagentMarker,
@@ -60,7 +60,7 @@ function invokedAgents(step: NativeStep, args: JsonRecord): SubagentEntry[] {
       : listField(args, "Subagents", "subagents").filter(isRecord);
   if (agents.length > 0) {
     return agents.map((agent) => ({
-      role: textField(agent, "Role", "role") ?? "Subagent",
+      role: textField(agent, "Role", "role") ?? SUBAGENT,
       typeName:
         textField(agent, "TypeName", "typeName", "Name", "name") ?? "subagent",
       model: modelOf(agent),
@@ -77,7 +77,7 @@ function invokedAgents(step: NativeStep, args: JsonRecord): SubagentEntry[] {
       role:
         textField(single, "subagentName") ??
         textField(args, "SubagentName", "subagentName", "Role", "role") ??
-        "Subagent",
+        SUBAGENT,
       typeName: "subagent",
       details: detail(
         "Instructions",
@@ -102,10 +102,10 @@ function describe(
   switch (action) {
     case "invoke": {
       const agents = invokedAgents(step, args);
-      return { title: subagentTitle.started(agents.length), agents };
+      return { title: subagentTitle.invoke(agents.length), agents };
     }
     case "define": {
-      const name = textField(args, "name", "Name");
+      const role = textField(args, "name", "Name") ?? "Subagent definition";
       const details = [
         ...detail("Description", textField(args, "description", "Description")),
         ...detail(
@@ -114,19 +114,20 @@ function describe(
         ),
       ];
       return {
-        title: name ? `Defined the subagent ${name}` : "Defined a subagent",
-        agents: [{ role: name ?? "Subagent", typeName: "definition", details }],
+        title: `Define ${role}`,
+        agents: [{ role, typeName: "definition", details }],
       };
     }
     case "message": {
-      const name = recipientOf(step, args);
+      const role = recipientOf(step, args);
       const details = detail("Message", textField(args, "Message", "message"));
       return {
-        title: subagentTitle.messaged(name),
-        agents: [{ role: name ?? "Subagent", typeName: "message", details }],
+        title: subagentTitle.message(role),
+        agents: [{ role, typeName: "message", details }],
       };
     }
     case "manage": {
+      const what = textField(args, "Action", "action") ?? "Manage";
       const ids = listField(
         args,
         "ConversationIds",
@@ -134,32 +135,33 @@ function describe(
         "conversation_ids",
       ).filter((id) => typeof id === "string" && id.trim());
       const details = detail("Conversation IDs", ids.join("\n"));
+      const role = what.replaceAll("_", " ");
       return {
-        title: managementTitle(textField(args, "Action", "action"), ids.length),
-        agents: [{ role: "Subagents", typeName: "manage", details }],
+        title: managementTitle(what),
+        agents: [{ role, typeName: "manage", details }],
       };
     }
   }
 }
 
 /** Until the message is sent, only the ID of the other conversation is known. */
-function recipientOf(step: NativeStep, args: JsonRecord): string | undefined {
+function recipientOf(step: NativeStep, args: JsonRecord): string {
   const name =
     step.generic?.result?.payload?.recipientName ||
     textField(args, "Recipient", "recipient");
-  return name && CONVERSATION_ID.test(name) ? undefined : name;
+  return name && !CONVERSATION_ID.test(name) ? name : SUBAGENT;
 }
 
-function managementTitle(action: string | undefined, amount: number): string {
-  switch (action?.toLowerCase()) {
+function managementTitle(action: string): string {
+  switch (action.toLowerCase()) {
     case "list":
-      return subagentTitle.listed;
+      return subagentTitle.list;
     case "kill":
-      return subagentTitle.stopped(amount);
+      return subagentTitle.stop;
     case "kill_all":
-      return "Stopped all subagents";
+      return "Stop All Subagents";
     default:
-      return subagentTitle.managed;
+      return subagentTitle.manage;
   }
 }
 
@@ -177,15 +179,17 @@ export function subagentItem(
   if (!action) return undefined;
 
   const args = parseArguments(call?.argumentsJson);
-  const summary =
-    step.metadata?.toolSummary ||
-    textField(args, "toolSummary", "tool_summary") ||
-    step.metadata?.toolAction ||
-    textField(args, "toolAction", "tool_action");
+  const { title, agents } = describe(action, step, args);
   return {
     kind: "subagent",
     action,
-    ...describe(action, step, args),
-    description: summary,
+    // The agent's own words say more.
+    title:
+      step.metadata?.toolSummary ||
+      textField(args, "toolSummary", "tool_summary") ||
+      title,
+    description:
+      step.metadata?.toolAction || textField(args, "toolAction", "tool_action"),
+    agents,
   };
 }

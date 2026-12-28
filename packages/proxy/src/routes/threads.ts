@@ -5,6 +5,7 @@ import type {
   AgentInvite,
   CreateThreadRequest,
   DiscussionRequest,
+  DiscussionSettings,
   InviteRequest,
   MessageReply,
   PostMessageRequest,
@@ -23,6 +24,7 @@ import {
   attachment,
 } from "../contract-parsers.js";
 import type { ThreadHub } from "../hub/thread-hub.js";
+import type { ProjectStore } from "../projects.js";
 import {
   count,
   flag,
@@ -86,26 +88,30 @@ const invite = object<InviteRequest>({
   }),
 });
 
+const discussionSettings = object<DiscussionSettings>({
+  open: optional(flag),
+  maxTurns: count,
+  tokenBudget: optional(count),
+  minConfidence: optional(number),
+});
+
 const discussion = variant<"action", DiscussionRequest>("action", {
-  start: object({
-    open: optional(flag),
-    maxTurns: count,
-    tokenBudget: optional(count),
-    minConfidence: optional(number),
-  }),
+  start: discussionSettings,
+  change: discussionSettings,
   pause: object({}),
   resume: object({}),
   stop: object({}),
 });
 
-export function threadRoutes(hub: ThreadHub): Hono {
+export function threadRoutes(hub: ThreadHub, projects?: ProjectStore): Hono {
   const app = new Hono();
   app.use("*", limitMessage);
   app.onError(handleHubError);
 
   app.get("/", (c) => {
     const query = c.req.query("q")?.trim();
-    return c.json({ threads: query ? hub.search(query) : hub.list() });
+    if (query) return c.json({ threads: hub.search(query) });
+    return c.json({ threads: hub.list(), ...projects?.sidebar() });
   });
 
   app.post("/", async (c) => {

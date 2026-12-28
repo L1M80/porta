@@ -5,14 +5,8 @@ const QUESTION = JSON.stringify({
   type: "presence",
 } satisfies PresenceQuestion);
 
-/**
- * Somebody looks at this page, as far as a browser can tell. On a computer, it
- * can be in sight while they work in another window. A phone has no windows, and
- * a page there can lack the focus until somebody taps on it.
- */
-const isInFront = () =>
-  document.visibilityState === "visible" &&
-  (document.hasFocus() || window.matchMedia("(pointer: coarse)").matches);
+/** On a phone, there is nothing else on the screen then. */
+const isInFront = () => document.visibilityState === "visible";
 
 /**
  * Says through the connection of an open conversation whether somebody has it
@@ -47,8 +41,6 @@ export function reportPresence(socket: WebSocket): void {
     told = undefined;
     void report();
   };
-  window.addEventListener("focus", report, { signal });
-  window.addEventListener("blur", report, { signal });
   // These come first this way. Those who read the conversation do not know the
   // question, and they close the connection as soon as the page is hidden.
   const first = { signal, capture: true };

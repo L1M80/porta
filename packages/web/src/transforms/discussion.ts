@@ -11,6 +11,7 @@ import {
   highestBid,
   isUnsentOffer,
   listeners,
+  MIN_CONFIDENCE,
 } from "../../../proxy/src/hub/listeners.js";
 import { hasRead } from "../../../proxy/src/hub/thread-state.js";
 import type { Discussion, Participant, Run, ThreadApproval } from "../contract";
@@ -77,6 +78,22 @@ export function bidsOn(
     .join(" · ");
 }
 
+/** A high bidder may already have had a turn and passed. */
+export function allBelowMinimum({
+  thread,
+  messages,
+  runs,
+}: ThreadState): boolean {
+  const newest = messages.at(-1)?.id;
+  const minimum = thread.discussion?.minConfidence ?? MIN_CONFIDENCE;
+  const numbers = Object.values(runs).flatMap(({ triggerId, bid }) =>
+    triggerId === newest && bid?.confidence !== undefined
+      ? [bid.confidence]
+      : [],
+  );
+  return numbers.length > 0 && numbers.every((number) => number < minimum);
+}
+
 /** What the agents have used up. Only the human can give them more. */
 export function usedUp({
   turnsUsed,
@@ -92,7 +109,9 @@ export function usedUp({
 export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   const { discussion, participants } = thread;
   if (discussion?.status !== "active") return false;
-  const isUsedUp = usedUp(discussion) !== undefined;
+  const limit = usedUp(discussion);
+  if (limit === "turns") return false;
+  const isUsedUp = limit !== undefined;
   if (discussion.waiting.length > 0) return !isUsedUp;
   if (!discussion.open) return false;
   const agents = activeAgents(participants);

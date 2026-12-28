@@ -13,8 +13,8 @@ export const REFUSED: Answer = [
 ];
 
 /**
- * A browser with push notifications, which jsdom lacks, and the Porta server
- * that sends them. `log` has in order what both were asked for.
+ * A phone with push notifications, which jsdom lacks, and the Porta server that
+ * sends them. `log` has in order what both were asked for.
  */
 export class FakePush extends EventTarget {
   readonly log: string[] = [];
@@ -61,6 +61,7 @@ export class FakePush extends EventTarget {
   constructor() {
     super();
     vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
     vi.stubGlobal("PushManager", class {});
     vi.stubGlobal(
       "Notification",

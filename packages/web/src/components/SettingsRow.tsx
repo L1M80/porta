@@ -25,8 +25,8 @@ export const SettingsRow = ({ label, description, children }: RowProps) => (
   <div className="settings-row">
     <div className="settings-row-info">
       <span className="settings-row-label">{label}</span>
-      {description && <div className="settings-row-desc">{description}</div>}
+      {description && <span className="settings-row-desc">{description}</span>}
     </div>
-    {children && <div className="settings-row-control">{children}</div>}
+    {children}
   </div>
 );

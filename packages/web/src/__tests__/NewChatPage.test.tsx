@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { chatOutbox, NEW_CHAT, newChatOutbox } from "../api/outboxes";
 import { agentsApi, threadsApi } from "../api/threads";
-import { NewChatPage } from "../components/NewChatPage";
+import { NewChatPage, type NewChatChoice } from "../components/NewChatPage";
 import type { AgentInfo, AgentRef, ThreadSummary } from "../contract";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useImagePicker } from "../hooks/useImagePicker";
@@ -49,23 +49,27 @@ const modelChoice = {
 
 const onStarted = vi.fn();
 const onProjectChange = vi.fn();
+/** What the human has chosen. It stays when they go to another page. */
+let kept: NewChatChoice;
 
 interface Options {
   first?: string;
   agents?: AgentInfo[];
   project?: string;
   isFindingProject?: boolean;
-  unavailable?: string;
+  /** Why Antigravity cannot be asked. */
+  antigravityProblem?: string;
   sessions?: AgentDirectory["sessions"];
   workspaces?: AgentDirectory["workspaces"];
 }
 
+/** The page of `project`, until the human chooses another one there. */
 function Page({
   first = "codex",
   agents = all,
-  project = "website",
+  project: given = "website",
   isFindingProject = false,
-  unavailable,
+  antigravityProblem,
   sessions = [],
   workspaces = [
     { uri: "file:///work/porta", name: "porta" },
@@ -73,14 +77,21 @@ function Page({
   ],
 }: Options) {
   const [text, setText] = useState("");
-  const [chosen, setChosen] = useState(agent(first));
+  const [choice, setChoice] = useState(kept);
+  useEffect(() => void (kept = choice), [choice]);
+  const [moved, setMoved] = useState({ from: "", to: "" });
+  const project = moved.from === given ? moved.to : given;
   return (
     <NewChatPage
-      agent={chosen}
-      onAgentChange={setChosen}
-      unavailable={unavailable}
-      project={project}
-      onProjectChange={onProjectChange}
+      choice={{ agent: agent(first), ...choice }}
+      onChoose={setChoice}
+      isConnected={!antigravityProblem}
+      antigravityProblem={antigravityProblem}
+      projectSlug={project}
+      onProjectChange={(name) => {
+        onProjectChange(name);
+        setMoved({ from: given, to: name });
+      }}
       isFindingProject={isFindingProject}
       directory={{
         threads: [],
@@ -105,7 +116,15 @@ const click = (name: string) =>
   userEvent.click(screen.getByRole("button", { name }));
 const say = (text: string) => userEvent.type(field(), `${text}{Enter}`);
 
+/** The lists in one part of the page. */
+const listsIn = (place: string) =>
+  [...document.querySelectorAll(`${place} [role=combobox]`)].map((element) =>
+    element.getAttribute("aria-label"),
+  );
+const failure = () => screen.findByRole("alert");
+
 beforeEach(() => {
+  kept = {};
   localStorage.clear();
   newChatOutbox.clear(NEW_CHAT);
   chatOutbox.clear("c2");
@@ -116,24 +135,21 @@ beforeEach(() => {
 describe("NewChatPage", () => {
   it("looks the same for every agent", async () => {
     render(<Page />);
-    const listsIn = (place: string) =>
-      within(document.querySelector<HTMLElement>(place)!)
-        .getAllByRole("combobox")
-        .map((element) => element.getAttribute("aria-label"));
     for (const { name, adapterId } of all) {
       await choose("Agent", name);
-      expect(listsIn(".new-chat")).toEqual(["Agent", "Folder"]);
-      expect(listsIn(".composer-box")).toEqual(
-        adapterId === "antigravity" ? ["Model", "Mode"] : ["Model", "Access"],
+      expect(listsIn(".chat-empty")).toEqual(["Agent", "Workspace"]);
+      expect(listsIn(".chat-input-wrap")).toEqual(
+        adapterId === "antigravity"
+          ? ["Model", "Planner mode"]
+          : ["Model", "Access"],
       );
-      expect(field()).toHaveAttribute("placeholder", `Ask ${name}`);
     }
   });
 
   it("asks an agent in the folder of the current project", async () => {
     create.mockResolvedValue(created);
     render(<Page />);
-    expect(list("Folder")).toHaveTextContent("website");
+    expect(list("Workspace")).toHaveTextContent("website");
     await choose("Access", "Edit files");
     await choose("Model", "Large 2");
     await say("Hello");
@@ -177,12 +193,9 @@ describe("NewChatPage", () => {
 
   it("offers no choice of agents and access when there is only Antigravity", () => {
     render(<Page first="antigravity" agents={[antigravityInfo]} />);
-    const lists = screen.getAllByRole("combobox");
-    expect(lists.map((element) => element.getAttribute("aria-label"))).toEqual([
-      "Folder",
-      "Model",
-      "Mode",
-    ]);
+    expect(listsIn(".chat-empty")).toEqual(["Workspace"]);
+    expect(listsIn(".chat-input-wrap")).toEqual(["Model", "Planner mode"]);
+    expect(screen.queryByRole("button", { name: "Invite" })).toBeNull();
   });
 
   it("shows that the agent starts, and nothing to choose until then", async () => {
@@ -190,10 +203,9 @@ describe("NewChatPage", () => {
     render(<Page />);
     await say("Hello");
     expect(screen.getByText("Hello")).toBeVisible();
-    expect(screen.getByText("To codex")).toBeVisible();
-    expect(
-      screen.getByRole("region", { name: "codex: Starting…" }),
-    ).toBeVisible();
+    expect(document.querySelector(".main-header-agents")).toHaveTextContent(
+      /^codex\s*Starting…$/,
+    );
     expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
 
     // The next message is for a chat that is not there yet.
@@ -208,16 +220,17 @@ describe("NewChatPage", () => {
     const { unmount } = render(<Page />);
     pick(image("a"));
     await say("Hello");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Not sent. The connection was lost.",
+    expect(await failure()).toHaveTextContent(
+      "Failed to send: The connection was lost.",
     );
-    expect(list("Agent")).toHaveTextContent("codex");
+    expect(screen.queryByText("Start a conversation")).toBeNull();
     expect(previews()).toHaveLength(0);
 
     // Somebody looks at another page in between.
     unmount();
     render(<Page />);
     expect(screen.getByText("Hello")).toBeVisible();
+    expect(screen.getByText("Start a conversation")).toBeVisible();
     await click("Send again");
     const [first, second] = create.mock.calls.map(([body]) => body);
     expect(second).toEqual(first);
@@ -236,7 +249,7 @@ describe("NewChatPage", () => {
       create.mockRejectedValueOnce(lost).mockResolvedValueOnce(created);
       render(<Page />);
       await say("Hello");
-      await screen.findByRole("alert");
+      await failure();
       await add();
       await click("Send again");
       const [call] = onStarted.mock.calls;
@@ -277,16 +290,11 @@ describe("NewChatPage", () => {
     render(<Page />);
     await bringIn("claude", "Large 2");
     await bringIn("Antigravity");
-    expect(field()).toHaveAttribute(
-      "placeholder",
-      "Ask codex, claude, and Antigravity",
-    );
-    // What stands in the message field is for the chat, not for one of them.
     expect(
-      within(document.querySelector<HTMLElement>(".composer-box")!).queryByRole(
-        "combobox",
-      ),
-    ).toBeNull();
+      screen.getByRole("button", { name: "Remove Antigravity" }),
+    ).toBeVisible();
+    // What stands in the message field is for the chat, not for one of them.
+    expect(listsIn(".chat-input-wrap")).toEqual([]);
     expect(screen.getByText("website · large · Ask first")).toBeVisible();
     await choose("Access", "Edit files");
 
@@ -312,7 +320,7 @@ describe("NewChatPage", () => {
     create.mockResolvedValue(created);
     render(<Page first="antigravity" />);
     await bringIn("codex");
-    expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Planner mode" })).toBeNull();
     await say("Hello");
     expect(create.mock.calls[0][0].agents).toEqual([
       {
@@ -333,30 +341,24 @@ describe("NewChatPage", () => {
     await bringIn("codex");
     await bringIn("claude");
     await click("Remove codex");
-    expect(field()).toHaveAttribute(
-      "placeholder",
-      "Ask Antigravity and claude",
-    );
+    expect(screen.getByRole("button", { name: "Remove claude" })).toBeVisible();
     await click("Remove claude");
-    expect(list("Mode")).toBeVisible();
+    expect(list("Planner mode")).toBeVisible();
     await say("Hello");
     expect(startConversation).toHaveBeenCalledOnce();
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("keeps the agents with the text, also when it was not sent", async () => {
+  it("keeps the agents with a message that was not sent", async () => {
     create.mockRejectedValueOnce(lost).mockResolvedValue(created);
     const { unmount } = render(<Page />);
-    await userEvent.type(field(), "Hello");
     await bringIn("claude");
-    unmount();
-    localStorage.setItem("porta:draft:new", "Hello");
-    render(<Page />);
-    expect(screen.getByRole("button", { name: "Remove claude" })).toBeVisible();
-
     await say("Hello");
-    await screen.findByRole("alert");
+    await failure();
     expect(screen.getByText("To codex and claude")).toBeVisible();
+
+    unmount();
+    render(<Page />);
     await click("Remove claude");
     await click("Edit");
     expect(screen.getByRole("button", { name: "Remove claude" })).toBeVisible();
@@ -368,26 +370,37 @@ describe("NewChatPage", () => {
     create.mockRejectedValue(lost);
     const { unmount } = render(<Page />);
     await say("Hello");
-    await screen.findByRole("alert");
+    await failure();
     const [{ request }] = newChatOutbox.list(NEW_CHAT);
     delete request.others;
+    request.model = "legacy-antigravity-model";
     unmount();
     render(<Page />);
     expect(screen.getByText("To codex")).toBeVisible();
     await click("Send again");
     expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.lastCall![0].agents[0]).not.toHaveProperty("model");
   });
+
+  /** A copy of the project has the same name. */
+  const copies = ["work/porta", "work/website", "old/website"].map((path) => ({
+    uri: `file:///${path}`,
+    name: path.split("/")[1],
+  }));
 
   it("puts a message back with its agent, its folder and its access", async () => {
     create.mockRejectedValue(lost);
-    render(<Page />);
-    await choose("Folder", "porta");
-    expect(onProjectChange).toHaveBeenLastCalledWith("porta");
+    const { unmount } = render(<Page workspaces={copies} />);
+    await choose("Workspace", "website/old/website");
+    expect(onProjectChange).not.toHaveBeenCalled();
     await choose("Access", "Edit files");
     await say("Hello");
-    await screen.findByRole("alert");
+    await failure();
+
+    unmount();
+    render(<Page workspaces={copies} />);
     await choose("Agent", "claude");
-    await choose("Folder", "website");
+    await choose("Workspace", "website/work/website");
     await choose("Access", "Ask first");
     await userEvent.type(field(), "Go on");
 
@@ -395,20 +408,37 @@ describe("NewChatPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(field()).toHaveValue("Hello\n\nGo on");
     expect(list("Agent")).toHaveTextContent("codex");
-    expect(list("Folder")).toHaveTextContent("porta");
+    expect(screen.getByText("/old/website")).toBeVisible();
     expect(list("Access")).toHaveTextContent("Edit files");
+  });
+
+  it("goes to the page of another project when the human chooses that", async () => {
+    create.mockRejectedValue(lost);
+    const { unmount } = render(<Page />);
+    await choose("Workspace", "porta");
+    expect(onProjectChange).toHaveBeenLastCalledWith("porta");
+    await say("Hello");
+    await failure();
+    expect(create.mock.calls[0][0].project?.name).toBe("porta");
+
+    // What was not sent stands on the page of its project.
+    unmount();
+    render(<Page />);
+    expect(screen.queryByText("Hello")).toBeNull();
+    await choose("Workspace", "porta");
+    expect(screen.getByText("Hello")).toBeVisible();
   });
 
   it("does not work in another project when this one is not on the machine", async () => {
     create.mockResolvedValue(created);
     render(<Page project="mobile" />);
-    expect(list("Folder")).toHaveTextContent("Choose a folder");
-    expect(screen.getByPlaceholderText("Choose a folder first")).toBe(field());
+    expect(list("Workspace")).toHaveTextContent("mobile");
+    expect(screen.getByPlaceholderText("Select a project first")).toBe(field());
     // The text is safe already.
     await say("Hello");
     expect(create).not.toHaveBeenCalled();
 
-    await choose("Folder", "Other folder…");
+    await choose("Workspace", "Other folder…");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Path of the folder" }),
       " /work/mobile ",
@@ -423,10 +453,37 @@ describe("NewChatPage", () => {
 
   it("shows the folder as soon as Porta knows it, also after the first words", async () => {
     const { rerender } = render(<Page workspaces={[]} />);
-    expect(list("Folder")).toHaveTextContent("Choose a folder");
+    expect(screen.getByPlaceholderText("Select a project first")).toBe(field());
     await userEvent.type(field(), "Hello");
     rerender(<Page />);
-    expect(list("Folder")).toHaveTextContent("website");
+    expect(list("Workspace")).toHaveTextContent("website");
+    expect(screen.queryByPlaceholderText("Select a project first")).toBeNull();
+  });
+
+  it("stays in the folder that somebody writes for while a copy of it is used", async () => {
+    create.mockResolvedValue(created);
+    /** The page begins with the first one. */
+    const used = (...paths: string[]) =>
+      paths.map((path, index) => ({
+        environmentId: "local",
+        adapterId: "codex",
+        nativeSessionId: path,
+        title: path,
+        project: { name: "website", path },
+        updatedAt: at(9 - index),
+        activity: "idle" as const,
+      }));
+    const [one, other] = ["/work/website", "/work/website/website"];
+    const { rerender } = render(<Page sessions={used(one, other)} />);
+    expect(screen.getByText(one)).toBeVisible();
+    rerender(<Page sessions={used(other, one)} />);
+    expect(screen.getByText(other)).toBeVisible();
+
+    await userEvent.type(field(), "Hello");
+    rerender(<Page sessions={used(one, other)} />);
+    expect(screen.getByText(other)).toBeVisible();
+    await click("Send");
+    expect(create.mock.calls[0][0].agents[0].cwd).toBe(other);
   });
 
   it("begins with Antigravity outside of any project, but only when there is none", async () => {
@@ -445,8 +502,10 @@ describe("NewChatPage", () => {
     expect(startConversation).not.toHaveBeenCalled();
 
     rerender(page(false));
-    expect(list("Folder")).toBeDisabled();
-    expect(list("Folder")).toHaveTextContent("No folder");
+    expect(listsIn(".chat-empty")).toEqual(["Agent"]);
+    expect(document.querySelector(".chat-empty-project")).toHaveTextContent(
+      "mobile",
+    );
     await userEvent.type(field(), "{Enter}");
     expect(startConversation).toHaveBeenCalledWith(undefined, true);
   });
@@ -462,16 +521,16 @@ describe("NewChatPage", () => {
       />
     );
     const { rerender } = render(page(true));
-    expect(screen.getByPlaceholderText("Ask Antigravity")).toBe(field());
+    expect(screen.queryByPlaceholderText("Select a project first")).toBeNull();
 
     // Antigravity has other projects, but not this one.
     rerender(page(false));
-    expect(list("Folder")).toHaveTextContent("Choose a folder");
-    expect(screen.getByPlaceholderText("Choose a folder first")).toBe(field());
+    expect(list("Workspace")).toHaveTextContent("mobile");
+    expect(screen.getByPlaceholderText("Select a project first")).toBe(field());
     await say("Hello");
     expect(startConversation).not.toHaveBeenCalled();
 
-    await choose("Folder", "website");
+    await choose("Workspace", "website");
     await userEvent.type(field(), "{Enter}");
     expect(startConversation).toHaveBeenCalledExactlyOnceWith(
       "file:///work/website",
@@ -481,15 +540,15 @@ describe("NewChatPage", () => {
 
   it("does not take a folder of one agent over to one that cannot use it", async () => {
     render(<Page />);
-    await choose("Folder", "Other folder…");
+    await choose("Workspace", "Other folder…");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Path of the folder" }),
       "/work/mobile",
     );
     await choose("Agent", "claude");
-    expect(list("Folder")).toHaveTextContent("Other folder…");
+    expect(list("Workspace")).toHaveTextContent("Other folder…");
     await choose("Agent", "Antigravity");
-    expect(list("Folder")).toHaveTextContent("website");
+    expect(list("Workspace")).toHaveTextContent("website");
 
     // It is still the one that the human has chosen.
     await userEvent.type(field(), "Hello");
@@ -518,7 +577,7 @@ describe("NewChatPage", () => {
     );
     await userEvent.type(field(), "Hello");
     await choose("Agent", "codex");
-    expect(list("Folder")).toHaveTextContent("website");
+    expect(list("Workspace")).toHaveTextContent("website");
     await userEvent.type(field(), "{Enter}");
     expect(create.mock.calls[0][0]).toMatchObject({
       project,
@@ -534,30 +593,24 @@ describe("NewChatPage", () => {
     async (first, agents, here, elsewhere) => {
       create.mockRejectedValue(lost);
       startConversation.mockRejectedValue(lost);
-      const workspaces = ["work/porta", "work/website", "old/website"].map(
-        (path) => ({ uri: `file:///${path}`, name: path.split("/")[1] }),
+      const page = (workspaces: typeof copies) => (
+        <Page {...{ first, agents, workspaces }} />
       );
-      const page = (project: string, known = workspaces) => (
-        <Page {...{ first, agents, project, workspaces: known }} />
-      );
-      const { rerender, unmount } = render(page("website"));
+      const sending = render(page(copies));
       await say("Hello");
-      await screen.findByRole("alert");
-      const header = () =>
-        document.querySelector(".message-header")?.textContent;
-      expect(header()).toBe(here);
-      rerender(page("porta"));
-      expect(header()).toBe(elsewhere);
+      await failure();
+      sending.unmount();
 
-      // A copy of the project has the same name.
-      rerender(page("website"));
+      const { unmount } = render(page(copies));
+      const header = () => document.querySelector(".turn-header")?.textContent;
       expect(header()).toBe(here);
-      await choose("Folder", "website/old/website");
+      await choose("Workspace", "website/old/website");
       expect(header()).toBe(elsewhere);
 
       // Nothing jumps while the page does not have its folders yet.
       unmount();
-      render(page("website", []));
+      kept = {};
+      render(page([]));
       expect(header()).toBe(here);
     },
   );
@@ -580,12 +633,22 @@ describe("NewChatPage", () => {
     );
   });
 
-  it("says why the agent cannot be asked, and how to use others", () => {
-    const { rerender } = render(<Page unavailable="Sign in first." />);
+  it.each([
+    [
+      "codex",
+      {
+        agents: [
+          { ...codexInfo, state: "unavailable", detail: "Sign in first." },
+        ] as AgentInfo[],
+      },
+    ],
+    ["antigravity", { antigravityProblem: "Sign in first." }],
+  ])("says why %s cannot be asked", (first, trouble) => {
+    const { rerender } = render(<Page first={first} {...trouble} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Sign in first.");
     expect(field()).toBeDisabled();
-    expect(screen.queryByText(/PORTA_AGENTS=/)).toBeNull();
-    rerender(<Page />);
+    rerender(<Page first={first} />);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(field()).toBeEnabled();
   });
 });

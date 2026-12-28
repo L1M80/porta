@@ -14,8 +14,9 @@ import {
   isLoopbackHost,
   resolveProxyHost,
 } from "./exposure.js";
-import { agentsOff, createLocalAgents } from "./local-agents.js";
+import { createLocalAgents } from "./local-agents.js";
 import { getAllowedHosts, getAllowedOrigins } from "./origins.js";
+import { discovery } from "./routing.js";
 import { createPortaServer } from "./server.js";
 
 const { env, argv } = process;
@@ -44,7 +45,7 @@ async function serve(): Promise<() => Promise<void>> {
   const accessToken = getRequiredToken(env);
 
   const address = formatListenAddress(host, port);
-  console.log(`🚀 Porta server starting on ${address}`);
+  console.log(`🚀 Porta proxy starting on ${address}`);
   const adapters = createLocalAgents(env);
   const server = createPortaServer({
     host,
@@ -52,16 +53,15 @@ async function serve(): Promise<() => Promise<void>> {
     dataFolder: findDataFolder(env),
     name: hostname(),
     adapters,
-    agentsOff: agentsOff(adapters),
     allowedOrigins: getAllowedOrigins(env),
     allowedHosts: getAllowedHosts(env),
     accessToken,
   });
   await server.listen();
-  console.log(`✅ Porta server listening on ${address}`);
+  console.log(`✅ Porta proxy listening on ${address}`);
   if (accessToken === "") {
     console.warn(
-      "⚠️  Porta lets nobody in: PORTA_REQUIRE_AUTH is set, but PORTA_ACCESS_TOKEN is not.",
+      "⚠️ Porta lets nobody in: PORTA_REQUIRE_AUTH is set, but PORTA_ACCESS_TOKEN is not.",
     );
   } else if (
     accessToken === undefined &&
@@ -69,11 +69,15 @@ async function serve(): Promise<() => Promise<void>> {
     env.PORTA_TAILSCALE !== "1"
   ) {
     console.warn(
-      "⚠️  Every device in this network can use your agents. Set PORTA_REQUIRE_AUTH and PORTA_ACCESS_TOKEN to change that.",
+      "⚠️ Every device in this network can use your agents. Set PORTA_REQUIRE_AUTH and PORTA_ACCESS_TOKEN to change that.",
     );
   }
 
   for (const adapter of adapters) {
+    if (adapter.id === "antigravity") {
+      void lookForAntigravity();
+      continue;
+    }
     void adapter.status().then(
       ({ state, version, detail }) =>
         state === "ready"
@@ -85,6 +89,18 @@ async function serve(): Promise<() => Promise<void>> {
     );
   }
   return () => server.close();
+}
+
+async function lookForAntigravity(): Promise<void> {
+  try {
+    const instances = await discovery.getInstances();
+    if (instances.length > 0) return;
+    console.warn(
+      "⚠️ No Antigravity Language Server instances discovered. Make sure Antigravity is running.",
+    );
+  } catch (err) {
+    console.warn(`⚠️ Initial discovery failed: ${(err as Error).message}`);
+  }
 }
 
 function offerAgents(): () => Promise<void> {
@@ -103,7 +119,6 @@ function offerAgents(): () => Promise<void> {
     token,
     allowInsecure: env.PORTA_CONNECT_INSECURE === "1",
     adapters,
-    agentsOff: agentsOff(adapters),
     headers:
       accessId && accessSecret
         ? {

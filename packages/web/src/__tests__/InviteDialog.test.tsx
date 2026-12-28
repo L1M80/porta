@@ -81,22 +81,6 @@ describe("InviteDialog", () => {
   const submit = () =>
     userEvent.click(screen.getByRole("button", { name: "Invite" }));
 
-  it("says how to switch on more agents when there is only Antigravity", () => {
-    const [codex] = environment().agents;
-    const antigravity = { ...codex, adapterId: "antigravity" };
-    const agentsOff = [{ adapterId: "claude-code", name: "Claude Code" }];
-    const machineWith = (...agents: (typeof codex)[]) => ({
-      environments: [environment({ agents, agentsOff })],
-    });
-    const { change } = open({ environments: [] });
-    const hint = () => screen.queryByText(/PORTA_AGENTS=/);
-    expect(hint()).toBeNull();
-    change(machineWith(antigravity));
-    expect(hint()).toBeVisible();
-    change(machineWith(antigravity, codex));
-    expect(hint()).toBeNull();
-  });
-
   it("shares no earlier message unless it is told to", async () => {
     open();
     expect(screen.getByRole("button", { name: "Invite" })).toBeDisabled();
@@ -169,6 +153,21 @@ describe("InviteDialog", () => {
     expect(body.nativeSessionId).toBe("review");
     // The session has its own folder.
     expect(body.cwd).toBeUndefined();
+  });
+
+  it("does not offer a session already invited to the new chat", async () => {
+    render(
+      <InviteDialog
+        directory={directory}
+        project="porta"
+        others={[session("review", "porta")]}
+        onInvite={invite}
+        onClose={onClose}
+      />,
+    );
+    await chooseAgent();
+    await userEvent.click(list("Session"));
+    expect(offered()).toEqual(["New session", "notes"]);
   });
 
   it("offers first what the agent had here before it left", async () => {

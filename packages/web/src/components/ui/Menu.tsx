@@ -1,68 +1,64 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconMore } from "../Icons";
-import { Modal } from "./Dialog";
 import { IconButton } from "./IconButton";
 
-export interface MenuItem {
-  label: string;
-  onClick: () => void;
-  /** It ends something. */
-  danger?: boolean;
-}
-
 interface Props {
-  /** The name of the button, and of the list that it opens. */
+  /** The name of the button. */
   label: string;
-  items: MenuItem[];
-  className?: string;
-}
-
-/** Between the button and the list. */
-const GAP = 4;
-
-/** Beside the button, where the screen has more room. */
-function placeBeside(button: Element): CSSProperties {
-  const { top, right, bottom, left } = button.getBoundingClientRect();
-  const { innerWidth: width, innerHeight: height } = window;
-  return {
-    ...(top + bottom < height
-      ? { top: bottom + GAP }
-      : { bottom: height - top + GAP }),
-    ...(left + right < width ? { left } : { right: width - right }),
-  };
+  items: { label: string; onClick: () => void }[];
 }
 
 /** A button that opens a small list of things to do. */
-export function Menu({ label, items, className }: Props) {
-  /** Where the list stands, as long as it is open. */
-  const [place, setPlace] = useState<CSSProperties>();
-  const close = () => setPlace(undefined);
+export function Menu({ label, items }: Props) {
+  const list = useRef<HTMLDivElement>(null);
+  const [isOpen, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = ({ target }: PointerEvent) => {
+      // The button is beside the list, and closes it by itself.
+      if (!list.current?.parentElement?.contains(target as Node))
+        setOpen(false);
+    };
+    const onKeyDown = ({ key }: KeyboardEvent) =>
+      key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen]);
+
   return (
     <>
       <IconButton
-        className={className}
-        icon={<IconMore size={14} />}
+        className="sidebar-item-menu-btn"
+        icon={<IconMore size={13} />}
         label={label}
-        aria-haspopup="dialog"
-        aria-expanded={!!place}
-        onClick={({ currentTarget }) => setPlace(placeBeside(currentTarget))}
+        aria-expanded={isOpen}
+        onClick={(event) => {
+          event.stopPropagation(); // What is around it opens something else.
+          setOpen(!isOpen);
+        }}
       />
-      {place && (
-        <Modal className="menu" style={place} label={label} onClose={close}>
+      {isOpen && (
+        <div ref={list} className="context-menu">
           {items.map((item) => (
             <button
               key={item.label}
               type="button"
-              className={`menu-item ${item.danger ? "danger" : ""}`}
-              onClick={() => {
-                close();
+              className="context-menu-item danger"
+              onClick={(event) => {
+                event.stopPropagation();
+                setOpen(false);
                 item.onClick();
               }}
             >
               {item.label}
             </button>
           ))}
-        </Modal>
+        </div>
       )}
     </>
   );

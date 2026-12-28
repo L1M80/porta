@@ -33,7 +33,7 @@ const DIFF_PREFIX: Record<DiffLine["type"], string> = {
 export const diffText = (lines: DiffLine[]): string =>
   lines.map(({ type, text }) => DIFF_PREFIX[type] + text).join("\n");
 
-export function oneLine(text: string, maxChars: number): string {
+export function oneLine(text: string, maxChars = Infinity): string {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > maxChars
     ? `${line.slice(0, maxChars - 1).trimEnd()}…`

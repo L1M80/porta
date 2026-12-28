@@ -1,9 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type {
-  Outbox,
-  OutgoingMessage,
-  OutgoingRequest,
-} from "../api/outbox";
+import type { Outbox, OutgoingMessage, OutgoingRequest } from "../api/outbox";
 
 /** Messages of this chat that it does not show yet. */
 export function useOutbox<R extends OutgoingRequest, A>(

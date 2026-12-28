@@ -8,7 +8,9 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
+import { discussionAccess, usualAccess } from "../access-options.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -293,12 +295,7 @@ export class ThreadHub {
   async start(): Promise<void> {
     if (this.stopped) return;
     try {
-      if (!this.lock.acquire(() => this.onLockLost())) {
-        this.tryAgain(
-          `Another Porta server is using ${this.dataFolder}. Stop it, or set PORTA_DATA_DIR to another folder.`,
-        );
-        return;
-      }
+      if (existsSync(this.dataFolder) && !this.lockFolder()) return;
       await this.loadAll();
       if (this.stopped) return;
       this.problem = undefined;
@@ -315,6 +312,7 @@ export class ThreadHub {
     }
     this.lookUpLostRuns(LOCAL_ENVIRONMENT_ID);
     // The other machines are there already, or follow when they connect.
+    this.stopListening?.();
     this.stopListening = this.agents.onConnected((id) =>
       this.lookUpLostRuns(id),
     );
@@ -344,6 +342,26 @@ export class ThreadHub {
       thread.subscribers.clear();
     }
     this.lock.release();
+  }
+
+  /** Returns false while another server has the folder. Then it tries again. */
+  private lockFolder(): boolean {
+    if (this.lock.acquire(() => this.onLockLost())) return true;
+    this.tryAgain(
+      `Another Porta server is using ${this.dataFolder}. Stop it, or set PORTA_DATA_DIR to another folder.`,
+    );
+    return false;
+  }
+
+  /**
+   * Has to come before the first thing that is saved. Until then there is no
+   * folder: who only has one-to-one chats needs none. Throws while another
+   * Porta server holds it.
+   */
+  claimFolder(): void {
+    this.assertAvailable();
+    if (!this.lock.isHeld && !saved(() => this.lockFolder()))
+      this.assertAvailable();
   }
 
   private tryAgain(problem: string): void {
@@ -533,7 +551,7 @@ export class ThreadHub {
   // ── Threads ──
 
   async create(request: CreateThreadRequest): Promise<CreateThreadResponse> {
-    this.assertAvailable();
+    this.claimFolder();
     if (request.agents.length === 0)
       throw invalid("Choose at least one agent.");
     assertDistinct(request.agents);
@@ -541,10 +559,14 @@ export class ThreadHub {
     const existing = this.existingThread(request);
     if (existing) return existing;
 
+    // Opening an existing session imports its history. Starting a chat with
+    // several agents invites them instead, with no earlier messages.
+    const startingTogether = request.agents.length > 1 && !!request.message;
     const prepared = await Promise.all(
-      request.agents.map(async (invite) =>
-        this.prepareImages(await this.prepare(invite)),
-      ),
+      request.agents.map(async (invite) => {
+        const entry = await this.prepare(invite);
+        return startingTogether ? entry : this.prepareImages(entry);
+      }),
     );
     // The same request may have come in twice while the history was read.
     const meanwhile = this.existingThread(request);
@@ -563,13 +585,14 @@ export class ThreadHub {
       },
     ];
     for (const entry of prepared)
-      participants.push(newParticipant(entry, participants));
+      participants.push(newParticipant(entry, participants, startingTogether));
     const cwd = participants[1].agent?.cwd;
     const project =
       request.project ?? (cwd ? { name: basename(cwd), path: cwd } : undefined);
     const title =
       request.title?.trim() ||
-      readableTitle(first.history?.session.title ?? "") ||
+      (!startingTogether &&
+        readableTitle(first.history?.session.title ?? "")) ||
       firstLine(request.message?.text ?? "") ||
       "New thread";
 
@@ -590,7 +613,7 @@ export class ThreadHub {
           participant,
         })),
         ...prepared.flatMap(({ history }, index) =>
-          history
+          history && !startingTogether
             ? this.newMessages(thread, participants[index + 1], history.turns)
             : [],
         ),
@@ -650,11 +673,9 @@ export class ThreadHub {
     const participant = newParticipant(
       prepared,
       [...state.participants.values()],
+      true,
       former,
     );
-    // What the session contains so far stays there.
-    const joinedAfterTurn = prepared.history?.turns.at(-1)?.id;
-    if (joinedAfterTurn) participant.agent!.joinedAfterTurn = joinedAfterTurn;
     const messageIds = selectMessages(state, request.share);
     // What it never got to read before is up to the human once more, unless
     // they had asked it that.
@@ -1023,7 +1044,7 @@ export class ThreadHub {
     if (state.unfinishedRuns().length > 0) return;
     const next = nextTurn(state);
     if (!next) return;
-    const { turns, optional, discussion } = next;
+    const { turns, optional, bid, discussion } = next;
     this.commit(
       thread,
       ...(discussion !== state.discussion
@@ -1036,7 +1057,7 @@ export class ThreadHub {
           automatic: true,
           discussionId: discussion.id,
           ...(optional ? { optional } : {}),
-          ...(turns.length > 1 ? { bid: {} } : {}),
+          ...(bid ? { bid: {} } : {}),
         },
       })),
     );
@@ -1250,7 +1271,22 @@ export class ThreadHub {
           state.discussion,
         )
       : undefined;
+    // A question to anybody only counts as the human's until another agent
+    // has said something: the next one may well act on that instead.
+    const isNewest =
+      newestFor(participant.id, state.messages)?.id === triggerId;
+    const asksHuman = run.optional
+      ? !!trigger.toAnybody && isNewest && !run.bid
+      : trigger.authorId === HUMAN_ID;
+    // Bids only need to read. Automatic review does not turn an agent's
+    // message into a human request, especially in another Codex window.
+    const access = run.bid
+      ? "ask"
+      : asksHuman
+        ? agent.access
+        : discussionAccess(agent.access, adapter.capabilities.accessLevels);
     const { context, text, messageIds, ...prompt } = buildPrompt({
+      access,
       state,
       participant,
       messages,
@@ -1275,16 +1311,6 @@ export class ThreadHub {
         ? `Porta has lost ${counted(missing.size, "picture")}, so ${participant.name} did not get ${missing.size === 1 ? "it" : "them"}.`
         : undefined,
     );
-    // What the human allows is for their own questions. When another agent asks,
-    // or nobody does, every action has to be approved. That also goes for a
-    // question to anybody after which an agent has said something: the next one
-    // may well act on that.
-    const isNewest =
-      newestFor(participant.id, state.messages)?.id === triggerId;
-    const asksHuman = run.optional
-      ? !!trigger.toAnybody && isNewest && !run.bid
-      : trigger.authorId === HUMAN_ID;
-    const access = asksHuman ? agent.access : "ask";
     const { nativeSessionId } = agent;
     // An agent that came back can be asked again for what it did not see since.
     const unseen = handedOver.filter(
@@ -2065,6 +2091,10 @@ export class ThreadHub {
     const { nativeSessionId, cwd } = invite;
     if (!nativeSessionId && !adapter.capabilities.newSessions)
       throw invalid(`${adapter.name} cannot start a new session from Porta.`);
+    invite = {
+      ...invite,
+      access: invite.access ?? usualAccess(adapter.capabilities.accessLevels),
+    };
     checkAccess(adapter, invite.access);
     try {
       if (!nativeSessionId) {
@@ -2211,9 +2241,11 @@ function formerOwner(
 function newParticipant(
   prepared: PreparedInvite,
   existing: Participant[],
+  joining: boolean,
   former?: Participant,
 ): Participant {
   const { invite, adapter, history } = prepared;
+  const joinedAfterTurn = joining && history?.turns.at(-1)?.id;
   const taken = new Set(existing.map((participant) => participant.handle));
   let number = 1;
   let handle = adapter.handle;
@@ -2243,6 +2275,7 @@ function newParticipant(
         : {}),
       ...(cwd ? { cwd } : {}),
       ...(invite.model ? { model: invite.model } : {}),
+      ...(joinedAfterTurn ? { joinedAfterTurn } : {}),
       access: invite.access ?? "ask",
     },
   };

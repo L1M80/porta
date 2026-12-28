@@ -79,10 +79,11 @@ describe("AgentModelSelect", () => {
     await act(async () => show("claude"));
     expect(list("Model")).toHaveTextContent(/^Model/);
     ask.mockResolvedValueOnce(MODELS);
-    await choose("Model", "Load the models again");
+    await userEvent.click(list("Model"));
+    const retry = () => screen.queryByText("⟳ Retry loading models");
+    await userEvent.click(retry()!);
     expect(onChange).not.toHaveBeenCalled();
     expect(list("Model")).toHaveTextContent("Small 2");
-    await userEvent.click(list("Model"));
-    expect(screen.queryByText("Load the models again")).toBeNull();
+    expect(retry()).toBeNull();
   });
 });

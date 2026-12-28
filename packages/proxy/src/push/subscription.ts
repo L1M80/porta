@@ -5,7 +5,15 @@
 
 import { ECDH } from "node:crypto";
 import type { SubscribeRequest } from "../contract/index.js";
-import { matching, object, reject, type Parser } from "../parse.js";
+import {
+  flag,
+  matching,
+  object,
+  optional,
+  reject,
+  type Parser,
+} from "../parse.js";
+import type { Subscription } from "./push-store.js";
 
 /** The hosts of the push services. Some have one below them for each region. */
 const PUSH_SERVICES = [
@@ -58,11 +66,18 @@ const publicKey: Parser<string> = (value, path) => {
   }
 };
 
-export const subscription: Parser<SubscribeRequest> = object({
+const fields = {
   endpoint,
-  keys: object<SubscribeRequest["keys"]>({
+  keys: object<Subscription["keys"]>({
     p256dh: publicKey,
     auth: matching(/^[\w-]{22}$/, "a secret of 16 bytes"),
   }),
   page,
+};
+
+export const subscription: Parser<Subscription> = object(fields);
+
+export const subscribeRequest: Parser<SubscribeRequest> = object({
+  ...fields,
+  isNew: optional(flag),
 });

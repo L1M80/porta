@@ -21,6 +21,7 @@ const renderRun = (overrides: Partial<Run> = {}, props: Props = {}) =>
       state="Thinking…"
       approvals={[]}
       ownChat="/porta/c1"
+      isShared
       isOneOfMany
       {...props}
     />,
@@ -50,7 +51,7 @@ describe("LiveRun", () => {
     expect(stopButton()).toBeNull();
   });
 
-  it("shows a request in place of the step that waits for it", () => {
+  it("shows a request in place of the step that waits for it", async () => {
     const step = (id: string, status: "done" | "waiting", command: string) => ({
       id,
       runId: "r1",
@@ -67,7 +68,10 @@ describe("LiveRun", () => {
         kind: "command",
         title: "Run this command?",
         subject: "make deploy",
-        options: [],
+        options: [
+          { id: "deny", intent: "deny", label: "Reject" },
+          { id: "allow", intent: "allow", label: "Approve" },
+        ],
       },
     };
     const activity = [
@@ -76,8 +80,11 @@ describe("LiveRun", () => {
     ];
     const { unmount } = renderRun({}, { activity, approvals: [approval] });
     expect(screen.getByText("make")).toBeInTheDocument();
-    expect(screen.getByRole("group")).toHaveTextContent("make deploy");
     expect(screen.getAllByText("make deploy")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(threadsApi.respond).toHaveBeenCalledExactlyOnceWith("th_1", "a1", {
+      optionId: "allow",
+    });
     unmount();
 
     // Porta has heard of the step, but not yet of the request.
@@ -99,6 +106,7 @@ describe("LiveRun", () => {
       participant: agent("codex"),
       state: "Thinking…",
       approvals: [],
+      isShared: true,
       isOneOfMany: false,
       activity: steps.slice(0, count),
     });

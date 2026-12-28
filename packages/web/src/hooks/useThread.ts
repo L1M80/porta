@@ -7,7 +7,11 @@ interface UseThreadResult extends FeedView {
   loadOlder: () => Promise<number>;
 }
 
-export function useThread(threadId: string): UseThreadResult {
+/** @param keepAliveWhenHidden For notifications that this page shows. */
+export function useThread(
+  threadId: string,
+  keepAliveWhenHidden = false,
+): UseThreadResult {
   const feed = useMemo(() => new ThreadFeed(threadId), [threadId]);
   const view = useSyncExternalStore(feed.subscribe, feed.getView);
 
@@ -19,12 +23,13 @@ export function useThread(threadId: string): UseThreadResult {
   useAppResume(feed.start);
 
   useEffect(() => {
+    if (keepAliveWhenHidden) return;
     const pause = () => {
       if (document.hidden) feed.stop();
     };
     document.addEventListener("visibilitychange", pause);
     return () => document.removeEventListener("visibilitychange", pause);
-  }, [feed]);
+  }, [feed, keepAliveWhenHidden]);
 
   return { ...view, loadOlder: feed.loadOlder };
 }

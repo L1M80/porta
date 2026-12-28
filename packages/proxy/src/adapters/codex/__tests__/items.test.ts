@@ -186,7 +186,7 @@ describe("other work", () => {
       {
         kind: "subagent",
         action: "invoke",
-        title: "Started a subagent",
+        title: "Subagent Invoked",
         status: "done",
         agents: [
           {

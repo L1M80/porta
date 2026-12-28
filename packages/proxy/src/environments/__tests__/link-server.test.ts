@@ -135,6 +135,25 @@ describe("LinkServer", () => {
   });
 
   describe("when a machine introduces itself", () => {
+    it("does not ask a connected older host for a model list", async () => {
+      lab = await LinkLab.open();
+      const laptop = await lab.addMachine("Laptop");
+      const client = await lab.connectRaw(bearer(laptop.token)).opened();
+      const [agent] = hello.agents;
+      client.send({
+        ...hello,
+        agents: [
+          {
+            ...agent,
+            capabilities: { ...agent.capabilities, accessLevels: true },
+          },
+        ],
+      });
+      await laptop.online();
+      expect(await laptop.agent("codex").models()).toEqual({ models: [] });
+      expect(laptop.connected).toBe(true);
+    });
+
     it("takes the machine from the token, not from the message", async () => {
       lab = await LinkLab.open();
       const laptop = await lab.addMachine("Laptop");

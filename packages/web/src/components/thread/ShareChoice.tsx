@@ -53,7 +53,11 @@ export function ShareChoice({
       {value.mode === "selected" && (
         <div className="share-list">
           {hasMore && (
-            <button type="button" className="btn small" onClick={onLoadOlder}>
+            <button
+              type="button"
+              className="main-header-btn"
+              onClick={onLoadOlder}
+            >
               Show older messages
             </button>
           )}
@@ -64,8 +68,10 @@ export function ShareChoice({
               checked={selected.includes(message.id)}
               onChange={() => toggle(message.id)}
             >
-              <strong>{nameOf(message.authorId)}</strong>{" "}
-              {messagePreview(message)}
+              <div className="one-line">
+                <strong>{nameOf(message.authorId)}</strong>{" "}
+                {messagePreview(message)}
+              </div>
             </Choice>
           ))}
         </div>

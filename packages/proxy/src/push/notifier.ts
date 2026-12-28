@@ -12,22 +12,14 @@ import { encrypt } from "./encryption.js";
 import type { Presence } from "./presence.js";
 import type { PushStore, Subscription } from "./push-store.js";
 import { Vapid } from "./vapid.js";
+import type { Words } from "./words.js";
 
-export interface Notice {
-  title: string;
-  body: string;
+export interface Notice extends Words {
   /** A later one with the same tag takes its place. */
   tag: string;
   /** What a click opens, below the address of the app: "porta/th_1". */
   path: string;
 }
-
-const GREETING: Notice = {
-  title: "Notifications are on",
-  body: "Porta tells you here when an agent asks something or has finished.",
-  tag: "porta:on",
-  path: "",
-};
 
 /** How long the push service keeps it for a device that is offline. */
 const KEEP_SECONDS = 24 * 60 * 60;
@@ -56,14 +48,20 @@ export class Notifier {
   }
 
   /**
-   * A browser that is new gets a first notification. That proves the whole way
-   * up to its push service, and without it the browser is not remembered.
+   * A browser introduces itself again whenever it opens Porta. One that Porta
+   * has forgotten is of no use any more: its push service has said so.
    */
-  async subscribe(subscription: Subscription): Promise<void> {
+  async subscribe(subscription: Subscription, isNew = false): Promise<void> {
     const isKnown = saved(() => this.store.list()).some(
       ({ endpoint }) => endpoint === subscription.endpoint,
     );
-    if (!isKnown) await this.greet(subscription);
+    if (!isKnown && !isNew) {
+      throw conflict(
+        "push_forgotten",
+        "The push service of this browser has dropped its subscription.",
+      );
+    }
+    if (!isKnown) await this.reach(subscription);
     saved(() => this.store.add(subscription));
   }
 
@@ -126,18 +124,15 @@ export class Notifier {
     return those("busy", "unreachable");
   }
 
-  private async greet(subscription: Subscription): Promise<void> {
-    const outcome = await this.send(subscription, GREETING);
-    if (outcome === "unreachable") {
-      const { host } = new URL(subscription.endpoint);
+  /** Whatever the push service answers, there is a way to it. */
+  private async reach({ endpoint }: Subscription): Promise<void> {
+    const { host, origin } = new URL(endpoint);
+    try {
+      const signal = AbortSignal.timeout(TIMEOUT_MS);
+      await fetch(origin, { method: "HEAD", redirect: "manual", signal });
+    } catch {
       const reason = `Porta could not reach ${host}, which delivers the notifications for this browser. Check the internet connection of the computer that runs Porta.`;
       throw new HubError(503, "push_unreachable", reason);
-    }
-    if (outcome !== "sent") {
-      throw conflict(
-        "push_refused",
-        "The push service of this browser did not accept the notification. Try again.",
-      );
     }
   }
 

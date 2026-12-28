@@ -46,7 +46,7 @@ export class FakePushService {
       endpoint,
       method,
       headers: new Headers(headers),
-      body: Buffer.from(body as Uint8Array),
+      body: Buffer.from((body ?? []) as Uint8Array),
     });
     const known = this.answers.get(endpoint);
     const answer = (typeof known === "function" ? known() : known) ?? 201;

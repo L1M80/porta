@@ -56,7 +56,7 @@ export function environmentRoutes(
     const { name } = await readBody(c, addRequest);
     if (!name.trim()) throw invalid("Give the machine a name.");
     // Two servers that write the same file would undo each other's changes.
-    hub.assertAvailable();
+    hub.claimFolder();
     const response: AddEnvironmentResponse = saved(() =>
       store.add(name.trim()),
     );

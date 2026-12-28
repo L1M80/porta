@@ -34,6 +34,28 @@ const open = async (project = "porta") => {
 beforeEach(() => void vi.resetAllMocks());
 
 describe("useWorkspaces", () => {
+  it("finds new workspaces even if conversations never change", async () => {
+    vi.useFakeTimers();
+    try {
+      getWorkspaces.mockResolvedValue(opened("porta"));
+      const result = await open("new");
+      expect(result.current.currentWorkspaceUri).toBeUndefined();
+      getWorkspaces.mockResolvedValue(opened("porta", "new"));
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(result.current.currentWorkspaceUri).toBe("file:///work/new");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks again when the phone comes back without waiting for the next poll", async () => {
+    getWorkspaces.mockResolvedValue(opened());
+    const result = await open("next");
+    getWorkspaces.mockResolvedValue(opened("next"));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(result.current.currentWorkspaceUri).toBe("file:///work/next");
+  });
+
   it("puts a project without conversations first, then what was used last", async () => {
     getWorkspaces.mockResolvedValue(opened("website", "new"));
     const { current } = await open();
@@ -61,10 +83,26 @@ describe("useWorkspaces", () => {
     expect(result.current.currentWorkspaceUri).toBeUndefined();
   });
 
+  it("looks again what is open when something happens in a conversation", async () => {
+    getWorkspaces.mockResolvedValue(opened("porta"));
+    const { result, rerender } = renderHook(
+      ({ known }) => useWorkspaces(known, "new", true),
+      { initialProps: { known: conversations } },
+    );
+    await act(async () => {});
+    expect(result.current.currentWorkspaceUri).toBeUndefined();
+
+    getWorkspaces.mockResolvedValue(opened("porta", "new"));
+    rerender({ known: [conversation("porta", 9), ...conversations] });
+    await act(async () => {});
+    expect(result.current.currentWorkspaceUri).toBe("file:///work/new");
+  });
+
   it("asks once more when Antigravity starts, and does not go by the old answer", async () => {
     getWorkspaces.mockResolvedValue(opened());
+    const none: typeof conversations = [];
     const { result, rerender } = renderHook(
-      ({ connected }) => useWorkspaces([], "porta", connected),
+      ({ connected }) => useWorkspaces(none, "porta", connected),
       { initialProps: { connected: false } },
     );
     await act(async () => {});

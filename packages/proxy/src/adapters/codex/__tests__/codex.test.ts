@@ -529,16 +529,19 @@ describe("a request of Codex", () => {
     const { run, recorder } = start(codex.adapter(), codex);
     const first = await recorder.approval();
     expect(first.options.map(({ label }) => label)).toEqual([
-      "Deny",
-      "Allow for this turn",
-      "Allow",
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
     ]);
-    await run.respond(first.id, { optionId: first.options[1].id });
+    await run.respond(first.id, { optionId: first.options[2].id });
 
     const second = await recorder.until(
       () => recorder.of("approval")[1]?.request,
     );
-    expect(second.options.map(({ label }) => label)).toEqual(["Deny", "Allow"]);
+    expect(second.options.map(({ label }) => label)).toEqual([
+      "Reject",
+      "Approve",
+    ]);
     await run.respond(second.id, { optionId: second.options[0].id });
 
     expect((await recorder.result()).text).toBe("I did not run it.");
@@ -566,6 +569,44 @@ describe("a request of Codex", () => {
       },
     },
   };
+
+  it("keeps Auto for MCP calls in an otherwise manual session", async () => {
+    const adapter = codex.adapter();
+    const { sessionId } = await codex.complete(adapter, reply("First."));
+    codex.edit(sessionId, {
+      settings: {
+        ...settings({ type: "readOnly", networkAccess: false }),
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+      },
+    });
+    const read = {
+      ask: {
+        method: "mcpServer/elicitation/request",
+        params: {
+          serverName: "notes",
+          mode: "form",
+          message: "Allow notes to run list_notes?",
+          _meta: { tool_name: "list_notes" },
+        },
+      },
+    };
+    codex.next(script(read, read, { say: "Two lists." }));
+    const { recorder } = start(adapter, codex, {
+      nativeSessionId: sessionId,
+      access: "auto",
+    });
+    await recorder.until(
+      () => recorder.of("approval")[0] ?? recorder.of("finished")[0],
+    );
+    expect(recorder.of("approval")).toEqual([]);
+    expect(answers()).toEqual([]); // Porta did not answer for the user.
+    expect((await recorder.result()).text).toBe("Two lists.");
+    expect(codex.sent("thread/settings/update").at(-1)?.params).toEqual({
+      threadId: sessionId,
+      approvalsReviewer: "user",
+    });
+  });
 
   it.each([
     [
@@ -995,7 +1036,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       model: "another-model",
     });
     const { id, options } = await recorder.approval();
-    expect(options.map(({ label }) => label)).toEqual(["Deny", "Allow"]);
+    expect(options.map(({ label }) => label)).toEqual(["Reject", "Approve"]);
     const { approvalPolicy, approvalsReviewer, model, sandbox } = before;
     const usersOwn = { approvalPolicy, approvalsReviewer, model, sandbox };
     expect(await look()).toMatchObject(usersOwn);
@@ -1010,6 +1051,63 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       ...usersOwn,
       model: "the-users-new-model",
     });
+  });
+
+  it.each(["cancel", "disconnect"])(
+    "returns to manual review on %s without reverting a later model choice",
+    async (how) => {
+      await codex.serve();
+      const { connection, sessionId: threadId } = await desktopSession();
+      const look = () =>
+        connection.request<OpenedThread>("thread/resume", { threadId });
+      const before = await look();
+      const adapter = codex.adapter();
+      codex.next({ kind: "hang", partial: "Thinking" });
+      const { run, recorder } = start(adapter, codex, {
+        nativeSessionId: threadId,
+        access: "auto",
+        model: "on-the-phone",
+      });
+      await recorder.until(() => recorder.draft() || undefined);
+      expect(await look()).toMatchObject({
+        approvalsReviewer: "auto_review",
+        approvalPolicy: before.approvalPolicy,
+        sandbox: before.sandbox,
+        model: before.model,
+      });
+      await connection.request("thread/settings/update", {
+        threadId,
+        model: "new-on-desktop",
+      });
+      if (how === "cancel") await run.cancel();
+      else await adapter.close();
+      await recorder.result();
+      expect(await look()).toMatchObject({
+        approvalsReviewer: "user",
+        model: "new-on-desktop",
+      });
+    },
+  );
+
+  it("does not turn on Auto for a manual turn that outlives Porta", async () => {
+    await codex.serve();
+    const { connection, sessionId: threadId } = await desktopSession();
+    await connection.request("thread/settings/update", {
+      threadId,
+      approvalsReviewer: "auto_review",
+    });
+    const adapter = codex.adapter();
+    codex.next({ kind: "hang", partial: "Thinking" });
+    const { recorder } = start(adapter, codex, {
+      nativeSessionId: threadId,
+      access: "ask",
+    });
+    await recorder.until(() => recorder.draft() || undefined);
+    await adapter.close();
+    const resumed = await connection.request<OpenedThread>("thread/resume", {
+      threadId,
+    });
+    expect(resumed.approvalsReviewer).toBe("user");
   });
 
   it("goes on with a turn while Porta restarts, and repeats its request", async () => {

@@ -42,15 +42,8 @@ let push: FakePush;
 let socket: FakeSocket;
 /** The subscription of this browser. */
 let endpoint: string;
-let hasFocus: boolean;
 let visibility: DocumentVisibilityState;
-/** What people use to point at things. */
-let pointer: "coarse" | "fine";
 
-function focus(isFocused: boolean) {
-  hasFocus = isFocused;
-  window.dispatchEvent(new Event(isFocused ? "focus" : "blur"));
-}
 function show(isVisible: boolean) {
   visibility = isVisible ? "visible" : "hidden";
   document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
@@ -68,13 +61,7 @@ async function connect() {
 beforeEach(() => {
   push = new FakePush();
   ({ endpoint } = push.subscribeFor(KEYS[0]));
-  hasFocus = true;
   visibility = "visible";
-  pointer = "fine";
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === `(pointer: ${pointer})`,
-  }));
-  vi.spyOn(document, "hasFocus").mockImplementation(() => hasFocus);
   vi.spyOn(document, "visibilityState", "get").mockImplementation(
     () => visibility,
   );
@@ -90,9 +77,9 @@ describe("a page that shows a conversation", () => {
   it("tells which browser it is in while somebody looks at it", async () => {
     await connect();
     expect(socket.told).toEqual([endpoint]);
-    focus(false);
+    show(false);
     expect(socket.told).toEqual([endpoint, null]);
-    focus(true);
+    show(true);
     await settle();
     expect(socket.told).toEqual([endpoint, null, endpoint]);
   });
@@ -100,7 +87,7 @@ describe("a page that shows a conversation", () => {
   it("waits for the connection", async () => {
     socket = new FakeSocket();
     reportPresence(socket as unknown as WebSocket);
-    focus(true);
+    show(true);
     await settle();
     socket.open();
     await settle();
@@ -117,31 +104,17 @@ describe("a page that shows a conversation", () => {
 
   it("does not repeat itself", async () => {
     await connect();
-    focus(true);
     show(true);
     await settle();
-    focus(false);
+    show(false);
     show(false);
     expect(socket.told).toEqual([endpoint, null]);
   });
 
   it("says nothing when it is not in front from the beginning", async () => {
-    hasFocus = false;
+    visibility = "hidden";
     await connect();
     expect(socket.told).toEqual([]);
-  });
-
-  it("is in front on a phone even if nobody has tapped on it", async () => {
-    pointer = "coarse";
-    hasFocus = false;
-    await connect();
-    expect(socket.told).toEqual([endpoint]);
-    // They have put the keyboard away.
-    focus(false);
-    await settle();
-    expect(socket.told).toEqual([endpoint]);
-    show(false);
-    expect(socket.told).toEqual([endpoint, null]);
   });
 
   it("says nothing when it is gone before it knows its subscription", async () => {
@@ -156,12 +129,12 @@ describe("a page that shows a conversation", () => {
   it("says nothing while notifications are off", async () => {
     push.subscription = null;
     await connect();
-    focus(false);
+    show(false);
     expect(socket.told).toEqual([]);
 
-    // Somebody switches them on in another window.
+    // Somebody has switched them on in the meantime.
     ({ endpoint } = push.subscribeFor(KEYS[0]));
-    focus(true);
+    show(true);
     await settle();
     expect(socket.told).toEqual([endpoint]);
   });
@@ -173,7 +146,7 @@ describe("a page that shows a conversation", () => {
     expect(socket.told).toEqual([endpoint, endpoint]);
 
     // No event has said so.
-    hasFocus = false;
+    visibility = "hidden";
     socket.receive({ type: "presence" });
     expect(socket.told).toEqual([endpoint, endpoint, null]);
   });
@@ -192,7 +165,6 @@ describe("a page that shows a conversation", () => {
     await connect();
     const lookedUp = vi.spyOn(push, "getRegistration");
     socket.close();
-    focus(true);
     show(true);
     await settle();
     expect(lookedUp).not.toHaveBeenCalled();

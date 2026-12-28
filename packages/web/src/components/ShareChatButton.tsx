@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { chatOutbox } from "../api/outboxes";
 import { threadsApi } from "../api/threads";
-import type { EnvironmentInfo, ThreadSummary } from "../contract";
+import type { ThreadSummary } from "../contract";
 import { useAction } from "../hooks/useAction";
 import { useIsMounted } from "../hooks/useIsMounted";
 import { useOutbox } from "../hooks/useOutbox";
 import { LOCAL_ANTIGRAVITY } from "../utils/agents";
 import { IconPlus } from "./Icons";
-import { MoreAgentsHint } from "./MoreAgentsHint";
 import { Dialog } from "./ui/Dialog";
 import { Problem } from "./ui/Problem";
 
@@ -17,7 +16,6 @@ interface Props {
   model?: string;
   /** Antigravity works or waits for an answer. A thread cannot show that. */
   isRunning: boolean;
-  environments: EnvironmentInfo[];
   onShared: (thread: ThreadSummary) => void;
 }
 
@@ -28,7 +26,7 @@ export function ShareChatButton(props: Props) {
     <>
       <button
         type="button"
-        className="btn small"
+        className="main-header-btn"
         onClick={() => setAsking(true)}
       >
         <IconPlus size={12} /> Invite
@@ -42,7 +40,6 @@ function ShareDialog({
   conversationId,
   model,
   isRunning,
-  environments,
   onShared,
   onClose,
 }: Props & { onClose: () => void }) {
@@ -65,35 +62,38 @@ function ShareDialog({
 
   return (
     <Dialog title="Invite another agent to this chat" onClose={onClose}>
-      <p>
+      <p className="modal-body">
         Porta makes a shared thread from this chat. Antigravity goes on with the
         same conversation there, and you choose what a new agent gets to read.
       </p>
-      <p className="hint">
+      <p className="modal-body">
         Plan mode is not available in a shared thread. If you delete the thread,
         this chat is still here.
       </p>
-      <MoreAgentsHint environments={environments} />
       {isRunning && (
-        <p>
+        <p className="modal-body">
           Antigravity is still working in this chat. Wait until it is done, or
           stop it.
         </p>
       )}
       {hasUnsent && (
-        <p>
+        <p className="modal-body">
           A message in this chat was not sent. Send it again or discard it
           first.
         </p>
       )}
       {problem && <Problem>{problem}</Problem>}
-      <div className="dialog-actions">
-        <button type="button" className="btn" onClick={onClose}>
+      <div className="modal-actions">
+        <button
+          type="button"
+          className="modal-btn modal-btn-secondary"
+          onClick={onClose}
+        >
           Cancel
         </button>
         <button
           type="button"
-          className="btn primary"
+          className="modal-btn modal-btn-primary"
           disabled={busy || isRunning || hasUnsent}
           onClick={share}
         >

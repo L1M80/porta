@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { NEW_CHAT } from "../api/outboxes";
-import type { AgentInvite, AgentRef } from "../contract";
+import type { NewChatChoice } from "../components/NewChatPage";
+import type { AgentRef } from "../contract";
 
 /** Persist draft text per cascadeId across re-renders, HMR, and page reloads. */
 const DRAFT_PREFIX = "porta:draft:";
@@ -32,35 +33,60 @@ const draftStore = {
   },
 };
 
-/** Where the chat begins for which somebody is writing. */
-export interface NewChatPlace {
-  /** Missing while Porta knows none. */
-  project?: string;
-  /** Missing while the usual one will do. */
-  agent?: AgentRef;
-  /** Missing while the folder of the project will do. */
-  folder?: { path: string; on: string };
-  /** More agents that take part from the start. */
-  others?: AgentInvite[];
-}
-
+/** Same key as when a draft could only be addressed to one agent. */
 const PLACE = "porta:draft-place";
 
-/** Goes with the text for a new chat, and means nothing without one. */
+const isAgent = (value: AgentRef) =>
+  typeof value?.adapterId === "string" &&
+  typeof value.environmentId === "string";
+
+/** Keep the recipients, not permission to make changes, across reloads. */
+function recipients(choice: NewChatChoice): NewChatChoice {
+  const { agent, folder, model, access, others } = choice;
+  const safe = (level: NewChatChoice["access"]) =>
+    level === "plan" || level === "ask" || level === undefined ? level : "ask";
+  return {
+    agent,
+    folder,
+    model,
+    access: safe(access),
+    others: others?.map((other) => ({ ...other, access: safe(other.access) })),
+  };
+}
+
 export const placeStore = {
-  get(): NewChatPlace | undefined {
-    if (!draftStore.get(NEW_CHAT).trim()) return undefined;
+  get(): NewChatChoice {
+    if (!draftStore.get(NEW_CHAT).trim()) return {};
     try {
-      return JSON.parse(localStorage.getItem(PLACE) ?? "{}");
+      const place: NewChatChoice & { project?: string } = JSON.parse(
+        localStorage.getItem(PLACE) ?? "{}",
+      );
+      const { agent, folder, others } = place;
+      if (agent && !isAgent(agent)) return {};
+      if (
+        others !== undefined &&
+        !(Array.isArray(others) && others.every(isAgent))
+      )
+        return {};
+      if (place.model !== undefined && typeof place.model !== "string")
+        return {};
+      if (folder) {
+        if (typeof folder.path !== "string" || typeof folder.on !== "string")
+          return {};
+        folder.project ??= place.project;
+      }
+      return recipients(place);
     } catch {
       return {};
     }
   },
-  set(place: NewChatPlace): void {
+  set(place: NewChatChoice, hasText: boolean) {
     try {
-      localStorage.setItem(PLACE, JSON.stringify(place));
+      if (hasText)
+        localStorage.setItem(PLACE, JSON.stringify(recipients(place)));
+      else localStorage.removeItem(PLACE);
     } catch {
-      // Then the text is not kept either.
+      // Drafts still work in memory when storage is unavailable.
     }
   },
 };
