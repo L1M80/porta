@@ -233,6 +233,26 @@ describe("goals", () => {
     expect(thread.runs).toHaveLength(0);
   });
 
+  it("keeps a pending direct question ahead of a newly attached goal checkpoint", async () => {
+    start({ maxTurns: 10 });
+    hub.discuss(thread.id, { action: "pause" });
+    says(
+      codex,
+      "@claude can you test it?",
+      "Independently checked.\nGoal: verified",
+    );
+    await thread.ask("@codex begin.");
+    const before = discussion().waiting;
+    expect(before).toHaveLength(1);
+    change({ goal, maxTurns: 10 });
+    expect(discussion().waiting).toEqual(before);
+    says(claude, "Added and ran the tests.\nGoal: ready");
+    hub.discuss(thread.id, { action: "resume" });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude", "codex"]);
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+
   it("never applies a verdict to a replacement goal", async () => {
     says(codex, "Old result.\nGoal: ready", "Which format?\nGoal: blocked");
     says(claude, "Old work checked.\nGoal: verified");

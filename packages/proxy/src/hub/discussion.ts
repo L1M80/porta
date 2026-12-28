@@ -218,7 +218,12 @@ function withSettings(
     ...settings,
     ...deadline(settings, discussion),
     ...(nextGoal ? { goalState: nextGoal } : {}),
-    waiting: changedGoal || settings.roundRobin ? [] : discussion.waiting,
+    // Adding a goal does not discard questions people are already waiting
+    // for. A replacement goal, however, must not inherit the old one's work.
+    waiting:
+      (changedGoal && previousGoal) || settings.roundRobin
+        ? []
+        : discussion.waiting,
     turnsUsed,
   };
   const over = expiredDiscussion(next);

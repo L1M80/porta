@@ -217,6 +217,10 @@ export function buildPrompt(input: PromptInput): Prompt {
       "This conversation went on in two places, and your session only has one side of it. The messages below bring in the other side.",
     );
   }
+  if (input.goal && input.optional && !input.isBid)
+    request.push(
+      `${OFFER} or do, reply only with ${PASS} instead of a goal report. A separate progress check follows if everyone passes.`,
+    );
   const unlessAsked = input.optional ? "" : `, unless ${question} asks for it`;
   if (hasSplit) {
     request.push(
