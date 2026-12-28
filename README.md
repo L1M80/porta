@@ -100,6 +100,10 @@ design with Codex, invite Claude Code to challenge it, choose which earlier
 messages it gets to read, and let the two answer each other within a limit that
 you set. You see the same thread on all your devices, also after a restart.
 
+For a concrete task, type `/goal` followed by the outcome in a thread with at
+least two agents. Review the [goal and optional limits](docs/threads.md#work-toward-a-goal)
+and choose **Start**. A second agent checks the result before marking it done.
+
 [Shared threads](docs/threads.md) explains how this works, what the agents are
 allowed to do, and how to use the agents on your other machines.
 
@@ -120,7 +124,7 @@ allowed to do, and how to use the agents on your other machines.
 | ---------- | ----------- | ---------------------------------------------------- |
 | **Tier 1** | Linux (x64) | Developed and tested on real hardware                |
 | **Tier 2** | Windows     | Tested on real hardware; less extensively than Linux |
-| **Tier 3** | macOS       | CI passes; no real-hardware testing by maintainers   |
+| **Tier 3** | macOS       | Not tested in CI or on hardware by maintainers       |
 
 > Porta's proxy must run on the **same side** as Antigravity. If
 > Antigravity runs on your Windows host, run Porta from PowerShell / cmd,

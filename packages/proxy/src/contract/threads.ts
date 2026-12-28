@@ -200,6 +200,9 @@ export interface ThreadApproval {
 export type DiscussionEndReason =
   | "stopped"
   | "turn_limit"
+  | "time_limit"
+  | "goal_verified"
+  | "team_changed"
   | "token_budget"
   /** The human removed an agent, and only one was left. */
   | "too_few_agents";
@@ -209,7 +212,7 @@ export interface Discussion {
   id: string;
   /**
    * Agents also join in when nobody asked them. This goes on until the human
-   * ends it. Turns and tokens then count from the human's last message, and
+   * ends it or time runs out. In turn mode, turns and tokens count from the human's last message, and
    * only the turns in which an agent said something.
    */
   open?: boolean;
@@ -217,8 +220,20 @@ export interface Discussion {
   startedAt: string;
   endedAt?: string;
   endReason?: DiscussionEndReason;
-  /** Automatic runs allowed and started. Runs the human starts are free. */
-  maxTurns: number;
+  /** A user-set goal is pursued until a second agent verifies it. */
+  goal?: string;
+  /** Only the original team may receive the goal in an automatic prompt. */
+  goalState?: {
+    team: string[];
+    checking: boolean;
+    unclear?: boolean;
+  };
+  /** Choose either a turn limit or a duration. Goals need neither. */
+  maxTurns?: number;
+  durationMinutes?: number;
+  /** Server-set absolute deadline. Pausing or posting does not extend it. */
+  endsAt?: string;
+  /** Automatic runs only. Runs the human starts are free. */
   turnsUsed: number;
   /** No new automatic run starts once this many tokens are used. */
   tokenBudget?: number;

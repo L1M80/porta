@@ -101,7 +101,7 @@ export function usedUp({
   tokensUsed,
   tokenBudget = Infinity,
 }: Discussion): "turns" | "tokens" | undefined {
-  if (turnsUsed >= maxTurns) return "turns";
+  if (maxTurns !== undefined && turnsUsed >= maxTurns) return "turns";
   return tokensUsed >= tokenBudget ? "tokens" : undefined;
 }
 
@@ -110,7 +110,8 @@ export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   const { discussion, participants } = thread;
   if (discussion?.status !== "active") return false;
   const limit = usedUp(discussion);
-  if (limit === "turns") return false;
+  if (limit === "turns" || (limit && (discussion.endsAt || discussion.goal)))
+    return false;
   const isUsedUp = limit !== undefined;
   if (discussion.waiting.length > 0) return !isUsedUp;
   if (!discussion.open) return false;

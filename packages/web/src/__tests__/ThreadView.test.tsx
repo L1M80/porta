@@ -443,6 +443,25 @@ describe("ThreadView", () => {
     expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
   });
 
+  it("previews /goal instead of sending it as a chat, and only clears on Start", async () => {
+    openThread({ thread: participants("codex", "claude") });
+    await write("/goal Test the cache");
+    await click("Send");
+    expect(screen.getByLabelText("Goal")).toHaveValue("Test the cache");
+    await click("Cancel");
+    expect(composer()).toHaveValue("/goal Test the cache");
+    await click("Send");
+    await userEvent.type(screen.getByLabelText("Hours (optional)"), "8");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      goal: "Test the cache",
+      durationMinutes: 480,
+    });
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("");
+  });
+
   describe("while agents join in by themselves", () => {
     const paused: ThreadSnapshot["thread"] = {
       ...joining,
@@ -465,12 +484,35 @@ describe("ThreadView", () => {
       await ask("Everyone");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      expect(receiver()).toBe("Everyone");
 
       await write("@codex is wrong");
       expect(receiver()).toBe("codex");
       await ask("Whoever wants to");
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual([]);
+      expect(receiver()).toBe("Whoever wants to");
+    });
+
+    it("remembers Everyone without a draft until a different choice is made", async () => {
+      openThread({ thread: joining });
+      await ask("Everyone");
+      await write("First");
+      await click("Send");
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Everyone");
+      await write("Again");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      await ask("Whoever wants to");
+      expect(receiver()).toBe("Whoever wants to");
+      await write("Next");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Whoever wants to");
     });
 
     it("suggests an agent again when they pause", async () => {

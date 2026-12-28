@@ -63,6 +63,55 @@ describe("DiscussionBar", () => {
     });
   });
 
+  it("runs for eight hours without a turn cap", async () => {
+    show();
+    await click("Let them discuss");
+    await userEvent.click(screen.getByRole("radio", { name: "By time" }));
+    expect(screen.getByLabelText("Hours")).toHaveValue(8);
+    expect(screen.queryByLabelText("Turns")).toBeNull();
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      durationMinutes: 480,
+    });
+  });
+
+  it("does not require an arbitrary turn limit or deadline to pursue a goal", async () => {
+    show();
+    await click("Let them discuss");
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Work toward a goal" }),
+    );
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+    await fill("Goal", "Fix the test");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      goal: "Fix the test",
+    });
+  });
+
+  it("distinguishes checking from verified and expiring", () => {
+    const checking = {
+      ...active,
+      maxTurns: undefined,
+      goal: "Finish",
+      goalState: { team: ["a", "b"], checking: true },
+      endsAt: at(42),
+    };
+    const { rerender } = show(checking);
+    expect(bar()).toHaveTextContent("Checking the result. Until");
+    expect(bar()).not.toHaveTextContent("undefined");
+    rerender(
+      barWith({ ...checking, status: "ended", endReason: "time_limit" }),
+    );
+    expect(bar()).toHaveTextContent("Time is up.");
+    rerender(
+      barWith({ ...checking, status: "ended", endReason: "goal_verified" }),
+    );
+    expect(bar()).toHaveTextContent("Goal verified by a second agent");
+  });
+
   it("offers the way back first, and the main button last", async () => {
     show();
     await click("Let them discuss");

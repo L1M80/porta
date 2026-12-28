@@ -6,6 +6,8 @@ export interface Address {
   reply?: MessageReply;
   /** Undefined while the suggestion is good enough. */
   chosen?: string[];
+  /** An explicit Everyone choice is also the default for this group. */
+  everyone?: string[];
 }
 
 const keyOf = (threadId: string) => `porta:draft-address:${threadId}`;
@@ -45,9 +47,10 @@ export function useAddress(
   threadId: string,
   hasMessage: boolean,
 ): [Address, (changes: Partial<Address>) => void] {
-  const [address, setAddress] = useState(() =>
-    hasMessage ? addressStore.get(threadId) : {},
-  );
+  const [address, setAddress] = useState<Address>(() => {
+    const saved = addressStore.get(threadId);
+    return hasMessage ? saved : { everyone: saved.everyone };
+  });
   useEffect(() => addressStore.set(threadId, address), [threadId, address]);
   const change = useCallback(
     (changes: Partial<Address>) =>

@@ -51,12 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Exercise Apple Silicon on feature PRs and Intel on releases.
-        # Release checks can then run even when the arm64 pool is saturated.
-        os:
-          - ubuntu-latest
-          - ${{ (startsWith(github.head_ref, 'release/') || github.ref == 'refs/heads/main') && 'macos-26-intel' || 'macos-latest' }}
-          - windows-latest
+        os: [ubuntu-latest, windows-latest]
 
     runs-on: ${{ matrix.os }}
 

@@ -69,6 +69,7 @@ import {
   discussionAfterRun,
   discussionAfterUsage,
   discussionWithout,
+  expiredDiscussion,
   nextTurn,
   openQuestion,
   stopConcerns,
@@ -253,6 +254,8 @@ interface LiveThread {
   askedAgain: Set<string>;
   /** Runs that have ended since the last time when nobody worked. */
   justEnded: Set<string>;
+  /** Ends a timed discussion even when the agents are quiet or paused. */
+  deadlineTimer?: ReturnType<typeof setTimeout>;
   /** Set while a turn waits because it could not be saved. */
   retryTimer?: ReturnType<typeof setTimeout>;
 }
@@ -307,6 +310,7 @@ export class ThreadHub {
     }
     // Not before nothing is waiting any more: a run that ends starts the next.
     for (const thread of this.threads.values()) {
+      this.watchDeadline(thread);
       for (const run of thread.state.unfinishedRuns()) this.lookUp(thread, run);
       this.reportRest(thread);
     }
@@ -336,6 +340,7 @@ export class ThreadHub {
     clearTimeout(this.retryTimer);
     this.stopListening?.();
     for (const thread of this.threads.values()) {
+      clearTimeout(thread.deadlineTimer);
       for (const live of thread.live.values()) clearTimers(live);
       thread.live.clear();
       thread.late.clear();
@@ -649,6 +654,7 @@ export class ThreadHub {
   delete(threadId: string): void {
     const thread = this.require(threadId);
     this.store.delete(threadId);
+    clearTimeout(thread.deadlineTimer);
     this.threads.delete(threadId);
     this.releaseBindings(thread);
     for (const run of thread.live.values()) abandon(run);
@@ -789,6 +795,7 @@ export class ThreadHub {
       throw notFound("message you reply to");
     }
     const to = recipientsOf(state, request);
+    this.checkDeadline(thread);
     const canAnybodyAnswer =
       state.discussion?.open && state.discussion.status === "active";
     const message: Message = {
@@ -807,7 +814,7 @@ export class ThreadHub {
     };
     // An open discussion counts from here. What the agents at work have used
     // until now must not count again when their turns end.
-    if (state.discussion?.open) {
+    if (state.discussion?.open && !state.discussion.endsAt) {
       for (const [runId, live] of thread.live)
         this.saveUsage(thread, runId, live);
     }
@@ -848,9 +855,14 @@ export class ThreadHub {
     const run = thread.state.runs.get(runId);
     if (!run) throw notFound("run");
 
-    // Whoever stops an agent wants to step in. No other agent may start then.
+    // Stopping a reply in an open discussion only skips that turn.
+    // Pause and Stop in the discussion bar still apply to the whole group.
     const { discussion } = thread.state;
-    if (discussion?.status === "active" && stopConcerns(discussion, run)) {
+    if (
+      discussion?.status === "active" &&
+      !discussion.open &&
+      stopConcerns(discussion, run)
+    ) {
       // A full disk must not keep the human from stopping an agent.
       this.attempt("pause a discussion", () =>
         this.commit(thread, {
@@ -982,8 +994,28 @@ export class ThreadHub {
 
   discuss(threadId: string, request: DiscussionRequest): void {
     const thread = this.require(threadId);
+    this.checkDeadline(thread);
     const discussion = changeDiscussion(thread.state, request);
-    this.commit(thread, { type: "discussion.saved", discussion });
+    const events: ThreadEventBody[] = [];
+    // The goal is a real human message, persisted atomically with its first
+    // handoff. It is not a synthetic instruction sent on behalf of an agent.
+    if (request.action === "start" && discussion.goal && discussion.goalState) {
+      const first = discussion.waiting[0];
+      events.push({
+        type: "message.saved",
+        message: {
+          id: first.messageId,
+          seq: 0,
+          authorId: HUMAN_ID,
+          text: discussion.goal,
+          createdAt: discussion.startedAt,
+          to: [first.participantId],
+          audience: discussion.goalState.team,
+          status: "complete",
+        },
+      });
+    }
+    this.commit(thread, ...events, { type: "discussion.saved", discussion });
     if (request.action === "stop") {
       for (const run of thread.state.unfinishedRuns()) {
         if (!run.automatic) continue;
@@ -1011,6 +1043,29 @@ export class ThreadHub {
 
   // ── Scheduling ──
 
+  private watchDeadline(thread: LiveThread): void {
+    clearTimeout(thread.deadlineTimer);
+    const discussion = thread.state.discussion;
+    if (!discussion?.endsAt || discussion.status === "ended") return;
+    const remaining = Date.parse(discussion.endsAt) - Date.now();
+    thread.deadlineTimer = setTimeout(
+      () => {
+        // Timers use elapsed time. The wall clock may have moved back.
+        if (!expiredDiscussion(thread.state.discussion))
+          this.watchDeadline(thread);
+        else this.advance(thread);
+      },
+      Math.max(0, remaining),
+    );
+    thread.deadlineTimer.unref();
+  }
+
+  private checkDeadline(thread: LiveThread): void {
+    const discussion = expiredDiscussion(thread.state.discussion);
+    if (discussion)
+      this.commit(thread, { type: "discussion.saved", discussion });
+  }
+
   /** Starts everything that may start now. Never throws. */
   private advance(thread: LiveThread): void {
     const isCurrent = this.threads.get(thread.id) === thread;
@@ -1031,6 +1086,7 @@ export class ThreadHub {
 
   private startTurns(thread: LiveThread): void {
     const { state } = thread;
+    this.checkDeadline(thread);
     for (const run of state.unfinishedRuns()) {
       if (run.status !== "queued" || thread.live.has(run.id)) continue;
       if (this.isBehind(thread, run)) continue;
@@ -1096,6 +1152,7 @@ export class ThreadHub {
       .filter(
         (run) =>
           run.status === "queued" &&
+          !(run.automatic && thread.state.discussion?.goal) &&
           !run.retryOf &&
           !thread.live.get(run.id)?.cancelRequested,
       )
@@ -1190,7 +1247,13 @@ export class ThreadHub {
     if (thread.live.get(runId) !== live) return; // Deleted, or shutting down.
     const { hint: _hint, notice: _notice, ...run } = state.runs.get(runId)!;
     const participant = state.participants.get(run.participantId)!;
-    if (live.cancelRequested || participant.leftAt) {
+    // The deadline can pass while importing news or waiting for a busy agent.
+    const over =
+      run.automatic &&
+      (state.discussion?.id !== run.discussionId ||
+        state.discussion?.status === "ended" ||
+        expiredDiscussion(state.discussion));
+    if (live.cancelRequested || participant.leftAt || over) {
       this.finish(thread, runId, { status: "canceled", text: "" });
       return;
     }
@@ -1275,9 +1338,15 @@ export class ThreadHub {
     // has said something: the next one may well act on that instead.
     const isNewest =
       newestFor(participant.id, state.messages)?.id === triggerId;
-    const asksHuman = run.optional
-      ? !!trigger.toAnybody && isNewest && !run.bid
-      : trigger.authorId === HUMAN_ID;
+    const goal =
+      run.automatic && state.discussion?.goalState
+        ? state.discussion
+        : undefined;
+    const asksHuman = goal
+      ? false
+      : run.optional
+        ? !!trigger.toAnybody && isNewest && !run.bid
+        : trigger.authorId === HUMAN_ID;
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
     const access = run.bid
@@ -1287,6 +1356,7 @@ export class ThreadHub {
         : discussionAccess(agent.access, adapter.capabilities.accessLevels);
     const { context, text, messageIds, ...prompt } = buildPrompt({
       access,
+      goal,
       state,
       participant,
       messages,
@@ -1763,7 +1833,7 @@ export class ThreadHub {
     if (isUnchanged) ended.finishedAt = live.lostAt;
     const wasStopped = live?.cancelRequested && ended.status === "canceled";
     const discussion = discussionAfterRun(
-      state.discussion,
+      state,
       state.participants.get(run.participantId)!,
       // The human may have resumed the discussion since.
       isOldNews || wasStopped ? { ...run, status: "interrupted" } : run,
@@ -2144,6 +2214,7 @@ export class ThreadHub {
     saved(() => this.store.append(thread.id, events));
     for (const event of events) {
       thread.state.apply(event);
+      if (event.type === "discussion.saved") this.watchDeadline(thread);
       thread.recent.push(event);
       this.broadcast(thread, { type: "event", event });
     }

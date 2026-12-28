@@ -441,18 +441,12 @@ describe("the human", () => {
     expect(bidsOf("codex")).toHaveLength(1);
   });
 
-  it("can stop one of them, which stays quiet then", async () => {
+  it("can stop a single bid without pausing the other agents", async () => {
     wants(codex, [0.5], "Use a map.");
     wants(claude, [0.6], "Use a list.");
     await hub.cancelRun(thread.id, bidsOf("agy")[0].id);
     await rest();
-    expect(turns).toEqual([]);
-    expect(discussion()).toMatchObject({
-      status: "paused",
-      note: "You stopped a turn.",
-    });
-    hub.discuss(thread.id, { action: "resume" });
-    await rest();
+    expect(discussion().status).toBe("active");
     expect(turns).toEqual(["codex", "claude", "codex"]);
     expect(bidsOf("agy")).toMatchObject([{ status: "canceled", bid: {} }]);
   });

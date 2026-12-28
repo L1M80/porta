@@ -33,6 +33,7 @@ interface Props {
   placeholder?: string;
   /** Present while an agent works. */
   onStop?: () => void;
+  stopLabel?: string;
   /** What the message answers. */
   reply?: { author: string; preview: string };
   onCancelReply?: () => void;
@@ -50,6 +51,7 @@ export function Composer({
   isWaiting = false,
   placeholder = "Send a message...",
   onStop,
+  stopLabel = "Stop generation",
   reply,
   onCancelReply,
   above,
@@ -165,7 +167,7 @@ export function Composer({
               <IconButton
                 className="chat-stop-btn"
                 icon="■"
-                label="Stop generation"
+                label={stopLabel}
                 onClick={onStop}
               />
             )}

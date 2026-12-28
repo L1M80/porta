@@ -492,9 +492,28 @@ button.quote {
 
 .discussion-form {
   display: flex;
+  max-height: 52dvh;
+  overflow-y: auto;
+  scroll-padding-bottom: 56px;
+  width: 100%;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
+}
+
+.discussion-goal {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 16px;
+}
+
+.discussion-goal-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
 }
 
 .discussion-form > fieldset {
@@ -515,6 +534,10 @@ button.quote {
 }
 
 .discussion-form > .modal-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-primary);
+  padding: 6px 0;
   width: 100%;
   justify-content: flex-end;
 }

@@ -32,16 +32,19 @@ machines you trust. The target selector has been removed.
   chats intact. (#180)
 - The search covers threads and the sessions of all agents, by title, project
   and text. It says when it could not look everywhere. (#156)
-- Agents can answer each other when you allow it, up to a limit of turns and
-  tokens. If you like, they also join in without being asked. You can change the
-  limits, pause or stop them at any time. (#156)
+- Agents can answer each other with turn or time limits and an optional token
+  budget. In open discussions, **Everyone** stays selected between messages;
+  stopping an individual reply does not pause the group. (#156)
+- In a multi-agent thread, use **Work toward a goal** or `/goal` to hand off
+  work and verification without a turn cap. The team pauses for blockers and
+  reports an independent verdict separately from time or budget exhaustion.
 - An agent set to **Auto** (called **Approve for me** in Codex) can
   review its own actions when it answers another agent or joins a discussion.
   Other levels, including **Full access**, do not carry over. (#156)
 - Agents that could join in first say how much they want to speak,
   from 0 to 1, and the highest number goes first. The thread shows the numbers
   below the message. You set how high a number has to be. What you write is for any
-  of them then, unless you choose one. (#156)
+  of them then, unless you choose the recipients. (#156)
 - Messages in a shared thread can have pictures. The pictures of a session or a
   chat come along when it becomes a thread. (#156)
 - Agents on other machines: `pnpm connect` offers the agents of one machine to

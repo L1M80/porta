@@ -227,7 +227,12 @@ export interface RespondToApprovalRequest {
 /** What the human sets. What is left out has no limit, or its usual value. */
 export type DiscussionSettings = Pick<
   Discussion,
-  "open" | "maxTurns" | "tokenBudget" | "minConfidence"
+  | "open"
+  | "goal"
+  | "maxTurns"
+  | "durationMinutes"
+  | "tokenBudget"
+  | "minConfidence"
 >;
 
 /** POST /api/threads/:id/discussion */

@@ -1,6 +1,6 @@
 /** The human changes the settings of a discussion while it goes on. */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionSettings } from "../../contract/index.js";
 import { gate, HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
 import { isBid, ScriptedAdapter } from "../../testing/scripted-adapter.js";
@@ -75,6 +75,179 @@ const rest = async () => {
 };
 const working = (agent: ScriptedAdapter) =>
   thread.waitFor(() => expect(agent.started).toHaveLength(1));
+
+describe("goals", () => {
+  const goal = "Add the cache and test it";
+
+  it("hands work back for fixes, then requires a different agent to verify it", async () => {
+    says(
+      codex,
+      "Added the cache.\nGoal: ready",
+      "Added two tests.\nGoal: ready",
+    );
+    says(
+      claude,
+      "No tests found.\nGoal: continue",
+      "Both tests passed.\nGoal: verified",
+    );
+    start({ goal });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude", "codex", "claude"]);
+    expect(thread.snapshot.messages[0].text).toBe(goal);
+    expect(codex.started[0]).toMatchObject({ access: "ask", unasked: true });
+    expect(claude.started[0].prompt).toContain("Independently check");
+    expect(codex.started[1].context).toContain("No tests found.");
+    expect(claude.started[1].context).toContain(goal);
+    expect(discussion()).toMatchObject({
+      goal,
+      status: "ended",
+      endReason: "goal_verified",
+      turnsUsed: 4,
+      tokensUsed: 4000,
+    });
+  });
+
+  it("neither accepts self-certification nor treats silence as completion", async () => {
+    says(codex, "Trust me.\nGoal: verified");
+    start({ goal });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude"]);
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/no clear handoff/),
+    });
+  });
+
+  it("stops a loop of identical progress reports", async () => {
+    const progress = "Starting.\nGoal: continue";
+    says(codex, progress, progress);
+    says(claude, progress);
+    start({ goal });
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/repeated/),
+    });
+  });
+
+  it("waits for the user while blocked, preserves its checkpoint on restart and resumes", async () => {
+    says(codex, "Which branch?\nGoal: blocked");
+    start({ goal });
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/needs your help/),
+    });
+    hub.stop();
+    ({ hub } = await lab.start({ local: [codex, claude] }));
+    thread = new ThreadUnderTest(hub, thread.id);
+    expect(discussion().status).toBe("paused");
+    await thread.ask("Use develop.", { to: [] });
+    expect(codex.started).toHaveLength(1);
+    says(codex, "Develop is ready.\nGoal: ready");
+    says(claude, "Independently tested.\nGoal: verified");
+    hub.discuss(thread.id, { action: "resume" });
+    await thread.settled();
+    expect(codex.started[1].context).toContain("Use develop.");
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+
+  it("does not let an old verification cover newer instructions", async () => {
+    says(codex, "Ready.\nGoal: ready", "Need details.\nGoal: blocked");
+    says(claude, "Checked old work.\nGoal: verified");
+    const release = hold(claude);
+    start({ goal });
+    await working(claude);
+    thread.post("Additional requirement.", { to: [] });
+    release();
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude", "codex"]);
+    expect(discussion().status).toBe("paused");
+  });
+
+  it("honors a token budget and rejects an empty or contradictory goal", async () => {
+    expect(() => start({ goal: " " })).toThrow(/Enter a goal/);
+    expect(() => start({ goal, open: true })).toThrow(/neither/);
+    expect(() => start({ goal, maxTurns: 2 })).toThrow(/neither/);
+    says(codex, "Done.\nGoal: ready");
+    start({ goal, tokenBudget: 1_000 });
+    await thread.settled();
+    expect(turns).toEqual(["codex"]);
+    expect(discussion().endReason).toBe("token_budget");
+  });
+});
+
+describe("wall-clock limits", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("can go past 50 turns, but never hands off at the eight-hour deadline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const end = Date.now() + 8 * 60 * 60 * 1000;
+    let count = 0;
+    codex.script = claude.script = () => {
+      if (++count === 51) vi.setSystemTime(end);
+      if (count > 52) throw Error("overrun");
+      return "Step " + count + ".\nGoal: continue";
+    };
+    start({ goal: "Finish all steps", durationMinutes: 480 });
+    await thread.settled();
+    expect(count).toBe(51);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "time_limit",
+      turnsUsed: 51,
+      endsAt: new Date(end).toISOString(),
+    });
+  });
+
+  it("ends a paused discussion on time, including after changing settings", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    start({ open: true, durationMinutes: 480 });
+    const end = discussion().endsAt;
+    vi.advanceTimersByTime(60_000);
+    change({ open: true, durationMinutes: 480, tokenBudget: 1234 });
+    expect(discussion().endsAt).toBe(end);
+    hub.discuss(thread.id, { action: "pause" });
+    vi.advanceTimersByTime(479 * 60_000);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "time_limit",
+    });
+    expect(() => hub.discuss(thread.id, { action: "resume" })).toThrow(
+      /No discussion/,
+    );
+  });
+
+  it("keeps a timed open discussion's cumulative budget across posts", async () => {
+    says(codex, "@claude one", "@claude two");
+    says(claude, "First", "Second");
+    start({ open: true, durationMinutes: 480, tokenBudget: 2_000 });
+    await thread.ask("@codex begin.");
+    const first = discussion().tokensUsed;
+    // Includes the estimate for the other agent's bid.
+    expect(first).toBeGreaterThanOrEqual(1000);
+    await thread.ask("@codex again.");
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "token_budget",
+      tokensUsed: first + 1000,
+    });
+  });
+
+  it("removes the old timer and limit when switching modes", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    start({ maxTurns: 2 });
+    change({ durationMinutes: 1 });
+    expect(discussion().maxTurns).toBeUndefined();
+    change({ maxTurns: 3 });
+    vi.advanceTimersByTime(61_000);
+    expect(discussion().endsAt).toBeUndefined();
+    expect(discussion().durationMinutes).toBeUndefined();
+    expect(discussion().status).toBe("active");
+  });
+});
 
 describe("agents that answer when somebody speaks to them", () => {
   it("go on for longer, and what they have used still counts", async () => {
