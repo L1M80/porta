@@ -31,6 +31,8 @@ export interface ApprovalQuestion {
   multiSelect: boolean;
   /** Text can be given without choosing an option. */
   allowsText: boolean;
+  /** What the human has answered. Missing until then. */
+  answer?: Omit<ApprovalAnswer, "questionId">;
 }
 
 export interface ApprovalRequest {
@@ -41,6 +43,8 @@ export interface ApprovalRequest {
   title: string;
   /** The command, path, URL or tool the request is about. */
   subject?: string;
+  /** The path leads to a folder. */
+  isDirectory?: boolean;
   /** Why the agent asks, or what the provider added. */
   detail?: string;
   cwd?: string;

@@ -15,6 +15,7 @@ import type {
 } from "../contract/index.js";
 
 export const HUMAN_ID = "human";
+const NONE: ReadonlySet<string> = new Set();
 
 const UNFINISHED: ReadonlySet<RunStatus> = new Set([
   "queued",
@@ -54,8 +55,6 @@ export class ThreadState {
   readonly approvals = new Map<string, ThreadApproval>();
   private readonly messagePositions = new Map<string, number>();
   private readonly clientMessages = new Map<string, string>();
-  /** Number of the event that last changed a message's text. */
-  private readonly textSavedAt = new Map<string, number>();
   /** Agents that have left once and come back. */
   private readonly returned = new Set<string>();
   private lastActivityAt = "";
@@ -78,9 +77,6 @@ export class ThreadState {
         return;
       }
       case "message.saved":
-        if (this.message(event.message.id)?.text !== event.message.text) {
-          this.textSavedAt.set(event.message.id, event.seq);
-        }
         this.saveMessage(event.message);
         this.noteActivity(event.message.createdAt);
         return;
@@ -106,6 +102,14 @@ export class ThreadState {
         this.discussion = event.discussion;
         return;
     }
+  }
+
+  /** Notes the place in the shared order of a new message, or of a new text. */
+  placed(message: Message, seq: number): Message {
+    const known = this.message(message.id);
+    if (!known) return { ...message, seq };
+    const changedSeq = known.text === message.text ? known.changedSeq : seq;
+    return changedSeq ? { ...message, changedSeq } : message;
   }
 
   private noteActivity(at: string): void {
@@ -171,35 +175,67 @@ export class ThreadState {
     );
   }
 
-  /** Messages an agent may see and does not know yet. */
-  unreadBy(participantId: string): Message[] {
+  /**
+   * Messages an agent may see and does not know yet.
+   *
+   * @param beside Turns of the agent that its next run will not know.
+   */
+  unreadBy(
+    participantId: string,
+    beside: ReadonlySet<string> = NONE,
+  ): Message[] {
+    const missed = this.messagesIn(participantId, beside);
     const settled = new Set(
-      this.runsOf(participantId).flatMap((run) =>
-        run.messageIds.filter((id) => this.isSettled(run, id)),
-      ),
+      this.runsOf(participantId)
+        .filter(({ nativeTurnId = "" }) => !beside.has(nativeTurnId))
+        // A question that was only stopped at first got its answer beside.
+        .flatMap((run) =>
+          run.messageIds.filter(
+            (id) =>
+              this.isSettled(run, id) && (run.nativeTurnId || !missed.has(id)),
+          ),
+        ),
     );
     return this.messages.filter(
       (message) =>
-        !isOwnMessage(message, participantId) &&
-        message.audience.includes(participantId) &&
-        !settled.has(message.id),
+        !settled.has(message.id) &&
+        (isOwnMessage(message, participantId)
+          ? beside.has(this.turnOf(message))
+          : message.audience.includes(participantId)),
     );
+  }
+
+  /** The turn in which an agent got or wrote a message of its own session. */
+  private turnOf({ native, runId = "" }: Message): string {
+    return native?.turnId ?? this.runs.get(runId)?.nativeTurnId ?? "";
+  }
+
+  /** IDs of the messages that an agent got or wrote in some of its turns. */
+  messagesIn(participantId: string, turns: ReadonlySet<string>): Set<string> {
+    const own = this.messages.filter(
+      (message) =>
+        isOwnMessage(message, participantId) && turns.has(this.turnOf(message)),
+    );
+    const runs = this.runsOf(participantId).filter(({ nativeTurnId = "" }) =>
+      turns.has(nativeTurnId),
+    );
+    return new Set([
+      ...own.map(({ id }) => id),
+      ...runs.flatMap(({ messageIds }) => messageIds),
+    ]);
   }
 
   /** Whether a run's agent must not get one of the run's messages again. */
   private isSettled(run: Run, messageId: string): boolean {
-    if (run.nativeTurnId) {
-      // A message that changed since then, like an answer that was cut off and
-      // completed later, is new to the agent.
-      return this.textSavedAt.get(messageId)! <= run.startedSeq!;
-    }
+    const message = this.message(messageId);
+    if (!message) return false;
+    if (run.nativeTurnId) return hasRead(run, message);
     // A question that still waits goes out with its own run. Otherwise the
     // human stopped it, or the agent may have received it. Only the human
-    // decides whether it is asked again.
-    const message = this.message(messageId);
+    // decides whether it is asked again. What was only handed over with the
+    // question can still be news.
     return (
-      message !== undefined &&
-      isQuestionTo(message, run.participantId) &&
+      this.isAskedIn(run, message) &&
       (run.status === "queued" ||
         run.status === "canceled" ||
         (run.status === "interrupted" && !!run.startedAt))
@@ -211,11 +247,34 @@ export class ThreadState {
    * no request any more, until the human repeats the run it belongs to.
    */
   isAskedElsewhere(run: Run, message: Message): boolean {
-    if (!isQuestionTo(message, run.participantId)) return false;
-    const owner = this.runsOf(run.participantId).find(({ messageIds }) =>
-      messageIds.includes(message.id),
+    const first = this.firstRunWith(message, run);
+    return (
+      isQuestionTo(message, run.participantId) &&
+      first !== undefined &&
+      first.id !== this.firstTry(run).id
     );
-    return owner !== undefined && owner.id !== this.firstTry(run).id;
+  }
+
+  /**
+   * Whether the human asks this in the given run, or in one that it repeats. A
+   * prompt from the agent's own session is only ever a reminder.
+   */
+  isAskedIn(run: Run, message: Message): boolean {
+    return (
+      isQuestionTo(message, run.participantId) &&
+      !isOwnMessage(message, run.participantId) &&
+      this.firstRunWith(message, run)?.id === this.firstTry(run).id
+    );
+  }
+
+  /** The first run of the same agent that had a message. */
+  private firstRunWith(
+    { id }: Message,
+    { participantId }: Run,
+  ): Run | undefined {
+    return this.runsOf(participantId).find(({ messageIds }) =>
+      messageIds.includes(id),
+    );
   }
 
   /** The run that a retry repeats in the end. */
@@ -293,6 +352,16 @@ export const isOwnMessage = (
 export const mayRead = (message: Message, participantId: string): boolean =>
   isOwnMessage(message, participantId) ||
   message.audience.includes(participantId);
+
+/**
+ * Whether a turn was given a message as it is now. An answer that was cut off
+ * can be completed after others have read its beginning. A turn that has not
+ * started gets the message as it is by then.
+ */
+export const hasRead = (
+  { messageIds, startedSeq = Infinity }: Run,
+  { id, changedSeq = 0 }: Message,
+): boolean => messageIds.includes(id) && changedSeq <= startedSeq;
 
 export function sessionOf(participant: Participant): SessionRef[] {
   const agent = participant.agent;

@@ -37,7 +37,6 @@ import {
   conversationAffinity,
   uriToWorkspaceId,
   normalizeWorkspaceId,
-  extractTargetAppDataDir,
   servesAllProjects,
 } from "../routing.js";
 import {
@@ -50,6 +49,7 @@ import { handleRPCError } from "../errors.js";
 import { readableTitle } from "../hub/prompt.js";
 import { runConversationMutation } from "../conversation-mutations.js";
 import { messageTracker } from "../message-tracker.js";
+import type { ChatFollower } from "../push/chat-follower.js";
 
 interface ConversationCandidate {
   id: string;
@@ -102,12 +102,15 @@ function stepRange(c: Context): StepRange {
   };
 }
 
-export function registerConversationRoutes(app: Hono): void {
+/** `follower` hears when a chat has work to do, and when the human ends that. */
+export function registerConversationRoutes(
+  app: Hono,
+  follower?: Pick<ChatFollower, "follow" | "forget">,
+): void {
   app.get("/api/conversations", async (c) => {
     try {
-      const targetApp = extractTargetAppDataDir(c);
       const projectNameMap = await getProjectNameMap();
-      const instances = await discovery.getInstances(false, targetApp);
+      const instances = await discovery.getInstances();
       const merged: Record<string, Record<string, unknown>> = {};
 
       // Build normalized set of workspaceIds served by running LS instances.
@@ -192,10 +195,9 @@ export function registerConversationRoutes(app: Hono): void {
 
       // Also scan disk for conversations in the app-data tree used by the
       // running LS instances.
-      const targetDirs = targetApp
-        ? [targetApp]
-        : instances.map((inst) => inst.appDataDir);
-      const diskIds = await findOnDisk(targetDirs);
+      const diskIds = await findOnDisk(
+        instances.map((inst) => inst.appDataDir),
+      );
 
       // Rank LS and disk-only conversations together before applying the cap.
       const candidates: ConversationCandidate[] = [];
@@ -259,9 +261,8 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.get("/api/conversations/:id", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
-      return c.json(await fetchTrajectory(id, targetApp));
+      return c.json(await fetchTrajectory(id));
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -269,14 +270,9 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.get("/api/conversations/:id/items", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
-      const { offset, steps, stepCount } = await readStepPage(
-        id,
-        stepRange(c),
-        targetApp,
-      );
-      const translator = new WindowTranslator(id, targetApp);
+      const { offset, steps, stepCount } = await readStepPage(id, stepRange(c));
+      const translator = new WindowTranslator(id);
       const page: TranscriptPage = {
         contractVersion: CONTRACT_VERSION,
         offset,
@@ -292,9 +288,8 @@ export function registerConversationRoutes(app: Hono): void {
   /** Native steps, for web apps from before the contract. */
   app.get("/api/conversations/:id/steps", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
-      return c.json(await readStepPage(id, stepRange(c), targetApp));
+      return c.json(await readStepPage(id, stepRange(c)));
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -307,18 +302,15 @@ export function registerConversationRoutes(app: Hono): void {
         unknown
       >;
       const { workspaceFolderAbsoluteUri } = body;
-      const conversation = await startConversation(
-        {
-          workspaceUri:
-            typeof workspaceFolderAbsoluteUri === "string"
-              ? workspaceFolderAbsoluteUri
-              : undefined,
-          workspaceUris: requestedWorkspaceUris(body),
-          fileAccessGranted: !!body.fileAccessGranted,
-          fields: body,
-        },
-        extractTargetAppDataDir(c),
-      );
+      const conversation = await startConversation({
+        workspaceUri:
+          typeof workspaceFolderAbsoluteUri === "string"
+            ? workspaceFolderAbsoluteUri
+            : undefined,
+        workspaceUris: requestedWorkspaceUris(body),
+        fileAccessGranted: !!body.fileAccessGranted,
+        fields: body,
+      });
       return c.json(conversation, 201);
     } catch (err) {
       if (err instanceof WorkspaceNotOpenError) {
@@ -333,24 +325,20 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/messages", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       return await runConversationMutation(id, async () => {
         const body = await c.req.json();
         const { items, model, media, plannerType, clientMessageId } = body;
-        const data = await sendMessage(
-          id,
-          {
-            items,
-            media: Array.isArray(media) ? media : undefined,
-            model,
-            plannerType,
-            fileAccessGranted: !!body.fileAccessGranted,
-            clientMessageId:
-              typeof clientMessageId === "string" ? clientMessageId : undefined,
-          },
-          targetApp,
-        );
+        const data = await sendMessage(id, {
+          items,
+          media: Array.isArray(media) ? media : undefined,
+          model,
+          plannerType,
+          fileAccessGranted: !!body.fileAccessGranted,
+          clientMessageId:
+            typeof clientMessageId === "string" ? clientMessageId : undefined,
+        });
+        follower?.follow(id);
         return c.json(data);
       });
     } catch (err) {
@@ -362,9 +350,10 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/stop", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
-      return c.json(await cancelConversation(id, targetApp));
+      const data = await cancelConversation(id);
+      follower?.forget(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -374,16 +363,15 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.delete("/api/conversations/:id", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       return await runConversationMutation(id, async () => {
         const metadata = await getMetadata(true);
-        const data = await askOwner(
-          "DeleteCascadeTrajectory",
-          { metadata, cascadeId: id },
-          targetApp,
-        );
+        const data = await askOwner("DeleteCascadeTrajectory", {
+          metadata,
+          cascadeId: id,
+        });
         messageTracker.clearConversation(id);
+        follower?.forget(id);
         return c.json(data);
       });
     } catch (err) {
@@ -395,13 +383,14 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/approvals", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       const body: Partial<RespondToConversationApproval> | null = await c.req
         .json()
         .catch(() => null);
       const { approvalId, response } = body ?? {};
-      return c.json(await answerRequest(id, approvalId, response, targetApp));
+      const data = await answerRequest(id, approvalId, response);
+      follower?.follow(id, approvalId);
+      return c.json(data);
     } catch (err) {
       if (err instanceof InvalidApprovalError) {
         return c.json({ error: err.message }, 400);
@@ -415,7 +404,6 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/file-permission", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       const body = await c.req.json();
       const { trajectoryId, stepIndex, allow, scope, absolutePathUri } = body;
@@ -443,7 +431,9 @@ export function registerConversationRoutes(app: Hono): void {
           absolutePathUri,
         },
       };
-      return c.json(await answerInteraction(id, interaction, targetApp));
+      const data = await answerInteraction(id, interaction);
+      follower?.follow(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -451,7 +441,6 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/command-action", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       const body = await c.req.json();
       const { trajectoryId, stepIndex, approved } = body;
@@ -473,7 +462,9 @@ export function registerConversationRoutes(app: Hono): void {
         stepIndex: Number(stepIndex),
         permission: { allow: !!approved },
       };
-      return c.json(await answerInteraction(id, interaction, targetApp));
+      const data = await answerInteraction(id, interaction);
+      follower?.follow(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -481,7 +472,6 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/ask-question", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       const body = await c.req.json();
       const { trajectoryId, stepIndex, responses, cancelled } = body;
@@ -503,7 +493,9 @@ export function registerConversationRoutes(app: Hono): void {
           cancelled: !!cancelled,
         },
       };
-      return c.json(await answerInteraction(id, interaction, targetApp));
+      const data = await answerInteraction(id, interaction);
+      follower?.follow(id);
+      return c.json(data);
     } catch (err) {
       return handleRPCError(c, err);
     }
@@ -513,11 +505,12 @@ export function registerConversationRoutes(app: Hono): void {
 
   app.post("/api/conversations/:id/revert", async (c) => {
     const id = c.req.param("id");
-    const targetApp = extractTargetAppDataDir(c);
     try {
       return await runConversationMutation(id, async () => {
         const { stepIndex } = await c.req.json();
-        return c.json(await revertTo(id, stepIndex, targetApp));
+        const data = await revertTo(id, stepIndex);
+        follower?.forget(id);
+        return c.json(data);
       });
     } catch (err) {
       return handleRPCError(c, err);

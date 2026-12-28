@@ -1,0 +1,58 @@
+import { useCallback, useEffect, useState } from "react";
+import type { MessageReply } from "../contract";
+
+/** Where the message goes that somebody is writing in a thread. */
+export interface Address {
+  reply?: MessageReply;
+  /** Undefined while the suggestion is good enough. */
+  chosen?: string[];
+}
+
+const keyOf = (threadId: string) => `porta:draft-address:${threadId}`;
+
+/** Without storage, it lasts as long as the page. */
+export const addressStore = {
+  get(threadId: string): Address {
+    try {
+      return JSON.parse(localStorage.getItem(keyOf(threadId)) ?? "{}");
+    } catch {
+      return {};
+    }
+  },
+  set(threadId: string, address: Address): void {
+    const stored = JSON.stringify(address);
+    if (stored === "{}") return addressStore.delete(threadId);
+    try {
+      localStorage.setItem(keyOf(threadId), stored);
+    } catch {
+      // The browser is out of space, or keeps nothing at all.
+    }
+  },
+  delete(threadId: string): void {
+    try {
+      localStorage.removeItem(keyOf(threadId));
+    } catch {
+      // Then it was not stored either.
+    }
+  },
+};
+
+/**
+ * Kept as long as the text of the message. Without it, the text would go to
+ * another agent once the human comes back to it.
+ */
+export function useAddress(
+  threadId: string,
+  hasMessage: boolean,
+): [Address, (changes: Partial<Address>) => void] {
+  const [address, setAddress] = useState(() =>
+    hasMessage ? addressStore.get(threadId) : {},
+  );
+  useEffect(() => addressStore.set(threadId, address), [threadId, address]);
+  const change = useCallback(
+    (changes: Partial<Address>) =>
+      setAddress((before) => ({ ...before, ...changes })),
+    [],
+  );
+  return [address, change];
+}

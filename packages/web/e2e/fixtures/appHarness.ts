@@ -105,6 +105,7 @@ class CdpConnection {
       reject: (reason?: unknown) => void;
     }
   >();
+  private readonly awaited = new Map<string, (params: unknown) => void>();
 
   constructor(socket: WebSocket) {
     this.socket = socket;
@@ -114,9 +115,12 @@ class CdpConnection {
         id?: number;
         result?: unknown;
         error?: { message?: string };
+        method?: string;
+        params?: unknown;
       };
 
       if (!message.id) {
+        this.awaited.get(message.method ?? "")?.(message.params);
         return;
       }
 
@@ -171,6 +175,17 @@ class CdpConnection {
       });
       this.socket.send(payload);
     });
+  }
+
+  /** Waits for something that Chrome tells by itself. */
+  async next<T>(event: string, isMeant: (params: T) => boolean = () => true) {
+    const params = await new Promise<T>((resolve) => {
+      this.awaited.set(event, (params) => {
+        if (isMeant(params as T)) resolve(params as T);
+      });
+    });
+    this.awaited.delete(event);
+    return params;
   }
 
   close() {
@@ -297,17 +312,57 @@ class CdpPage {
     await this.evaluate(`${find}.click()`);
   }
 
-  async select(selector: string, label: string) {
-    await this.evaluate(
+  /** From now on, the page is on a phone. */
+  async becomePhone() {
+    await this.connection.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+      this.sessionId,
+    );
+    await this.connection.send(
+      "Emulation.setTouchEmulationEnabled",
+      { enabled: true },
+      this.sessionId,
+    );
+  }
+
+  /** Touches the screen where the first match is, as soon as one can see it. */
+  async tap(selector: string, againAfterMs?: number) {
+    const find = `document.querySelector(${JSON.stringify(selector)})`;
+    await this.waitFor(
+      `${find}?.checkVisibility({ checkOpacity: true }) &&
+        !document.getAnimations().some((one) => one instanceof CSSTransition)`,
+      { description: `${selector} to be visible` },
+    );
+    const middle = await this.evaluate<{ x: number; y: number }>(
       `(() => {
-        const element = document.querySelector(${JSON.stringify(selector)});
-        const option = [...element.options].find(
-          ({ label }) => label === ${JSON.stringify(label)},
-        );
-        element.value = option.value;
-        element.dispatchEvent(new Event("change", { bubbles: true }));
+        const { x, y, width, height } = ${find}.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
       })()`,
     );
+    const touch = async () => {
+      for (const [type, touchPoints] of [
+        ["touchStart", [middle]],
+        ["touchEnd", []],
+      ]) {
+        await this.connection.send(
+          "Input.dispatchTouchEvent",
+          { type, touchPoints },
+          this.sessionId,
+        );
+      }
+    };
+    await touch();
+    if (againAfterMs !== undefined) {
+      await delay(againAfterMs);
+      await touch();
+    }
+  }
+
+  /** Opens a drop-down list, and takes one of its options. */
+  async select(name: string, option: string, within = "body") {
+    await this.click(`${within} [role="combobox"][aria-label="${name}"]`);
+    await this.clickText(".model-option-label", option);
   }
 
   async exists(selector: string) {
@@ -321,6 +376,72 @@ class CdpPage {
       permissions,
       origin,
     });
+  }
+
+  /** Runs this before the scripts of every page that opens from now on. */
+  async prepare(script: string) {
+    await this.connection.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: script },
+      this.sessionId,
+    );
+  }
+
+  /**
+   * Takes the place of the push service, and waits until the service worker of
+   * the app is done with the message. Whoever asks for the notifications before
+   * that can make Chrome forget the new one.
+   */
+  async deliverPush(message: object) {
+    const send = (method: string, params = {}) =>
+      this.connection.send(method, params, this.sessionId);
+
+    await this.evaluate("navigator.serviceWorker.ready.then(() => {})");
+    const news = this.connection.next<{
+      registrations: { registrationId: string; scopeURL: string }[];
+    }>("ServiceWorker.workerRegistrationUpdated");
+    await send("ServiceWorker.enable");
+    const { registrationId } = (await news).registrations.find(({ scopeURL }) =>
+      scopeURL.startsWith(WEB_ORIGIN),
+    )!;
+
+    const service = "pushMessaging";
+    await send("BackgroundService.setRecording", {
+      service,
+      shouldRecord: true,
+    });
+    await send("BackgroundService.startObserving", { service });
+    const done = this.connection.next<{
+      backgroundServiceEvent: { eventName: string };
+    }>(
+      "BackgroundService.backgroundServiceEventReceived",
+      ({ backgroundServiceEvent }) =>
+        backgroundServiceEvent.eventName === "Push event completed",
+    );
+    await send("ServiceWorker.deliverPushMessage", {
+      origin: WEB_ORIGIN,
+      registrationId,
+      data: JSON.stringify(message),
+    });
+    await done;
+    await send("ServiceWorker.disable");
+  }
+
+  /** The running service worker of the app. Only `evaluate` works there. */
+  async serviceWorker() {
+    const { targetInfos } = await this.connection.send<{
+      targetInfos: { targetId: string; type: string; url: string }[];
+    }>("Target.getTargets", {});
+    const { targetId } = targetInfos.find(
+      // Chrome has some of its own.
+      ({ type, url }) =>
+        type === "service_worker" && url.startsWith(WEB_ORIGIN),
+    )!;
+    const { sessionId } = await this.connection.send<{ sessionId: string }>(
+      "Target.attachToTarget",
+      { targetId, flatten: true },
+    );
+    return new CdpPage(this.connection, sessionId, targetId);
   }
 
   async count(selector: string) {

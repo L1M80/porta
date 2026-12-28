@@ -37,7 +37,7 @@ function texts(count: number, from = 0): string[] {
   return Array.from({ length: count }, (_, index) => `step ${from + index}`);
 }
 
-function follow(targetApp?: string, more: Partial<StepListener> = {}) {
+function follow(more: Partial<StepListener> = {}) {
   const events: unknown[] = [];
   const stream = followSteps(
     "c-1",
@@ -47,7 +47,7 @@ function follow(targetApp?: string, more: Partial<StepListener> = {}) {
       onStatus: (running) => events.push(["running", running]),
       ...more,
     },
-    { label: "ws:c-1", targetApp },
+    { label: "ws:c-1" },
   );
   streams.push(stream);
   return {
@@ -232,7 +232,7 @@ describe("a running conversation", () => {
       });
       conversation = { status: RUNNING, steps: texts(50) };
       const shown: unknown[] = texts(30);
-      const { reported } = follow(undefined, {
+      const { reported } = follow({
         onSteps: (offset, steps) => {
           expect(offset).toBeLessThanOrEqual(shown.length);
           shown.splice(offset, Infinity, ...steps);
@@ -297,17 +297,18 @@ describe("a running conversation", () => {
     "goes on until the status is %s",
     async (status) => {
       conversation = { status: RUNNING, steps: texts(1) };
-      const { reported } = follow();
+      const onStatus = vi.fn();
+      follow({ onStatus });
       await pass(20_000);
-      expect(reported()).not.toContainEqual(["running", false]);
+      expect(onStatus.mock.calls).toEqual([[true, RUNNING]]);
 
       conversation.status = status;
       await pass(600);
-      expect(reported().at(-1)).toEqual(["running", false]);
+      expect(onStatus).toHaveBeenLastCalledWith(false, status);
 
       conversation.status = RUNNING;
       await pass(1000);
-      expect(reported()).toContainEqual(["running", true]);
+      expect(onStatus).toHaveBeenLastCalledWith(true, RUNNING);
     },
   );
 
@@ -527,7 +528,7 @@ describe("steps that the Language Server cannot send", () => {
 
   it("follows the known steps after one that became unreadable", async () => {
     const onHidden = vi.fn();
-    const { reported } = follow(undefined, { onHidden });
+    const { reported } = follow({ onHidden });
     await pass(0);
     reported();
 
@@ -542,7 +543,7 @@ describe("steps that the Language Server cannot send", () => {
 
   it("hides nothing while the Language Server cannot tell the length", async () => {
     const onHidden = vi.fn();
-    const { reported } = follow(undefined, { onHidden });
+    const { reported } = follow({ onHidden });
     await pass(0);
     reported();
     failure = () => new RPCError("invalid UTF-8", "internal");
@@ -835,41 +836,24 @@ describe("the stream", () => {
     ]);
   });
 
-  it.each([undefined, "antigravity-ide"])(
-    "lets any Language Server answer that belongs to the chosen app: %s",
-    async (targetApp) => {
-      conversation = { status: RUNNING, steps: texts(3) };
-      failure = () => new RPCError("invalid UTF-8", "internal");
-      follow(targetApp);
-      await pass(0);
+  it("lets any Language Server answer", async () => {
+    conversation = { status: RUNNING, steps: texts(3) };
+    failure = () => new RPCError("invalid UTF-8", "internal");
+    follow();
+    await pass(0);
 
-      const chosen = targetApp ? [targetApp] : [];
-      expect(rpcForConversation.mock.calls.slice(0, 2)).toEqual([
-        [
-          "GetCascadeTrajectory",
-          "c-1",
-          { cascadeId: "c-1" },
-          undefined,
-          true,
-          ...chosen,
-        ],
-        [
-          "GetCascadeTrajectorySteps",
-          "c-1",
-          { cascadeId: "c-1", stepOffset: 0 },
-          undefined,
-          true,
-          ...chosen,
-        ],
-      ]);
-      expect(getStepCount).toHaveBeenCalledWith(
+    expect(rpcForConversation.mock.calls.slice(0, 2)).toEqual([
+      ["GetCascadeTrajectory", "c-1", { cascadeId: "c-1" }, undefined, true],
+      [
+        "GetCascadeTrajectorySteps",
         "c-1",
+        { cascadeId: "c-1", stepOffset: 0 },
         undefined,
         true,
-        targetApp,
-      );
-    },
-  );
+      ],
+    ]);
+    expect(getStepCount).toHaveBeenCalledWith("c-1", undefined, true);
+  });
 
   it("logs its state, and never keeps the process alive", async () => {
     const setTimeout = vi.spyOn(globalThis, "setTimeout");

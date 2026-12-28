@@ -1,11 +1,16 @@
 /**
  * One turn of a Codex session: sends the prompt or looks it up again, follows
  * the turn, and lets go of the session when it is over.
+ *
+ * When another client has the session open, that one gets the prompt.
  */
 
-import { stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AccessLevel, ApprovalResponse } from "../../contract/index.js";
+import type {
+  AccessLevel,
+  ApprovalResponse,
+  RunError,
+} from "../../contract/index.js";
 import { RunEmitter } from "../run-emitter.js";
 import {
   AdapterError,
@@ -18,9 +23,15 @@ import {
   type RunResult,
   wholePrompt,
 } from "../types.js";
-import { toApproval, type PendingApproval } from "./approvals.js";
+import { requireFolder } from "../folder.js";
+import {
+  toApproval,
+  toPassOn,
+  type PassOnAnswer,
+  type PendingApproval,
+} from "./approvals.js";
 import type { CodexConnection, ConnectionEvents } from "./connection.js";
-import { promptIdOf, type UserMessage } from "./messages.js";
+import { hasPrompt, isTurnOf, type UserMessage } from "./messages.js";
 import { openSession, RELEASE_AT_ONCE } from "./open-session.js";
 import type {
   FileChange,
@@ -34,7 +45,8 @@ import type {
   ThreadItem,
   Turn,
 } from "./protocol.js";
-import { findTurn, itemsOf } from "./sessions.js";
+import { PassedPrompt } from "./queue.js";
+import { findTurn, hasEnded, itemsOf, newestTurn } from "./sessions.js";
 import { TurnReport } from "./turn-report.js";
 
 /** The ways to reach Codex. */
@@ -49,6 +61,13 @@ export interface CodexServers {
 /** Only the first one ever sends a prompt. */
 export type Task = { send: RunRequest } | { lookUp: RecoverRequest };
 
+interface OpenApproval {
+  approval: PendingApproval;
+  answer: (result: unknown) => void;
+  /** The item that waits for the answer. */
+  itemId?: string;
+}
+
 export class CodexRun implements AdapterRun {
   private readonly emitter: RunEmitter;
   private readonly report: TurnReport;
@@ -58,35 +77,44 @@ export class CodexRun implements AdapterRun {
   };
   private steps: Promise<void> = Promise.resolve();
   private connection: CodexConnection | undefined;
+  /** Unlike the other settings, this one still decides who sees an MCP request. */
+  private previousReviewer?: string;
+  private closing?: Promise<void>;
   private threadId = "";
   /** Not certain to be the run's own turn until the prompt is accepted. */
   private turnId = "";
-  /** Codex can have the prompt. */
-  private isSent: boolean;
+  /** Codex can have the prompt, and goes on with it when Porta leaves. */
+  private goesOnAlone = false;
   /** The sessions of this run: its own and those of its subagents. */
   private readonly threads = new Set<string>();
   /** Sessions on the shared server that have nothing to do with this run. */
   private readonly otherThreads = new Set<string>();
-  private readonly approvals = new Map<
-    string,
-    { requestId: RequestId; approval: PendingApproval }
-  >();
+  private readonly approvals = new Map<string, OpenApproval>();
   /** By item ID, because a request to change files does not name them. */
-  private readonly changedFiles = new Map<string, string[]>();
+  private readonly changes = new Map<string, FileChange[]>();
   /** Set until Codex has repeated the requests that are still open. */
   private catchingUp: boolean;
   private stopReason: "canceled" | "server_stopped" | undefined;
+  /** Ends what the run waits for by itself. */
+  private wake = () => {};
   private graceTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly task: Task,
     listener: RunListener,
     private readonly servers: CodexServers,
-    private readonly timing: { graceMs: number; answerMs: number },
+    private readonly timing: {
+      graceMs: number;
+      answerMs: number;
+      lookMs: number;
+      quietMs: number;
+    },
+    /** Sessions whose other client may get prompts that are not the human's. */
+    private readonly mayPassOn: Set<string>,
   ) {
     this.emitter = new RunEmitter(listener);
     this.report = new TurnReport(this.emitter, "lookUp" in task);
-    this.catchingUp = this.isSent = "lookUp" in task;
+    this.catchingUp = "lookUp" in task;
     this.next(() =>
       "send" in task ? this.send(task.send) : this.lookUp(task.lookUp),
     );
@@ -95,6 +123,7 @@ export class CodexRun implements AdapterRun {
   async cancel(): Promise<void> {
     if (this.stopReason || this.emitter.finished) return;
     this.stopReason = "canceled";
+    this.wake();
     this.closeAfterGrace();
     // Without a turn, `send` notices at its next step.
     if (this.turnId) void this.interrupt();
@@ -111,14 +140,16 @@ export class CodexRun implements AdapterRun {
       );
     }
     const result = open.approval.resultFor(response);
-    this.approvals.delete(approvalId);
-    this.connection?.respond(open.requestId, result);
+    this.closeApproval(approvalId);
+    open.answer(result);
   }
 
-  /** Porta stops. A turn on the shared server goes on without it. */
+  /** Porta stops. A turn that another client can see goes on without it. */
   async stop(): Promise<void> {
     this.stopReason ??= "server_stopped";
-    await this.connection?.close();
+    const closing = this.release();
+    this.wake();
+    await closing;
     await this.steps;
   }
 
@@ -140,19 +171,30 @@ export class CodexRun implements AdapterRun {
   // ── A new prompt ──
 
   private async send(request: RunRequest): Promise<void> {
-    const { nativeSessionId, copy, promptId, access, model } = request;
-    if (!nativeSessionId) await requireFolder(request.cwd);
+    const { nativeSessionId, promptId } = request;
+    const cwd = nativeSessionId ? undefined : await requireFolder(request.cwd);
     const codex = await this.servers.open(this.events);
     this.connection = codex;
     this.checkWanted();
-    if (nativeSessionId && !copy)
-      await requireNoOwnPlans(codex, nativeSessionId);
-    const opened = await openSession(codex, request);
+    if (!nativeSessionId)
+      return this.begin(request, await openSession(codex, { cwd }));
+    const prompt = new PassedPrompt(codex, nativeSessionId, { promptId });
+    const opened = await this.openIfFree(prompt);
     this.checkWanted();
+    return opened ? this.begin(request, opened) : this.passOn(request, prompt);
+  }
+
+  private async begin(
+    request: RunRequest,
+    opened: OpenedThread,
+  ): Promise<void> {
+    this.checkWanted();
+    const codex = this.connection!;
+    const { nativeSessionId, promptId, access, model } = request;
     if (opened.thread.status.type === "active") {
       throw new AdapterError(
         "session_busy",
-        "Codex is still working in this session. Wait until it is done, or continue in a copy.",
+        "Codex is still working in this session.",
       );
     }
     this.threadId = opened.thread.id;
@@ -165,18 +207,22 @@ export class CodexRun implements AdapterRun {
       ...(nativeSessionId ? {} : { provisional: true }),
     });
     this.checkWanted();
-    this.isSent = true;
-    const { turn } = await codex.request<{ turn: Turn }>("turn/start", {
-      threadId: this.threadId,
-      clientUserMessageId: promptId,
-      input: inputOf(request),
-      // Codex can also let another agent approve. In Porta only the human may.
-      approvalsReviewer: "user",
-      ...rulesFor(access, opened),
-      ...(model ? { model } : {}),
-    });
-    // This only counts for later turns. The user can start one in another client
-    // as soon as this one is over, so it cannot wait until then.
+    this.goesOnAlone = codex.shared;
+    const rules = rulesFor(access, opened);
+    const { turn } = await codex
+      .request<{ turn: Turn }>("turn/start", {
+        threadId: this.threadId,
+        clientUserMessageId: promptId,
+        input: inputOf(request),
+        ...rules,
+        ...(model ? { model } : {}),
+      })
+      .catch(this.refused);
+    // Put the sandbox, policy and model back at once for the next client.
+    // Codex 0.177 reads the session reviewer again at each MCP call, even the
+    // first one. Restoring that here can also turn a manual review into Auto.
+    if (rules.approvalsReviewer !== opened.approvalsReviewer)
+      this.previousReviewer = opened.approvalsReviewer;
     codex
       .request("thread/settings/update", settingsOf(opened, !!model))
       .catch(() => {});
@@ -189,6 +235,12 @@ export class CodexRun implements AdapterRun {
       throw new AdapterError("server_stopped", "Porta was stopped.");
   }
 
+  /** Codex has the prompt all the same when only the connection has ended. */
+  private readonly refused = (err: unknown): never => {
+    this.goesOnAlone &&= this.connection!.isOver;
+    throw err;
+  };
+
   /**
    * The first message of a turn tells which client started it. When two clients
    * start one at the same moment, Codex adds the second message to the turn of
@@ -198,8 +250,7 @@ export class CodexRun implements AdapterRun {
     if (this.emitter.promptAccepted) return;
     if (isPromptOf(this.task, message)) return this.accept();
     this.turnId = "";
-    if ("lookUp" in this.task)
-      return this.readBack(this.connection!, this.task.lookUp);
+    if ("lookUp" in this.task) return this.findOut(this.task.lookUp);
     await this.end({
       status: "interrupted",
       text: "",
@@ -232,21 +283,251 @@ export class CodexRun implements AdapterRun {
     }
   }
 
+  // ── A session that another client has open ──
+
+  /** Undefined when only another client can go on with the session. */
+  private async openIfFree(
+    prompt: PassedPrompt,
+  ): Promise<OpenedThread | undefined> {
+    if (await prompt.isBehindOthers()) return undefined;
+    const { threadId: nativeSessionId } = prompt;
+    try {
+      return await openSession(this.connection!, { nativeSessionId });
+    } catch (err) {
+      if (toRunError(err).code === "session_busy") return undefined;
+      throw err;
+    }
+  }
+
+  private async passOn(
+    request: RunRequest,
+    prompt: PassedPrompt,
+  ): Promise<void> {
+    const { threadId } = prompt;
+    if (request.optional) {
+      const { turn } = await newestTurn(this.connection!, threadId);
+      const isBusy = turn !== undefined && !hasEnded(turn);
+      const isBehind = await prompt.isBehindOthers();
+      const reason = whyWaiting(turn, { isBusy, isBehind });
+      if (reason) throw new AdapterError("session_busy", reason);
+    }
+    // The human can do the same in that client. But no other agent may get
+    // around the access level of the thread like this.
+    if (request.unasked && !this.mayPassOn.has(threadId)) {
+      const answer = await this.askToPassOn();
+      this.checkWanted();
+      if (answer === "session") this.mayPassOn.add(threadId);
+      if (answer === "no") {
+        const notice = "You did not let Codex answer in its other window.";
+        return this.end({ status: "canceled", text: "", notice });
+      }
+    }
+    this.emitter.emit({ type: "session", nativeSessionId: threadId });
+    await this.handOver(prompt, inputOf(request));
+    await this.follow(prompt);
+  }
+
+  private async handOver(prompt: PassedPrompt, input: object[]): Promise<void> {
+    this.goesOnAlone = true;
+    await prompt.add(input).catch(this.refused);
+  }
+
+  private askToPassOn(): Promise<PassOnAnswer | undefined> {
+    return new Promise((resolve) => {
+      this.wake = () => resolve(undefined);
+      this.show("pass_on", {
+        approval: toPassOn(),
+        answer: (answer) => resolve(answer as PassOnAnswer),
+      });
+    });
+  }
+
+  /** Follows the prompt until the other client is done with it. */
+  private async follow(prompt: PassedPrompt): Promise<void> {
+    const turn = await this.untilTaken(prompt);
+    if (turn) await this.readAlong(prompt, turn);
+  }
+
+  /** Undefined when the run is over by then, or goes on here. */
+  private async untilTaken(prompt: PassedPrompt): Promise<Turn | undefined> {
+    const isOptional = "send" in this.task && this.task.send.optional;
+    let checkAt = 0;
+    let before = "";
+    while (!this.emitter.finished) {
+      const lookedAt = performance.now();
+      const isQueued = await prompt.isQueued();
+      // Asked second, because it is there soon after it has left the queue.
+      const turn = isQueued
+        ? undefined
+        : await prompt.findTurn({ recentOnly: true });
+      if (turn) return turn;
+      if (this.stopReason === "canceled") {
+        if (!isQueued) await this.end(this.stoppedElsewhere());
+        else if (await this.takeBack(prompt))
+          await this.end({ status: "canceled", text: "" });
+        continue;
+      }
+      if (lookedAt >= checkAt) {
+        checkAt = lookedAt + this.timing.quietMs;
+        const { turn: newest, isRunning } = await newestTurn(
+          this.connection!,
+          prompt.threadId,
+        );
+        if (newest && prompt.hasStarted(newest)) return newest;
+        const now = JSON.stringify([isQueued, newest]);
+        const isStuck =
+          now === before && !isRunning && !(await prompt.isBeginning(newest));
+        before = now;
+        if (isStuck && !isQueued) {
+          const completed = await prompt.findTurn();
+          if (completed) return completed;
+          await this.end(prompt.wasQueued ? takenOut : notReceived);
+          continue;
+        }
+        const isBehind = await prompt.isBehindOthers();
+        const isLeft =
+          isStuck && !isBehind && !(await prompt.isOpenElsewhere());
+        if (isLeft && (await this.takeOver(prompt))) return undefined;
+        const isBusy =
+          newest !== undefined && !hasEnded(newest) && prompt.isOther(newest);
+        const reason = whyWaiting(newest, { isBusy, isBehind, isStuck });
+        if (reason && isOptional) {
+          if (await this.takeBack(prompt))
+            throw new AdapterError("session_busy", reason);
+          continue;
+        }
+        this.emitter.emit({ type: "hint", text: reason ?? ANSWERED_ELSEWHERE });
+      }
+      await this.pauseSince(lookedAt);
+    }
+    return undefined;
+  }
+
+  /** Undefined when another client has the prompt already. */
+  private async takeBack(prompt: PassedPrompt): Promise<object[] | undefined> {
+    const input = await prompt.takeBack();
+    if (!input) return undefined;
+    // That client begins a turn first, and clears the queue a moment later.
+    await delay(this.timing.lookMs);
+    return (await prompt.isTaken()) ? undefined : input;
+  }
+
+  /** Goes on here after all, if no client has the session open any more. */
+  private async takeOver(prompt: PassedPrompt): Promise<boolean> {
+    // Otherwise Codex would start with it by itself, as soon as it is open.
+    const input = await this.takeBack(prompt);
+    if (!input) return false;
+    this.goesOnAlone = false;
+    const opened = await this.openIfFree(prompt);
+    if (!opened) {
+      await this.handOver(prompt, input);
+      return false;
+    }
+    if ("send" in this.task) {
+      this.emitter.emit({ type: "hint", text: "" });
+      await this.begin(this.task.send, opened);
+    } else {
+      await this.end(notReceived);
+    }
+    return true;
+  }
+
+  private async readAlong(prompt: PassedPrompt, found: Turn): Promise<void> {
+    const { threadId } = prompt;
+    const isSent = "send" in this.task;
+    const known = new Set<string>();
+    // After a restart, it is open whether anybody works on it.
+    let quietSince = isSent ? performance.now() : -Infinity;
+    this.emitter.emit({ type: "session", nativeSessionId: threadId });
+    this.emitter.emit({ type: "accepted", nativeTurnId: found.id });
+    for (let turn = found; ; turn = (await prompt.findTurn()) ?? turn) {
+      const lookedAt = performance.now();
+      const isQuiet = lookedAt - quietSince >= this.timing.quietMs;
+      if (isQuiet) quietSince = lookedAt;
+      for (const item of await itemsOf(this.connection!, threadId, turn)) {
+        const state = `${item.id} ${isDone(item)}`;
+        if (known.has(state)) continue;
+        known.add(state);
+        quietSince = lookedAt;
+        this.report.update(item, isDone(item));
+      }
+      if (hasEnded(turn)) return this.complete(turn);
+      if (isQuiet && (await this.isAbandoned(prompt, turn))) {
+        const error = isSent ? closedElsewhere : undefined;
+        return this.end({ ...this.resultOf(turn), error });
+      }
+      if (this.stopReason === "canceled")
+        return this.end(this.stoppedElsewhere());
+      this.emitter.emit({ type: "hint", text: ANSWERED_ELSEWHERE });
+      await this.pauseSince(lookedAt);
+    }
+  }
+
+  /** When the process of a turn is killed, nobody ends that turn. */
+  private async isAbandoned(
+    prompt: PassedPrompt,
+    { id }: Turn,
+  ): Promise<boolean> {
+    const { thread, turn } = await newestTurn(
+      this.connection!,
+      prompt.threadId,
+    );
+    if (turn?.id !== id) {
+      // It can have ended since Porta looked, and the next one has begun.
+      const own = await prompt.findTurn();
+      return !own || !hasEnded(own);
+    }
+    if (hasEnded(turn) || thread.status.type === "active") return false;
+    return !(await prompt.isOpenElsewhere());
+  }
+
+  private stoppedElsewhere(): RunResult {
+    const text = this.report.answer(false);
+    return { status: "interrupted", text, error: stopElsewhere };
+  }
+
+  /** Codex has to read all of a long session each time, and that takes a while. */
+  private async pauseSince(lookedAt: number): Promise<void> {
+    if (this.stopReason === "canceled") return; // Since that look.
+    const { lookMs } = this.timing;
+    const ms = Math.max(lookMs, (performance.now() - lookedAt) * 5);
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      this.wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
   // ── A prompt from before a restart ──
 
   private async lookUp(request: RecoverRequest): Promise<void> {
-    if (!request.nativeSessionId)
-      return this.end({ status: "interrupted", text: "" });
-    this.threadId = request.nativeSessionId;
+    const { nativeSessionId } = request;
+    if (!nativeSessionId) return this.end({ status: "interrupted", text: "" });
+    this.threadId = nativeSessionId;
     this.threads.add(this.threadId);
     this.connection = await this.servers.joinShared(this.events);
+    this.goesOnAlone = this.connection !== undefined;
     // Only a person stops the turn itself.
     if (this.stopReason === "server_stopped") this.checkWanted();
-    if (!this.connection) {
-      await this.servers.lookUp((codex) => this.readBack(codex, request));
-    } else if (!(await this.rejoin(this.connection, request))) {
-      await this.readBack(this.connection, request);
-    }
+    if (this.connection && (await this.rejoin(this.connection, request)))
+      return;
+    await this.findOut(request);
+  }
+
+  /** Reads how the turn ended, or follows it while another client has it. */
+  private async findOut(request: RecoverRequest): Promise<void> {
+    const isOver = this.connection
+      ? await this.readBack(this.connection, request)
+      : await this.servers.lookUp((codex) => this.readBack(codex, request));
+    if (isOver) return;
+    this.connection ??= await this.servers.open(this.events);
+    if (this.stopReason === "server_stopped") this.checkWanted();
+    this.goesOnAlone = true;
+    await this.follow(
+      new PassedPrompt(this.connection, this.threadId, request),
+    );
   }
 
   /** The shared server goes on with a turn while Porta is away. */
@@ -265,19 +546,16 @@ export class CodexRun implements AdapterRun {
     const turn = await this.joinSession(codex, threadId);
     if (turn?.status !== "inProgress") return false;
     const isOurs = isTurnOf(request, turn);
-    // Codex can take a while before it notes the first message.
-    const isOpen = !turn.items.some(({ type }) => type === "userMessage");
-    if (!isOurs && !isOpen) return false;
+    // One without a message can be about something else as well, such as a goal.
+    const isOther = async () =>
+      hasPrompt(turn) ||
+      (await new PassedPrompt(codex, threadId, request).isQueued());
+    if (!isOurs && (await isOther())) return false;
 
     this.emitter.emit({ type: "session", nativeSessionId: threadId });
     this.turnId = turn.id;
     if (isOurs) this.accept();
-    for (const item of turn.items) {
-      this.report.update(
-        item,
-        !("status" in item) || item.status !== "inProgress",
-      );
-    }
+    for (const item of turn.items) this.report.update(item, isDone(item));
     // Codex repeats the open requests of a session to whoever joins it.
     const { data } = await codex.request<Page<Thread>>("thread/list", {
       ancestorThreadId: threadId,
@@ -314,34 +592,45 @@ export class CodexRun implements AdapterRun {
     return turn;
   }
 
+  /** Returns false when another client can have the prompt. */
   private async readBack(
     codex: CodexConnection,
     request: RecoverRequest,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { threadId } = this;
     const wasThere = request.nativeTurnId !== undefined;
+    const prompt = new PassedPrompt(codex, threadId, request);
+    // Asked first, because the turn is there soon after it has left the queue.
+    const isQueued = prompt.isQueued();
+    // This fails for a session in the archive, which can have the turn.
+    await isQueued.catch(() => {});
     const turn = await findTurn(codex, threadId, (entry) =>
       isTurnOf(request, entry),
     ).catch((err) => {
       // Codex does not keep a new session that never got a prompt.
       if (wasThere || toRunError(err).code !== "session_not_found") throw err;
-      return undefined;
+      return null;
     });
     if (!turn) {
-      const message = "Codex did not get this message. You can send it again.";
-      await this.end({
-        status: "interrupted",
-        text: "",
-        // The user can take back a turn that Codex had.
-        error: wasThere ? undefined : { code: "server_stopped", message },
-      });
-      return;
+      const isUnclear = turn === undefined && !wasThere;
+      if ((await isQueued) || (isUnclear && (await prompt.isTaken())))
+        return false;
+      // The user can take back a turn that Codex had.
+      await this.end(
+        wasThere ? { ...notReceived, error: undefined } : notReceived,
+      );
+      return true;
+    }
+    if (!hasEnded(turn)) {
+      const { turn: newest } = await newestTurn(codex, threadId);
+      if (newest?.id === turn.id) return false;
     }
     this.emitter.emit({ type: "session", nativeSessionId: threadId });
     this.emitter.emit({ type: "accepted", nativeTurnId: turn.id });
     for (const item of await itemsOf(codex, threadId, turn))
       this.report.update(item, true);
     await this.end(this.resultOf(turn));
+    return true;
   }
 
   // ── What Codex sends ──
@@ -377,7 +666,7 @@ export class CodexRun implements AdapterRun {
       }
       case "serverRequest/resolved": {
         const approvalId = this.approvalIdOf(message.params.requestId);
-        if (this.approvals.delete(approvalId)) {
+        if (this.closeApproval(approvalId)) {
           this.emitter.emit({ type: "approval_closed", approvalId });
         }
         return;
@@ -397,7 +686,7 @@ export class CodexRun implements AdapterRun {
   /** Subagents have sessions of their own, and their changes need approval too. */
   private noteFiles(item: ThreadItem): void {
     if (item.type === "fileChange") {
-      this.changedFiles.set(item.id, item.changes.map(describeChange));
+      this.changes.set(item.id, item.changes);
     }
   }
 
@@ -411,21 +700,52 @@ export class CodexRun implements AdapterRun {
       setTimeout(() => codex.refuse(request.id), waitMs).unref();
       return;
     }
-    const id = this.approvalIdOf(request.id);
-    this.approvals.set(id, { requestId: request.id, approval });
-    this.emitter.emit({
-      type: "approval",
-      request: { ...approval.request, id },
+    this.show(this.approvalIdOf(request.id), {
+      approval,
+      answer: (result) => codex.respond(request.id, result),
+      itemId: approval.isCut ? undefined : this.itemOf(request),
     });
   }
 
+  private show(id: string, open: OpenApproval): void {
+    this.approvals.set(id, open);
+    if (open.itemId) this.report.setWaiting(open.itemId, true);
+    this.emitter.emit({
+      type: "approval",
+      request: { ...open.approval.request, id },
+    });
+  }
+
+  /** Returns false when it was not open. */
+  private closeApproval(id: string): boolean {
+    const itemId = this.approvals.get(id)?.itemId;
+    if (itemId) this.report.setWaiting(itemId, false);
+    return this.approvals.delete(id);
+  }
+
+  /** The item that waits for the answer, if Codex has told about one. */
+  private itemOf({ method, params }: ServerRequest): string | undefined {
+    switch (method) {
+      case "mcpServer/elicitation/request": {
+        // Without a tool, the server asks in the middle of its work.
+        const tool = params._meta?.tool_name;
+        return tool && this.report.openCall(params.serverName, tool);
+      }
+      case "item/commandExecution/requestApproval":
+        // The command that gets this input is at work already.
+        return params.kind === "writeStdin" ? undefined : params.itemId;
+      default:
+        return params.itemId;
+    }
+  }
+
   private approvalFor(request: ServerRequest): PendingApproval | undefined {
-    const files =
+    const changes =
       request.method === "item/fileChange/requestApproval"
-        ? this.changedFiles.get(request.params.itemId)
+        ? this.changes.get(request.params.itemId)
         : undefined;
     try {
-      return toApproval(request, files ?? [], this.connection!.shared);
+      return toApproval(request, changes ?? [], this.connection!.shared);
     } catch {
       return undefined; // A newer Codex can ask in a way Porta does not know.
     }
@@ -463,11 +783,11 @@ export class CodexRun implements AdapterRun {
     if (turn.status === "completed")
       this.emitter.emit({ type: "accepted", nativeTurnId: turn.id });
     const result = this.resultOf(turn);
-    if (result.status === "interrupted" && this.connection!.shared) {
+    if (result.status === "interrupted" && this.goesOnAlone) {
       result.status = "canceled";
       result.notice = "It was stopped in another Codex client.";
     }
-    await this.end(result);
+    await this.end(result, true);
   }
 
   private resultOf({ status, error }: Turn): RunResult {
@@ -490,22 +810,23 @@ export class CodexRun implements AdapterRun {
   private async breakOff(reason: unknown): Promise<void> {
     const text = this.report.answer(false);
     const error = toRunError(reason);
+    // Porta cannot look any more, but the prompt is still where it was.
+    if (this.goesOnAlone && error.code === "agent_error")
+      error.code = "connection_lost";
     const isLost =
       error.code === "connection_lost" || error.code === "server_stopped";
     if (this.stopReason !== "canceled") {
       const status = isLost ? "interrupted" : "failed";
       return this.end({ status, text, error });
     }
-    // The shared server does not need Porta to go on with a turn.
-    const mayGoOn = isLost && this.isSent && this.connection?.shared;
     return this.end(
-      mayGoOn
+      isLost && this.goesOnAlone
         ? { status: "interrupted", text, error: stopUnconfirmed("Codex") }
         : { status: "canceled", text },
     );
   }
 
-  private async end(result: RunResult): Promise<void> {
+  private async end(result: RunResult, turnEnded = false): Promise<void> {
     this.approvals.clear();
     this.catchingUp = false;
     const commands = this.report.settle(
@@ -515,10 +836,30 @@ export class CodexRun implements AdapterRun {
       result.notice = `This was still running when Codex answered, and Porta cannot keep it running: ${commands.map(firstLine).join(", ")}`;
     }
     // The next prompt can follow at once, so the session has to be free first.
-    this.closeAfterGrace();
-    await this.connection?.close();
-    clearTimeout(this.graceTimer);
+    await this.release(turnEnded);
     this.emitter.finish(result);
+  }
+
+  private release(turnEnded = false): Promise<void> | undefined {
+    if (!this.connection) return;
+    return (this.closing ??= this.closeConnection(this.connection, turnEnded));
+  }
+
+  private async closeConnection(codex: CodexConnection, turnEnded: boolean) {
+    this.closeAfterGrace();
+    const approvalsReviewer = this.previousReviewer;
+    // An unfinished turn can keep running on a shared server. Never switch
+    // that turn from manual to automatic review when Porta disconnects.
+    if (approvalsReviewer && (turnEnded || approvalsReviewer === "user")) {
+      await codex
+        .request("thread/settings/update", {
+          threadId: this.threadId,
+          approvalsReviewer,
+        })
+        .catch(() => {}); // The session may already have closed.
+    }
+    await codex.close();
+    clearTimeout(this.graceTimer);
   }
 
   private closeAfterGrace(): void {
@@ -529,65 +870,66 @@ export class CodexRun implements AdapterRun {
   }
 }
 
-/** Codex would start in a folder that is not there, and every command would fail. */
-async function requireFolder(cwd: string | undefined): Promise<void> {
-  const isFolder = await stat(cwd ?? "").then(
-    (entry) => entry.isDirectory(),
-    () => false,
-  );
-  if (!isFolder) {
-    throw new AdapterError(
-      "agent_error",
-      cwd
-        ? `There is no folder ${cwd} on this machine. Choose another project.`
-        : "Codex needs a project folder for a new session. Choose one.",
-    );
-  }
+const ANSWERED_ELSEWHERE =
+  "This session is open in another Codex window, so Codex answers there, with the settings of that window. If it needs your permission, or if you want to stop it, go there.";
+
+/** What keeps another client from taking a prompt, if anything does. */
+function whyWaiting(
+  newest: Turn | undefined,
+  {
+    isBusy,
+    isBehind,
+    isStuck = false,
+  }: { isBusy: boolean; isBehind: boolean; isStuck?: boolean },
+): string | undefined {
+  if (isBusy)
+    return "Codex is still busy in its other window, or waits there for your answer. It gets this message afterwards.";
+  if (isBehind)
+    return "Codex has a goal or other messages left in this session. Open the session in Codex, and this message comes after them.";
+  if (newest?.status === "interrupted" && hasEnded(newest))
+    return "Codex was stopped. If that was in its other window, it gets this message when you go on there, or when you close that window.";
+  return isStuck
+    ? "Codex does not take this message in its other window. Close that window, and it goes on here."
+    : undefined;
 }
 
-/**
- * Codex starts turns by itself in a session with a goal or queued messages.
- * The prompt would become part of a turn with other access rights, and a queued
- * message would be lost when Porta leaves.
- */
-async function requireNoOwnPlans(
-  codex: CodexConnection,
-  threadId: string,
-): Promise<void> {
-  const [goal, queue] = await Promise.allSettled([
-    codex.request<{ goal: { status: string } | null }>("thread/goal/get", {
-      threadId,
-    }),
-    codex.request<Page<unknown>>("thread/queue/list", { threadId, limit: 1 }),
-  ]);
-  // An older Codex knows neither. An unknown session is reported on opening it.
-  if (goal.status === "fulfilled" && goal.value.goal?.status === "active") {
-    throw new AdapterError(
-      "session_busy",
-      "Codex is working towards a goal in this session. Pause the goal in Codex, or continue in a copy.",
-    );
-  }
-  if (queue.status === "fulfilled" && queue.value.data.length > 0) {
-    throw new AdapterError(
-      "session_busy",
-      "Messages are waiting in the queue of this session. Send or delete them in Codex, or continue in a copy.",
-    );
-  }
-}
+const stopElsewhere: RunError = {
+  code: "stop_unconfirmed",
+  message:
+    "Only the other Codex window can stop this. Look there whether Codex still works on it before you ask again.",
+};
+const closedElsewhere: RunError = {
+  code: "unfinished",
+  message:
+    "The other Codex window was closed before Codex was done. Check what it did before you ask again.",
+};
+const takenOut: RunResult = {
+  status: "canceled",
+  text: "",
+  notice: "This message was taken out of the queue in another Codex client.",
+};
+const notReceived: RunResult = {
+  status: "interrupted",
+  text: "",
+  error: {
+    code: "server_stopped",
+    message: "Codex did not get this message. You can send it again.",
+  },
+};
 
-/** Codex keeps the settings of a turn, so the user's own have to be put back. */
+/** What can go back to the user's settings while the turn is still running. */
 function settingsOf(opened: OpenedThread, withModel: boolean): object {
-  const { thread, approvalPolicy, approvalsReviewer, model, sandbox } = opened;
+  const { thread, approvalPolicy, model, sandbox } = opened;
   const profile = opened.activePermissionProfile;
   return {
     threadId: thread.id,
     approvalPolicy,
-    approvalsReviewer,
     ...(withModel ? { model } : {}),
     ...(profile ? { permissions: profile.id } : { sandboxPolicy: sandbox }),
   };
 }
 
+const EVERYTHING: SandboxPolicy = { type: "dangerFullAccess" };
 const READ_ONLY: SandboxPolicy = { type: "readOnly", networkAccess: false };
 const PROJECT_ONLY: SandboxPolicy = {
   type: "workspaceWrite",
@@ -604,15 +946,29 @@ const PROJECT_ONLY: SandboxPolicy = {
 function rulesFor(
   access: AccessLevel,
   { sandbox, approvalPolicy, activePermissionProfile: profile }: OpenedThread,
-): { approvalPolicy: string; sandboxPolicy?: SandboxPolicy } {
+): {
+  approvalPolicy: string;
+  approvalsReviewer: string;
+  sandboxPolicy?: SandboxPolicy;
+} {
+  // Whom Codex asks. With "auto_review", another agent of its own comes first.
+  const approvalsReviewer = access === "auto" ? "auto_review" : "user";
+  if (access === "full") {
+    return {
+      approvalPolicy: "never",
+      approvalsReviewer,
+      sandboxPolicy: EVERYTHING,
+    };
+  }
   // Can hide files, and with a policy of Porta's Codex could read them all.
   const isUsersOwn = !!profile && !profile.id.startsWith(":");
-  if (access === "edit") {
+  if (access === "edit" || access === "auto") {
     const fits =
       sandbox.type === "workspaceWrite" ||
       (isUsersOwn && sandbox.type === "readOnly");
     return {
       approvalPolicy: "on-request",
+      approvalsReviewer,
       ...(fits ? {} : { sandboxPolicy: PROJECT_ONLY }),
     };
   }
@@ -621,13 +977,9 @@ function rulesFor(
   const asksForAll = approvalPolicy === "untrusted" || (isUsersOwn && !fits);
   return {
     approvalPolicy: asksForAll ? "untrusted" : "on-request",
+    approvalsReviewer,
     ...(fits || isUsersOwn ? {} : { sandboxPolicy: READ_ONLY }),
   };
-}
-
-function describeChange({ path, kind }: FileChange): string {
-  if (kind.move_path) return `${path} → ${kind.move_path}`;
-  return kind.type === "delete" ? `${path} (delete)` : path;
 }
 
 function firstLine(text: string): string {
@@ -664,9 +1016,5 @@ function isPromptOf(task: Task, { clientId, content }: UserMessage): boolean {
   return text === wholePrompt(task.send);
 }
 
-function isTurnOf(
-  { nativeTurnId, promptId }: RecoverRequest,
-  turn: Turn,
-): boolean {
-  return turn.id === nativeTurnId || promptIdOf(turn.items) === promptId;
-}
+const isDone = (item: ThreadItem): boolean =>
+  !("status" in item) || item.status !== "inProgress";

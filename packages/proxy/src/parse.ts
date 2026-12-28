@@ -1,5 +1,5 @@
 /**
- * Checks data that came from a client.
+ * Checks data that came from a client, another machine or a file.
  *
  * A parser returns a copy with the fields it knows and leaves out the rest. A
  * newer Porta may add optional fields, and nothing unexpected gets any further.
@@ -11,11 +11,24 @@ export class ParseError extends Error {}
 
 export type Parser<T> = (value: unknown, path: string) => T;
 
+export type Parsed<P> = P extends Parser<infer T> ? T : never;
+
 export function reject(path: string, expected: string): never {
   throw new ParseError(`${path || "The data"} must be ${expected}`);
 }
 
 const inside = (path: string, key: string) => (path ? `${path}.${key}` : key);
+
+/** The engine's own message would quote the text. */
+export function parseJson(json: string, name: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return reject(name, "JSON");
+  }
+}
+
+export const anything: Parser<unknown> = (value) => value;
 
 export const text: Parser<string> = (value, path) =>
   typeof value === "string" ? value : reject(path, "text");
@@ -34,8 +47,18 @@ export const matching =
       ? value
       : reject(path, description);
 
+export const timestamp: Parser<string> = (value, path) =>
+  typeof value === "string" && !Number.isNaN(Date.parse(value))
+    ? value
+    : reject(path, "a time");
+
 export const flag: Parser<boolean> = (value, path) =>
   typeof value === "boolean" ? value : reject(path, "true or false");
+
+export const number: Parser<number> = (value, path) =>
+  typeof value === "number" && Number.isFinite(value)
+    ? value
+    : reject(path, "a number");
 
 export const count: Parser<number> = (value, path) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0

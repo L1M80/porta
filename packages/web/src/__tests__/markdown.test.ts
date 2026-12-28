@@ -72,7 +72,7 @@ describe("rewriteFileUris", () => {
 });
 
 describe("renderMarkdown", () => {
-  let renderMarkdown: (text: string) => string;
+  let renderMarkdown: (text: string, machine?: string) => string;
 
   beforeEach(async () => {
     vi.resetModules();
@@ -124,13 +124,43 @@ describe("renderMarkdown", () => {
     expect(result).not.toContain("<img");
   });
 
-  it("shows an image from the agent's machine", () => {
+  it("shows an image from the server's machine", () => {
     const result = renderMarkdown("![shot](file:///home/user/shot.png)");
     expect(result).toContain('<img src="');
     expect(result).toContain(
       `/api/files?uri=${encodeURIComponent("file:///home/user/shot.png")}"`,
     );
     expect(result).toContain('alt="shot"');
+  });
+
+  it.each([
+    ["![](file:///home/me/shot.png)", "/home/me/shot.png on Laptop"],
+    [
+      "![a <b>](file:///home/me/my%20shot%2B1.png)",
+      "a &lt;b&gt; (/home/me/my shot+1.png on Laptop)",
+    ],
+    ["![x](file:///home/me/100%.png)", "x (/home/me/100%.png on Laptop)"],
+    ["![x](file:///c%3A/app/shot.png)", "x (c:/app/shot.png on Laptop)"],
+    [
+      "[![x](file:///home/me/shot.png)](https://example.com)",
+      ">x (/home/me/shot.png on Laptop)</a>",
+    ],
+    // An agent can write the address of Porta itself.
+    ["![x](/api/files?uri=file:///a.png)", "x (/a.png on Laptop)"],
+    ["![x](/api/files?uri=%zz)", "x (%zz on Laptop)"],
+  ])("only names the image of another machine in %s", (text, expected) => {
+    const result = renderMarkdown(text, "Laptop");
+    expect(result).not.toContain("<img");
+    expect(result).toContain(expected);
+  });
+
+  it("does not take the same text from two machines for one", () => {
+    const text = "![shot](file:///home/me/shot.png)";
+    const here = renderMarkdown(text);
+    expect(renderMarkdown(text, "Laptop")).toContain("on Laptop)");
+    expect(renderMarkdown(text, "Mini")).toContain("on Mini)");
+    expect(renderMarkdown(text)).toBe(here);
+    expect(here).toContain("<img");
   });
 
   it.each([
@@ -174,9 +204,37 @@ describe("renderMarkdown", () => {
     expect(result).toContain("what it shows");
   });
 
+  it.each([
+    "/home/me/porta/src/cache.ts:42",
+    "src/cache.ts#L42",
+    "./README.md",
+    "../README.md",
+    "README.md",
+    "?page=2",
+    "#usage",
+    "https:cache.ts",
+    "https:/home/me/cache.ts",
+    "file:///home/me/cache.ts",
+    "vscode://file/home/me/cache.ts",
+  ])("shows only the text of a link to %s", (address) => {
+    const result = renderMarkdown(`See [\`the\` cache](${address}).`);
+    expect(result).toBe("<p>See <code>the</code> cache.</p>\n");
+  });
+
+  it.each([
+    "https://example.com/a?b=1#c",
+    "HTTP://example.com",
+    "//example.com",
+    "mailto:me@example.com",
+  ])("links to %s", (address) => {
+    const result = renderMarkdown(`[there](${address})`);
+    expect(result).toContain(`href="${address}"`);
+    expect(result).toContain(">there</a>");
+  });
+
   it("shows text with a number that stands for no character", () => {
     const result = renderMarkdown(
-      "[a](x&#99999999999;) [b](&#x110000;y) [c](https://example.com)",
+      "[a](//x&#99999999999;) [b](//&#x110000;y) [c](https://example.com)",
     );
     expect(result).toContain(">a</a>");
     expect(result).toContain(">b</a>");

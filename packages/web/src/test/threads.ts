@@ -1,6 +1,8 @@
 /** Building blocks for tests of shared threads. */
 
 import type {
+  AccessOption,
+  AgentModels,
   EnvironmentInfo,
   Message,
   Participant,
@@ -81,6 +83,20 @@ export const snapshot = (
   ...more,
 });
 
+/** What each agent of `environment` offers. */
+export const ACCESS_LEVELS: AccessOption[] = [
+  { level: "ask", name: "Ask first", description: "Before any change" },
+  { level: "edit", name: "Edit files", description: "Without asking" },
+  { level: "full", name: "Full access", description: "Everything" },
+];
+export const MODELS: AgentModels = {
+  models: [
+    { id: "large", name: "Large 2", description: "For complex work" },
+    { id: "small", name: "Small 2" },
+  ],
+  usual: "small",
+};
+
 /** A machine with the agents of `snapshot`, both ready. */
 export const environment = (
   more: Partial<EnvironmentInfo> = {},
@@ -96,9 +112,8 @@ export const environment = (
     state: "ready",
     capabilities: {
       newSessions: true,
-      copySessions: true,
       searchContent: true,
-      accessLevels: true,
+      accessLevels: ACCESS_LEVELS,
     },
   })),
   ...more,

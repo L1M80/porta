@@ -1,6 +1,5 @@
 import type { DiffLine } from "../../contract/index.js";
 import { asRecords, asText, type Json } from "./json.js";
-import { MAX_OUTPUT_CHARS } from "./text.js";
 
 export function linesOf(text: string, type: DiffLine["type"]): DiffLine[] {
   if (!text) return [];
@@ -47,18 +46,4 @@ export function patchLines(patch: unknown): DiffLine[] {
       }),
     ],
   );
-}
-
-export function limitDiff(lines: DiffLine[]): DiffLine[] {
-  let left = MAX_OUTPUT_CHARS;
-  const cut = lines.findIndex(({ text }) => (left -= text.length + 1) < 0);
-  if (cut < 0) return lines;
-  const leftOut = lines.length - cut;
-  return [
-    ...lines.slice(0, cut),
-    {
-      type: "hunk",
-      text: ` Porta left out ${leftOut} more line${leftOut === 1 ? "" : "s"}`,
-    },
-  ];
 }

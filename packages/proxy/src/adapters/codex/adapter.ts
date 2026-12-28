@@ -2,8 +2,13 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentCapabilities } from "../../contract/index.js";
+import type {
+  AccessOption,
+  AgentCapabilities,
+  AgentModels,
+} from "../../contract/index.js";
 import type { AgentCommand } from "../agent-process.js";
+import { requireFolder } from "../folder.js";
 import {
   toRunError,
   type AdapterRun,
@@ -19,9 +24,9 @@ import {
 } from "../types.js";
 import { CodexConnection, type ConnectionEvents } from "./connection.js";
 import { LookupProcess } from "./lookup-process.js";
-import type { Account } from "./protocol.js";
+import type { Account, Model } from "./protocol.js";
 import { CodexRun, type CodexServers, type Task } from "./run.js";
-import { listSessions, readSession } from "./sessions.js";
+import { collect, listSessions, readSession } from "./sessions.js";
 
 const TIMING = {
   /** How long the shared server may take to answer before Porta does without. */
@@ -32,12 +37,47 @@ const TIMING = {
   statusMs: 30_000,
   /** How long Codex may take to stop a turn, and to let go of a session. */
   graceMs: 5_000,
+  /** How often to look what another client does with a prompt. */
+  lookMs: 1_000,
+  /** After this long without news, Porta checks whether that client is there. */
+  quietMs: 20_000,
   /**
    * How long another client may take to answer what Porta cannot show. Tools of
    * the desktop client can be slow, and refusing would make them fail.
    */
   answerMs: 60_000,
 };
+
+/**
+ * The choices as Codex shows them. Its window leaves out the last one, and has
+ * one more for humans who set rules of their own in config.toml.
+ */
+const ACCESS_LEVELS: AccessOption[] = [
+  {
+    level: "edit",
+    name: "Ask for approval",
+    description: "Always ask to edit external files and use the internet",
+  },
+  {
+    level: "auto",
+    name: "Approve for me",
+    description: "Only ask for actions detected as potentially unsafe",
+  },
+  {
+    level: "full",
+    name: "Full access",
+    description:
+      "Unrestricted access to the internet and any file on your computer",
+  },
+  {
+    level: "ask",
+    name: "Read Only",
+    description:
+      "Read workspace files, with approval required for edits or internet access",
+  },
+];
+/** Far more than Codex has. */
+const MAX_MODELS = 200;
 
 /** An agent sets these for the commands it runs, and Porta can be one of them. */
 const OUTER_SESSION =
@@ -57,15 +97,16 @@ export class CodexAdapter implements AgentAdapter {
   readonly handle = "codex";
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
-    copySessions: true,
     searchContent: true,
-    accessLevels: true,
+    accessLevels: ACCESS_LEVELS,
   };
 
   private readonly timing: typeof TIMING;
   private readonly lookup: LookupProcess;
   private readonly servers: CodexServers;
   private readonly runs = new Set<CodexRun>();
+  /** Sessions whose other client may get prompts that are not the human's. */
+  private readonly mayPassOn = new Set<string>();
   private checked: { at: number; status: Promise<AdapterStatus> } | undefined;
 
   constructor(options: CodexAdapterOptions = {}) {
@@ -99,6 +140,23 @@ export class CodexAdapter implements AgentAdapter {
     return this.checked.status;
   }
 
+  async models(): Promise<AgentModels> {
+    const [{ found }, { config }] = await this.lookup.ask((codex) =>
+      Promise.all([
+        collect<Model>(codex, "model/list", {}, MAX_MODELS),
+        codex.request<{ config: { model: string | null } }>("config/read", {}),
+      ]),
+    );
+    return {
+      models: found.map(({ model, displayName, description }) => ({
+        id: model,
+        name: displayName,
+        description,
+      })),
+      usual: config.model ?? found.find(({ isDefault }) => isDefault)?.model,
+    };
+  }
+
   listSessions(query: SessionQuery): Promise<SessionPage> {
     return this.lookup.ask((codex) => listSessions(codex, query));
   }
@@ -110,6 +168,10 @@ export class CodexAdapter implements AgentAdapter {
     return this.lookup.ask((codex) =>
       readSession(codex, nativeSessionId, options),
     );
+  }
+
+  checkFolder(path: string): Promise<string> {
+    return requireFolder(path);
   }
 
   startRun(request: RunRequest, listener: RunListener): AdapterRun {
@@ -136,6 +198,7 @@ export class CodexAdapter implements AgentAdapter {
       },
       this.servers,
       this.timing,
+      this.mayPassOn,
     );
     this.runs.add(run);
     return run;

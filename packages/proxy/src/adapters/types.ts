@@ -10,6 +10,7 @@ import type {
   AccessLevel,
   ActivityItem,
   AgentCapabilities,
+  AgentModels,
   ApprovalRequest,
   ApprovalResponse,
   Attachment,
@@ -79,6 +80,14 @@ export interface SessionHistory {
   turns: SessionTurn[];
   /** Older turns exist but were left out. */
   truncated: boolean;
+  /** Another client is at work in it. A run would only be `session_busy`. */
+  isInUse?: boolean;
+  /**
+   * IDs of turns that the next run will not know. Two clients can go on with a
+   * session from the same point, and then each has only its own side of it.
+   * These can be older than `turns`.
+   */
+  beside?: string[];
   /** Changes whenever the history changes. */
   revision: string;
 }
@@ -98,8 +107,6 @@ export interface RunRequest {
   runId: string;
   /** Session to continue. Missing means start a new one. */
   nativeSessionId?: string;
-  /** Continue in a copy of the session and leave the original alone. */
-  copy?: boolean;
   /** Project directory for a new session. */
   cwd?: string;
   /**
@@ -115,6 +122,16 @@ export interface RunRequest {
   /** A UUID to store with the prompt, where the agent allows it. */
   promptId: string;
   access: AccessLevel;
+  /**
+   * The human did not ask for this turn. Even with automatic review, ask
+   * before handing it to a client where Porta cannot enforce that choice.
+   */
+  unasked?: boolean;
+  /**
+   * Not even another agent asked for this turn. It ends as `session_busy` when
+   * another client is at work in the session, because the others wait for it.
+   */
+  optional?: boolean;
   model?: string;
 }
 
@@ -125,7 +142,10 @@ export const wholePrompt = ({ context, prompt }: RunRequest): string =>
 /** Looks up a run whose events were lost, for example across a restart. */
 export interface RecoverRequest {
   runId: string;
-  /** Missing when Porta lost the run before the agent reported its session. */
+  /**
+   * Missing when Porta lost the run before the agent reported its session. Then
+   * only the program on another machine can still know the run, by its ID.
+   */
   nativeSessionId?: string;
   /** Missing when Porta stopped before the agent confirmed the prompt. */
   nativeTurnId?: string;
@@ -152,6 +172,11 @@ export type RunEvent =
       cwd?: string;
       provisional?: boolean;
     }
+  /**
+   * What the human should know while the run goes on. Replaces the last one, and
+   * an empty text takes it away.
+   */
+  | { type: "hint"; text: string }
   /** The agent has the prompt. From here on it must not be sent again. */
   | { type: "accepted"; nativeTurnId: string }
   /** Keep `offset` characters of the current draft, then append `text`. */
@@ -194,16 +219,25 @@ export interface AgentAdapter {
 
   /** Cheap enough to call on every page load. */
   status(): Promise<AdapterStatus>;
+  /** What `RunRequest.model` can be. Without it, the agent uses its usual one. */
+  models(): Promise<AgentModels>;
   listSessions(query: SessionQuery): Promise<SessionPage>;
   /** Rejects with `session_not_found` when there is no such session. */
   readSession(
     nativeSessionId: string,
     options: ReadSessionOptions,
   ): Promise<SessionHistory | null>;
+  /**
+   * The full path of a folder for a new session. Rejects when it is not there.
+   * Without this, the agent only finds that out when it starts.
+   */
+  checkFolder?(path: string): Promise<string>;
 
   /**
    * Sends the prompt and reports what happens. Never throws: every outcome,
-   * including a failure to start, arrives as exactly one "finished" event.
+   * including a failure to start, arrives as exactly one "finished" event. When
+   * another client is using the session, that is `session_busy`, and the prompt
+   * must not have gone out. It is then sent again a little later.
    */
   startRun(request: RunRequest, listener: RunListener): AdapterRun;
   /**

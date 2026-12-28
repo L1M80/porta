@@ -1,7 +1,7 @@
 /** Pictures in shared threads: who gets to see them, and which ones Porta takes. */
 
 import { randomUUID } from "node:crypto";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdapterError, type RunRequest } from "../../adapters/types.js";
@@ -132,7 +132,7 @@ describe("a message with pictures", () => {
     };
     await thread.ask("Look.", { images: upload(picture("plan")) });
     codex.script = () => "A plan.";
-    hub.retryRun(thread.id, thread.runs[0].id, false);
+    hub.retryRun(thread.id, thread.runs[0].id);
     await thread.settled();
     expect(codex.started.map(seen)).toEqual([
       [picture("plan")],
@@ -286,6 +286,20 @@ describe("a lost picture", () => {
     expect(thread.runs.at(-1)!.notice).toBeUndefined();
   });
 
+  it("is no news either when the agent did not get the question at all", async () => {
+    const thread = await threadWith(CODEX);
+    codex.onStart = () => {
+      throw new AdapterError("session_busy", "Codex is busy.");
+    };
+    thread.post("What is this?", { to: [], images: upload(picture("cat")) });
+    lose(thread);
+    thread.post("What is 2 + 2?");
+    await thread.waitFor(() => expect(thread.runs[0].hint).toBeDefined());
+    await hub.cancelRun(thread.id, thread.runs[0].id);
+    expect(thread.runs).toMatchObject([{ status: "canceled" }]);
+    expect(thread.runs[0].notice).toBeUndefined();
+  });
+
   it("counts once, however many messages show it", async () => {
     const thread = await threadWith(CODEX, CLAUDE);
     for (const text of ["What is this?", "And this?"])
@@ -394,6 +408,31 @@ describe("a session that has pictures", () => {
     expect(claude.prompts[0]).toMatch(
       /Message 1 from the user to Codex \(agent, @codex\), with picture 1, and 2 pictures that Porta does not have:\nCompare them\./,
     );
+  });
+
+  it("cannot fill the disk with them", async () => {
+    const images = upload(picture("plan"));
+    codex.addSession({
+      id: "s-1",
+      turns: [{ prompt: "Look.", images, answer: "A plan." }],
+    });
+    const { id } = await threadWith(SESSION);
+    hub.stop();
+    // As if there had been far more of them than a test should make.
+    const file = join(lab.folder, "threads", id, "events.jsonl");
+    const before = readFileSync(file, "utf8");
+    const after = before.replace(/"bytes":\d+/, `"bytes":${2 * 1024 ** 3}`);
+    expect(after).not.toBe(before);
+    writeFileSync(file, after);
+
+    ({ hub } = await lab.start({ local: [codex, claude] }));
+    codex.addTurn("s-1", "And this?", "A map.", upload(picture("map")));
+    await hub.refresh(id);
+    const thread = new ThreadUnderTest(hub, id);
+    const [, , message] = thread.snapshot.messages;
+    expect(message).toMatchObject({ text: "And this?", missingImages: 1 });
+    expect(message.images).toBeUndefined();
+    expect(thread.transcript.at(-1)).toBe("Codex: A map.");
   });
 
   it("opens without them when they cannot be read", async () => {

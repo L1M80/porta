@@ -3,7 +3,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { imageExtension, mimeTypeFor } from "../../image-type.js";
 import { MAX_IMAGE_CHARS, type StoredImage } from "../turn-images.js";
-import type { ThreadItem, UserInput } from "./protocol.js";
+import type { ThreadItem, Turn, UserInput } from "./protocol.js";
 
 /** The IDE extension puts what the editor shows in front of the prompt. */
 const IDE_PROMPT =
@@ -80,6 +80,22 @@ export function promptIdOf(items: ThreadItem[]): string | undefined {
   const prompt = items.find((item) => item.type === "userMessage");
   return prompt?.clientId ?? undefined;
 }
+
+/** Codex can take a while before it notes the first message of a turn. */
+export const hasPrompt = ({ items }: Turn): boolean =>
+  userMessagesIn(items).length > 0;
+
+/** How Porta finds one of its turns again. */
+export interface TurnIds {
+  promptId: string;
+  /** Known once Codex has the prompt. */
+  nativeTurnId?: string;
+}
+
+export const isTurnOf = (
+  { nativeTurnId, promptId }: TurnIds,
+  { id, items }: Turn,
+): boolean => id === nativeTurnId || promptIdOf(items) === promptId;
 
 /**
  * The last message that is not a comment on the work, with the plan if there

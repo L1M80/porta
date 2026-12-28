@@ -45,6 +45,8 @@ export interface AgentMessageItem extends ItemBase {
   reasoningDuration?: string;
   /** Text to pin as the live plan while the agent works. */
   plan?: string;
+  /** What went wrong, when the agent could not finish this. */
+  error?: string;
 }
 
 export interface CommandItem extends ItemBase {
@@ -115,6 +117,13 @@ export interface ApprovalItem extends ItemBase {
   request: ApprovalRequest;
 }
 
+/** Something went wrong in the agent itself. It can go on after it. */
+export interface ErrorItem extends ItemBase {
+  kind: "error";
+  /** Written for the human. */
+  message: string;
+}
+
 /** A native event with nothing to show. It keeps positions aligned. */
 export interface HiddenItem extends ItemBase {
   kind: "hidden";
@@ -130,6 +139,7 @@ export type TranscriptItem =
   | SubagentItem
   | ToolItem
   | ApprovalItem
+  | ErrorItem
   | HiddenItem;
 
 /** Work an agent did during one run, before its final answer. */

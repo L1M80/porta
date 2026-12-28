@@ -18,8 +18,7 @@ export class UsageCount {
     };
     const inputTokens =
       asNumber(usage.input_tokens) +
-      asNumber(usage.cache_creation_input_tokens) +
-      asNumber(usage.cache_read_input_tokens);
+      asNumber(usage.cache_creation_input_tokens);
     this.messages.set(messageId, {
       inputTokens: Math.max(known.inputTokens, inputTokens),
       outputTokens: Math.max(known.outputTokens, asNumber(usage.output_tokens)),
@@ -35,9 +34,7 @@ export class UsageCount {
     if (models.length === 0) return;
     for (const usage of models) {
       this.settled.inputTokens +=
-        asNumber(usage.inputTokens) +
-        asNumber(usage.cacheCreationInputTokens) +
-        asNumber(usage.cacheReadInputTokens);
+        asNumber(usage.inputTokens) + asNumber(usage.cacheCreationInputTokens);
       this.settled.outputTokens += asNumber(usage.outputTokens);
     }
     this.messages.clear();
