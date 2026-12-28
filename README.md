@@ -37,34 +37,30 @@ Open `http://localhost:3070` in your browser.
 
 ### LAN access
 
-To access from another device on your home network:
+By default Porta listens on the local machine and does not require a token.
+Anyone who can reach an unprotected server can use your agents. On a trusted
+LAN, set **all three** values in `.env` before starting or restarting Porta.
+Use this machine's private IP and generate a fresh token using the command in
+[`.env.example`](.env.example).
 
-```bash
-# Set PORTA_HOST to this machine's LAN IP in .env
+```dotenv
 PORTA_HOST=192.168.1.23
-```
-
-Devices on the same network can reach the proxy at `http://192.168.1.23:3170`.  
-Wildcard binds (`0.0.0.0`, `::`) are rejected by default and require `PORTA_ALLOW_WILDCARD=1`. Public IPs are rejected at startup for safety.
-
-> **Note:** to also access the Vite dev UI from LAN, start it with `--host`:
->
-> ```bash
-> pnpm --filter @porta/web dev -- --host
-> ```
-
-Every one of these devices can then use your agents. To let in only your own, set
-an access token in `.env`:
-
-```bash
 PORTA_REQUIRE_AUTH=1
-PORTA_ACCESS_TOKEN=<a long random string>
+PORTA_ACCESS_TOKEN=<your-generated-token>
 ```
 
-Then open the web UI once on each device with `?access_token=<token>` at the end
-of its address. Use the IP address, or a name like `desktop.local` that you have
-added to `PORTA_ALLOWED_HOSTS` in `.env`. With other names, browsers keep the token
-only over HTTPS.
+Run `pnpm dev`, then open `http://192.168.1.23:3070` from another device on
+the same network. The proxy's default address is `http://192.168.1.23:3170`.
+Both use `PORTA_HOST`; no separate Vite command is needed.
+
+On the first visit, append `?access_token=<token>` to the web UI address.
+Porta sets an HttpOnly cookie and redirects to a clean URL. Treat the original
+URL like a password: it may be logged. HTTP does not encrypt the token or
+your conversations. Use HTTPS on an untrusted network.
+
+For a local name such as `desktop.local`, also set `PORTA_ALLOWED_HOSTS` to that
+name. The proxy rejects public IPs and requires `PORTA_ALLOW_WILDCARD=1` for
+wildcard binds (`0.0.0.0`, `::`). Prefer a specific address.
 
 ## Why Porta?
 
