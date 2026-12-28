@@ -100,6 +100,10 @@ design with Codex, invite Claude Code to challenge it, choose which earlier
 messages it gets to read, and let the two answer each other within a limit that
 you set. You see the same thread on all your devices, also after a restart.
 
+For a concrete task, type `/goal` followed by the outcome in a thread with at
+least two agents. Review the [goal and optional limits](docs/threads.md#work-toward-a-goal)
+and choose **Start**. A second agent checks the result before marking it done.
+
 [Shared threads](docs/threads.md) explains how this works, what the agents are
 allowed to do, and how to use the agents on your other machines.
 

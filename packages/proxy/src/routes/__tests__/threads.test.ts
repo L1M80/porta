@@ -366,6 +366,29 @@ describe("the REST API", () => {
     });
   });
 
+  it("only accepts a single limit for ordinary discussions and an optional duration for goals", async () => {
+    const id = await createThread();
+    const start = (settings: object) =>
+      call("POST", `/api/threads/${id}/discussion`, {
+        action: "start",
+        ...settings,
+      });
+    for (const invalid of [
+      {},
+      { maxTurns: 1, durationMinutes: 480 },
+      { durationMinutes: 0 },
+      { durationMinutes: 1441 },
+      { durationMinutes: 0.5 },
+      { goal: " " },
+    ]) {
+      expect((await start(invalid)).status).toBe(400);
+    }
+    expect((await start({ durationMinutes: 480 })).status).toBe(200);
+    const { discussion } = (await read(id)).thread;
+    expect(discussion?.endsAt).toBeDefined();
+    expect(discussion?.maxTurns).toBeUndefined();
+  });
+
   it("answers an approval, stops a run and controls a discussion", async () => {
     const id = await createThread();
     codex.script = async ({ ask, signal }) => {

@@ -125,56 +125,96 @@ invitation, Porta suggests the new agent.
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
 [join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
-instead, and Porta suggests that.
+instead. If you select **Everyone**, Porta remembers this choice on this device
+for the same group, until you choose another recipient. Mentions and replies
+can still address just one agent.
 
 ## Let agents answer each other
 
 At first, agents answer only when you ask them. Choose **Let them discuss** to
-change that in a thread. There are two ways:
+change that in a thread. There are three ways:
 
 - **They answer when another agent speaks to them.** An agent does that by
   mentioning or quoting the other one. The discussion ends at the limit you set.
 - **They also join in by themselves.** Each agent reads what is new, and says
   something when it can add to it. Otherwise it stays silent, and the thread shows
-  at most what it did, such as a command. This goes on until you stop it. An agent
+  at most what it did, such as a command. This goes on until you stop it or
+  its time runs out. An agent
   that stays silent uses some of its quota as well, because it has to read along.
 
   Each agent that could join in first says how much it wants to speak, from 0 to
   1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
   number that you set, nobody speaks.
+- **Work toward a goal.** Agents take turns doing the work and checking the
+  result, without needing a mention or a bid. [See goal mode](#work-toward-a-goal).
 
 To let an agent review its own actions during a discussion, open **Participants
 and settings**. Tap the agent's current access level, such as **Full access**,
-and choose **Auto**. This works in both kinds of discussion, including when an
+and choose **Auto**. This works in each kind of discussion, including when an
 agent joins in on its own. The setting applies from the agent's next turn. You
 do not have to stop the discussion. [See what the agent can do](#permissions).
 
 You also set the limits:
 
-- **Turns**: how many answers the agents may give without you, from 1 to 50.
+- **By turns**: how many answers the agents may give without you, from 1 to 50
+  (6 by default).
+- **By time**: use a deadline instead of the turn limit. Choose from 15 minutes
+  to 24 hours in quarter-hour steps. The clock keeps running during pauses.
+  A turn in progress can finish after the deadline, but no new automatic turn
+  starts. Agents can rest earlier if they have nothing to add.
 - **Token budget** (optional): no further turn starts after this many tokens. Only
-  the agent that wants to speak most still has its turn. What an agent reads again
+  in a turn-limited open discussion can the winning bidder still take its turn.
+  What an agent reads again
   from its cache does not count, as in Codex itself. Antigravity does not report
   its tokens, so Porta only guesses them from the length of question and answer. Rely
-  on the limit of turns there.
+  on the time or turn limit there.
 - **Least number to speak**, when agents join in by themselves: an agent stays silent
   if it wants to speak less than this, even when it is the only listener. It is 0.3
   at first. With 0, a single listener can answer without giving a number. An agent
   that you address directly does not need a number.
 
-When agents join in by themselves, turns and tokens count again from each of your
-messages.
+In an open discussion **By turns**, turns and tokens count again from each of
+your messages. A time limit or a goal applies to the whole discussion; new
+messages do not reset its budget or extend the deadline.
 
 To change any of this while it goes on, choose the gear above the message field. What
 the agents have used so far still counts.
 
 One agent answers at a time. You can pause, resume or stop the discussion while an
-agent works, and turn it off while nobody does. You can write at any time. If you
-stop an agent while it works, the discussion pauses as well. It also pauses when an
-agent fails to answer another one. When agents join in by themselves, the others go
-on without it until you write again. If you remove all agents but one, the
-discussion ends.
+agent works, and turn it off while nobody does. You can write at any time.
+When agents join in by themselves, stopping a reply with the square button
+does not pause the group. Use **Pause** or **Stop** in the discussion bar for
+that. In other modes, stopping a reply or losing an agent's turn pauses the
+discussion. If you remove all agents but one, the discussion ends.
+
+## Work toward a goal
+
+In a shared thread with at least two agents, type, for example:
+
+```text
+/goal Fix the failing cache tests. Check the full suite and report any remaining failures.
+```
+
+Send opens a preview; it does not give the command to an agent. You can also
+choose **Let them discuss → Work toward a goal**. Choose **Start** to share the
+goal with the current team. There is no turn cap. You can set **Hours (optional)**
+to **8**, a token budget, or both. With neither, the agents may continue using
+your quota until they finish, get stuck or you intervene.
+
+The first agent works on the task. A handoff goes to the next agent in turn.
+When an agent reports the result is ready, a different agent is asked to verify
+it and give evidence. It can send work back for corrections. **Goal verified**
+means that agent reported a successful check, not that Porta proved the result.
+Look at the reports and tests in the thread. A time or token limit is not a
+successful verification.
+
+The usual permissions still apply. Answer approval requests as they arise.
+If a turn fails, an agent reports a blocker, repeats its report, or two turns
+give no clear handoff, Porta pauses. Read the last reply, supply missing
+information if needed and choose **Resume**. A restart does not automatically
+replay work. New invitees do not join the goal rotation. Removing a team member
+ends the goal. To replace the goal, **Stop** it first.
 
 ## Attach pictures
 

@@ -443,6 +443,25 @@ describe("ThreadView", () => {
     expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
   });
 
+  it("previews /goal instead of sending it as a chat, and only clears on Start", async () => {
+    openThread({ thread: participants("codex", "claude") });
+    await write("/goal Test the cache");
+    await click("Send");
+    expect(screen.getByLabelText("Goal")).toHaveValue("Test the cache");
+    await click("Cancel");
+    expect(composer()).toHaveValue("/goal Test the cache");
+    await click("Send");
+    await userEvent.type(screen.getByLabelText("Hours (optional)"), "8");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      goal: "Test the cache",
+      durationMinutes: 480,
+    });
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("");
+  });
+
   describe("while agents join in by themselves", () => {
     const paused: ThreadSnapshot["thread"] = {
       ...joining,

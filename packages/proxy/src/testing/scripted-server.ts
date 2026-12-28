@@ -27,6 +27,8 @@ const codexScript: AgentScript = async ({
   signal,
 }) => {
   const says = (text: string) => prompt.includes(text);
+  if (says("Work toward the user's goal now") && says("Cover a full cache"))
+    return "Added a full-cache test.\nGoal: ready";
 
   if (isBid(prompt)) return "Confidence: 0.2";
   if (isOffer(prompt)) return PASS;
@@ -69,6 +71,11 @@ const codexScript: AgentScript = async ({
 };
 
 const claudeScript: AgentScript = ({ prompt }) => {
+  if (
+    prompt.includes("Independently check") &&
+    prompt.includes("Added a full-cache test.")
+  )
+    return "Full-cache test passed.\nGoal: verified";
   if (isBid(prompt)) return "Confidence: 0.9";
   // It has read the question before, so only its turn is in here.
   if (prompt.includes("You want to speak most")) return "It has no limit.";

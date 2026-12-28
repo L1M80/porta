@@ -12,6 +12,8 @@ import { DiscussionForm } from "./DiscussionForm";
 
 interface Props {
   threadId: string;
+  initialGoal?: string;
+  onCloseGoal?: (started: boolean) => void;
   discussion?: Discussion;
   /** Set when an agent has spoken to another one, and nobody answers. */
   openQuestion?: { from: string; to: string };
@@ -32,6 +34,8 @@ interface Props {
 /** Lets agents talk to each other, within limits the human sets. */
 export function DiscussionBar({
   threadId,
+  initialGoal,
+  onCloseGoal,
   discussion,
   openQuestion,
   isWorking,
@@ -49,6 +53,8 @@ export function DiscussionBar({
   const act = async (request: DiscussionRequest) => {
     if (await run(() => threadsApi.discuss(threadId, request))) {
       setChoosing(false);
+      if (initialGoal !== undefined)
+        onCloseGoal?.(request.action === "start" && !!request.goal);
     }
   };
   const button = (label: string, action: "pause" | "resume" | "stop") => (
@@ -64,8 +70,10 @@ export function DiscussionBar({
 
   return (
     <div className="discussion-bar" role="region" aria-label="Discussion">
-      {choosing ? (
+      {choosing || initialGoal !== undefined ? (
         <DiscussionForm
+          key={initialGoal}
+          initialGoal={initialGoal}
           settings={discussion}
           action={isRunning ? "Save" : "Start"}
           busy={busy}
@@ -75,20 +83,35 @@ export function DiscussionBar({
           onSubmit={(settings) =>
             void act({ action: isRunning ? "change" : "start", ...settings })
           }
-          onCancel={() => setChoosing(false)}
+          onCancel={() => {
+            setChoosing(false);
+            onCloseGoal?.(false);
+          }}
         />
       ) : isRunning ? (
         <>
           <span className="discussion-text">
-            {isPaused ? (
-              `Paused. ${discussion.note ?? ""}`
-            ) : isWorking ? (
+            {discussion.goal && (
+              <strong className="discussion-goal-title" title={discussion.goal}>
+                Goal: {discussion.goal}
+              </strong>
+            )}
+            {isPaused
+              ? `Paused. ${discussion.note ?? ""}`
+              : discussion.goal
+                ? discussion.goalState?.checking
+                  ? "Checking the result."
+                  : "Working toward the goal."
+                : isWorking
+                  ? workOf(discussion, listeners)
+                  : restOf(discussion, belowMinimum)}
+            {((isWorking && !isPaused) ||
+              discussion.endsAt ||
+              discussion.goal) && (
               <>
-                {workOf(discussion, listeners)}{" "}
+                {" "}
                 <span className="hint">{progressOf(discussion)}</span>
               </>
-            ) : (
-              restOf(discussion, belowMinimum)
             )}
           </span>
           <IconButton
@@ -155,7 +178,21 @@ function tokens(count: number): string {
 function progressOf(discussion: Discussion): string {
   const { turnsUsed, maxTurns, tokensUsed, tokenBudget, tokensEstimated } =
     discussion;
-  const parts = [`${turnsUsed} of ${maxTurns} turns`];
+  const parts = discussion.endsAt
+    ? [
+        `Until ${new Date(discussion.endsAt).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`,
+        `${turnsUsed} ${turnsUsed === 1 ? "turn" : "turns"}`,
+      ]
+    : [
+        maxTurns === undefined
+          ? `${turnsUsed} turns`
+          : `${turnsUsed} of ${maxTurns} turns`,
+      ];
   if (tokensUsed > 0 || tokenBudget) {
     const used = `${tokensEstimated ? "about " : ""}${tokens(tokensUsed)}`;
     parts.push(tokenBudget ? `${used} of ${tokens(tokenBudget)}` : used);
@@ -166,6 +203,12 @@ function progressOf(discussion: Discussion): string {
 function endOf({ endReason, turnsUsed, tokensUsed }: Discussion): string {
   const turns = turnsUsed === 1 ? "1 turn" : `${turnsUsed} turns`;
   switch (endReason) {
+    case "goal_verified":
+      return `Goal verified by a second agent after ${turns}.`;
+    case "team_changed":
+      return "Goal stopped because a member of the original team left.";
+    case "time_limit":
+      return `Time is up. The discussion ended after ${turns}.`;
     case "turn_limit":
       return `The discussion used all ${turns}.`;
     case "token_budget":

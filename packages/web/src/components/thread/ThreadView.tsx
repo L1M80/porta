@@ -96,6 +96,7 @@ export function ThreadView({
     draftText !== "" || picker.images.length > 0,
   );
   const { problem: actionProblem, run: act } = useAction();
+  const [goalCommand, setGoalCommand] = useState<string>();
 
   /** The thread can hear of a new agent a moment after the dialog. */
   const [invited, setInvited] = useState<Participant>();
@@ -213,7 +214,19 @@ export function ThreadView({
     }
     handleDraftChange(text);
   };
-  const send = () =>
+  const goalDraft = agents.length > 1 && /^\/goal(?:\s|$)/.test(draftText);
+  const goalProblem =
+    goalDraft &&
+    (discussion && discussion.status !== "ended"
+      ? "Stop the current discussion before starting a new goal."
+      : reply || picker.images.length
+        ? "For /goal, remove attachments and replies or send them separately."
+        : undefined);
+  const send = () => {
+    if (goalDraft) {
+      if (!goalProblem) setGoalCommand(draftText);
+      return;
+    }
     draft.send(
       (message) => {
         void threadOutbox.send(threadId, {
@@ -225,6 +238,7 @@ export function ThreadView({
       },
       { asPixels: true },
     );
+  };
   const edit = (request: PostMessageRequest) => {
     draft.putBack(request);
     changeAddress({
@@ -237,7 +251,7 @@ export function ThreadView({
   const change = (request: UpdateParticipantRequest) =>
     void act(() => threadsApi.updateParticipant(threadId, only!.id, request));
 
-  const warning = problem ?? actionProblem;
+  const warning = problem ?? actionProblem ?? goalProblem;
   return (
     <>
       <PageHeader
@@ -302,6 +316,12 @@ export function ThreadView({
             {agents.length > 1 && (
               <DiscussionBar
                 threadId={threadId}
+                initialGoal={goalCommand?.slice(5).trim()}
+                onCloseGoal={(started) => {
+                  if (started && draftText === goalCommand)
+                    handleDraftChange("");
+                  setGoalCommand(undefined);
+                }}
                 discussion={discussion}
                 openQuestion={
                   question && {

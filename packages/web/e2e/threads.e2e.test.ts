@@ -368,6 +368,37 @@ describe("a shared thread", () => {
     ]);
   });
 
+  it("starts a shared goal from a phone and shows the independent verdict", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        access: "edit",
+      })),
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Let them discuss");
+    await send(phone, "/goal Cover a full cache");
+    await phone.fill('[aria-label="Hours (optional)"]', "8");
+    await phone.tap('.discussion-form button[type="submit"]');
+    await phone.waitForText("Goal verified by a second agent after 2 turns.");
+    await desktop.navigate(harness.url(threadUrl(thread)));
+    await desktop.waitForText("Full-cache test passed.");
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const snapshot = (await response.json()) as ThreadSnapshot;
+    expect(snapshot.thread.discussion).toMatchObject({
+      goal: "Cover a full cache",
+      durationMinutes: 480,
+      status: "ended",
+      endReason: "goal_verified",
+    });
+    expect(snapshot.runs.map((run) => run.access)).toEqual(["ask", "ask"]);
+  });
+
   it("adds a folder from a phone, then starts a thread there from another client", async () => {
     const root = await mkdtemp(join(tmpdir(), "porta-project-"));
     const path = join(root, "my notes");
