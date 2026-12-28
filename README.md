@@ -120,7 +120,7 @@ allowed to do, and how to use the agents on your other machines.
 | ---------- | ----------- | ---------------------------------------------------- |
 | **Tier 1** | Linux (x64) | Developed and tested on real hardware                |
 | **Tier 2** | Windows     | Tested on real hardware; less extensively than Linux |
-| **Tier 3** | macOS       | CI passes; no real-hardware testing by maintainers   |
+| **Tier 3** | macOS       | Not tested in CI or on hardware by maintainers       |
 
 > Porta's proxy must run on the **same side** as Antigravity. If
 > Antigravity runs on your Windows host, run Porta from PowerShell / cmd,
