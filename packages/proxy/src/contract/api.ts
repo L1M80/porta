@@ -228,6 +228,7 @@ export interface RespondToApprovalRequest {
 export type DiscussionSettings = Pick<
   Discussion,
   | "open"
+  | "roundRobin"
   | "goal"
   | "maxTurns"
   | "durationMinutes"

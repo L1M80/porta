@@ -77,6 +77,11 @@ const claudeScript: AgentScript = ({ prompt }) => {
   )
     return "Full-cache test passed.\nGoal: verified";
   if (isBid(prompt)) return "Confidence: 0.9";
+  if (
+    prompt.includes("Work toward the user's goal now") &&
+    prompt.includes("Cover a full cache")
+  )
+    return "A full cache needs an eviction check. @codex please test it.\nGoal: continue";
   // It has read the question before, so only its turn is in here.
   if (prompt.includes("You want to speak most")) return "It has no limit.";
   if (isOffer(prompt)) {

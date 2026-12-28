@@ -98,9 +98,22 @@ export class ThreadState {
       case "approval.saved":
         this.approvals.set(event.approval.id, event.approval);
         return;
-      case "discussion.saved":
-        this.discussion = event.discussion;
+      case "discussion.saved": {
+        const { discussion } = event;
+        const goal = discussion.goalState;
+        // v1.0.0 used the ordinary question queue for a rotating handoff.
+        // Keep that handoff (including an outstanding check) on reload.
+        this.discussion =
+          goal && !goal.checkpoint && discussion.waiting[0]
+            ? {
+                ...discussion,
+                roundRobin: true,
+                goalState: { ...goal, checkpoint: discussion.waiting[0] },
+                waiting: [],
+              }
+            : discussion;
         return;
+      }
     }
   }
 

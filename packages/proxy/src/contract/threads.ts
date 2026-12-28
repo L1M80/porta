@@ -116,6 +116,10 @@ export interface Run {
   automatic: boolean;
   /** The discussion in which Porta started it. Its tokens count there. */
   discussionId?: string;
+  /** Identifies the exact goal this turn received, even if edited mid-turn. */
+  goalMessageId?: string;
+  /** Missing for ordinary discussion turns and bids. */
+  goalStep?: "progress" | "verify";
   /** Nobody asked the agent. It could join in, or say nothing. */
   optional?: boolean;
   /**
@@ -212,10 +216,13 @@ export interface Discussion {
   id: string;
   /**
    * Agents also join in when nobody asked them. This goes on until the human
-   * ends it or time runs out. In turn mode, turns and tokens count from the human's last message, and
-   * only the turns in which an agent said something.
+   * ends it or a whole-discussion limit is reached. With just a turn cap
+   * and no goal, turns and tokens count from the human's last message.
+   * Only turns in which an agent said something count as turns here.
    */
   open?: boolean;
+  /** Speak in join order instead of by mention or by bid. */
+  roundRobin?: boolean;
   status: "active" | "paused" | "ended";
   startedAt: string;
   endedAt?: string;
@@ -225,10 +232,14 @@ export interface Discussion {
   /** Only the original team may receive the goal in an automatic prompt. */
   goalState?: {
     team: string[];
+    /** The human message that set this goal. Absent on v1.0.0 logs. */
+    messageId?: string;
+    /** A fallback or verifier, independent of the queue of direct questions. */
+    checkpoint?: { participantId: string; messageId: string };
     checking: boolean;
     unclear?: boolean;
   };
-  /** Choose either a turn limit or a duration. Goals need neither. */
+  /** Goals can combine both limits, or use neither. */
   maxTurns?: number;
   durationMinutes?: number;
   /** Server-set absolute deadline. Pausing or posting does not extend it. */

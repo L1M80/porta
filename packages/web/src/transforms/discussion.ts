@@ -11,6 +11,7 @@ import {
   highestBid,
   isUnsentOffer,
   listeners,
+  nextInRotation,
   MIN_CONFIDENCE,
 } from "../../../proxy/src/hub/listeners.js";
 import { hasRead } from "../../../proxy/src/hub/thread-state.js";
@@ -113,11 +114,13 @@ export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   if (limit === "turns" || (limit && (discussion.endsAt || discussion.goal)))
     return false;
   const isUsedUp = limit !== undefined;
-  if (discussion.waiting.length > 0) return !isUsedUp;
-  if (!discussion.open) return false;
+  if (discussion.goal || discussion.waiting.length > 0) return !isUsedUp;
+  if (!discussion.open && !discussion.roundRobin) return false;
   const agents = activeAgents(participants);
   // Older pages come in later, so the runs are not in order.
   const inOrder = Object.values(runs).sort(byStart);
+  if (discussion.roundRobin)
+    return !isUsedUp && !!nextInRotation(agents, messages, inOrder);
   // Whoever wants to speak most still does, even when the budget is used up.
   return (
     highestBid(agents, messages, inOrder, discussion) !== undefined ||

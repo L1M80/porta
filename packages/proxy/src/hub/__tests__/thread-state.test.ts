@@ -15,6 +15,32 @@ const message: Message = {
   status: "interrupted",
 };
 
+it("restores the next independent check from the original rotating goal format", () => {
+  const state = new ThreadState();
+  const checkpoint = { participantId: "claude", messageId: "ready" };
+  state.apply({
+    type: "discussion.saved",
+    seq: 1,
+    at: message.createdAt,
+    discussion: {
+      id: "d",
+      status: "paused",
+      startedAt: message.createdAt,
+      turnsUsed: 3,
+      tokensUsed: 90,
+      goal: "Finish",
+      goalState: { team: ["codex", "claude"], checking: true },
+      waiting: [checkpoint],
+    },
+  });
+  expect(state.discussion).toMatchObject({
+    roundRobin: true,
+    status: "paused",
+    goalState: { checking: true, checkpoint },
+    waiting: [],
+  });
+});
+
 it("keeps its place, and notes where its text changed last", () => {
   const state = new ThreadState();
   let seq = 0;

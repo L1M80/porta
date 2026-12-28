@@ -54,7 +54,10 @@ export function DiscussionBar({
     if (await run(() => threadsApi.discuss(threadId, request))) {
       setChoosing(false);
       if (initialGoal !== undefined)
-        onCloseGoal?.(request.action === "start" && !!request.goal);
+        onCloseGoal?.(
+          (request.action === "start" || request.action === "change") &&
+            !!request.goal,
+        );
     }
   };
   const button = (label: string, action: "pause" | "resume" | "stop") => (
@@ -101,7 +104,7 @@ export function DiscussionBar({
               : discussion.goal
                 ? discussion.goalState?.checking
                   ? "Checking the result."
-                  : "Working toward the goal."
+                  : workOf(discussion, listeners)
                 : isWorking
                   ? workOf(discussion, listeners)
                   : restOf(discussion, belowMinimum)}
@@ -149,7 +152,8 @@ export function DiscussionBar({
   );
 }
 
-function workOf({ open }: Discussion, listeners: string[]): string {
+function workOf({ open, roundRobin }: Discussion, listeners: string[]): string {
+  if (roundRobin) return "The agents take turns in order.";
   if (!open) return "The agents answer each other.";
   if (listeners.length === 0) return "The agents talk to each other.";
   return `${joinNames(listeners)} ${listeners.length === 1 ? "is" : "are"} reading along.`;
@@ -157,6 +161,7 @@ function workOf({ open }: Discussion, listeners: string[]): string {
 
 /** Why nobody works. Only the human changes that. */
 function restOf(discussion: Discussion, belowMinimum: boolean): string {
+  if (discussion.roundRobin) return "No agent has anything to add.";
   if (!discussion.open) return "No agent has a question to answer.";
   const limit = usedUp(discussion);
   const { minConfidence = MIN_CONFIDENCE } = discussion;
@@ -178,21 +183,20 @@ function tokens(count: number): string {
 function progressOf(discussion: Discussion): string {
   const { turnsUsed, maxTurns, tokensUsed, tokenBudget, tokensEstimated } =
     discussion;
-  const parts = discussion.endsAt
-    ? [
-        `Until ${new Date(discussion.endsAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        })}`,
-        `${turnsUsed} ${turnsUsed === 1 ? "turn" : "turns"}`,
-      ]
-    : [
-        maxTurns === undefined
-          ? `${turnsUsed} turns`
-          : `${turnsUsed} of ${maxTurns} turns`,
-      ];
+  const parts = [
+    maxTurns === undefined
+      ? `${turnsUsed} ${turnsUsed === 1 ? "turn" : "turns"}`
+      : `${turnsUsed} of ${maxTurns} turns`,
+  ];
+  if (discussion.endsAt)
+    parts.unshift(
+      `Until ${new Date(discussion.endsAt).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`,
+    );
   if (tokensUsed > 0 || tokenBudget) {
     const used = `${tokensEstimated ? "about " : ""}${tokens(tokensUsed)}`;
     parts.push(tokenBudget ? `${used} of ${tokens(tokenBudget)}` : used);

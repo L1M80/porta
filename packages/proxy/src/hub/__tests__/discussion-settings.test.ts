@@ -165,15 +165,119 @@ describe("goals", () => {
     expect(discussion().status).toBe("paused");
   });
 
-  it("honors a token budget and rejects an empty or contradictory goal", async () => {
+  it("honors a token budget and rejects empty goals and conflicting styles", async () => {
     expect(() => start({ goal: " " })).toThrow(/Enter a goal/);
-    expect(() => start({ goal, open: true })).toThrow(/neither/);
-    expect(() => start({ goal, maxTurns: 2 })).toThrow(/neither/);
+    expect(() => start({ goal, open: true, roundRobin: true })).toThrow(
+      /one way/,
+    );
+    expect(() => start({ goal, maxTurns: 0 })).toThrow(/between/);
+    expect(() => start({ goal, durationMinutes: 480, maxTurns: 51 })).toThrow(
+      /between/,
+    );
     says(codex, "Done.\nGoal: ready");
     start({ goal, tokenBudget: 1_000 });
     await thread.settled();
     expect(turns).toEqual(["codex"]);
     expect(discussion().endReason).toBe("token_budget");
+  });
+
+  it("adds a goal to a running open discussion without resetting its deadline or quota", async () => {
+    start({ open: true, durationMinutes: 480, minConfidence: 1 });
+    const { id, endsAt } = discussion();
+    says(codex, "@claude Check this.");
+    says(claude, "Not yet.");
+    await thread.ask("@codex begin.");
+    const used = discussion().tokensUsed;
+    const before = discussion().turnsUsed;
+    expect(used).toBeGreaterThan(0);
+    says(codex, "Implemented.\nGoal: ready");
+    says(claude, "Checked the suite.\nGoal: verified");
+    change({ open: true, goal, durationMinutes: 480, minConfidence: 1 });
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      id,
+      endsAt,
+      open: true,
+      goal,
+      endReason: "goal_verified",
+      turnsUsed: before + 2,
+    });
+    expect(discussion().tokensUsed).toBeGreaterThanOrEqual(used + 2000);
+    expect(
+      thread.snapshot.messages.filter((m) => m.text === goal),
+    ).toHaveLength(1);
+  });
+
+  it("edits the speaking policy independently, drops the goal and does not resume a pause", async () => {
+    start({ open: true, maxTurns: 10 });
+    hub.discuss(thread.id, { action: "pause" });
+    change({ open: true, goal, maxTurns: 10, durationMinutes: 480 });
+    const { id, endsAt, goalState } = discussion();
+    change({ roundRobin: true, goal, maxTurns: 10, durationMinutes: 480 });
+    expect(discussion()).toMatchObject({
+      goalState,
+      roundRobin: true,
+      id,
+      endsAt,
+      status: "paused",
+    });
+    expect(discussion().open).toBeUndefined();
+    expect(
+      thread.snapshot.messages.filter((m) => m.text === goal),
+    ).toHaveLength(1);
+    change({ maxTurns: 10 });
+    expect(discussion().goal).toBeUndefined();
+    expect(discussion().goalState).toBeUndefined();
+    expect(discussion().roundRobin).toBeUndefined();
+    expect(discussion().status).toBe("paused");
+    expect(thread.runs).toHaveLength(0);
+  });
+
+  it("never applies a verdict to a replacement goal", async () => {
+    says(codex, "Old result.\nGoal: ready", "Which format?\nGoal: blocked");
+    says(claude, "Old work checked.\nGoal: verified");
+    const release = hold(claude);
+    start({ goal });
+    await working(claude);
+    change({ goal: "Produce a separate report" });
+    release();
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      goal: "Produce a separate report",
+    });
+    expect(discussion().endReason).toBeUndefined();
+    expect(codex.started[1].context).toContain("Produce a separate report");
+  });
+
+  it("does not override a turn cap to force a goal verification", async () => {
+    says(codex, "Candidate.\nGoal: ready");
+    start({
+      goal,
+      open: true,
+      maxTurns: 1,
+      durationMinutes: 480,
+      minConfidence: 1,
+    });
+    await thread.settled();
+    expect(turns).toEqual(["codex"]);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "turn_limit",
+      turnsUsed: 1,
+    });
+  });
+
+  it("counts bids against a goal budget and never starts a progress check past it", async () => {
+    says(codex, "Candidate.\nGoal: ready");
+    start({ goal, open: true, minConfidence: 0, tokenBudget: 1 });
+    await thread.settled();
+    expect(turns).toEqual([]);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "token_budget",
+      turnsUsed: 0,
+    });
   });
 });
 

@@ -18,6 +18,7 @@ import type {
   Message,
   MessageImage,
   Participant,
+  Run,
 } from "../contract/index.js";
 import { imagesOf, pickImages } from "./images.js";
 import { goalInstructions } from "./goal.js";
@@ -47,6 +48,7 @@ export interface PromptInput {
   state: ThreadState;
   /** Only for a scheduled goal turn, never for an ordinary human question. */
   goal?: Discussion;
+  goalStep?: Run["goalStep"];
   participant: Participant;
   /** Messages the agent has not seen, oldest first. Includes the trigger. */
   messages: Message[];
@@ -203,10 +205,10 @@ export function buildPrompt(input: PromptInput): Prompt {
   ];
   const question = `message ${state.messageNumber(triggerId)}`;
   const isForAnybody = !!state.message(triggerId)?.toAnybody;
-  const request = input.goal?.goalState
-    ? [...goalInstructions(input.goal.goalState.checking), POSTED]
-    : input.isBid
-      ? [...BID_REQUEST]
+  const request = input.isBid
+    ? [...BID_REQUEST]
+    : input.goal?.goalState
+      ? [...goalInstructions(input.goalStep, input.goal), POSTED]
       : input.optional
         ? offerOf(question, isForAnybody, input)
         : [`Answer ${question}. ${POSTED}`];
@@ -272,6 +274,8 @@ function offerOf(
 function rulesOf(discussion: Discussion | undefined): string {
   if (discussion?.status !== "active")
     return "Other agents answer only when the user asks them to.";
+  if (discussion.roundRobin)
+    return "Other agents will have a turn in join order. There is no need to mention anyone.";
   return discussion.open
     ? "The other agents read your reply and can join in. To get an answer from one of them, mention it."
     : "To get an answer from another agent, mention it, or begin with a quote (>) of the words you respond to. When the point is settled, say so briefly and mention nobody.";

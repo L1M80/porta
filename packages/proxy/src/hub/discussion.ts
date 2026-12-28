@@ -7,9 +7,10 @@
  * has not read the newest message. It joins in or passes, and so the discussion
  * rests as soon as everybody has read that. With competition or a minimum,
  * listeners first say how much they want to speak. The highest qualifying
- * number goes first. The turn limit counts from the human's last message.
- * A time limit, instead, runs continuously, even during pauses. An agent
- * that fails does not stop the others.
+ * number goes first. Agents may also take turns in join order. A goal
+ * adds a checkpoint when that policy would rest, plus an independent
+ * verification. Its limits never reset on a new message. A time limit
+ * runs continuously, even during pauses.
  *
  * The functions here work out what comes next. Starting and stopping runs is up
  * to the hub.
@@ -27,8 +28,13 @@ import type {
   TokenUsage,
 } from "../contract/index.js";
 import { conflict, invalid } from "./errors.js";
-import { afterGoalTurn } from "./goal.js";
-import { highestBid, listeners, MIN_CONFIDENCE } from "./listeners.js";
+import { afterGoalTurn, newGoal } from "./goal.js";
+import {
+  highestBid,
+  listeners,
+  MIN_CONFIDENCE,
+  nextInRotation,
+} from "./listeners.js";
 import { HUMAN_ID, isUnfinished, type ThreadState } from "./thread-state.js";
 
 const MAX_TURNS = 50;
@@ -69,21 +75,21 @@ export function changeDiscussion(
 /** Checks what the human has set. */
 function checked({
   open,
+  roundRobin,
   goal,
   maxTurns,
   durationMinutes,
   tokenBudget,
   minConfidence,
 }: DiscussionSettings): DiscussionSettings {
+  if (open && roundRobin) throw invalid("Choose one way for agents to speak.");
   if (goal !== undefined) {
     goal = goal.trim();
     if (!goal || goal.length > 4_096)
       throw invalid("Enter a goal of up to 4096 characters.");
-    if (open || maxTurns !== undefined || minConfidence !== undefined)
-      throw invalid("A goal uses neither a turn limit nor bids.");
   }
   if (durationMinutes !== undefined) {
-    if (maxTurns !== undefined)
+    if (!goal && maxTurns !== undefined)
       throw invalid("Choose a turn limit or a time limit, not both.");
     if (
       !Number.isInteger(durationMinutes) ||
@@ -91,12 +97,11 @@ function checked({
       durationMinutes > MAX_MINUTES
     )
       throw invalid(`Choose between 1 and ${MAX_MINUTES} minutes.`);
-  } else if (
-    !goal &&
-    (maxTurns === undefined ||
-      !Number.isInteger(maxTurns) ||
-      maxTurns < 1 ||
-      maxTurns > MAX_TURNS)
+  }
+  if (
+    (maxTurns === undefined && !goal && !durationMinutes) ||
+    (maxTurns !== undefined &&
+      (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > MAX_TURNS))
   ) {
     throw invalid(`Choose between 1 and ${MAX_TURNS} turns.`);
   }
@@ -110,6 +115,7 @@ function checked({
     throw invalid("Choose a number from 0 to 1.");
   return {
     ...(open ? { open } : {}),
+    ...(roundRobin ? { roundRobin } : {}),
     ...(goal ? { goal } : {}),
     ...(durationMinutes !== undefined ? { durationMinutes } : {}),
     ...(maxTurns !== undefined ? { maxTurns } : {}),
@@ -172,12 +178,8 @@ function newDiscussion(
     startedAt,
     turnsUsed: 0,
     tokensUsed: 0,
-    ...(settings.goal
-      ? {
-          goalState: { team, checking: false },
-          waiting: [{ participantId: team[0], messageId: `m_${randomUUID()}` }],
-        }
-      : { waiting: openTurns(state) }),
+    ...(settings.goal ? { goalState: newGoal(team) } : {}),
+    waiting: settings.goal || settings.roundRobin ? [] : openTurns(state),
   };
 }
 
@@ -189,6 +191,9 @@ function withSettings(
 ): Discussion {
   const {
     open: wasOpen,
+    roundRobin: _roundRobin,
+    goal: previousGoal,
+    goalState,
     maxTurns: _maxTurns,
     durationMinutes: _durationMinutes,
     endsAt: _endsAt,
@@ -197,8 +202,10 @@ function withSettings(
     ...rest
   } = discussion;
   const settings = checked(request);
-  if (settings.goal !== discussion.goal)
-    throw invalid("Stop the current discussion before changing the goal.");
+  const changedGoal = previousGoal !== settings.goal;
+  const nextGoal =
+    settings.goal &&
+    (changedGoal ? newGoal(state.agents().map(({ id }) => id)) : goalState);
   const atWork = state
     .unfinishedRuns()
     .filter(({ discussionId }) => discussionId === discussion.id);
@@ -210,6 +217,8 @@ function withSettings(
     ...rest,
     ...settings,
     ...deadline(settings, discussion),
+    ...(nextGoal ? { goalState: nextGoal } : {}),
+    waiting: changedGoal || settings.roundRobin ? [] : discussion.waiting,
     turnsUsed,
   };
   const over = expiredDiscussion(next);
@@ -250,6 +259,7 @@ const hasAnswered = (
 
 export interface NextTurn {
   turns: Discussion["waiting"];
+  goalStep?: Run["goalStep"];
   /** Ask for a number rather than an answer. */
   bid?: boolean;
   /** Nobody asked the agent. */
@@ -268,35 +278,54 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   const limit = limitReached(discussion);
   if (
     limit === "turn_limit" ||
-    (limit && (discussion.endsAt || discussion.goal))
+    (limit &&
+      (discussion.endsAt ||
+        discussion.goal ||
+        !discussion.open ||
+        discussion.waiting.length))
   )
     return undefined;
+  const goal = discussion.goalState;
   const [asked, ...waiting] = discussion.waiting;
-  if (!discussion.open) {
-    const turnsUsed = discussion.turnsUsed + 1;
-    return (
-      asked && {
-        turns: [asked],
-        // A goal keeps its checkpoint until a completed turn hands it on.
-        discussion: {
-          ...discussion,
-          turnsUsed,
-          waiting: discussion.goal ? discussion.waiting : waiting,
-        },
-      }
-    );
-  }
-  const agents = state.agents();
+  const agents = state
+    .agents()
+    .filter(({ id }) => !goal || goal.team.includes(id));
+  const start = (
+    turn: Discussion["waiting"][number],
+    remaining: Discussion["waiting"],
+  ): NextTurn => ({
+    turns: [turn],
+    discussion: {
+      ...discussion,
+      waiting: remaining,
+      turnsUsed: discussion.turnsUsed + (discussion.open ? 0 : 1),
+    },
+  });
+  // Goal checks do not compete with speakers. A progress check only gets
+  // the floor when the selected discussion policy has nothing left to do.
+  const checkpoint = (): NextTurn | undefined => {
+    if (!goal) return undefined;
+    const turn = goal.checkpoint;
+    if (!turn) return undefined;
+    return {
+      ...start(turn, discussion.waiting),
+      goalStep: goal.checking ? "verify" : "progress",
+    };
+  };
+  if (goal && (goal.checking || discussion.roundRobin)) return checkpoint();
+  if (asked && !discussion.roundRobin) return start(asked, waiting);
+  if (!discussion.open && !discussion.roundRobin) return checkpoint();
   const { messages } = state;
   const runs = [...state.runs.values()];
-  const speaker = asked
-    ? undefined
-    : highestBid(agents, messages, runs, discussion);
+  if (discussion.roundRobin) {
+    const turn = nextInRotation(agents, messages, runs);
+    return turn && { ...start(turn, []), optional: true };
+  }
+  const speaker = highestBid(agents, messages, runs, discussion);
   // Else the numbers could use up the whole budget, and nobody would speak.
   if (limit && !speaker) return undefined;
-  if (asked) return { turns: [asked], discussion: { ...discussion, waiting } };
   const turns = speaker ? [speaker] : listeners(agents, messages, runs);
-  if (turns.length === 0) return undefined;
+  if (turns.length === 0) return checkpoint();
   // Only an explicit zero lets a lone listener skip the minimum. A winner
   // has already given its number and a direct question needs no bid.
   const minimum = discussion.minConfidence ?? MIN_CONFIDENCE;
@@ -414,15 +443,20 @@ export function discussionAfterRestart(
   const next: Discussion = {
     ...discussion,
     turnsUsed: discussion.turnsUsed - (discussion.open ? 0 : unsent.length),
-    waiting: discussion.goal
-      ? discussion.waiting
-      : [
-          ...unsent.map(({ participantId, triggerId }) => ({
-            participantId,
-            messageId: triggerId,
-          })),
-          ...discussion.waiting,
-        ],
+    waiting: [
+      ...unsent
+        .filter(
+          (run) =>
+            !run.goalStep &&
+            !discussion.roundRobin &&
+            run.goalMessageId === discussion.goalState?.messageId,
+        )
+        .map(({ participantId, triggerId }) => ({
+          participantId,
+          messageId: triggerId,
+        })),
+      ...discussion.waiting,
+    ],
   };
   if (discussion.status === "paused")
     return unsent.length > 0 ? next : undefined;
@@ -474,17 +508,14 @@ export function discussionAfterRun(
   const { discussion } = state;
   if (!discussion || discussion.status === "ended") return undefined;
 
-  if (discussion.goalState) {
-    const counted = discussionAfterUsage(discussion, before, after);
-    // An unrelated reply, late result or stopped turn cannot certify a goal.
-    if (!counted || !isUnfinished(before)) return counted;
-    const over = expiredDiscussion(counted);
-    if (over) return over;
-    const next = afterGoalTurn(state, counted, agent, after, reply);
-    return next.status === "ended" ? next : endedAtLimit(next);
-  }
-
-  const asked = reply?.status === "complete" ? reply.to : [];
+  const goal = discussion.goalState;
+  // Changing a goal while an agent works must not let its old handoff
+  // control the new goal. Still account for what the turn used.
+  const stale = after.automatic && after.goalMessageId !== goal?.messageId;
+  const asked =
+    !stale && !discussion.roundRobin && reply?.status === "complete"
+      ? reply.to.filter((id) => !goal || goal.team.includes(id))
+      : [];
   const stillOpen = discussion.waiting.filter(
     ({ participantId, messageId }) =>
       // A newer question replaces an older one to the same agent, and a
@@ -516,6 +547,39 @@ export function discussionAfterRun(
     waiting,
     turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
   };
+  // Bids cost tokens, but cannot make progress, certify, or block the goal.
+  if (stale) return endedAtLimit(next);
+  if (
+    goal &&
+    next.open &&
+    after.status === "canceled" &&
+    goal.checkpoint?.participantId === agent.id
+  ) {
+    // Skip a stopped speaker instead of immediately calling it back when
+    // everyone else passes. Never transfer a verification to the author.
+    const participantId =
+      goal.team[(goal.team.indexOf(agent.id) + 1) % goal.team.length];
+    return endedAtLimit({
+      ...next,
+      goalState: {
+        ...goal,
+        checking: false,
+        checkpoint: { ...goal.checkpoint, participantId },
+      },
+      waiting: waiting.filter((turn) => turn.participantId !== agent.id),
+    });
+  }
+  if (
+    goal &&
+    !after.bid &&
+    isUnfinished(before) &&
+    goal.team.includes(agent.id)
+  ) {
+    const over = expiredDiscussion(next);
+    if (over) return over;
+    const advanced = afterGoalTurn(state, next, agent, after, reply);
+    return advanced.status === "ended" ? advanced : endedAtLimit(advanced);
+  }
   // In an open discussion the others can go on, and so they can without an
   // agent that the human has removed. A run that was over before, or that the
   // human has stopped, has paused it once already.
@@ -536,7 +600,7 @@ function endedAtLimit(discussion: Discussion): Discussion {
   const over = expiredDiscussion(discussion);
   if (over) return over;
   const endReason =
-    discussion.open && !discussion.endsAt
+    discussion.open && !discussion.endsAt && !discussion.goal
       ? undefined
       : limitReached(discussion);
   return endReason

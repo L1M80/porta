@@ -999,18 +999,24 @@ export class ThreadHub {
     const events: ThreadEventBody[] = [];
     // The goal is a real human message, persisted atomically with its first
     // handoff. It is not a synthetic instruction sent on behalf of an agent.
-    if (request.action === "start" && discussion.goal && discussion.goalState) {
-      const first = discussion.waiting[0];
+    const goalState = discussion.goalState;
+    if (
+      discussion.goal &&
+      goalState?.messageId &&
+      goalState.messageId !== thread.state.discussion?.goalState?.messageId
+    ) {
       events.push({
         type: "message.saved",
         message: {
-          id: first.messageId,
+          id: goalState.messageId,
           seq: 0,
           authorId: HUMAN_ID,
           text: discussion.goal,
-          createdAt: discussion.startedAt,
-          to: [first.participantId],
-          audience: discussion.goalState.team,
+          createdAt: now(),
+          ...(discussion.open
+            ? { to: [], toAnybody: true }
+            : { to: [goalState.team[0]] }),
+          audience: goalState.team,
           status: "complete",
         },
       });
@@ -1100,7 +1106,7 @@ export class ThreadHub {
     if (state.unfinishedRuns().length > 0) return;
     const next = nextTurn(state);
     if (!next) return;
-    const { turns, optional, bid, discussion } = next;
+    const { turns, optional, bid, goalStep, discussion } = next;
     this.commit(
       thread,
       ...(discussion !== state.discussion
@@ -1112,6 +1118,10 @@ export class ThreadHub {
           ...newRun(participantId, messageId),
           automatic: true,
           discussionId: discussion.id,
+          ...(discussion.goalState?.messageId
+            ? { goalMessageId: discussion.goalState.messageId }
+            : {}),
+          ...(goalStep ? { goalStep } : {}),
           ...(optional ? { optional } : {}),
           ...(bid ? { bid: {} } : {}),
         },
@@ -1152,7 +1162,10 @@ export class ThreadHub {
       .filter(
         (run) =>
           run.status === "queued" &&
-          !(run.automatic && thread.state.discussion?.goal) &&
+          !(
+            run.automatic &&
+            (run.goalMessageId || thread.state.discussion?.goal)
+          ) &&
           !run.retryOf &&
           !thread.live.get(run.id)?.cancelRequested,
       )
@@ -1251,6 +1264,7 @@ export class ThreadHub {
     const over =
       run.automatic &&
       (state.discussion?.id !== run.discussionId ||
+        state.discussion?.goalState?.messageId !== run.goalMessageId ||
         state.discussion?.status === "ended" ||
         expiredDiscussion(state.discussion));
     if (live.cancelRequested || participant.leftAt || over) {
@@ -1342,11 +1356,12 @@ export class ThreadHub {
       run.automatic && state.discussion?.goalState
         ? state.discussion
         : undefined;
-    const asksHuman = goal
-      ? false
-      : run.optional
-        ? !!trigger.toAnybody && isNewest && !run.bid
-        : trigger.authorId === HUMAN_ID;
+    const asksHuman =
+      goal || (run.automatic && state.discussion?.roundRobin)
+        ? false
+        : run.optional
+          ? !!trigger.toAnybody && isNewest && !run.bid
+          : trigger.authorId === HUMAN_ID;
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
     const access = run.bid
@@ -1357,6 +1372,7 @@ export class ThreadHub {
     const { context, text, messageIds, ...prompt } = buildPrompt({
       access,
       goal,
+      goalStep: run.goalStep,
       state,
       participant,
       messages,

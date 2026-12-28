@@ -139,15 +139,17 @@ change that in a thread. There are three ways:
 - **They also join in by themselves.** Each agent reads what is new, and says
   something when it can add to it. Otherwise it stays silent, and the thread shows
   at most what it did, such as a command. This goes on until you stop it or
-  its time runs out. An agent
-  that stays silent uses some of its quota as well, because it has to read along.
+  its time runs out. A silent agent uses some of its quota to read along.
 
   Each agent that could join in first says how much it wants to speak, from 0 to
   1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
-  number that you set, nobody speaks.
-- **Work toward a goal.** Agents take turns doing the work and checking the
-  result, without needing a mention or a bid. [See goal mode](#work-toward-a-goal).
+  number that you set, nobody volunteers.
+- **They take turns in order.** Agents speak in the order they joined, without
+  bids. Without a goal, they rest when nobody has anything to add.
+
+Independently of that choice, check [**Work toward a goal**](#work-toward-a-goal)
+to keep working toward a specific outcome.
 
 To let an agent review its own actions during a discussion, open **Participants
 and settings**. Tap the agent's current access level, such as **Full access**,
@@ -164,17 +166,17 @@ You also set the limits:
   A turn in progress can finish after the deadline, but no new automatic turn
   starts. Agents can rest earlier if they have nothing to add.
 - **Token budget** (optional): no further turn starts after this many tokens. Only
-  in a turn-limited open discussion can the winning bidder still take its turn.
-  What an agent reads again
-  from its cache does not count, as in Codex itself. Antigravity does not report
+  in a turn-limited open discussion without a goal can the winning bidder still
+  take its turn. What an agent reads again from its cache does not count, as
+  in Codex itself. Antigravity does not report
   its tokens, so Porta only guesses them from the length of question and answer. Rely
   on the time or turn limit there.
 - **Least number to speak**, when agents join in by themselves: an agent stays silent
   if it wants to speak less than this, even when it is the only listener. It is 0.3
   at first. With 0, a single listener can answer without giving a number. An agent
-  that you address directly does not need a number.
+  that you address directly does not need a number. Neither do goal checks.
 
-In an open discussion **By turns**, turns and tokens count again from each of
+In an open discussion **By turns** without a goal, counts reset with each of
 your messages. A time limit or a goal applies to the whole discussion; new
 messages do not reset its budget or extend the deadline.
 
@@ -196,25 +198,37 @@ In a shared thread with at least two agents, type, for example:
 /goal Fix the failing cache tests. Check the full suite and report any remaining failures.
 ```
 
-Send opens a preview; it does not give the command to an agent. You can also
-choose **Let them discuss → Work toward a goal**. Choose **Start** to share the
-goal with the current team. There is no turn cap. You can set **Hours (optional)**
-to **8**, a token budget, or both. With neither, the agents may continue using
-your quota until they finish, get stuck or you intervene.
+**Send** opens a preview rather than sending the command to an agent. For a
+new discussion, `/goal` defaults to open participation. You can also choose
+**Let them discuss**, pick how agents speak, check **Work toward a goal** and
+choose **Start**.
 
-The first agent works on the task. A handoff goes to the next agent in turn.
-When an agent reports the result is ready, a different agent is asked to verify
-it and give evidence. It can send work back for corrections. **Goal verified**
-means that agent reported a successful check, not that Porta proved the result.
-Look at the reports and tests in the thread. A time or token limit is not a
-successful verification.
+Already discussing? Use `/goal` or open the gear, check **Work toward a goal**,
+enter the goal and choose **Save**. The speaking policy, deadline, usage and
+any pause stay in place. You can change the policy, edit the goal or uncheck
+it without starting over. An old verdict cannot complete a replacement goal.
+
+For **open discussion for up to eight hours**, select **also join in by
+themselves**, check **Work toward a goal**, enter **8** in **Hours (optional)**
+and leave **Turns (optional)** blank. Add a turn cap or token budget if desired.
+The first limit reached prevents new turns, including verification. With no
+limits, the agents may keep using your quota until they finish, get stuck or
+you intervene.
+
+Direct questions and volunteer bids work as usual. If nobody has the next
+turn, Porta asks one agent to assess progress and act on the next unfinished
+step. This can start another round of discussion. When someone reports the
+result ready, a different agent checks it and can send it back for corrections.
+**Goal verified** means that agent reported success, not that Porta proved the
+result. Check the evidence in the thread. Silence and exhausted limits do not
+count as success.
 
 The usual permissions still apply. Answer approval requests as they arise.
-If a turn fails, an agent reports a blocker, repeats its report, or two turns
-give no clear handoff, Porta pauses. Read the last reply, supply missing
+If a work turn fails, an agent reports a blocker, repeats its report, or two
+goal checks give no clear handoff, Porta pauses. Read the last reply, supply missing
 information if needed and choose **Resume**. A restart does not automatically
-replay work. New invitees do not join the goal rotation. Removing a team member
-ends the goal. To replace the goal, **Stop** it first.
+replay work. New invitees do not automatically join the original goal team.
+Removing a team member ends the goal.
 
 ## Attach pictures
 

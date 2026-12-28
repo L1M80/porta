@@ -216,12 +216,9 @@ export function ThreadView({
   };
   const goalDraft = agents.length > 1 && /^\/goal(?:\s|$)/.test(draftText);
   const goalProblem =
-    goalDraft &&
-    (discussion && discussion.status !== "ended"
-      ? "Stop the current discussion before starting a new goal."
-      : reply || picker.images.length
-        ? "For /goal, remove attachments and replies or send them separately."
-        : undefined);
+    goalDraft && (reply || picker.images.length)
+      ? "For /goal, remove attachments and replies or send them separately."
+      : undefined;
   const send = () => {
     if (goalDraft) {
       if (!goalProblem) setGoalCommand(draftText);

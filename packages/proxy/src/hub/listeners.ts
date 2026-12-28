@@ -138,3 +138,23 @@ export function listeners(
     })
     .sort(byLastTurn(turns));
 }
+
+/** Offer the next unread turn in join order. Once everyone passes, rest. */
+export function nextInRotation(
+  agents: Participant[],
+  messages: Message[],
+  runs: Run[],
+) {
+  const candidates = listeners(agents, messages, runs);
+  const last = messages.at(-1);
+  if (!last || last.status !== "complete") return undefined;
+  const index = agents.findIndex((agent) => agent.id === last.authorId);
+  for (let offset = 1; offset <= agents.length; offset++) {
+    const agent = agents[(index + offset) % agents.length];
+    const turn = candidates.find(
+      (t) => t.participantId === agent.id && t.messageId === last.id,
+    );
+    if (turn) return turn;
+  }
+  return undefined;
+}

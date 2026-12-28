@@ -455,6 +455,8 @@ describe("ThreadView", () => {
     await click("Start");
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
       action: "start",
+      open: true,
+      minConfidence: 0.3,
       goal: "Test the cache",
       durationMinutes: 480,
     });
@@ -463,6 +465,41 @@ describe("ThreadView", () => {
   });
 
   describe("while agents join in by themselves", () => {
+    it("adds /goal to a running eight-hour session without stopping or changing how they speak", async () => {
+      openThread({
+        thread: {
+          ...joining,
+          discussion: {
+            ...joining.discussion!,
+            maxTurns: undefined,
+            durationMinutes: 480,
+            minConfidence: 0,
+            tokenBudget: 9321,
+          },
+        },
+      });
+      await write("/goal Test the cache");
+      await click("Send");
+      expect(
+        screen.getByRole("radio", { name: "also join in by themselves" }),
+      ).toBeChecked();
+      expect(screen.getByLabelText("Hours (optional)")).toHaveValue(8);
+      expect(screen.getByLabelText("Turns (optional)")).toHaveValue(null);
+      expect(screen.getByLabelText("Least number to speak")).toHaveValue(0);
+      await click("Save");
+      expect(threadsApi.discuss).toHaveBeenCalledTimes(1);
+      expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+        action: "change",
+        goal: "Test the cache",
+        open: true,
+        minConfidence: 0,
+        durationMinutes: 480,
+        tokenBudget: 9321,
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(composer()).toHaveValue("");
+    });
+
     const paused: ThreadSnapshot["thread"] = {
       ...joining,
       discussion: { ...joining.discussion!, status: "paused" },
