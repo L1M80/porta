@@ -6,6 +6,7 @@
  * machine can be compromised without the other.
  */
 
+import { accessOptions } from "../access-options.js";
 import type {
   AdapterSession,
   AdapterStatus,
@@ -77,33 +78,54 @@ export const CLOSE_REPLACED = 4000;
 export type OfferedAgent = Pick<
   AgentInfo,
   "adapterId" | "name" | "handle" | "capabilities"
->;
+> & { legacy?: boolean };
 
 const agentName = matching(/^[a-z0-9][\w-]{0,63}$/i, "a short name");
 const displayName = matching(/^.{1,100}$/u, "a name");
 const shortText = matching(/^.{0,300}$/u, "a short text");
 
+type WireCapabilities = Omit<AgentCapabilities, "accessLevels"> & {
+  accessLevels: boolean | AccessOption[];
+};
+const levels = list(
+  object<AccessOption>({
+    level: accessLevel,
+    name: displayName,
+    description: shortText,
+  }),
+  10,
+);
+
 /** Limited in size, because the server stores it. */
-export const offeredAgents: Parser<OfferedAgent[]> = list(
-  object<OfferedAgent>({
+const offers = list(
+  object<
+    Omit<OfferedAgent, "capabilities" | "legacy"> & {
+      capabilities: WireCapabilities;
+    }
+  >({
     adapterId: agentName,
     name: displayName,
     handle: agentName,
-    capabilities: object<AgentCapabilities>({
+    capabilities: object<WireCapabilities>({
       newSessions: flag,
       searchContent: flag,
-      accessLevels: list(
-        object<AccessOption>({
-          level: accessLevel,
-          name: displayName,
-          description: shortText,
-        }),
-        10,
-      ),
+      accessLevels: (value, path) =>
+        typeof value === "boolean" ? value : levels(value, path),
     }),
   }),
   50,
 );
+
+/** Both a saved registration and a live greeting can predate the model list. */
+export const offeredAgents: Parser<OfferedAgent[]> = (value, path) =>
+  offers(value, path).map(({ capabilities, ...agent }) => ({
+    ...agent,
+    ...(typeof capabilities.accessLevels === "boolean" ? { legacy: true } : {}),
+    capabilities: {
+      ...capabilities,
+      accessLevels: accessOptions(capabilities.accessLevels),
+    },
+  }));
 
 const adapterStatus: Parser<AdapterStatus> = object({
   state: oneOf<AdapterStatus["state"]>({ ready: true, unavailable: true }),

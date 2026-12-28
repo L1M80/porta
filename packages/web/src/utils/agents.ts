@@ -1,5 +1,6 @@
 /** Names and looks up an agent on a machine, or a session of it. */
 
+import { usualAccess } from "../../../proxy/src/access-options.js";
 import type {
   AccessLevel,
   AgentInfo,
@@ -42,15 +43,28 @@ export function findAgent(
   return environment && agent && { environment, agent };
 }
 
+/** Use one short name on the button, but keep the agent's own name in the list. */
+export function accessChoices(agent: AgentInfo | undefined) {
+  return (agent?.capabilities.accessLevels ?? []).map((option) =>
+    option.level === "auto" && option.name !== "Auto"
+      ? {
+          ...option,
+          name: "Auto",
+          description: `${option.name} · ${option.description}`,
+        }
+      : option,
+  );
+}
+
 /** What the human lets an agent do. It starts with what is usual for the agent. */
 export function accessFor(
   agent: AgentInfo | undefined,
   chosen?: AccessLevel,
 ): AccessLevel {
-  const levels = (agent?.capabilities.accessLevels ?? []).map(
-    ({ level }) => level,
-  );
-  return chosen && levels.includes(chosen) ? chosen : (levels[0] ?? "ask");
+  const levels = agent?.capabilities.accessLevels ?? [];
+  return chosen && levels.some(({ level }) => level === chosen)
+    ? chosen
+    : usualAccess(levels);
 }
 
 /** Everybody but the Antigravity next to the server. */
@@ -75,6 +89,15 @@ export function usualAgent(environments: EnvironmentInfo[]): AgentRef {
     others.find((ref) => !whyUnavailable(environments, ref)) ??
     others[0] ??
     LOCAL_ANTIGRAVITY
+  );
+}
+
+/** A new folder need not be open in an Antigravity window. */
+export function localFolderAgent(environments: EnvironmentInfo[]): AgentRef {
+  const local = environments.filter(({ id }) => id === "local");
+  return (
+    otherAgents(local).find((ref) => !whyUnavailable(local, ref)) ??
+    usualAgent(local)
   );
 }
 

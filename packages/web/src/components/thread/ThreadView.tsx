@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { discussionAccess } from "../../../../proxy/src/access-options.js";
 import { isInThread, threadOutbox } from "../../api/outboxes";
 import { threadsApi } from "../../api/threads";
 import type {
@@ -19,7 +20,7 @@ import { useThread } from "../../hooks/useThread";
 import { stateOfRun } from "../../transforms/agentState";
 import { newsOfThread } from "../../transforms/chatNews";
 import {
-  bidsOn,
+  allBelowMinimum,
   goesOn,
   isReadingAlong,
   openQuestion,
@@ -177,16 +178,16 @@ export function ThreadView({
     ids.length === 0 && suggested.length === 0 ? undefined : ids;
   const isReading =
     working.length > 0 && working.every((run) => isReadingAlong(state, run));
-  const withoutLevels = agents.filter(({ agent }) => {
+  const withoutLevels: string[] = [];
+  const autoReviewers: string[] = [];
+  for (const { agent, name } of agents) {
     const found = findAgent(directory.environments, agent!);
-    return found?.agent.capabilities.accessLevels.length === 0;
-  });
+    const levels = found?.agent.capabilities.accessLevels;
+    if (levels?.length === 0) withoutLevels.push(name);
+    if (discussionAccess(agent!.access, levels) === "auto")
+      autoReviewers.push(name);
+  }
   const question = working.length === 0 ? openQuestion(state) : undefined;
-  const numbers = bidsOn(
-    messages.at(-1)?.id ?? "",
-    Object.values(state.runs),
-    new Map(participants.map((person) => [person.id, person])),
-  );
 
   const stateOf = (agent: Participant) => {
     const run = working.find(({ participantId }) => participantId === agent.id);
@@ -298,13 +299,14 @@ export function ThreadView({
                   }
                 }
                 isWorking={isWorking}
-                hasNumbers={numbers !== ""}
+                belowMinimum={allBelowMinimum(state)}
                 listeners={
                   isReading
                     ? working.map(({ participantId }) => nameOf(participantId))
                     : []
                 }
-                withoutLevels={withoutLevels.map(({ name }) => name)}
+                withoutLevels={withoutLevels}
+                autoReviewers={autoReviewers}
                 hasAntigravity={agents.some(
                   ({ agent }) =>
                     agent!.adapterId === LOCAL_ANTIGRAVITY.adapterId,

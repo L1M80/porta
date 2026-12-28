@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { api, ContractMismatchError } from "../api/client";
 import { retryPause } from "../utils/retry";
 import {
   workspaceNameFromMetadata,
   workspaceNameFromUri,
 } from "../utils/workspaceNames";
+import { useAppResume } from "./useAppResume";
 
 /** Extract a short slug from a workspace URI: file:///home/user/work/porta → porta */
 function slugFromUri(uri: string): string {
@@ -89,6 +90,8 @@ export function useWorkspaces(
     open?: OpenWorkspaces;
   }>();
   const { open = NOTHING_OPEN } = answer ?? {};
+  const [resume, refresh] = useReducer((count: number) => count + 1, 0);
+  useAppResume(refresh, { enabled: connected });
 
   useEffect(() => {
     let isOld = false;
@@ -96,7 +99,14 @@ export function useWorkspaces(
     const ask = async (failedBefore = 0) => {
       try {
         const { workspaceInfos } = await api.getWorkspaces();
-        if (!isOld) setAnswer({ connected, open: workspaceInfos ?? [] });
+        if (isOld) return;
+        setAnswer({ connected, open: workspaceInfos ?? [] });
+        // A new workspace may have no conversations yet. A background page
+        // catches up on resume instead of polling while it is hidden.
+        if (connected)
+          timer = setTimeout(() => {
+            if (!document.hidden) void ask();
+          }, 30_000);
       } catch (err) {
         if (isOld) return;
         // A server without Antigravity does not know the path.
@@ -118,7 +128,7 @@ export function useWorkspaces(
       isOld = true;
       clearTimeout(timer);
     };
-  }, [conversations, connected]);
+  }, [conversations, connected, resume]);
 
   const workspaces = useMemo(
     () => merge(open, conversations),

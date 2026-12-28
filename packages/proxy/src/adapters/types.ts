@@ -123,8 +123,8 @@ export interface RunRequest {
   promptId: string;
   access: AccessLevel;
   /**
-   * The human did not ask for this turn. So the agent needs their permission for
-   * all that it does, also where Porta cannot see to that.
+   * The human did not ask for this turn. Even with automatic review, ask
+   * before handing it to a client where Porta cannot enforce that choice.
    */
   unasked?: boolean;
   /**

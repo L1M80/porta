@@ -25,9 +25,10 @@ const barWith = (discussion?: Discussion, isWorking = false, more?: More) => (
     threadId="th_1"
     discussion={discussion}
     isWorking={isWorking}
-    hasNumbers={false}
+    belowMinimum={false}
     listeners={[]}
     withoutLevels={[]}
+    autoReviewers={[]}
     hasAntigravity={false}
     {...more}
   />
@@ -116,17 +117,25 @@ describe("DiscussionBar", () => {
     [0.55, "0.55"],
   ])("says that no number is high enough: %s", (minConfidence, least) => {
     show({ ...active, open: true, minConfidence }, false, {
-      hasNumbers: true,
+      belowMinimum: true,
     });
     expect(bar()).toHaveTextContent(
       `Nobody speaks, because all numbers are below ${least}.`,
     );
   });
 
+  it("shows who uses automatic review when changing a discussion", async () => {
+    show(active, false, { autoReviewers: ["Claude Code", "Codex"] });
+    await click("Change the settings");
+    expect(bar()).toHaveTextContent("Automatic review: Claude Code and Codex.");
+  });
+
   it("names the agents that ask only when their own settings say so", async () => {
     const { unmount } = show();
     await click("Let them discuss");
-    expect(bar()).toHaveTextContent("agents ask you before they change files");
+    expect(bar()).toHaveTextContent(/Participants and settings.*choose Auto/);
+    expect(bar()).toHaveTextContent("including Full access, do not carry over");
+    expect(bar()).not.toHaveTextContent("Automatic review:");
     expect(bar()).not.toHaveTextContent("only goes by its own settings");
     unmount();
     show(undefined, false, { withoutLevels: ["Antigravity"] });

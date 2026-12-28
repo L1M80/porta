@@ -1,6 +1,11 @@
 /** Puts conversations, threads and native sessions into one list by project. */
 
-import type { NativeSession, SessionRef, ThreadSummary } from "../contract";
+import type {
+  FolderProject,
+  NativeSession,
+  SessionRef,
+  ThreadSummary,
+} from "../contract";
 import type { ConversationEntry } from "../hooks/useConversations";
 import {
   ANTIGRAVITY,
@@ -10,6 +15,7 @@ import {
 } from "../utils/agents";
 import { workspaceNameFromMetadata } from "../utils/workspaceNames";
 import { NEEDS_ANSWER } from "./agentState";
+import { folderKey, localThreadPath, pathFromUri } from "./projectFolders";
 import { activeAgents } from "./threadTimeline";
 
 /** What the screen says where a project is missing. */
@@ -32,6 +38,8 @@ export interface SidebarEntry {
   agents: string[];
   /** Missing when it belongs to none. */
   project?: string;
+  /** Only folders on the server itself can match a saved project. */
+  localPath?: string;
   /** Empty when nobody knows. */
   updatedAt: string;
   /** How long a chat with Antigravity is. */
@@ -50,6 +58,7 @@ export interface SidebarEntry {
 export interface ProjectGroup {
   /** Missing for what belongs to none. */
   project?: string;
+  folder?: FolderProject;
   entries: SidebarEntry[];
 }
 
@@ -67,6 +76,11 @@ const projectOf = ({ summary }: ConversationEntry): string | undefined =>
   workspaceNameFromMetadata(summary.workspaces?.[0], {
     collapseAntigravityPlayground: true,
   });
+
+const pathOf = ({ summary }: ConversationEntry) => {
+  const uri = summary.workspaces?.[0]?.workspaceFolderAbsoluteUri;
+  return uri && pathFromUri(uri);
+};
 
 /** A chat with Antigravity. The search knows no more than its title. */
 export const chatEntry = (
@@ -91,7 +105,13 @@ export function sessionEntry(
 ): SidebarEntry {
   const { nativeSessionId: id, title, updatedAt } = session;
   const status = session.activity === "running" ? "running" : "idle";
-  const known = { project: session.project?.name, updatedAt, status } as const;
+  const known = {
+    project: session.project?.name,
+    localPath:
+      session.environmentId === "local" ? session.project?.path : undefined,
+    updatedAt,
+    status,
+  } as const;
   if (isSameAgent(session, LOCAL_ANTIGRAVITY))
     return chatEntry(id, title, known);
   return {
@@ -118,6 +138,7 @@ export const threadEntry = (
   agents: activeAgents(thread.participants).map(({ name }) => name),
   // It stays where the chat was, whatever the folder is called.
   project: (chat && projectOf(chat)) ?? thread.project?.name,
+  localPath: (chat && pathOf(chat)) ?? localThreadPath(thread),
   updatedAt: thread.updatedAt,
   status: thread.status,
   dimmed: !!thread.damaged,
@@ -150,6 +171,7 @@ export function toSidebarEntries({
     const isRunning = summary.status === "CASCADE_RUN_STATUS_RUNNING";
     return chatEntry(id, summary.summary || UNTITLED, {
       project: projectOf(conversation),
+      localPath: pathOf(conversation),
       updatedAt: summary.lastModifiedTime,
       steps: summary.stepCount,
       status: isRunning ? "running" : "idle",
@@ -217,26 +239,38 @@ const byUrgency = (a: SidebarEntry, b: SidebarEntry) =>
   URGENCY[a.status] - URGENCY[b.status] || timeOf(b) - timeOf(a);
 
 /** Groups by project. Whatever needs attention comes first. */
-export function groupByProject(entries: SidebarEntry[]): ProjectGroup[] {
-  const groups = new Map<string | undefined, SidebarEntry[]>();
+export function groupByProject(
+  entries: SidebarEntry[],
+  projects: FolderProject[] = [],
+): ProjectGroup[] {
+  // A saved folder owns only its exact matches. Everything else still groups
+  // by project name across machines, even after a folder is removed.
+  const saved = new Map(projects.map((one) => [folderKey(one.path), one]));
+  const groups = new Map<FolderProject | string | undefined, ProjectGroup>();
+  for (const folder of projects) {
+    groups.set(folder, { folder, project: folder.name, entries: [] });
+  }
   for (const entry of entries) {
-    groups.set(entry.project, [...(groups.get(entry.project) ?? []), entry]);
+    const folder = entry.localPath
+      ? saved.get(folderKey(entry.localPath))
+      : undefined;
+    const key = folder ?? entry.project;
+    const group = groups.get(key) ?? { project: entry.project, entries: [] };
+    group.entries.push(entry);
+    groups.set(key, group);
   }
 
-  const rank = ({ project, entries }: ProjectGroup) => [
+  const rank = ({ project, entries, folder }: ProjectGroup) => [
     project === undefined ? 1 : 0,
-    entries.every(({ dimmed }) => dimmed) ? 1 : 0,
-    URGENCY[entries[0].status],
-    -Math.max(...entries.map(timeOf)),
+    !folder && entries.every(({ dimmed }) => dimmed) ? 1 : 0,
+    URGENCY[entries[0]?.status ?? "idle"],
+    folder ? 0 : 1,
+    -Math.max(0, ...entries.map(timeOf)),
   ];
-  return [...groups]
-    .map(([project, entries]) => ({
-      project,
-      entries: entries.sort(byUrgency),
-    }))
-    .sort((a, b) => {
-      const other = rank(b);
-      const differences = rank(a).map((value, i) => value - other[i]);
-      return differences.find((difference) => difference !== 0) ?? 0;
-    });
+  for (const group of groups.values()) group.entries.sort(byUrgency);
+  return [...groups.values()].sort((a, b) => {
+    const other = rank(b);
+    const differences = rank(a).map((value, i) => value - other[i]);
+    return differences.find((difference) => difference !== 0) ?? 0;
+  });
 }

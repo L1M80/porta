@@ -17,12 +17,14 @@ interface Props {
   openQuestion?: { from: string; to: string };
   /** An agent works, or is about to. */
   isWorking: boolean;
-  /** Agents have said how much they want to speak about the newest message. */
-  hasNumbers: boolean;
+  /** The bids for the newest message are all below the minimum. */
+  belowMinimum: boolean;
   /** The agents that read the newest messages, when nobody else works. */
   listeners: string[];
   /** Agents that Porta cannot tell to ask before they change something. */
   withoutLevels: string[];
+  /** Agents that review their own actions in this discussion. */
+  autoReviewers: string[];
   /** Antigravity is there. It does not report its tokens. */
   hasAntigravity: boolean;
 }
@@ -33,9 +35,10 @@ export function DiscussionBar({
   discussion,
   openQuestion,
   isWorking,
-  hasNumbers,
+  belowMinimum,
   listeners,
   withoutLevels,
+  autoReviewers,
   hasAntigravity,
 }: Props) {
   const [choosing, setChoosing] = useState(false);
@@ -67,6 +70,7 @@ export function DiscussionBar({
           action={isRunning ? "Save" : "Start"}
           busy={busy}
           withoutLevels={withoutLevels}
+          autoReviewers={autoReviewers}
           hasAntigravity={hasAntigravity}
           onSubmit={(settings) =>
             void act({ action: isRunning ? "change" : "start", ...settings })
@@ -84,7 +88,7 @@ export function DiscussionBar({
                 <span className="hint">{progressOf(discussion)}</span>
               </>
             ) : (
-              restOf(discussion, hasNumbers)
+              restOf(discussion, belowMinimum)
             )}
           </span>
           <IconButton
@@ -129,12 +133,12 @@ function workOf({ open }: Discussion, listeners: string[]): string {
 }
 
 /** Why nobody works. Only the human changes that. */
-function restOf(discussion: Discussion, hasNumbers: boolean): string {
+function restOf(discussion: Discussion, belowMinimum: boolean): string {
   if (!discussion.open) return "No agent has a question to answer.";
   const limit = usedUp(discussion);
   const { minConfidence = MIN_CONFIDENCE } = discussion;
   if (!limit)
-    return hasNumbers
+    return belowMinimum
       ? `Nobody speaks, because all numbers are below ${minConfidence}.`
       : "No agent has anything to add.";
   return limit === "turns"

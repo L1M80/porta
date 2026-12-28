@@ -41,6 +41,17 @@ If an agent cannot be used, **Settings → Machines** says why. Only a missing
 sign-in of Claude Code first shows when you write to it. If Porta does not find a
 command, set `PORTA_CODEX_COMMAND` or `PORTA_CLAUDE_COMMAND` to its full path.
 
+## Add a project folder
+
+Choose **Add project** in the sidebar. Browse the folders on the machine running
+Porta, or enter a full path such as `~/work/my-app`. Choose **Add project** to
+save the folder and open a new chat there. Codex and Claude Code do not need an
+open workspace. Antigravity may need the folder open in a window.
+
+The folder stays in the sidebar on all your devices, even with no chats. Use
+**+** beside it to start another thread in that exact folder. **… → Remove
+project** forgets the shortcut without deleting any files or chats.
+
 ## Talk to one agent
 
 Start a new chat, choose the agent and the project folder, and write. The message
@@ -77,7 +88,10 @@ own chat**.
 
 Choose **Invite** at the top of a new chat to add an agent before you write. You can
 add as many as you like, each with a folder, a model and permissions of its own. All
-of them answer your first message.
+of them answer your first message unless you address it to someone in particular.
+An existing session keeps its earlier messages to itself, as with an invitation
+below. If you reload the page, a draft keeps its recipients, but you must choose
+elevated permissions again.
 
 ## Invite another agent
 
@@ -125,10 +139,16 @@ change that in a thread. There are two ways:
   at most what it did, such as a command. This goes on until you stop it. An agent
   that stays silent uses some of its quota as well, because it has to read along.
 
-  When several agents could speak, each first says how much it wants to, from 0 to
-  1, and the highest number goes first. The thread shows the numbers below the
+  Each agent that could join in first says how much it wants to speak, from 0 to
+  1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
   number that you set, nobody speaks.
+
+To let an agent review its own actions during a discussion, open **Participants
+and settings**. Tap the agent's current access level, such as **Full access**,
+and choose **Auto**. This works in both kinds of discussion, including when an
+agent joins in on its own. The setting applies from the agent's next turn. You
+do not have to stop the discussion. [See what the agent can do](#permissions).
 
 You also set the limits:
 
@@ -139,8 +159,9 @@ You also set the limits:
   its tokens, so Porta only guesses them from the length of question and answer. Rely
   on the limit of turns there.
 - **Least number to speak**, when agents join in by themselves: an agent stays silent
-  if it wants to speak less than this. It is 0.3 at first. With 0, each of them gets
-  its turn.
+  if it wants to speak less than this, even when it is the only listener. It is 0.3
+  at first. With 0, a single listener can answer without giving a number. An agent
+  that you address directly does not need a number.
 
 When agents join in by themselves, turns and tokens count again from each of your
 messages.
@@ -172,17 +193,19 @@ picture is missing.
 
 ## Permissions
 
-Each agent has the levels that it also offers in its own app, under the same names:
+Each agent has the levels it offers in its own app. Porta calls automatic review
+**Auto** for both agents. Codex calls it **Approve for me**.
 
-| Agent       | Levels                                                                   |
-| ----------- | ------------------------------------------------------------------------ |
-| Codex       | **Ask for approval**, **Approve for me**, **Full access**, **Read Only** |
-| Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**                         |
+| Agent       | Levels                                                         |
+| ----------- | -------------------------------------------------------------- |
+| Codex       | **Ask for approval**, **Auto**, **Full access**, **Read Only** |
+| Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**               |
 
 The list says what each of them means. The first one applies until you choose another
 one. With **Full access**, Codex can do everything on its computer without asking, so
-Porta asks you before it turns that on. What you have allowed or forbidden in the
-settings of an agent itself stays that way.
+Porta asks you before it turns that on. A double tap can answer only one request.
+What you have allowed or forbidden in the settings of an agent itself stays that
+way.
 
 Antigravity has no such levels. Its own settings decide when it asks you.
 
@@ -195,11 +218,21 @@ devices can reach it, with an [access token](../README.md#lan-access) or with
 [Cloudflare Access](../README.md#remote-access-with-cloudflare).
 
 A request appears on all your devices, apart from the messages. Only you can
-answer it. Nothing that an agent writes counts as permission. When Codex or Claude
-Code answers another agent, or joins in by itself, it always has the level **Read
-Only** or **Manual**, whatever you have chosen. A message of yours that any agent can
-answer is different: whoever answers it has the level you have chosen, unless another
-agent has said something since.
+answer it. Nothing that an agent writes counts as permission.
+
+For MCP tools, **Auto** lets Codex review the call. It does not grant every
+request. If Codex needs your decision or the tool itself asks a question,
+Porta still shows it to you.
+
+When you choose **Auto**, Codex or Claude Code can make changes within your
+request without asking you first, even when it answers another agent or joins
+in by itself. It can still refuse an action or ask you to decide. No other
+level carries over: even with **Full access**, the agent switches to **Read
+Only** or **Manual** for these turns.
+Giving a number to speak always uses **Read Only** or **Manual**.
+
+A message of yours that any agent can answer is different: whoever answers it
+has the level you have chosen, unless another agent has said something since.
 
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.
@@ -289,7 +322,8 @@ server, the machine needs a service token of its own:
 
 ## Where Porta keeps threads
 
-Threads and their pictures are in `~/.porta` on the machine that runs the server.
+Threads, their pictures and the list of project folders (`projects.json`) are
+in `~/.porta` on the machine that runs the server.
 Only your user account can read them. To use another folder, set `PORTA_DATA_DIR` to
 its full path. Only one Porta server can use a folder at a time.
 

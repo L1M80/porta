@@ -5,9 +5,9 @@
  * has to be asked by another one, and the discussion ends at the limit the
  * human set. In an open discussion, each agent is also offered a turn when it
  * has not read the newest message. It joins in or passes, and so the discussion
- * rests as soon as everybody has read that. When several have not read it, all
- * of them first say how much they want to speak, and the highest number goes
- * first. There, the limit counts from the human's last message, and an agent
+ * rests as soon as everybody has read that. With competition or a minimum,
+ * listeners first say how much they want to speak. The highest qualifying
+ * number goes first. The limit counts from the human's last message. An agent
  * that fails does not stop the others.
  *
  * The functions here work out what comes next. Starting and stopping runs is up
@@ -26,7 +26,7 @@ import type {
   TokenUsage,
 } from "../contract/index.js";
 import { conflict, invalid } from "./errors.js";
-import { highestBid, listeners } from "./listeners.js";
+import { highestBid, listeners, MIN_CONFIDENCE } from "./listeners.js";
 import { HUMAN_ID, isUnfinished, type ThreadState } from "./thread-state.js";
 
 const MAX_TURNS = 50;
@@ -163,8 +163,9 @@ const hasAnswered = (
   ) && !state.unreadBy(participantId).some(({ id }) => id === messageId);
 
 export interface NextTurn {
-  /** When there are several, each only says how much it wants to speak. */
   turns: Discussion["waiting"];
+  /** Ask for a number rather than an answer. */
+  bid?: boolean;
   /** Nobody asked the agent. */
   optional?: boolean;
   /** The discussion once this turn has begun. */
@@ -175,6 +176,9 @@ export interface NextTurn {
 export function nextTurn(state: ThreadState): NextTurn | undefined {
   const { discussion } = state;
   if (discussion?.status !== "active") return undefined;
+  // A number is not a turn. The limit may have changed since we asked
+  // for it, including while the discussion was paused.
+  if (discussion.turnsUsed >= discussion.maxTurns) return undefined;
   const [asked, ...waiting] = discussion.waiting;
   if (!discussion.open) {
     const turnsUsed = discussion.turnsUsed + 1;
@@ -195,7 +199,12 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   if (limitReached(discussion) && !speaker) return undefined;
   if (asked) return { turns: [asked], discussion: { ...discussion, waiting } };
   const turns = speaker ? [speaker] : listeners(agents, messages, runs);
-  return turns.length > 0 ? { turns, optional: true, discussion } : undefined;
+  if (turns.length === 0) return undefined;
+  // Only an explicit zero lets a lone listener skip the minimum. A winner
+  // has already given its number and a direct question needs no bid.
+  const minimum = discussion.minConfidence ?? MIN_CONFIDENCE;
+  const bid = !speaker && (turns.length > 1 || minimum > 0);
+  return { turns, bid, optional: true, discussion };
 }
 
 /**

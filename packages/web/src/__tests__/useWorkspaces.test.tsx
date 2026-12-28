@@ -34,6 +34,28 @@ const open = async (project = "porta") => {
 beforeEach(() => void vi.resetAllMocks());
 
 describe("useWorkspaces", () => {
+  it("finds new workspaces even if conversations never change", async () => {
+    vi.useFakeTimers();
+    try {
+      getWorkspaces.mockResolvedValue(opened("porta"));
+      const result = await open("new");
+      expect(result.current.currentWorkspaceUri).toBeUndefined();
+      getWorkspaces.mockResolvedValue(opened("porta", "new"));
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(result.current.currentWorkspaceUri).toBe("file:///work/new");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks again when the phone comes back without waiting for the next poll", async () => {
+    getWorkspaces.mockResolvedValue(opened());
+    const result = await open("next");
+    getWorkspaces.mockResolvedValue(opened("next"));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(result.current.currentWorkspaceUri).toBe("file:///work/next");
+  });
+
   it("puts a project without conversations first, then what was used last", async () => {
     getWorkspaces.mockResolvedValue(opened("website", "new"));
     const { current } = await open();

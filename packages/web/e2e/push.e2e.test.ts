@@ -92,6 +92,27 @@ describe("notifications on a phone", () => {
     await expect.poll(status).toBe("Off");
   });
 
+  it("retire a previous subscription when the same browser opens as a desktop", async () => {
+    await page.navigate(harness.url("/porta/settings"));
+    await page.waitFor(
+      `document.querySelector('${SWITCH}')?.disabled === false`,
+    );
+    await page.click(SWITCH);
+    await expect.poll(status).toBe("On");
+    expect(harness.api.subscribers).toHaveLength(1);
+    const desktop = await harness.newPage();
+    try {
+      await desktop.prepare(PUSH_SERVICE);
+      await desktop.navigate(harness.url("/porta/settings"));
+      await expect.poll(() => harness.api.subscribers).toEqual([]);
+      expect(
+        await desktop.evaluate('localStorage.getItem("test:subscribed-for")'),
+      ).toBeNull();
+    } finally {
+      await desktop.close();
+    }
+  });
+
   it("show what the server sends, and lead to its page", async () => {
     harness.api.createConversation("conv-1", {
       summary: "Tests",

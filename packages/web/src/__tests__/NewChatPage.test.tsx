@@ -373,11 +373,13 @@ describe("NewChatPage", () => {
     await failure();
     const [{ request }] = newChatOutbox.list(NEW_CHAT);
     delete request.others;
+    request.model = "legacy-antigravity-model";
     unmount();
     render(<Page />);
     expect(screen.getByText("To codex")).toBeVisible();
     await click("Send again");
     expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.lastCall![0].agents[0]).not.toHaveProperty("model");
   });
 
   /** A copy of the project has the same name. */

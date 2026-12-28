@@ -216,6 +216,15 @@ export class MockApiServer {
         return;
       }
 
+      if (method === "POST" && pathname === "/api/push/unsubscribe") {
+        const { endpoint } = await readJson<{ endpoint: string }>(req);
+        this.subscribers = this.subscribers.filter(
+          (one) => one.endpoint !== endpoint,
+        );
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/push/subscribe") {
         this.subscribers.push(await readJson<SubscribeRequest>(req));
         sendJson(res, 200, { ok: true });

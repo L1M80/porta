@@ -95,6 +95,16 @@ const claude = new ScriptedAdapter({
   name: "Claude Code",
   script: claudeScript,
 });
+codex.capabilities.accessLevels.push({
+  level: "auto",
+  name: "Approve for me",
+  description: "Review actions automatically",
+});
+claude.capabilities.accessLevels.push({
+  level: "auto",
+  name: "Auto",
+  description: "Review actions automatically",
+});
 codex.addSession({ ...project, id: "s-1", title: "Fix the reconnect test" });
 claude.addSession({ ...project, id: "s-1", title: "Explain the discovery" });
 

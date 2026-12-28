@@ -202,6 +202,21 @@ describe("agents that answer when somebody speaks to them", () => {
 });
 
 describe("agents that join in by themselves", () => {
+  it("checks the minimum even for the only possible listener", async () => {
+    says(codex, "First.");
+    says(claude, "Second.");
+    start({ open: true, maxTurns: 4, minConfidence: 1 });
+    await thread.ask("@codex start.");
+    await rest();
+    expect(turns).toEqual(["codex"]);
+    expect(thread.runs.at(-1)?.bid).toEqual({ confidence: 0.2 });
+    expect(discussion().turnsUsed).toBe(0);
+    change({ open: true, maxTurns: 4, minConfidence: 0.2 });
+    await rest();
+    expect(turns).toEqual(["codex", "claude"]);
+    expect(discussion().turnsUsed).toBe(1);
+  });
+
   it("speak at once when the least number is lower, without a new number", async () => {
     says(codex, "A cache is missing.");
     start({ open: true, maxTurns: 9, minConfidence: 0.5 });
@@ -214,20 +229,21 @@ describe("agents that join in by themselves", () => {
     expect(discussion()).toMatchObject({ minConfidence: 0.1 });
     await rest();
     expect(thread.transcript.at(-1)).toBe("Codex: A cache is missing.");
-    expect(turns).toEqual(["codex", "claude"]);
+    expect(turns).toEqual(["codex"]);
+    expect(claude.started).toHaveLength(2);
     expect(codex.started).toHaveLength(asked + 1);
   });
 
   it("go on when they get more turns", async () => {
     says(codex, "One.", "Three.");
     says(claude, "Two.", "Four.");
-    start({ open: true, maxTurns: 1 });
+    start({ open: true, minConfidence: 0.2, maxTurns: 1 });
     await thread.ask("@codex begin.");
     await rest();
     expect(thread.transcript.at(-1)).toBe("Claude Code: Two.");
     expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
 
-    change({ open: true, maxTurns: 2 });
+    change({ open: true, minConfidence: 0.2, maxTurns: 2 });
     await rest();
     expect(thread.transcript.at(-1)).toBe("Codex: Three.");
     expect(discussion()).toMatchObject({ status: "active", turnsUsed: 2 });
@@ -236,10 +252,10 @@ describe("agents that join in by themselves", () => {
   it("wait for the human when the new limit is reached already", async () => {
     says(codex, "One.");
     says(claude, "Two.");
-    start({ open: true, maxTurns: 9 });
+    start({ open: true, minConfidence: 0.2, maxTurns: 9 });
     await thread.ask("@codex begin.");
     await rest();
-    change({ open: true, maxTurns: 1 });
+    change({ open: true, minConfidence: 0.2, maxTurns: 1 });
     expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
   });
 
@@ -251,7 +267,7 @@ describe("agents that join in by themselves", () => {
     expect(turns).toEqual(["codex"]);
 
     says(claude, "It will grow forever.");
-    change({ open: true, maxTurns: 9 });
+    change({ open: true, minConfidence: 0.2, maxTurns: 9 });
     await rest();
     expect(thread.transcript.at(-1)).toBe("Claude Code: It will grow forever.");
   });
