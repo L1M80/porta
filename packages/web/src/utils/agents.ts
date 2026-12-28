@@ -92,6 +92,15 @@ export function usualAgent(environments: EnvironmentInfo[]): AgentRef {
   );
 }
 
+/** A new folder need not be open in an Antigravity window. */
+export function localFolderAgent(environments: EnvironmentInfo[]): AgentRef {
+  const local = environments.filter(({ id }) => id === "local");
+  return (
+    otherAgents(local).find((ref) => !whyUnavailable(local, ref)) ??
+    usualAgent(local)
+  );
+}
+
 /** Whether one of them could answer right now. */
 export const canAskOthers = (environments: EnvironmentInfo[]): boolean =>
   otherAgents(environments).some((ref) => !whyUnavailable(environments, ref));

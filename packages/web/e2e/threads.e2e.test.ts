@@ -1,5 +1,8 @@
 /** Shared threads: two clients, a real server and two scripted agents. */
 
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CreateThreadResponse, ThreadSnapshot } from "../src/contract";
 import { threadUrl } from "../src/utils/threadUrl";
@@ -363,6 +366,61 @@ describe("a shared thread", () => {
       { access: "ask", automatic: true, bid: { confidence: 0.9 } },
       { access: "auto", automatic: true },
     ]);
+  });
+
+  it("adds a folder from a phone, then starts a thread there from another client", async () => {
+    const root = await mkdtemp(join(tmpdir(), "porta-project-"));
+    const path = join(root, "my notes");
+    try {
+      await mkdir(path);
+      await phone.becomePhone();
+      await phone.navigate(harness.url("/porta"));
+      await phone.tap('[aria-label="Open menu"]');
+      await phone.clickText(".sidebar-actions button", "Add project");
+      await phone.fill('[aria-label="Project folder"]', root);
+      await phone.clickText("dialog button", "Open");
+      await phone.clickText(".folder-browser button", "my notes");
+      await phone.waitForText("No visible subfolders");
+      await phone.tap(".modal-btn-primary:enabled");
+      await phone.waitForPath("/my%20notes");
+      const search = await phone.evaluate<string>("location.search");
+      expect(search).toMatch(/^\?folder=/);
+
+      await desktop.navigate(harness.url("/porta"));
+      await desktop.waitFor(
+        `document.querySelector(".workspace-group-path")?.textContent === ${JSON.stringify(path)}`,
+      );
+      await desktop.click(".project-actions .sidebar-icon-btn");
+      await desktop.waitForPath("/my%20notes");
+      expect(await desktop.evaluate("location.search")).toBe(search);
+      await desktop.navigate(harness.url("/my%20notes" + search));
+      await desktop.clickText(".main-header button", "Invite");
+      await desktop.select("Agent", "Claude Code", "dialog");
+      await desktop.clickText("dialog button", "Invite");
+      await desktop.waitForText("Claude Code");
+      await send(desktop, "Review my notes.");
+      await desktop.waitFor(`location.pathname.startsWith("/my%20notes/th_")`);
+      const id = (await desktop.path()).split("/").at(-1);
+      const response = await fetch(
+        `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
+      );
+      const { thread } = (await response.json()) as ThreadSnapshot;
+      expect(thread.project).toEqual({ name: "my notes", path });
+      expect(
+        thread.participants.flatMap(({ agent }) => agent?.cwd ?? []),
+      ).toEqual([path, path]);
+      await desktop.waitFor(
+        `!!document.querySelector(".workspace-group:has(.project-actions) .sidebar-item.active")`,
+      );
+      await desktop.click(".project-actions .sidebar-item-menu-btn");
+      await desktop.clickText(".context-menu button", "Remove project");
+      await desktop.clickText("dialog button", "Remove project");
+      await desktop.waitFor(
+        `!document.querySelector(".project-actions") && !!document.querySelector(".sidebar-item.active")`,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("does not approve two requests by double tapping the same spot", async () => {

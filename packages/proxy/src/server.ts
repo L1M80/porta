@@ -32,6 +32,8 @@ import { environmentRoutes } from "./routes/environments.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { guardAccess, guardChanges, guardHost } from "./routes/guard.js";
 import { registerModelRoutes } from "./routes/models.js";
+import { ProjectStore } from "./projects.js";
+import { projectRoutes } from "./routes/projects.js";
 import { pushRoutes } from "./routes/push.js";
 import { registerRpcPassthroughRoutes } from "./routes/rpcPassthrough.js";
 import { registerSearchRoutes } from "./routes/search.js";
@@ -156,7 +158,9 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
     registerRpcPassthroughRoutes(app);
   }
   registerFileRoutes(app);
-  app.route("/api/threads", threadRoutes(hub));
+  const projects = new ProjectStore(dataFolder);
+  app.route("/api/projects", projectRoutes(hub, projects));
+  app.route("/api/threads", threadRoutes(hub, projects));
   app.route("/api/sessions", sessionRoutes(agents, hub));
   app.route("/api/environments", environmentRoutes(agents, environments, hub));
   app.route("/api/push", pushRoutes(notifier, hub, resumeChats));

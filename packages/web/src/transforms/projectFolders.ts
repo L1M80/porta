@@ -1,6 +1,11 @@
 /** Finds folders where a new session can start. */
 
-import type { NativeSession, ProjectRef, Thread } from "../contract";
+import type {
+  FolderProject,
+  NativeSession,
+  ProjectRef,
+  Thread,
+} from "../contract";
 import { lastPathSegment } from "../utils/workspaceNames";
 
 export interface ProjectFolder {
@@ -12,6 +17,7 @@ export interface ProjectFolder {
 }
 
 interface Sources {
+  projects?: FolderProject[];
   sessions: NativeSession[];
   threads: Thread[];
   /** Folders open in Antigravity on the server's own machine. */
@@ -31,16 +37,32 @@ export function pathFromUri(uri: string): string {
 }
 
 /** Windows does not tell C:\Work from c:/work. */
-const folderKey = (path: string): string =>
-  /^[a-z]:/i.test(path) ? path.replace(/\\/g, "/").toLowerCase() : path;
+export const folderKey = (path: string): string => {
+  const normalized = /^[a-z]:/i.test(path)
+    ? path.replace(/\\/g, "/").toLowerCase()
+    : path;
+  return normalized.replace(/(?<=[^/:])\/+$/, "");
+};
 
 export const isSameFolder = (one: string, other: string): boolean =>
   folderKey(one) === folderKey(other);
 
+export function projectAt(projects?: FolderProject[], path?: string) {
+  return path
+    ? projects?.find((one) => isSameFolder(one.path, path))
+    : undefined;
+}
+
+/** The project path belongs to the first agent, not to every participant. */
+export function localThreadPath(thread: Thread) {
+  const first = thread.participants.find(({ agent }) => agent)?.agent;
+  return first?.environmentId === "local" ? thread.project?.path : undefined;
+}
+
 /** Known project folders on one machine, the last used one first. */
 export function foldersOn(
   environmentId: string,
-  { sessions, threads, workspaces }: Sources,
+  { sessions, threads, workspaces, projects = [] }: Sources,
 ): ProjectFolder[] {
   const used: { project?: ProjectRef; updatedAt: string }[] = [
     ...sessions.filter((session) => session.environmentId === environmentId),
@@ -62,15 +84,41 @@ export function foldersOn(
   for (const { project } of used) if (project) add(project.name, project.path);
   if (environmentId === "local") {
     for (const { name, uri } of workspaces) add(name, pathFromUri(uri));
+    for (const { name, path } of projects) add(name, path);
   }
   return [...folders.values()];
 }
 
 /** The folders that Antigravity can begin a chat in. */
-export const foldersInAntigravity = (
+export function foldersInAntigravity(
   workspaces: Sources["workspaces"],
-): ProjectFolder[] =>
-  workspaces.map(({ uri, name }) => ({ name, path: pathFromUri(uri), uri }));
+  projects: FolderProject[] = [],
+): ProjectFolder[] {
+  const open = workspaces.map(({ uri, name }) => ({
+    name,
+    path: pathFromUri(uri),
+    uri,
+  }));
+  // Prefer the workspace's exact URI. Antigravity can compare it as text.
+  const known = new Set(open.map(({ path }) => folderKey(path)));
+  return [
+    ...open,
+    ...projects.filter(({ path }) => !known.has(folderKey(path))),
+  ];
+}
+
+/** An address can distinguish two folders even when they have the same name. */
+export function newChatPath(
+  name: string,
+  id?: string,
+  settings = false,
+): string {
+  return (
+    `/${encodeURIComponent(name)}` +
+    (settings ? "/settings" : "") +
+    (id ? `?folder=${encodeURIComponent(id)}` : "")
+  );
+}
 
 /**
  * The folder of a project. Copies of it, such as worktrees, have its name too,

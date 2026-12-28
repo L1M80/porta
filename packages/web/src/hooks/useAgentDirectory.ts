@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { agentsApi, threadsApi } from "../api/threads";
 import type {
   EnvironmentInfo,
+  FolderProject,
   NativeSession,
   ThreadSummary,
 } from "../contract";
@@ -12,9 +13,12 @@ import { usePolling } from "./usePolling";
 /** The threads, and every agent and session that can join one. */
 export interface AgentDirectory {
   threads: ThreadSummary[];
+  /** Absent on servers that cannot keep a list of folders. */
+  projects?: FolderProject[];
+  refreshing?: boolean;
   environments: EnvironmentInfo[];
   sessions: NativeSession[];
-  /** Why there are no threads, if something is wrong with them. */
+  /** Why the threads or folder projects could not be listed. */
   problem?: string;
   /** What `sessions` leaves out, in sentences. */
   missing: string[];
@@ -45,9 +49,15 @@ export function useAgentDirectory(
     () => ({
       // `usePolling` asks once even if it is not enabled.
       threads: (enabled && threads.data?.threads) || [],
+      projects: enabled ? threads.data?.projects : undefined,
+      refreshing: threads.loading,
       environments: (enabled && environments.data?.environments) || [],
       sessions: (hasSessions && sessions.data?.sessions) || [],
-      problem: (enabled && !threads.data && threads.error) || undefined,
+      problem: enabled
+        ? threads.data
+          ? threads.data.projectProblem
+          : (threads.error ?? undefined)
+        : undefined,
       missing:
         hasSessions && sessions.data
           ? notSearched(
@@ -66,6 +76,7 @@ export function useAgentDirectory(
       hasSessions,
       threads.data,
       threads.error,
+      threads.loading,
       environments.data,
       sessions.data,
       workspaces,
