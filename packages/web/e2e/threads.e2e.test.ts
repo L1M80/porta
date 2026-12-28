@@ -131,6 +131,8 @@ describe("a shared thread", () => {
       ".discussion-bar label",
       "also join in by themselves",
     );
+    // With no minimum, a single listener can answer without a separate bid.
+    await phone.fill('[aria-label="Least number to speak"]', "0");
     await phone.clickText(".discussion-bar button", "Start");
     await desktop.waitForText("No agent has anything to add.");
     await expectTranscript(transcript);
@@ -167,7 +169,10 @@ describe("a shared thread", () => {
     await expectTranscript(transcript);
     for (const page of [desktop, phone]) {
       await page.waitForText("Claude Code 0.9 · Codex 0.2");
-      await page.waitForText("No agent has anything to add.");
+      // Codex is the only listener now. Its 0.2 still cannot start a turn.
+      await page.waitForText(
+        "Nobody speaks, because all numbers are below 0.5.",
+      );
     }
     await phone.clickText(".discussion-bar button", "Turn off");
     await desktop.waitForText("The discussion ended after 1 turn.");
@@ -260,6 +265,23 @@ describe("a shared thread", () => {
     expect(await shiftWhileOlderLoad(phone)).toBeLessThan(2);
   });
 
+  it("keeps an unsent message addressed to the same agent on reload", async () => {
+    await phone.navigate(harness.url("/porta"));
+    await phone.waitFor(
+      `!!document.querySelector('.new-chat-choices [aria-label="Agent"]')`,
+    );
+    await phone.select("Agent", "Claude Code", ".new-chat-choices");
+    await phone.fill(".chat-input", "Review this");
+    await phone.navigate(harness.url("/porta"));
+    await phone.waitFor(
+      `document.querySelector('.chat-input')?.value === "Review this"`,
+    );
+    await phone.waitFor(
+      `document.querySelector('[aria-label="Agent"]')?.textContent.includes("Claude Code")`,
+    );
+    await phone.fill(".chat-input", "");
+  });
+
   it("begins with several agents, each with its own model and access", async () => {
     await phone.navigate(harness.url("/porta"));
     await phone.clickText(".main-header button", "Invite");
@@ -287,5 +309,31 @@ describe("a shared thread", () => {
         cwd: "/work/porta",
       }),
     ]);
+  });
+
+  it("does not approve two requests by double tapping the same spot", async () => {
+    const agent = {
+      environmentId: "local",
+      adapterId: "codex",
+      cwd: "/work/porta",
+    };
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: [agent, agent],
+      message: { clientMessageId: "double-tap", text: "Run the tests" },
+    });
+    await phone.becomePhone();
+    await phone.navigate(harness.url(threadUrl(thread)));
+    const allow = ".command-action-btn.approve";
+    await phone.waitFor(`document.querySelectorAll("${allow}").length === 2`);
+    await phone.tap(`.turn:last-of-type ${allow}`, 170);
+    await phone.waitForText("All 12 tests pass.");
+    await phone.waitFor(`document.querySelectorAll("${allow}").length === 1`);
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const { approvals } = (await response.json()) as ThreadSnapshot;
+    expect(approvals.filter(({ status }) => status === "pending")).toHaveLength(
+      1,
+    );
   });
 });

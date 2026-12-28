@@ -96,7 +96,7 @@ export interface AgentInvite extends AgentRef {
   /** Project directory for a new session. */
   cwd?: string;
   model?: string;
-  /** Default "ask". */
+  /** The agent's usual level unless chosen explicitly. */
   access?: AccessLevel;
 }
 

@@ -25,7 +25,7 @@ const barWith = (discussion?: Discussion, isWorking = false, more?: More) => (
     threadId="th_1"
     discussion={discussion}
     isWorking={isWorking}
-    hasNumbers={false}
+    belowMinimum={false}
     listeners={[]}
     withoutLevels={[]}
     hasAntigravity={false}
@@ -116,7 +116,7 @@ describe("DiscussionBar", () => {
     [0.55, "0.55"],
   ])("says that no number is high enough: %s", (minConfidence, least) => {
     show({ ...active, open: true, minConfidence }, false, {
-      hasNumbers: true,
+      belowMinimum: true,
     });
     expect(bar()).toHaveTextContent(
       `Nobody speaks, because all numbers are below ${least}.`,

@@ -77,7 +77,10 @@ own chat**.
 
 Choose **Invite** at the top of a new chat to add an agent before you write. You can
 add as many as you like, each with a folder, a model and permissions of its own. All
-of them answer your first message.
+of them answer your first message unless you address it to someone in particular.
+An existing session keeps its earlier messages to itself, as with an invitation
+below. If you reload the page, a draft keeps its recipients, but you must choose
+elevated permissions again.
 
 ## Invite another agent
 
@@ -125,8 +128,8 @@ change that in a thread. There are two ways:
   at most what it did, such as a command. This goes on until you stop it. An agent
   that stays silent uses some of its quota as well, because it has to read along.
 
-  When several agents could speak, each first says how much it wants to, from 0 to
-  1, and the highest number goes first. The thread shows the numbers below the
+  Each agent that could join in first says how much it wants to speak, from 0 to
+  1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
   number that you set, nobody speaks.
 
@@ -139,8 +142,9 @@ You also set the limits:
   its tokens, so Porta only guesses them from the length of question and answer. Rely
   on the limit of turns there.
 - **Least number to speak**, when agents join in by themselves: an agent stays silent
-  if it wants to speak less than this. It is 0.3 at first. With 0, each of them gets
-  its turn.
+  if it wants to speak less than this, even when it is the only listener. It is 0.3
+  at first. With 0, a single listener can answer without giving a number. An agent
+  that you address directly does not need a number.
 
 When agents join in by themselves, turns and tokens count again from each of your
 messages.
@@ -181,8 +185,9 @@ Each agent has the levels that it also offers in its own app, under the same nam
 
 The list says what each of them means. The first one applies until you choose another
 one. With **Full access**, Codex can do everything on its computer without asking, so
-Porta asks you before it turns that on. What you have allowed or forbidden in the
-settings of an agent itself stays that way.
+Porta asks you before it turns that on. A double tap can answer only one request.
+What you have allowed or forbidden in the settings of an agent itself stays that
+way.
 
 Antigravity has no such levels. Its own settings decide when it asks you.
 

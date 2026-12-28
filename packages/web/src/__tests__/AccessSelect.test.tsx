@@ -28,6 +28,13 @@ describe("AccessSelect", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith("edit");
   });
 
+  it("does not take Full access as a default", () => {
+    const { capabilities } = codex;
+    const accessLevels = [...capabilities.accessLevels].reverse();
+    show({ ...codex, capabilities: { ...capabilities, accessLevels } });
+    expect(list("Access")).toHaveTextContent("Edit files");
+  });
+
   it("does not show a level that the agent does not have", () => {
     show(codex, "plan");
     expect(list("Access")).toHaveTextContent("Ask first");

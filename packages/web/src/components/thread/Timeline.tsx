@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
+import { LastAnswer } from "../../hooks/useApprovalResponse";
 import type {
   EnvironmentInfo,
   Message,
@@ -25,6 +26,7 @@ interface Props {
 export function Timeline({ state, environments, onReply, onShare }: Props) {
   const { thread, messages, runs, activity, drafts } = state;
   const { approvals: approvalsById } = state;
+  const lastAnswer = useRef(null);
   const working = liveRuns(runs);
   const shown = working.filter((run) => !isReadingAlong(state, run));
   const { id: threadId, participants } = thread;
@@ -38,7 +40,7 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
   );
 
   return (
-    <>
+    <LastAnswer.Provider value={lastAnswer}>
       <History
         thread={thread}
         messages={messages}
@@ -65,6 +67,6 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
           isOneOfMany={working.length > 1}
         />
       ))}
-    </>
+    </LastAnswer.Provider>
   );
 }

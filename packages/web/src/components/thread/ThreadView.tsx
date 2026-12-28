@@ -19,7 +19,7 @@ import { useThread } from "../../hooks/useThread";
 import { stateOfRun } from "../../transforms/agentState";
 import { newsOfThread } from "../../transforms/chatNews";
 import {
-  bidsOn,
+  allBelowMinimum,
   goesOn,
   isReadingAlong,
   openQuestion,
@@ -182,11 +182,6 @@ export function ThreadView({
     return found?.agent.capabilities.accessLevels.length === 0;
   });
   const question = working.length === 0 ? openQuestion(state) : undefined;
-  const numbers = bidsOn(
-    messages.at(-1)?.id ?? "",
-    Object.values(state.runs),
-    new Map(participants.map((person) => [person.id, person])),
-  );
 
   const stateOf = (agent: Participant) => {
     const run = working.find(({ participantId }) => participantId === agent.id);
@@ -298,7 +293,7 @@ export function ThreadView({
                   }
                 }
                 isWorking={isWorking}
-                hasNumbers={numbers !== ""}
+                belowMinimum={allBelowMinimum(state)}
                 listeners={
                   isReading
                     ? working.map(({ participantId }) => nameOf(participantId))

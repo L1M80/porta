@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Agents can answer each other when you allow it, up to a limit of turns and
   tokens. If you like, they also join in without being asked. You can change the
   limits, pause or stop them at any time. (#156)
-- When several agents could join in, each first says how much it wants to speak,
+- Agents that could join in first say how much they want to speak,
   from 0 to 1, and the highest number goes first. The thread shows the numbers
   below the message. You set how high a number has to be. What you write is for any
   of them then, unless you choose one. (#156)
@@ -67,6 +67,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A double tap cannot answer another agent's request. Permissions chosen for
+  a new chat do not carry over to the next one. (#156)
+- Drafts keep their recipients across reloads. An invited session keeps its
+  earlier messages to itself, and all agents can answer the first message. (#156)
+- The limit of turns still applies when you lower it. A single listener also
+  has to meet the minimum before joining in. (#156)
+- Porta reads the earlier permission lists from a server or a saved machine,
+  and retires old phone-style notification subscriptions on computers. (#156)
 - Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
   its conversations of every project.
 - On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of

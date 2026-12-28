@@ -1,5 +1,6 @@
 /** REST calls for shared threads, agents and machines. */
 
+import { accessOptions } from "../../../proxy/src/access-options.js";
 import type {
   AddEnvironmentRequest,
   AddEnvironmentResponse,
@@ -82,7 +83,13 @@ export const threadsApi = {
 };
 
 export const agentsApi = {
-  environments: () => request<EnvironmentsResponse>("/api/environments"),
+  environments: async () => {
+    const response = await request<EnvironmentsResponse>("/api/environments");
+    for (const { agents } of response.environments)
+      for (const { capabilities } of agents)
+        capabilities.accessLevels = accessOptions(capabilities.accessLevels);
+    return response;
+  },
   addEnvironment: (body: AddEnvironmentRequest) =>
     send<AddEnvironmentResponse>("POST", "/api/environments", body),
   removeEnvironment: (id: string) =>

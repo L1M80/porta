@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
+import { usualAccess } from "../access-options.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -558,10 +559,14 @@ export class ThreadHub {
     const existing = this.existingThread(request);
     if (existing) return existing;
 
+    // Opening an existing session imports its history. Starting a chat with
+    // several agents invites them instead, with no earlier messages.
+    const startingTogether = request.agents.length > 1 && !!request.message;
     const prepared = await Promise.all(
-      request.agents.map(async (invite) =>
-        this.prepareImages(await this.prepare(invite)),
-      ),
+      request.agents.map(async (invite) => {
+        const entry = await this.prepare(invite);
+        return startingTogether ? entry : this.prepareImages(entry);
+      }),
     );
     // The same request may have come in twice while the history was read.
     const meanwhile = this.existingThread(request);
@@ -580,13 +585,14 @@ export class ThreadHub {
       },
     ];
     for (const entry of prepared)
-      participants.push(newParticipant(entry, participants));
+      participants.push(newParticipant(entry, participants, startingTogether));
     const cwd = participants[1].agent?.cwd;
     const project =
       request.project ?? (cwd ? { name: basename(cwd), path: cwd } : undefined);
     const title =
       request.title?.trim() ||
-      readableTitle(first.history?.session.title ?? "") ||
+      (!startingTogether &&
+        readableTitle(first.history?.session.title ?? "")) ||
       firstLine(request.message?.text ?? "") ||
       "New thread";
 
@@ -607,7 +613,7 @@ export class ThreadHub {
           participant,
         })),
         ...prepared.flatMap(({ history }, index) =>
-          history
+          history && !startingTogether
             ? this.newMessages(thread, participants[index + 1], history.turns)
             : [],
         ),
@@ -667,11 +673,9 @@ export class ThreadHub {
     const participant = newParticipant(
       prepared,
       [...state.participants.values()],
+      true,
       former,
     );
-    // What the session contains so far stays there.
-    const joinedAfterTurn = prepared.history?.turns.at(-1)?.id;
-    if (joinedAfterTurn) participant.agent!.joinedAfterTurn = joinedAfterTurn;
     const messageIds = selectMessages(state, request.share);
     // What it never got to read before is up to the human once more, unless
     // they had asked it that.
@@ -1040,7 +1044,7 @@ export class ThreadHub {
     if (state.unfinishedRuns().length > 0) return;
     const next = nextTurn(state);
     if (!next) return;
-    const { turns, optional, discussion } = next;
+    const { turns, optional, bid, discussion } = next;
     this.commit(
       thread,
       ...(discussion !== state.discussion
@@ -1053,7 +1057,7 @@ export class ThreadHub {
           automatic: true,
           discussionId: discussion.id,
           ...(optional ? { optional } : {}),
-          ...(turns.length > 1 ? { bid: {} } : {}),
+          ...(bid ? { bid: {} } : {}),
         },
       })),
     );
@@ -2082,6 +2086,10 @@ export class ThreadHub {
     const { nativeSessionId, cwd } = invite;
     if (!nativeSessionId && !adapter.capabilities.newSessions)
       throw invalid(`${adapter.name} cannot start a new session from Porta.`);
+    invite = {
+      ...invite,
+      access: invite.access ?? usualAccess(adapter.capabilities.accessLevels),
+    };
     checkAccess(adapter, invite.access);
     try {
       if (!nativeSessionId) {
@@ -2228,9 +2236,11 @@ function formerOwner(
 function newParticipant(
   prepared: PreparedInvite,
   existing: Participant[],
+  joining: boolean,
   former?: Participant,
 ): Participant {
   const { invite, adapter, history } = prepared;
+  const joinedAfterTurn = joining && history?.turns.at(-1)?.id;
   const taken = new Set(existing.map((participant) => participant.handle));
   let number = 1;
   let handle = adapter.handle;
@@ -2260,6 +2270,7 @@ function newParticipant(
         : {}),
       ...(cwd ? { cwd } : {}),
       ...(invite.model ? { model: invite.model } : {}),
+      ...(joinedAfterTurn ? { joinedAfterTurn } : {}),
       access: invite.access ?? "ask",
     },
   };

@@ -68,10 +68,18 @@ function says(agent: ScriptedAdapter, ...answers: string[]): void {
   };
 }
 
-const open = (more: { maxTurns?: number; tokenBudget?: number } = {}) =>
+const open = (
+  more: {
+    maxTurns?: number;
+    tokenBudget?: number;
+    minConfidence?: number;
+  } = {},
+) =>
   hub.discuss(thread.id, {
     action: "start",
     open: true,
+    // Exercise turns and passing without a minimum score.
+    minConfidence: 0,
     maxTurns: 10,
     ...more,
   });
@@ -296,13 +304,13 @@ describe("an open discussion", () => {
       throw new Error("Out of credit");
     };
     says(agy, "I disagree.");
-    open();
+    open({ minConfidence: 0.3 });
     await ask("@codex begin.");
     // Claude is spared "I disagree." and "Two."
-    expect(turns).toEqual(["codex", "claude", "agy", "codex", "agy"]);
+    expect(turns).toEqual(["codex", "claude", "agy", "codex"]);
     expect(discussion().status).toBe("active");
     await ask("@codex go on.");
-    expect(turns.slice(5)).toEqual(["codex", "claude"]);
+    expect(turns.slice(4)).toEqual(["codex", "claude"]);
   });
 
   it("goes on without an agent that the human removes", async () => {
@@ -434,7 +442,7 @@ describe("a restart of Porta", () => {
         return "It will grow forever.";
       };
       says(codex, "Use a map.", "Good point.");
-      open();
+      open({ minConfidence: 0.3 });
       thread.post("@codex how do we cache this?");
       await thread.waitFor(() =>
         expect(thread.runs[3]?.nativeTurnId).toBeDefined(),

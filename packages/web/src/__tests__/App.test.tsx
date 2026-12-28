@@ -448,6 +448,71 @@ describe("App", () => {
       await vi.waitFor(() => expect(sendButton()).toBeEnabled());
     });
 
+    it.each([true, false])(
+      "offers the earlier server's access choices (%s)",
+      async (accessLevels) => {
+        const agent = {
+          ...codex,
+          capabilities: { ...codex.capabilities, accessLevels },
+        };
+        answers["GET /api/environments"] = [
+          200,
+          { environments: [{ ...environment(), agents: [agent] }] },
+        ];
+        open();
+        await agents();
+        expect(list("Access")).toHaveTextContent(
+          accessLevels ? "Ask first" : "As set in codex",
+        );
+        if (accessLevels) await choose("Access", "Edit files");
+        else expect(list("Access")).toBeDisabled();
+      },
+    );
+
+    it("reloads the draft with its agent and folder, not Full access", async () => {
+      open();
+      await agents();
+      await choose("Agent", "codex");
+      await choose("Workspace", "website/old/website");
+      await choose("Access", "Full access");
+      await click("Confirm");
+      await userEvent.type(input(), "Check this copy");
+      loadAnew("/website");
+      expect(await agents()).toHaveTextContent("codex");
+      expect(input()).toHaveValue("Check this copy");
+      expect(screen.getByText("/old/website")).toBeVisible();
+      expect(list("Access")).toHaveTextContent("Ask first");
+    });
+
+    it.each([true, false])(
+      "does not carry Full access back from Settings (started: %s)",
+      async (started) => {
+        offer(codex);
+        const finish = answerLater("POST /api/threads");
+        open();
+        await agents();
+        await choose("Access", "Full access");
+        await click("Confirm");
+        await send("Use it once");
+        expect(sent().agents[0].access).toBe("full");
+        await click("Settings");
+        if (started) await finish({ thread, created: true });
+        await click("Back to chat");
+        expect(input()).toHaveValue("");
+        expect(list("Access")).toHaveTextContent("Ask first");
+        if (!started) await finish({ thread, created: true });
+        await send("Another chat");
+        const bodies = vi
+          .mocked(fetch)
+          .mock.calls.filter(([, options]) => options?.method === "POST")
+          .map(([, options]) => JSON.parse(options!.body as string));
+        expect(bodies.map(({ agents }) => agents[0].access)).toEqual([
+          "full",
+          "ask",
+        ]);
+      },
+    );
+
     it("goes along to another project, and back", async () => {
       open();
       await agents();

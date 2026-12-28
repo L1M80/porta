@@ -67,11 +67,21 @@ export async function subscribe({
 export async function unsubscribe(
   subscription: PushSubscription,
 ): Promise<void> {
-  await subscription.unsubscribe();
-  // If this fails, the push service tells the server with the next notification.
-  await post("unsubscribe", { endpoint: subscription.endpoint }).catch(
-    () => {},
-  );
+  try {
+    await subscription.unsubscribe();
+  } finally {
+    // Try both sides even if the browser could not reach its push service.
+    // If the server is down the push service tells it on the next delivery.
+    await post("unsubscribe", { endpoint: subscription.endpoint }).catch(
+      () => {},
+    );
+  }
+}
+
+/** Computers used to subscribe too. Their pages now notify locally. */
+export async function stopPush(): Promise<void> {
+  const subscription = await findSubscription();
+  if (subscription) await unsubscribe(subscription);
 }
 
 let running: Promise<PushAccess | undefined> | undefined;

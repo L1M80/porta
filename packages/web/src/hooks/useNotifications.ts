@@ -3,8 +3,8 @@ import {
   findSubscription,
   getPushAccess,
   keepSubscribed,
+  stopPush,
   subscribe,
-  unsubscribe,
   type PushAccess,
 } from "../api/push";
 import type { ClientSettings } from "../types";
@@ -79,6 +79,7 @@ function usePageNotifications(
     const answer = isOn && (await requestBrowserNotificationPermission());
     if (answer) setPermission(answer);
     onUpdate({ browserNotificationsEnabled: answer === "granted" });
+    if (!isOn) await stopPush().catch(() => {});
     return isOn === (answer === "granted");
   };
 
@@ -131,10 +132,7 @@ function usePushNotifications(isUsed: boolean): NotificationSwitch {
       if (isOn) {
         const permission = await Notification.requestPermission();
         if (permission === "granted") await subscribe(access!);
-      } else {
-        const subscription = await findSubscription();
-        if (subscription) await unsubscribe(subscription);
-      }
+      } else await stopPush();
     });
     const newView = await readView();
     setView(newView);

@@ -73,14 +73,14 @@ export function InviteDialog({
     free.some((one) => sessionKey(one) === sessionKey(chosen));
   if (session && !isListed(session)) free.unshift(session);
   /** With one of these, an agent that has left is back under its old name. */
-  const fromHere = free.filter((one) =>
+  const alreadyChosen = (one: NativeSession) =>
     present.some(
       (other) =>
         isSameAgent(other, one) &&
         other.nativeSessionId === one.nativeSessionId,
-    ),
-  );
-  const others = free.filter((one) => !fromHere.includes(one));
+    );
+  const fromHere = history ? free.filter(alreadyChosen) : [];
+  const others = free.filter((one) => !alreadyChosen(one));
   const inProject = others.filter((one) => one.project?.name === project);
   const elsewhere = others.filter((one) => !inProject.includes(one));
 

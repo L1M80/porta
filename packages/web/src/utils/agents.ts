@@ -1,5 +1,6 @@
 /** Names and looks up an agent on a machine, or a session of it. */
 
+import { usualAccess } from "../../../proxy/src/access-options.js";
 import type {
   AccessLevel,
   AgentInfo,
@@ -47,10 +48,10 @@ export function accessFor(
   agent: AgentInfo | undefined,
   chosen?: AccessLevel,
 ): AccessLevel {
-  const levels = (agent?.capabilities.accessLevels ?? []).map(
-    ({ level }) => level,
-  );
-  return chosen && levels.includes(chosen) ? chosen : (levels[0] ?? "ask");
+  const levels = agent?.capabilities.accessLevels ?? [];
+  return chosen && levels.some(({ level }) => level === chosen)
+    ? chosen
+    : usualAccess(levels);
 }
 
 /** Everybody but the Antigravity next to the server. */

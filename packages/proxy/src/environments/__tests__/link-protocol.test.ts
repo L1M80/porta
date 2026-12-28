@@ -385,6 +385,15 @@ describe("the link protocol", () => {
       ["an endless name", [{ ...agent, name: "x".repeat(101) }]],
       ["an ID with a path", [{ ...agent, adapterId: "../codex" }]],
       ["a handle with a space", [{ ...agent, handle: "co dex" }]],
+      [
+        "text instead of a flag",
+        [
+          {
+            ...agent,
+            capabilities: { ...agent.capabilities, accessLevels: "true" },
+          },
+        ],
+      ],
       ["too many agents", Array.from({ length: 51 }, () => agent)],
     ])("refuses %s", (_case, agents) => {
       expect(() => parseHello({ ...hello, agents })).toThrow(ParseError);

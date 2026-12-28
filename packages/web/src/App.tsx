@@ -23,7 +23,7 @@ import { useAgentDirectory } from "./hooks/useAgentDirectory";
 import { useConversations } from "./hooks/useConversations";
 import { usePolling } from "./hooks/usePolling";
 import { useWorkspaces, slugFromUri } from "./hooks/useWorkspaces";
-import { draftStore, useDraftText } from "./hooks/useDraftText";
+import { draftStore, placeStore, useDraftText } from "./hooks/useDraftText";
 import { useImagePicker } from "./hooks/useImagePicker";
 import { useClientSettings } from "./hooks/useClientSettings";
 import { useModelChoice } from "./hooks/useModelChoice";
@@ -238,7 +238,13 @@ function ChatView() {
   const newChatUrl = projectSlug ? projectUrl : "/";
   /** Each new chat begins on a page of its own. */
   const [newChatCount, setNewChatCount] = useState(0);
-  const [newChatChoice, setNewChatChoice] = useState<NewChatChoice>({});
+  const [newChatChoice, setNewChatChoice] = useState<NewChatChoice>(
+    placeStore.get,
+  );
+  useEffect(() => {
+    if (!chatId && !sessionId && !isSettingsPage)
+      placeStore.set(newChatChoice, !!draftText.trim());
+  }, [chatId, sessionId, isSettingsPage, draftText, newChatChoice]);
   const goTo = (url: string) => {
     navigate(url);
     if (isMobile()) setSidebarOpen(false);
@@ -289,7 +295,15 @@ function ChatView() {
   ) => {
     refresh();
     refreshThreads();
-    if (text === undefined) return;
+    if (text === undefined) {
+      // The sender left while the chat started. Do not navigate back or
+      // overwrite a choice they have since made for a different chat.
+      if (!isForNext && !draftStore.get(NEW_CHAT))
+        setNewChatChoice((current) =>
+          current === newChatChoice ? {} : current,
+        );
+      return;
+    }
     if (!isForNext) {
       moveDraft(id, text);
       setNewChatChoice({});

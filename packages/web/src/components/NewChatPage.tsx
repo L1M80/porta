@@ -181,6 +181,13 @@ export function NewChatPage({
 
   const start = async (request: NewChatRequest, isForNext = false) => {
     setSent(request);
+    // A second page can be opened even before the server replies. The
+    // confirmed permission belongs only to this request (including retries).
+    if (
+      !isForNext &&
+      (choice.access === "full" || others.some((one) => one.access === "full"))
+    )
+      onChoose({});
     const chat = await newChatOutbox.send(NEW_CHAT, request);
     if (!chat) return;
     onStarted(chat, draft.input.current?.value, isForNext);
@@ -205,8 +212,14 @@ export function NewChatPage({
         }),
       { asPixels: isShared },
     );
+  // In outboxes from before multi-agent starts the model field always
+  // belonged to Antigravity, even on a message for another agent.
+  const forRetry = (request: NewChatRequest) =>
+    !request.others && !isSameAgent(request.agent, LOCAL_ANTIGRAVITY)
+      ? { ...request, model: undefined }
+      : request;
   const edit = (request: NewChatRequest) => {
-    const { agent, access, model, others } = request;
+    const { agent, access, model, others } = forRetry(request);
     const { path = "" } = request.folder ?? {};
     const folder = { path, on: agent.environmentId, project };
     onChoose({ agent, folder, access, model, others });
@@ -286,7 +299,7 @@ export function NewChatPage({
           <OutgoingMessages
             messages={isStarting ? [...failed, { request: sent }] : failed}
             // What the human has written by then is for another chat.
-            onSendAgain={(request) => void start(request, hasDraft)}
+            onSendAgain={(request) => void start(forRetry(request), hasDraft)}
             onEdit={picker.isPreparing ? undefined : edit}
             onDiscard={({ clientMessageId }) => {
               newChatOutbox.discard(NEW_CHAT, clientMessageId);
