@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  describeEntry,
   groupByProject,
   NO_PROJECT,
   type SidebarEntry,
 } from "../transforms/sidebarEntries";
-import { EntryText } from "./EntryText";
 import { IconGear, IconMenu, IconPlus, IconSearch, IconSpinner } from "./Icons";
 import { Spinner } from "./ui/Busy";
-import { Chevron } from "./ui/Chevron";
 import { IconButton } from "./ui/IconButton";
 import { Menu } from "./ui/Menu";
-import { Problem } from "./ui/Problem";
 
 interface Props {
   entries: SidebarEntry[];
@@ -21,10 +19,14 @@ interface Props {
   onSearch: () => void;
   onDelete: (entry: SidebarEntry) => void;
   onSettings: () => void;
-  /** Why the entries are missing or out of date, or nobody can be asked. */
+  /** Why there are no entries. */
   problem?: string;
-  /** What the entries leave out, in sentences. */
-  missing: string[];
+  /** What else there is to know about the list, in sentences. */
+  notes: (string | undefined)[];
+  /** Whether it matters who takes part. */
+  showsAgents: boolean;
+  /** Antigravity runs. */
+  connected: boolean;
   loading: boolean;
   isOpen: boolean;
   onToggle: () => void;
@@ -47,7 +49,9 @@ export function Sidebar({
   onDelete,
   onSettings,
   problem,
-  missing,
+  notes,
+  showsAgents,
+  connected,
   loading,
   isOpen,
   onToggle,
@@ -103,56 +107,65 @@ export function Sidebar({
     return (
       <div
         key={key}
-        className={`sidebar-row ${isActive ? "active" : ""} ${entry.dimmed ? "dimmed" : ""}`}
+        className={`sidebar-item ${isActive ? "active" : ""} ${entry.dimmed ? "dimmed" : ""}`}
+        onClick={() => onOpen(entry)}
       >
+        {/* A keyboard needs something to press. */}
         <button
           type="button"
-          className="sidebar-item"
+          className="sidebar-item-content"
           aria-current={isActive ? "page" : undefined}
-          onClick={() => onOpen(entry)}
         >
-          <span className="sidebar-item-text">
-            <EntryText entry={entry} />
-          </span>
-          <span className="sidebar-item-sign">
-            {status === "running" && <IconSpinner size={13} />}
-            {status === "waiting" && <span className="item-dot waiting" />}
-            {hasUpdates && (
-              <span className="item-dot" role="img" aria-label="New" />
-            )}
-          </span>
+          <div className="sidebar-item-title">{entry.title}</div>
+          <div className={`sidebar-item-meta ${status}`}>
+            {describeEntry(entry, showsAgents)}
+          </div>
         </button>
-        {/* Sessions belong to their agent. Porta does not delete them. */}
-        {entry.kind !== "session" && !entry.damaged && (
-          <Menu
-            className="sidebar-item-menu-btn"
-            label="More options"
-            items={[
-              { label: "Delete", danger: true, onClick: () => onDelete(entry) },
-            ]}
-          />
-        )}
+        <div className="sidebar-item-right">
+          {status === "running" && (
+            <IconSpinner size={13} className="item-indicator" />
+          )}
+          {status === "waiting" && <span className="item-dot waiting" />}
+          {hasUpdates && (
+            <span className="item-dot" role="img" aria-label="New" />
+          )}
+          {/* Sessions belong to their agent. Porta does not delete them. */}
+          {entry.kind !== "session" && !entry.damaged && (
+            <Menu
+              label="More options"
+              items={[{ label: "Delete", onClick: () => onDelete(entry) }]}
+            />
+          )}
+        </div>
       </div>
     );
   };
+
+  const connection = connected ? "Connected" : "Disconnected";
+  const said = notes.filter(Boolean);
 
   // ── Collapsed state: icon strip ──
   if (!isOpen) {
     return (
       <aside className="sidebar sidebar-collapsed">
-        <IconButton
-          icon={<IconMenu size={16} />}
-          label="Expand sidebar"
-          onClick={onToggle}
-        />
-        {actions.map(({ Icon, label, onClick }) => (
+        <div className="sidebar-collapsed-icons">
           <IconButton
-            key={label}
-            icon={<Icon size={14} />}
-            label={label}
-            onClick={onClick}
+            className="sidebar-icon-btn"
+            icon={<IconMenu size={16} />}
+            label="Expand sidebar"
+            onClick={onToggle}
           />
-        ))}
+          {actions.map(({ Icon, label, onClick }) => (
+            <IconButton
+              key={label}
+              className="sidebar-icon-btn"
+              icon={<Icon size={14} />}
+              label={label}
+              onClick={onClick}
+            />
+          ))}
+        </div>
+        <div className="sidebar-collapsed-bottom" title={connection} />
       </aside>
     );
   }
@@ -161,14 +174,16 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
-        <span className="sidebar-brand">Porta</span>
+        <span className="sidebar-brand" title={connection}>
+          Porta
+        </span>
         <IconButton
+          className="sidebar-icon-btn"
           icon={<IconMenu size={16} />}
           label="Collapse sidebar"
           onClick={onToggle}
         />
       </div>
-      {problem && <Problem>{problem}</Problem>}
 
       <div className="sidebar-actions">
         {actions.map(({ Icon, label, onClick }) => (
@@ -178,18 +193,29 @@ export function Sidebar({
             className="sidebar-action-btn"
             onClick={onClick}
           >
-            <Icon size={14} />
-            {label}
+            <span className="sidebar-action-icon">
+              <Icon size={14} />
+            </span>
+            <span className="sidebar-action-label">{label}</span>
           </button>
         ))}
       </div>
 
       <div className="sidebar-list">
-        {loading && entries.length === 0 && (
-          <div className="list-state">
-            <Spinner />
-          </div>
-        )}
+        {entries.length === 0 &&
+          (loading ? (
+            <div
+              style={{ display: "flex", justifyContent: "center", padding: 20 }}
+            >
+              <Spinner />
+            </div>
+          ) : (
+            problem && (
+              <p className="sidebar-empty" role="alert">
+                {problem}
+              </p>
+            )
+          ))}
         {groups.map(({ project, entries: all }) => {
           const name = project ?? "";
           const isExpanded = expanded[name];
@@ -201,11 +227,15 @@ export function Sidebar({
                 aria-expanded={!shut[name]}
                 onClick={() => setShut(toggle(name))}
               >
-                <span className="workspace-group-name one-line">
+                <span
+                  className={`workspace-group-chevron ${shut[name] ? "collapsed" : ""}`}
+                >
+                  ▾
+                </span>
+                <span className="workspace-group-name">
                   {project ?? NO_PROJECT}
                 </span>
                 <span className="workspace-group-count">{all.length}</span>
-                <Chevron />
               </button>
               {!shut[name] && (
                 <div className="workspace-group-items">
@@ -226,8 +256,10 @@ export function Sidebar({
             </div>
           );
         })}
-        {missing.length > 0 && (
-          <div className="list-note">{missing.join(" ")}</div>
+        {said.length > 0 && (
+          <div className="list-note" role="status">
+            {said.join(" ")}
+          </div>
         )}
       </div>
     </aside>

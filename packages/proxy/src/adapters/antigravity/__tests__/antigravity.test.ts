@@ -679,7 +679,7 @@ describe("the work of the agent", () => {
           plan: "Where is it?",
         },
       ],
-      ["step-2", { kind: "tool", summary: "Read `a.ts`" }],
+      ["step-2", { kind: "tool", summary: "Viewed **a\\.ts**" }],
       ["step-3", { kind: "tool", summary: "Searched the docs" }],
       ["step-4", { kind: "command", command: "make", status: "done" }],
     ]);
@@ -821,7 +821,7 @@ describe("the work of the agent", () => {
       .of("activity")
       .map(({ item }) => (item.kind === "tool" ? item.summary : ""));
     expect(shown).toEqual(
-      Array.from({ length: 60 }, (_, count) => `Read \`${count}.ts\``),
+      Array.from({ length: 60 }, (_, count) => `Viewed **${count}\\.ts**`),
     );
   });
 

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { code, nameOf, subagentTitle, toolLine } from "../step-words.js";
+import {
+  code,
+  fileName,
+  plain,
+  subagentTitle,
+  toolLine,
+} from "../step-words.js";
 
 describe("code", () => {
   it.each([
@@ -12,34 +18,49 @@ describe("code", () => {
     expect(code(text)).toBe(markdown);
   });
 
-  it("shortens a long text", () => {
-    expect(code("x".repeat(300))).toBe(`\`${"x".repeat(199)}…\``);
+  it("leaves nothing out", () => {
+    expect(code("x".repeat(300))).toBe(`\`${"x".repeat(300)}\``);
   });
 });
 
-describe("the name of a file or folder", () => {
+it("keeps characters from getting a meaning in Markdown", () => {
+  const all = "a !\"#$%&'()*+,-./0:;<=>?@A[\\]^_`a{|}~ é日";
+  const shown = plain(all);
+  expect(shown.replace(/\\(.)/g, "$1")).toBe(all);
+  expect(shown).toMatch(/^(\\[^\p{L}\p{N}\s]|[\p{L}\p{N}\s])+$/u);
+});
+
+describe("the name of a file", () => {
   it.each([
-    ["/work/porta/a.ts", "a.ts"],
+    ["/work/porta/a.ts", "a\\.ts"],
     ["/work/porta/", "porta"],
-    ["file:///work/my%20notes.md", "my notes.md"],
-    ["C:\\work\\porta\\a.ts", "a.ts"],
-    ["file:///c%3A/work/a.ts", "a.ts"],
-    ["a.ts", "a.ts"],
-    ["/", "/"],
+    ["file:///work/my%20notes.md", "my notes\\.md"],
+    ["C:\\work\\porta\\a.ts", "a\\.ts"],
+    ["file:///c%3A/work/a.ts", "a\\.ts"],
+    ["a.ts", "a\\.ts"],
+    ["/work/__init__.py", "\\_\\_init\\_\\_\\.py"],
+    ["", "unknown"],
   ])("of %s is %s", (path, name) => {
-    expect(nameOf(path)).toBe(`\`${name}\``);
+    expect(fileName(path)).toBe(`**${name}**`);
   });
 });
 
 describe("a line for a tool", () => {
   it.each([
-    [toolLine.read("/a.ts"), "Read `a.ts`"],
-    [toolLine.read("/a.ts", 5), "Read `a.ts`, from line 5"],
-    [toolLine.read("/a.ts", 1, 9), "Read `a.ts`, lines 1 to 9"],
-    [toolLine.search("x"), "Searched for `x`"],
+    [toolLine.read("/a"), "Viewed **a**"],
+    [toolLine.read("/a", 5), "Viewed **a** #L5-"],
+    [toolLine.read("/a", 1, 9), "Viewed **a** #L1-9"],
+    [toolLine.list("/work/src"), "Listed **src\\/**"],
+    [toolLine.list("/work/src", 1), "Listed **src\\/** — 1 item"],
+    [toolLine.list("/", 0), "Listed **\\/** — 0 items"],
+    [toolLine.search("x"), "Searched `x`"],
     [
-      toolLine.findFiles("*.ts", { place: "/work/src", found: 1200 }),
-      "Looked for files like `*.ts` in `src` — 1,200 results",
+      toolLine.search("x", { place: "/work/src", found: 1 }),
+      "Searched `x` in **src** — 1 result",
+    ],
+    [
+      toolLine.findFiles("*.ts", { found: 1200 }),
+      "Find `*.ts` — 1,200 results",
     ],
     [toolLine.searchWeb(), "Searched the web"],
     [toolLine.use("add_note", "tracker"), "Used `add_note` from `tracker`"],
@@ -48,10 +69,10 @@ describe("a line for a tool", () => {
   });
 });
 
-it("counts subagents", () => {
-  expect([0, 1, 3].map(subagentTitle.stopped)).toEqual([
-    "Stopped a subagent",
-    "Stopped a subagent",
-    "Stopped 3 subagents",
+it("counts the subagents that begin", () => {
+  expect([0, 1, 3].map(subagentTitle.invoke)).toEqual([
+    "0 Subagents Invoked",
+    "Subagent Invoked",
+    "3 Subagents Invoked",
   ]);
 });

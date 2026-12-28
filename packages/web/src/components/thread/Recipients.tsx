@@ -31,6 +31,7 @@ export function Recipients({ agents, value, onChange, isOpen }: Props) {
   return (
     <Select
       label="Who answers"
+      title="Who answers"
       icon={
         only ? (
           <AgentDot adapterId={only.agent?.adapterId} />

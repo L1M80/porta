@@ -26,7 +26,6 @@ import type {
   AgentModel,
   AgentModels,
   ApprovalResponse,
-  EnvironmentInfo,
   ProjectRef,
   RunError,
 } from "../contract/index.js";
@@ -283,8 +282,6 @@ export interface Hello {
    */
   instanceId: string;
   agents: OfferedAgent[];
-  /** The ones that somebody could switch on there. */
-  agentsOff?: EnvironmentInfo["agentsOff"];
 }
 
 /** The server's answer to it. */
@@ -363,9 +360,6 @@ const hello = object<Hello>({
   version: count,
   instanceId: agentName,
   agents: offeredAgents,
-  agentsOff: optional(
-    list(object({ adapterId: agentName, name: displayName }), 50),
-  ),
 });
 
 export const parseHello = (value: unknown): Hello => hello(value, "hello");

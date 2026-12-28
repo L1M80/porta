@@ -140,7 +140,7 @@ describe("the first message of a chat", () => {
         expect(chatOutbox.list("chat")).toEqual([
           {
             request: { clientMessageId, text, model, plannerType },
-            problem: "Not sent. The connection was lost.",
+            problem: "Failed to send: The connection was lost.",
           },
         ]),
       );
@@ -151,7 +151,7 @@ describe("the first message of a chat", () => {
       expect(await start({ agent, folder })).toBeUndefined();
       expect(sendMessage).not.toHaveBeenCalled();
       expect(newChatOutbox.list(NEW_CHAT).at(-1)?.problem).toBe(
-        "Not sent. The connection was lost.",
+        "Failed to send: The connection was lost.",
       );
     });
   });

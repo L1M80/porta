@@ -14,8 +14,14 @@ export interface ModelList {
   load: () => void;
 }
 
-/** The models of Antigravity. Asks again when it is there after all. */
-export function useModels(isConnected: boolean): ModelList {
+/**
+ * The models of Antigravity. Asks again when it is there after all, and when the
+ * settings open or close: the page can stay open for days.
+ */
+export function useModels(
+  isConnected: boolean,
+  isInSettings: boolean,
+): ModelList {
   const [answer, setAnswer] = useState<Answer>({ models: [] });
   const [failed, setFailed] = useState(false);
 
@@ -25,7 +31,7 @@ export function useModels(isConnected: boolean): ModelList {
       setFailed(!found);
     });
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, isInSettings]);
   useEffect(() => {
     if (isConnected && failed) load();
   }, [isConnected, failed, load]);

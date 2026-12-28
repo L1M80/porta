@@ -19,10 +19,10 @@ export function itemsToMessages(
   };
 
   items.forEach((item, index) => {
-    const place = { stepIndex: offset + index, createdAt: item.createdAt };
+    const stepIndex = offset + index;
     const show = <T extends CardItem>(card: T) => {
       forgetError();
-      const step = { ...place, role: "system" as const, item: card };
+      const step = { stepIndex, role: "system" as const, item: card };
       entries.push(step);
       return step;
     };
@@ -31,19 +31,23 @@ export function itemsToMessages(
       case "user_message": {
         const { text: content, attachments } = item;
         if (content.trim() || attachments?.length) {
-          entries.push({ ...place, role: "user", content, attachments });
+          entries.push({ stepIndex, role: "user", content, attachments });
         }
         break;
       }
 
-      case "agent_message":
-        if (item.reasoning?.trim()) show(item);
-        if (item.text.trim()) {
+      case "agent_message": {
+        const { text: content, reasoning, reasoningDuration, plan } = item;
+        const thoughts = reasoning?.trim()
+          ? { text: reasoning, duration: reasoningDuration, isPlan: !!plan }
+          : undefined;
+        if (content.trim() || thoughts) {
           forgetError();
-          entries.push({ ...place, role: "assistant", content: item.text });
+          entries.push({ stepIndex, role: "assistant", content, thoughts });
         }
         if (item.error) show({ kind: "error", message: item.error });
         break;
+      }
 
       case "tool": {
         forgetError();

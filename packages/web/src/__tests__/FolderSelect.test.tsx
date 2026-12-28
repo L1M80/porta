@@ -25,8 +25,8 @@ const shownPath = () => document.querySelector(".folder-path")?.textContent;
 describe("FolderSelect", () => {
   it("shows which one of two folders with the same name was chosen", async () => {
     open();
-    expect(list("Folder")).toHaveTextContent("Choose a folder");
-    await userEvent.click(list("Folder"));
+    expect(list("Workspace")).toHaveTextContent("Project");
+    await userEvent.click(list("Workspace"));
     expect(offered()).toEqual([
       "porta/work/porta",
       "website",
@@ -35,36 +35,36 @@ describe("FolderSelect", () => {
     ]);
     await userEvent.keyboard("{Escape}");
 
-    await choose("Folder", "porta/work/worktrees/porta");
-    expect(list("Folder")).toHaveTextContent(/^porta/);
+    await choose("Workspace", "porta/work/worktrees/porta");
+    expect(list("Workspace")).toHaveTextContent(/^porta/);
     expect(shownPath()).toBe("/work/worktrees/porta");
     expect(pathInput()).toBeNull();
     // The name alone says it.
-    await choose("Folder", "website");
-    expect(list("Folder")).toHaveTextContent(/^website/);
+    await choose("Workspace", "website");
+    expect(list("Workspace")).toHaveTextContent(/^website/);
     expect(shownPath()).toBeUndefined();
   });
 
   it("takes the path of any other folder", async () => {
     open("/work/porta");
-    await choose("Folder", "Other folder…");
+    await choose("Workspace", "Other folder…");
     expect(pathInput()).toHaveValue("");
     await userEvent.type(pathInput()!, "/srv/api");
-    expect(list("Folder")).toHaveTextContent("Other folder…");
+    expect(list("Workspace")).toHaveTextContent("Other folder…");
     expect(shownPath()).toBeUndefined();
 
-    await choose("Folder", "website");
+    await choose("Workspace", "website");
     expect(pathInput()).toBeNull();
-    expect(list("Folder").title).toBe("/work/website");
+    expect(list("Workspace")).toHaveTextContent(/^website/);
   });
 
   it("shows a folder that is not in the list like any other, and lets it be changed", async () => {
     open("/srv/api");
-    expect(list("Folder")).toHaveTextContent("api");
+    expect(list("Workspace")).toHaveTextContent("api");
     expect(shownPath()).toBe("/srv/api");
     expect(pathInput()).toBeNull();
 
-    await choose("Folder", "Other folder…");
+    await choose("Workspace", "Other folder…");
     await userEvent.type(pathInput()!, "/v2");
     expect(pathInput()).toHaveValue("/srv/api/v2");
   });

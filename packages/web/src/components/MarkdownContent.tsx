@@ -19,7 +19,7 @@ export const MarkdownContent = memo(function MarkdownContent({
 }: Props) {
   const all = newTemplate();
   all.innerHTML = renderMarkdown(text, machine);
-  return <div className="prose">{partsOf(all.content)}</div>;
+  return <div>{partsOf(all.content)}</div>;
 });
 
 /** While an agent writes, everything above the last part stays as it is. */
@@ -34,9 +34,9 @@ interface CodeProps {
 
 const CodeBlock = memo(function CodeBlock({ html, text }: CodeProps) {
   return (
-    <div className="code-block">
+    <div style={{ position: "relative" }}>
       <pre dangerouslySetInnerHTML={{ __html: html }} />
-      <CopyButton text={text} label="Copy code" />
+      <CopyButton className="code-copy-btn" text={text} label="Copy code" />
     </div>
   );
 });

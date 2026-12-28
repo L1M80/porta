@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ContractMismatchError, HttpError } from "../api/client";
 import { agentsApi, threadsApi } from "../api/threads";
 import { SearchModal } from "../components/SearchModal";
@@ -48,6 +48,9 @@ const session = (
 
 const onOpen = vi.fn();
 const onClose = vi.fn();
+
+/** Whether it matters who takes part. */
+let showsAgents = true;
 
 /** Answers every search, or fails like a server that lacks something. */
 function setUp(
@@ -100,6 +103,7 @@ function setUp(
     <SearchModal
       entries={listed}
       nameOf={({ adapterId }) => adapterId}
+      showsAgents={showsAgents}
       onOpen={onOpen}
       onClose={onClose}
     />,
@@ -115,22 +119,18 @@ const allAnswered = () =>
     expect(document.querySelector(".loading-spinner")).toBeNull(),
   );
 
-/** Title and line of each result. */
+/** Title, places in the text and last line of each result. */
 const results = () =>
-  screen
-    .queryAllByRole("button")
-    .filter((button) => button.matches(".search-result"))
-    .map((button) =>
-      [".entry-title", ".entry-line"].map(
-        (part) => button.querySelector(part)?.textContent,
-      ),
-    );
+  [...document.querySelectorAll(".search-result-item")].map((result) =>
+    ["title", "snippets", "meta"].map(
+      (part) => result.querySelector(`.search-result-${part}`)?.textContent,
+    ),
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.setSystemTime(new Date(at(10)));
+  showsAgents = true;
 });
-afterEach(() => void vi.useRealTimers());
 
 describe("SearchModal", () => {
   it("shows each result once, and as the list does if that has it", async () => {
@@ -149,12 +149,16 @@ describe("SearchModal", () => {
     });
     await screen.findByText("Session s2");
     expect(results()).toEqual([
-      ["Cache", "3m ago · codex, claude · porta"],
-      ["Fix the login", "Working… · Antigravity · porta"],
+      ["Cache", "a needle in a thread", "codex, claude · porta"],
+      [
+        "Fix the login",
+        "a needle in a chat",
+        "2 matches · Antigravity · porta",
+      ],
       // Nobody has told the project of this one, or whether it has one.
-      ["Chat c3", "Antigravity"],
-      ["Session c2", "9m ago · antigravity · website"],
-      ["Session s2", "9m ago · codex · No project"],
+      ["Chat c3", "a needle in a chat", "2 matches · Antigravity"],
+      ["Session c2", "", "antigravity · website"],
+      ["Session s2", "", "codex · No Workspace"],
     ]);
 
     for (const [title] of results()) {
@@ -176,9 +180,21 @@ describe("SearchModal", () => {
       sessions: { sessions: [session("codex", "s1")] },
     });
     await allAnswered();
-    expect(results()).toEqual([["Cache", "3m ago · codex, claude · porta"]]);
+    expect(results()).toEqual([
+      ["Cache", "a needle in a chat", "2 matches · codex, claude · porta"],
+    ]);
     await userEvent.click(screen.getByText("Cache"));
     expect(onOpen).toHaveBeenCalledWith(listed[0]);
+  });
+
+  it("says no more than how often it is there while nobody else takes part", async () => {
+    showsAgents = false;
+    await setUp({ conversations: ["c2", "c3"] });
+    await allAnswered();
+    expect(results()).toEqual([
+      ["Fix the login", "a needle in a chat", "2 matches"],
+      ["Chat c3", "a needle in a chat", "2 matches"],
+    ]);
   });
 
   it("says what it could not search", async () => {
@@ -195,7 +211,7 @@ describe("SearchModal", () => {
         truncated: true,
       },
     });
-    expect(await screen.findByText("No results for “needle”")).toBeVisible();
+    expect(await screen.findByText('No results for "needle"')).toBeVisible();
     expect(
       screen.getByText(`${message} Older sessions can be missing here.`),
     ).toBeVisible();

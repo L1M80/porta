@@ -8,6 +8,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   stopUnconfirmed,
@@ -293,12 +294,7 @@ export class ThreadHub {
   async start(): Promise<void> {
     if (this.stopped) return;
     try {
-      if (!this.lock.acquire(() => this.onLockLost())) {
-        this.tryAgain(
-          `Another Porta server is using ${this.dataFolder}. Stop it, or set PORTA_DATA_DIR to another folder.`,
-        );
-        return;
-      }
+      if (existsSync(this.dataFolder) && !this.lockFolder()) return;
       await this.loadAll();
       if (this.stopped) return;
       this.problem = undefined;
@@ -315,6 +311,7 @@ export class ThreadHub {
     }
     this.lookUpLostRuns(LOCAL_ENVIRONMENT_ID);
     // The other machines are there already, or follow when they connect.
+    this.stopListening?.();
     this.stopListening = this.agents.onConnected((id) =>
       this.lookUpLostRuns(id),
     );
@@ -344,6 +341,26 @@ export class ThreadHub {
       thread.subscribers.clear();
     }
     this.lock.release();
+  }
+
+  /** Returns false while another server has the folder. Then it tries again. */
+  private lockFolder(): boolean {
+    if (this.lock.acquire(() => this.onLockLost())) return true;
+    this.tryAgain(
+      `Another Porta server is using ${this.dataFolder}. Stop it, or set PORTA_DATA_DIR to another folder.`,
+    );
+    return false;
+  }
+
+  /**
+   * Has to come before the first thing that is saved. Until then there is no
+   * folder: who only has one-to-one chats needs none. Throws while another
+   * Porta server holds it.
+   */
+  claimFolder(): void {
+    this.assertAvailable();
+    if (!this.lock.isHeld && !saved(() => this.lockFolder()))
+      this.assertAvailable();
   }
 
   private tryAgain(problem: string): void {
@@ -533,7 +550,7 @@ export class ThreadHub {
   // ── Threads ──
 
   async create(request: CreateThreadRequest): Promise<CreateThreadResponse> {
-    this.assertAvailable();
+    this.claimFolder();
     if (request.agents.length === 0)
       throw invalid("Choose at least one agent.");
     assertDistinct(request.agents);

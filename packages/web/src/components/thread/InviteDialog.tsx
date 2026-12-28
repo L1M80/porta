@@ -22,7 +22,6 @@ import { AccessSelect } from "../AccessSelect";
 import { AgentSelect } from "../AgentSelect";
 import { FolderSelect } from "../FolderSelect";
 import { AgentModelSelect } from "../ModelSelect";
-import { MoreAgentsHint } from "../MoreAgentsHint";
 import { Dialog } from "../ui/Dialog";
 import { Field } from "../ui/Field";
 import { Problem } from "../ui/Problem";
@@ -128,15 +127,14 @@ export function InviteDialog({
     }));
 
   return (
-    <Dialog title="Invite an agent" onClose={onClose}>
-      <form className="dialog-form invite-form" onSubmit={invite}>
+    <Dialog title="Invite an agent" isForm onClose={onClose}>
+      <form onSubmit={invite}>
         <Field label="Agent">
           <AgentSelect
             environments={environments}
             value={agent}
             onChange={choose}
           />
-          <MoreAgentsHint environments={environments} />
         </Field>
         {agent && (
           <>
@@ -156,7 +154,10 @@ export function InviteDialog({
                 options={[
                   { value: "", label: "New session" },
                   ...optionsOf(fromHere, "From this thread"),
-                  ...optionsOf(inProject, project ? `In ${project}` : NO_PROJECT),
+                  ...optionsOf(
+                    inProject,
+                    project ? `In ${project}` : NO_PROJECT,
+                  ),
                   ...optionsOf(elsewhere, "Other projects"),
                 ]}
                 value={session?.nativeSessionId ?? ""}
@@ -172,7 +173,7 @@ export function InviteDialog({
               )}
             </Field>
             {!session && (
-              <Field label="Folder">
+              <Field label="Workspace">
                 <FolderSelect
                   key={agent.environmentId}
                   folders={folders}
@@ -195,13 +196,17 @@ export function InviteDialog({
           </>
         )}
         {problem && <Problem>{problem}</Problem>}
-        <div className="dialog-actions">
-          <button type="button" className="btn" onClick={onClose}>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="modal-btn modal-btn-secondary"
+            onClick={onClose}
+          >
             Cancel
           </button>
           <button
             type="submit"
-            className="btn primary"
+            className="modal-btn modal-btn-primary"
             disabled={!agent || busy || (!session && !folder.trim())}
           >
             {busy ? "Inviting…" : "Invite"}

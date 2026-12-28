@@ -1,6 +1,6 @@
 /**
- * Notifications for this browser. The Porta server sends them to its push
- * service, so they arrive while Porta is closed, too.
+ * Notifications for a phone. The Porta server sends them to the push service of
+ * its browser, so they arrive while Porta is closed, too.
  *
  * Nothing about them is stored here: whether they are on is what the browser
  * says.
@@ -56,7 +56,7 @@ export async function subscribe({
       );
     });
   try {
-    await introduce(subscription);
+    await introduce(subscription, true);
   } catch (err) {
     // It would look as if notifications were on.
     await subscription.unsubscribe();
@@ -77,9 +77,9 @@ export async function unsubscribe(
 let running: Promise<PushAccess | undefined> | undefined;
 
 /**
- * Tells the server about this browser again, in case it has lost it. If the
- * subscription does not work any more, a new one takes its place. Resolves to
- * nothing when notifications are off after that.
+ * Asks the server whether it still knows this browser. If the subscription does
+ * not work any more, a new one takes its place. Resolves to nothing when
+ * notifications are off after that.
  */
 export function keepSubscribed(): Promise<PushAccess | undefined> {
   // A page and its settings that begin together would undo each other's work.
@@ -96,8 +96,8 @@ async function checkSubscription(): Promise<PushAccess | undefined> {
       await introduce(subscription);
       return access;
     } catch (err) {
-      const isRefused = err instanceof HttpError && err.status === 409;
-      if (!isRefused) throw err;
+      const isForgotten = err instanceof HttpError && err.status === 409;
+      if (!isForgotten) throw err;
     }
   }
   await unsubscribe(subscription);
@@ -119,8 +119,7 @@ async function tellThatTheyAreOff(
   await worker
     .showNotification("Notifications are off", {
       body: reason,
-      // As the worker does it, so that only one of "on" and "off" is there.
-      tag: worker.scope,
+      tag: "porta:off",
       icon: `${PORTA_BASE_PATH}icons/icon-192.png`,
       data: { url: new URL(settings, window.location.origin).href },
     })
@@ -129,10 +128,13 @@ async function tellThatTheyAreOff(
     });
 }
 
-async function introduce(subscription: PushSubscription): Promise<void> {
+async function introduce(
+  subscription: PushSubscription,
+  isNew?: boolean,
+): Promise<void> {
   const { endpoint, keys } = subscription.toJSON() as SubscribeRequest;
   const page = new URL(PORTA_BASE_PATH, window.location.origin).href;
-  await post("subscribe", { endpoint, keys, page });
+  await post("subscribe", { endpoint, keys, page, isNew });
 }
 
 const post = (

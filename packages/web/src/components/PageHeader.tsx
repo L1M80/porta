@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { IconChevronLeft, IconFolder, IconMenu } from "./Icons";
+import { IconFolder, IconMenu } from "./Icons";
 import { AgentName } from "./ui/AgentName";
 import { IconButton } from "./ui/IconButton";
 
@@ -13,12 +13,10 @@ export interface HeaderAgent {
 
 interface Props {
   title: string;
-  /** Who takes part. */
+  /** Who takes part. Leave it out where there is only Antigravity anyway. */
   agents?: HeaderAgent[];
   project?: string;
   onMenuToggle: () => void;
-  /** Present on a page that belongs to another one. */
-  onBack?: () => void;
   /** Buttons for what the header names. */
   children?: ReactNode;
 }
@@ -34,7 +32,6 @@ export function PageHeader({
   agents = [],
   project,
   onMenuToggle,
-  onBack,
   children,
 }: Props) {
   return (
@@ -45,32 +42,26 @@ export function PageHeader({
         label="Open menu"
         onClick={onMenuToggle}
       />
-      {onBack && (
-        <IconButton
-          icon={<IconChevronLeft size={18} />}
-          label="Back to chat"
-          onClick={onBack}
-        />
-      )}
       <div className="main-header-text">
-        <h1 className="main-header-title one-line" onClick={scrollUp}>
+        <h1 className="main-header-title" onClick={scrollUp}>
           {title}
         </h1>
-        {(agents.length > 0 || project) && (
-          <div className="main-header-line">
+        {agents.length > 0 && (
+          <div className="main-header-agents">
             {agents.map(({ id, ...agent }) => (
               <AgentName key={id} {...agent} />
             ))}
-            {project && (
-              <span className="main-header-project">
-                <IconFolder size={11} />
-                {project}
-              </span>
-            )}
           </div>
         )}
       </div>
-      <div className="main-header-actions">{children}</div>
+      <div className="main-header-actions">
+        {children}
+        {project && (
+          <span className="main-header-project">
+            <IconFolder size={11} /> {project}
+          </span>
+        )}
+      </div>
     </header>
   );
 }

@@ -237,7 +237,9 @@ the server, so only the server has to be reachable: in your network, through
 Tailscale, or through Cloudflare.
 
 1. In Porta, open **Settings → Machines** and add the machine. Porta shows two
-   lines with an address and a token. The token is shown only once.
+   lines with an address and a token. The token is shown only once. The settings have
+   this part when the server uses more agents than Antigravity, as described under
+   [What you need](#what-you-need).
 2. On that machine, [install Porta](../README.md#quick-start) and add the two
    lines to its `.env` file:
 

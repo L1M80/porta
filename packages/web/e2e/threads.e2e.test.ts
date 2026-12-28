@@ -23,18 +23,20 @@ afterAll(async () => {
   await harness?.stop();
 });
 
-/** Who said what, as the page shows it. */
+/** Who said what, as the page shows it. Nobody has a name until it matters. */
 const transcriptOn = (page: Page) =>
   page.evaluate<string[]>(
-    `[...document.querySelectorAll("article.message > .bubble")].map(
+    `[...document.querySelectorAll(".turn .message > .message-body")].map(
       (element) => {
-        const author = element.parentElement.querySelector(".agent-name");
+        const isOwn = element.closest(".message.user");
+        const author = element.closest(".turn").querySelector(".agent-name");
         const body = element.cloneNode(true);
         body
           .querySelectorAll(".msg-actions, .quote")
           .forEach((control) => control.remove());
         const text = body.textContent.trim().split(/\\s+/).join(" ");
-        return (author?.innerText ?? "You") + ": " + text;
+        const name = isOwn ? "You" : (author?.innerText ?? "The agent");
+        return name + ": " + text;
       },
     )`,
   );
@@ -79,7 +81,11 @@ describe("a shared thread", () => {
     await desktop.waitFor(`location.pathname.startsWith("/porta/th_")`);
 
     await phone.navigate(harness.url(await desktop.path()));
-    await expectTranscript(transcript);
+    // With one agent, it looks like any other chat.
+    await expectTranscript([
+      "You: How should we speed up the thread list?",
+      "The agent: Put a small cache in front of the store.",
+    ]);
   });
 
   it("takes in a second agent, which reads only what was selected", async () => {
@@ -160,12 +166,12 @@ describe("a shared thread", () => {
   it("asks for a permission on every client and takes one answer", async () => {
     await send(desktop, "@codex Run the tests");
     for (const page of [desktop, phone]) {
-      await page.waitForText("Run this command?");
+      await page.waitForText("Waiting for approval");
     }
     await phone.clickText("button", "Allow");
     transcript.push("You: @codex Run the tests", "Codex: All 12 tests pass.");
     await expectTranscript(transcript);
-    expect(await desktop.exists(".request")).toBe(false);
+    expect(await desktop.exists(".approve-btn")).toBe(false);
   });
 
   it("hands a picture to an agent and shows it on every client", async () => {
@@ -198,7 +204,11 @@ describe("a shared thread", () => {
     await phone.waitFor(
       `document.querySelector(".lightbox-img")?.naturalHeight === 512`,
     );
-    await phone.click(".lightbox-overlay");
+    await phone.evaluate(`(() => {
+      const beside = document.querySelector(".lightbox-overlay");
+      beside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      beside.click();
+    })()`);
     await phone.waitFor(`!document.querySelector(".lightbox-img")`);
   });
 
@@ -247,7 +257,7 @@ describe("a shared thread", () => {
     await phone.select("Model", "Large", "dialog");
     await phone.clickText("dialog button", "Invite");
     await phone.waitForText("Claude Code");
-    await phone.select("Access", "Writer", ".new-chat");
+    await phone.select("Access", "Writer", ".new-chat-choices");
     await send(phone, "How should we speed up the thread list?");
     await phone.waitFor(`location.pathname.startsWith("/porta/th_")`);
 

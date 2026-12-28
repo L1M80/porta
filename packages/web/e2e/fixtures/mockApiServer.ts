@@ -121,6 +121,16 @@ export class MockApiServer {
     });
   }
 
+  setConversationStatus(id: string, status: string) {
+    const conversation = this.conversations.get(id);
+    if (!conversation) {
+      throw new Error(`Conversation not found: ${id}`);
+    }
+
+    conversation.status = status;
+    conversation.lastModifiedTime = nowIso();
+  }
+
   setConversationItems(id: string, items: TranscriptItem[]) {
     const conversation = this.conversations.get(id);
     if (!conversation) {

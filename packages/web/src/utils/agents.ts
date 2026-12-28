@@ -65,6 +65,19 @@ const otherAgents = (environments: EnvironmentInfo[]): AgentRef[] =>
 export const hasOtherAgents = (environments: EnvironmentInfo[]): boolean =>
   otherAgents(environments).length > 0;
 
+/** The agent for a new chat: Antigravity, unless Porta does not have it. */
+export function usualAgent(environments: EnvironmentInfo[]): AgentRef {
+  if (environments.length === 0 || findAgent(environments, LOCAL_ANTIGRAVITY))
+    return LOCAL_ANTIGRAVITY;
+  const others = otherAgents(environments);
+  // One that cannot be asked at least says why.
+  return (
+    others.find((ref) => !whyUnavailable(environments, ref)) ??
+    others[0] ??
+    LOCAL_ANTIGRAVITY
+  );
+}
+
 /** Whether one of them could answer right now. */
 export const canAskOthers = (environments: EnvironmentInfo[]): boolean =>
   otherAgents(environments).some((ref) => !whyUnavailable(environments, ref));
@@ -94,19 +107,12 @@ export function whyUnavailable(
   if (!environment.connected) return `${environment.name} is not connected.`;
   const agent = findAgent(environments, ref)?.agent;
   if (!agent) {
-    return `This agent is off on ${environment.name}. To use it, set ${agentsSetting(environment, ref.adapterId)} in the .env file of Porta there, and restart it.`;
+    // It names those that are on as well, because it switches off all others.
+    const names = environment.agents.map(({ adapterId }) => adapterId);
+    return `This agent is off on ${environment.name}. To use it, set PORTA_AGENTS=${[...names, ref.adapterId].join(",")} in the .env file of Porta there, and restart it.`;
   }
   if (agent.state === "ready") return undefined;
   return agent.detail ?? `${agent.name} is not available.`;
-}
-
-/** Names the agents that are on as well, because it switches off all others. */
-export function agentsSetting(
-  { agents }: EnvironmentInfo,
-  ...added: string[]
-): string {
-  const names = [...agents.map(({ adapterId }) => adapterId), ...added];
-  return `PORTA_AGENTS=${names.join(",")}`;
 }
 
 /** The agent's name, with its machine unless it runs next to the server. */

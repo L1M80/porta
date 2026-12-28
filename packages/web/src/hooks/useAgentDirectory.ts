@@ -5,6 +5,7 @@ import type {
   NativeSession,
   ThreadSummary,
 } from "../contract";
+import { hasOtherAgents } from "../utils/agents";
 import { notSearched } from "../utils/notSearched";
 import { usePolling } from "./usePolling";
 
@@ -31,7 +32,12 @@ export function useAgentDirectory(
 ): AgentDirectory {
   const threads = usePolling(threadsApi.list, 15_000, enabled);
   const environments = usePolling(agentsApi.environments, 30_000, enabled);
-  const sessions = usePolling(listSessions, 60_000, enabled);
+  // Without other agents, only a thread can be about a session.
+  const hasSessions =
+    enabled &&
+    (hasOtherAgents(environments.data?.environments ?? []) ||
+      !!threads.data?.threads.length);
+  const sessions = usePolling(listSessions, 60_000, hasSessions);
 
   const { refresh: refreshThreads } = threads;
   const { refresh: refreshSessions } = sessions;
@@ -40,10 +46,10 @@ export function useAgentDirectory(
       // `usePolling` asks once even if it is not enabled.
       threads: (enabled && threads.data?.threads) || [],
       environments: (enabled && environments.data?.environments) || [],
-      sessions: (enabled && sessions.data?.sessions) || [],
+      sessions: (hasSessions && sessions.data?.sessions) || [],
       problem: (enabled && !threads.data && threads.error) || undefined,
       missing:
-        enabled && sessions.data
+        hasSessions && sessions.data
           ? notSearched(
               sessions.data,
               "Older sessions are not in this list, but the search finds them.",
@@ -57,6 +63,7 @@ export function useAgentDirectory(
     }),
     [
       enabled,
+      hasSessions,
       threads.data,
       threads.error,
       environments.data,

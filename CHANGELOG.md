@@ -34,18 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   chat come along when it becomes a thread. (#156)
 - Agents on other machines: `pnpm connect` offers the agents of one machine to
   the Porta server on another one. (#156)
-- Every agent says what it does right now, such as “Codex Thinking…” or “Claude
-  Code Needs your answer”, at the top of a chat and below its messages. (#156)
-- Notifications reach you while Porta is closed or the phone is locked, also on
-  an iPhone or iPad that has Porta on its home screen. They tell you when an
-  agent asks something or has finished, except on a device where you have that
-  chat in front of you. In a chat with Antigravity alone, they are about what you
-  send or answer through Porta. They replace the browser notifications, which
-  needed an open page, so switch them on again in the settings on each device.
-  See [Notifications](docs/pwa.md#notifications). (#67)
+- When Porta has several agents, each of them says what it does right now, such as
+  “Codex Thinking…” or “Claude Code Needs your answer”, at the top of a chat and
+  below its messages. (#156)
+- Notifications reach a phone or tablet while Porta is closed or the screen is
+  locked, also an iPhone or iPad that has Porta on its home screen. They tell you
+  when an agent asks something or has finished, except while you have that chat in
+  front of you. On a computer, the page of a chat shows them as before. See
+  [Notifications](docs/pwa.md#notifications). (#67)
 - A chat with Antigravity says when the connection to Porta is lost, and that it
-  tries again. The list says why it may be out of date. (#156)
-- The picture viewer has a button to close it. (#156)
+  tries again. (#156)
 
 ### Changed
 
@@ -53,19 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   web app renders only that. Update the proxy together with the web app: the new
   web app asks for it when it meets an older proxy. An older web app keeps
   working with the new proxy. (#156)
-- All agents share the same pages and parts: one page for a new chat, one message
-  field, and one look for messages, lists, buttons and windows. A chat with
-  Antigravity now says who wrote what, and when. (#156)
-- Every step of an agent is one line, in the same words for all of them, and says
-  when it failed or was canceled. Its output, changed lines or thoughts open below
-  it. (#156)
-- Every request looks the same, says what you chose until the agent goes on, and
-  has the choice that allows the least at the end. (#156)
-- Every entry of the list says when something happened and which agents take part,
-  also for chats with Antigravity. The search describes its results in the same
-  way. (#156)
-- What belongs to no project is called “No project” everywhere. (#156)
-- Porta asks before it removes an agent from a thread. (#156)
 - Porta stores shared threads in `~/.porta`, or in `PORTA_DATA_DIR`. (#156)
 - Requests that change something need the content type `application/json`. This
   matters only if you use the API with your own scripts.
@@ -87,9 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
   the name of its program (`agy`).
 - When Antigravity stops with an error, its chat says why. (#156)
-- A chat with Antigravity also shows web searches and the tools of MCP servers, says
-  whether a file was created or edited, and names the right lines of a file that was
-  read. (#156)
+- A chat with Antigravity says when a search or an edit failed or was canceled, and
+  names the right lines of a file that was read. (#156)
 - A file access that you denied no longer looks like one that you allowed. (#156)
 - A numbered list goes on counting after a block of code, and copied code keeps
   characters such as `<`. (#156)
@@ -99,8 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   longer cuts it off.
 - The end of a chat stays in sight when the message field grows or something appears
   above it.
-- Revert works in conversations with more than 100 steps, and is not offered at the
-  first message any more, which it never took back. (#156)
+- Revert works in conversations with more than 100 steps, and says when it did not
+  work. (#156)
 - When you come back to a chat while the agent works, no messages are missing any
   more, and Revert goes back to the message that you chose. (#156)
 - After Stop, Revert, a lost connection or a message that could not be sent, the
@@ -112,8 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the picture again and again while the agent worked. (#156)
 - A message no longer appears twice when you lock your phone right after sending
   it. One that could not be sent stays in its own chat, even after a reload, until
-  you send it again, edit it or discard it. The list says in which chat that is.
-  (#156)
+  you send it again, edit it or discard it. (#156)
 - What you write while a new chat starts goes along to that chat. (#156)
 - Porta starts with the model that Antigravity itself starts with. The one it used
   so far does not exist any more, so the menu showed no name. (#156)
@@ -128,8 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   from you. (#156)
 - An answer to a permission request that could not be sent says so and can be
   sent again. A request that is not open any more closes. (#156)
-- A double tap on “Allow” no longer allows the next request as well. A request whose
-  answer had no effect offers its buttons again. (#156)
+- A request whose answer had no effect offers its buttons again. (#156)
 - Your answer only counts for the permission request that you saw. After an undo
   in Antigravity itself, it could apply to another one, or the same request
   could not be answered again. (#156)
@@ -142,12 +124,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   for a name of your own over plain HTTP, such as `http://porta.lan`.
 - When the conversations cannot be loaded, the empty sidebar says why.
 - When the app opens while Porta cannot be reached, it keeps trying and then goes
-  to your project. It used to stay in “No project”. (#156)
+  to your project. It used to stay on a page without a project. (#156)
 - A link to a file in an answer is plain text. It used to open an empty page.
   (#156)
-- A new chat starts in the project and the folder for which you wrote its first
-  message, whatever you open in between. When Antigravity does not know the
-  project, you choose a folder first. (#156)
+- A new chat no longer begins outside of its project while Porta does not know the
+  folder. When Antigravity does not have the project, you choose another one. (#156)
 - The search shows the titles of Antigravity's conversations instead of their IDs,
   and finds them by title. It reads each step only once, so conversations with
   more than 500 steps no longer slow it down by many seconds. (#156)

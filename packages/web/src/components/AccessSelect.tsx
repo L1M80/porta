@@ -34,7 +34,7 @@ export function AccessSelect({ agent, value, onChange }: Props) {
         title={
           isFixed
             ? `The settings of ${agent.name} decide when it asks you.`
-            : undefined
+            : "Select permissions"
         }
         onChange={(level) => {
           if (level === "full") setAsking(true);

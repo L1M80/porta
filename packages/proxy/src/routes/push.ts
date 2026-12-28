@@ -5,7 +5,7 @@ import type { PushResponse, UnsubscribeRequest } from "../contract/index.js";
 import type { ThreadHub } from "../hub/thread-hub.js";
 import { object, text } from "../parse.js";
 import type { Notifier } from "../push/notifier.js";
-import { subscription } from "../push/subscription.js";
+import { subscribeRequest } from "../push/subscription.js";
 import { handleHubError, limitBody, readBody } from "./guard.js";
 
 const unsubscribeRequest = object<UnsubscribeRequest>({ endpoint: text });
@@ -20,7 +20,7 @@ export function pushRoutes(
   app.onError(handleHubError);
   app.use("*", limitBody, async (_c, next) => {
     // Two servers that write the same file would undo each other's changes.
-    hub.assertAvailable();
+    hub.claimFolder();
     await next();
   });
 
@@ -31,7 +31,8 @@ export function pushRoutes(
 
   app.post("/subscribe", async (c) => {
     const isFirst = !notifier.hasSubscribers();
-    await notifier.subscribe(await readBody(c, subscription));
+    const { isNew, ...subscription } = await readBody(c, subscribeRequest);
+    await notifier.subscribe(subscription, isNew);
     if (isFirst) onFirst();
     return c.json({ ok: true });
   });

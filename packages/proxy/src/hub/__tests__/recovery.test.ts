@@ -1469,6 +1469,43 @@ describe("stopping a run", () => {
 });
 
 describe("the data folder", () => {
+  /** As on a computer where Porta runs for the first time. */
+  const startWithoutFolder = async () => {
+    const folder = join(lab.folder, "new");
+    const { hub } = await lab.start({ local: [codex] }, folder);
+    return { hub, folder };
+  };
+
+  it("is made when there is something to save, and not before", async () => {
+    const { hub, folder } = await startWithoutFolder();
+    expect(hub.list()).toEqual([]);
+    expect(hub.search("tests")).toEqual([]);
+    expect(existsSync(folder)).toBe(false);
+
+    const { thread } = await hub.create({ agents: [CODEX] });
+    expect(readdirSync(folder).sort()).toEqual(["server.lock", "threads"]);
+    const { hub: second } = await startWithoutFolder();
+    expect(() => second.list()).toThrow("Another Porta server is using");
+    hub.stop();
+    await vi.waitFor(() => expect(second.list()).toMatchObject([thread]));
+  });
+
+  it("belongs to the first server that saves something in it", async () => {
+    const [{ hub: first }, { hub: second }] = [
+      await startWithoutFolder(),
+      await startWithoutFolder(),
+    ];
+    const { thread } = await first.create({ agents: [CODEX] });
+    await expect(second.create({ agents: [CODEX] })).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("Another Porta server is using"),
+    });
+    first.stop();
+    await vi.waitFor(() => expect(second.list()).toMatchObject([thread]));
+    await second.create({ agents: [CODEX] });
+    expect(second.list()).toHaveLength(2);
+  });
+
   it("belongs to one server at a time", async () => {
     const thread = await startThread();
     const { hub: second } = await start();

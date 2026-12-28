@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { WebSocket } from "ws";
 import type { AgentAdapter } from "../adapters/types.js";
-import type { EnvironmentInfo } from "../contract/index.js";
 import { CONTRACT_VERSION } from "../contract/version.js";
 import { connectUrl } from "./connect-url.js";
 import { HostedAgents } from "./hosted-agents.js";
@@ -43,8 +42,6 @@ export interface EnvironmentHostOptions {
   allowInsecure?: boolean;
   /** The agents to offer. The host closes them. */
   adapters: AgentAdapter[];
-  /** The ones that somebody could switch on. */
-  agentsOff?: EnvironmentInfo["agentsOff"];
   /** Further request headers, for a gateway in front of the server. */
   headers?: Record<string, string>;
   /** Called when trying again cannot help. The message says what to do. */
@@ -198,7 +195,6 @@ export class EnvironmentHost {
           capabilities,
         }),
       ),
-      agentsOff: this.options.agentsOff,
     });
   }
 

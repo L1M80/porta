@@ -1,0 +1,382 @@
+/* ── Chat input ── */
+
+.chat-input-area {
+  padding: 8px 20px 16px;
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.chat-input-model-row {
+  max-width: 860px;
+  margin: 0 auto 4px;
+  width: 100%;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-input-wrap {
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px 10px;
+  min-height: 54px;
+  transition: border-color var(--transition-fast);
+}
+
+.chat-input-wrap:focus-within {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px rgb(var(--c-accent) / 0.12);
+}
+
+.chat-input-top {
+  width: 100%;
+}
+
+.chat-input-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.chat-input-bottom-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-input-bottom-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  max-height: 200px;
+  min-height: 26px;
+  padding: 2px 0;
+  caret-color: var(--accent);
+  /* Fix WebKit/iOS Safari bug where cursor goes behind placeholder and prevents typing in flex containers */
+  transform: translateZ(0);
+  -webkit-user-select: auto;
+  user-select: auto;
+}
+
+.chat-input::placeholder {
+  color: var(--text-tertiary);
+  /* Prevent interaction bugs with the placeholder itself */
+  pointer-events: none;
+  user-select: none;
+}
+
+.chat-send-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--text-on-solid);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 12px;
+  transition:
+    background var(--transition-fast),
+    opacity var(--transition-fast);
+}
+
+.chat-send-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.chat-send-btn:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.chat-stop-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgb(var(--c-error) / 0.3);
+  border-radius: var(--radius-sm);
+  background: rgb(var(--c-error) / 0.1);
+  color: rgb(var(--c-error));
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 9px;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.chat-stop-btn:hover {
+  background: rgb(var(--c-error) / 0.2);
+  border-color: rgb(var(--c-error) / 0.5);
+}
+
+/* ── Attach button ── */
+
+.chat-action-icon-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+}
+
+.chat-action-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ── Drag over ── */
+
+.chat-input-area.drag-over .chat-input-wrap {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgb(var(--c-accent) / 0.12);
+}
+
+/* ── File error toast ── */
+
+.file-error-toast {
+  max-width: 860px;
+  margin: 0 auto 6px;
+  width: 100%;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: rgb(var(--c-error));
+  background: rgb(var(--c-error) / 0.08);
+  border: 1px solid rgb(var(--c-error) / 0.2);
+  border-radius: var(--radius-sm);
+  animation: toast-slide-in 0.2s ease-out;
+}
+
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── Attachment previews ── */
+
+.attachment-previews {
+  max-width: 860px;
+  margin: 0 auto 6px;
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  padding: 0 2px;
+  flex-wrap: wrap;
+}
+
+.attachment-thumb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.attachment-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.attachment-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: var(--text-on-solid);
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.attachment-thumb:hover .attachment-remove {
+  opacity: 1;
+}
+
+/* ── Model selector ── */
+
+.model-selector {
+  position: relative;
+  min-width: 0;
+}
+
+.model-selector-btn {
+  background: rgb(var(--c-lift) / 0.04);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: var(--font-sans);
+  line-height: 1;
+  cursor: pointer;
+  padding: 6px 10px 6px 14px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 180px;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.model-selector-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.model-selector-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.model-selector-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: rgb(var(--c-lift) / 0.08);
+  border-color: var(--border-focus);
+}
+
+.model-selector-caret {
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.model-selector-dropdown {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  min-width: 200px;
+  width: max-content;
+  padding: 4px;
+  z-index: 100;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Options of the same kind stand below their name. */
+.model-group {
+  padding: 8px 12px 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.model-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+  text-align: left;
+}
+
+.model-option:hover:not(:disabled) {
+  background: rgb(var(--c-lift) / 0.05);
+}
+
+.model-option.active {
+  background: rgb(var(--c-accent) / 0.12);
+  color: var(--text-accent);
+}
+
+.model-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.model-option.retry {
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+/* A long text beside it must not squeeze the name. */
+.model-option-label {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.model-option-meta {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-left: 8px;
+  text-align: right;
+}
+
+.model-quota {
+  font-weight: 600;
+}
+
+/* ── Connection status bar ── */

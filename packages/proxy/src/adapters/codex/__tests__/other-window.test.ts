@@ -394,8 +394,8 @@ describe("a prompt that nobody asked for", () => {
     expect(title).toBe("Let Codex answer in its other window?");
     expect(optionsOf(recorder).map(({ label }) => label)).toEqual([
       "Deny",
-      "Allow for this session",
-      "Allow",
+      "Allow Once",
+      "Allow This Session",
     ]);
     await run.respond(id, { optionId: "deny" });
     expect(await recorder.result()).toEqual({
@@ -409,8 +409,8 @@ describe("a prompt that nobody asked for", () => {
   it("needs that every time, unless it is allowed for the session", async () => {
     await codex.window(sessionId);
     for (const [optionLabel, answer] of [
-      ["Allow", "Two."],
-      ["Allow for this session", "Three."],
+      ["Allow Once", "Two."],
+      ["Allow This Session", "Three."],
     ]) {
       codex.next(reply(answer));
       const { run, recorder } = ask({ unasked: true });
@@ -440,9 +440,7 @@ describe("a prompt that nobody asked for", () => {
     codex.next(reply("Two."));
     const { run, recorder } = offer();
     const { id } = await recorder.approval();
-    const forSession = optionsOf(recorder).find(({ label }) =>
-      label.includes("session"),
-    )!;
+    const forSession = optionsOf(recorder).at(-1)!;
     await run.respond(id, { optionId: forSession.id });
     expect((await recorder.result()).text).toBe("Two.");
 

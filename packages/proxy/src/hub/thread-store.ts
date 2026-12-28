@@ -55,7 +55,7 @@ export class ThreadStore {
   }
 
   list(): string[] {
-    mkdirSync(this.folder, { recursive: true, mode: 0o700 });
+    if (!existsSync(this.folder)) return [];
     return readdirSync(this.folder).filter((name) => THREAD_ID.test(name));
   }
 

@@ -529,16 +529,19 @@ describe("a request of Codex", () => {
     const { run, recorder } = start(codex.adapter(), codex);
     const first = await recorder.approval();
     expect(first.options.map(({ label }) => label)).toEqual([
-      "Deny",
-      "Allow for this turn",
-      "Allow",
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
     ]);
-    await run.respond(first.id, { optionId: first.options[1].id });
+    await run.respond(first.id, { optionId: first.options[2].id });
 
     const second = await recorder.until(
       () => recorder.of("approval")[1]?.request,
     );
-    expect(second.options.map(({ label }) => label)).toEqual(["Deny", "Allow"]);
+    expect(second.options.map(({ label }) => label)).toEqual([
+      "Reject",
+      "Approve",
+    ]);
     await run.respond(second.id, { optionId: second.options[0].id });
 
     expect((await recorder.result()).text).toBe("I did not run it.");
@@ -995,7 +998,7 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
       model: "another-model",
     });
     const { id, options } = await recorder.approval();
-    expect(options.map(({ label }) => label)).toEqual(["Deny", "Allow"]);
+    expect(options.map(({ label }) => label)).toEqual(["Reject", "Approve"]);
     const { approvalPolicy, approvalsReviewer, model, sandbox } = before;
     const usersOwn = { approvalPolicy, approvalsReviewer, model, sandbox };
     expect(await look()).toMatchObject(usersOwn);

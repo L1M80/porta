@@ -68,7 +68,7 @@ export function DiscussionBar({
   const button = (label: string, action: "pause" | "resume" | "stop") => (
     <button
       type="button"
-      className={`btn small ${action === "resume" ? "primary" : ""}`}
+      className="main-header-btn"
       disabled={busy}
       onClick={() => void act({ action })}
     >
@@ -169,15 +169,19 @@ export function DiscussionBar({
             files, unless their own settings allow it.{" "}
             {withoutLevels.length > 0 && warningOf(withoutLevels)}
           </span>
-          <div className="dialog-actions">
+          <div className="modal-actions">
             <button
               type="button"
-              className="btn"
+              className="modal-btn modal-btn-secondary"
               onClick={() => setChoosing(false)}
             >
               Cancel
             </button>
-            <button type="submit" className="btn primary" disabled={busy}>
+            <button
+              type="submit"
+              className="modal-btn modal-btn-primary"
+              disabled={busy}
+            >
               Start
             </button>
           </div>
@@ -195,7 +199,7 @@ export function DiscussionBar({
           </span>
           <button
             type="button"
-            className={`btn small ${openQuestion ? "primary" : ""}`}
+            className="main-header-btn"
             onClick={() => setChoosing(true)}
           >
             Let them discuss

@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { AntigravityAdapter } from "../adapters/antigravity/adapter.js";
 import type { LSInstance } from "../discovery.js";
 import {
   extractStepText,
@@ -159,25 +158,13 @@ describe("GET /api/search", () => {
     vi.restoreAllMocks();
   });
 
-  it("fails in the words of the list of sessions", async () => {
-    const list = () =>
-      new AntigravityAdapter()
-        .listSessions({ limit: 1 })
-        .catch(({ message }) => ({ error: message }));
+  it("fails when there is no list of conversations", async () => {
+    const failure = { error: "Failed to list conversations" };
     run([]);
-    expect(await search()).toEqual({
-      error:
-        "Antigravity is not running on this machine. Start it, then try again.",
-    });
-    expect(await search()).toEqual(await list());
-
+    expect(await search()).toEqual(failure);
     run([instance]);
     vi.spyOn(rpc, "call").mockRejectedValue(new Error("refused"));
-    expect(await search()).toEqual({
-      error:
-        "Antigravity does not answer. Check that it is still running, then try again.",
-    });
-    expect(await search()).toEqual(await list());
+    expect(await search()).toEqual(failure);
   });
 
   it("finds Antigravity again after a restart", async () => {

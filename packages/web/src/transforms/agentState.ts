@@ -14,10 +14,6 @@ export const WRITING = "Writing…";
 export const NEEDS_ANSWER = "Needs your answer";
 export const STOPPING = "Stopping…";
 
-/** Dots show that an agent is busy where neither a text nor a request does. */
-export const needsDots = (state: string): boolean =>
-  state !== WRITING && state !== NEEDS_ANSWER;
-
 const TOOLS: Record<ToolCategory, string> = {
   search: "Searching…",
   web: "Searching the web…",

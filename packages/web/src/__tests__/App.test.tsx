@@ -10,10 +10,9 @@ import {
   type EnvironmentInfo,
   type ThreadSummary,
 } from "../contract";
-import { draftStore, placeStore } from "../hooks/useDraftText";
 import { image, pick, previews } from "../test/images";
-import { choose, list, offered } from "../test/select";
-import { at, environment, snapshot } from "../test/threads";
+import { choose, list } from "../test/select";
+import { environment, snapshot } from "../test/threads";
 
 vi.mock("../api/presence");
 
@@ -110,8 +109,7 @@ function respond(method: string, path: string): Answer | Promise<Answer> {
 
 /** The agents that the server has from now on. */
 function offer(...agents: EnvironmentInfo["agents"]) {
-  const agentsOff = [{ adapterId: "claude-code", name: "Claude Code" }];
-  const environments = [environment({ agents, agentsOff })];
+  const environments = [environment({ agents })];
   answers["GET /api/environments"] = [200, { environments }];
 }
 
@@ -246,26 +244,23 @@ describe("App", () => {
       expect(input()).toHaveValue("Fix the login");
     });
 
-    it("goes on looking after a visit to the settings", async () => {
-      const answerSessions = answerLater("GET /api/sessions");
+    it("stays without a project where there is none", async () => {
+      window.history.replaceState(null, "", "/unknown/c1");
+      answers["GET /api/workspaces"] = [
+        200,
+        { workspaceInfos: [{ workspaceUri: "file:///work/porta" }] },
+      ];
       open();
       const click = async (name: RegExp) =>
         userEvent.click(await screen.findByRole("button", { name }));
+      await click(/New/);
+      expect(window.location.pathname).toBe("/unknown");
       await click(/Settings/);
       expect(window.location.pathname).toBe("/unknown/settings");
       await click(/Back/);
-      expect(window.location.pathname).toBe("/");
-
-      await answerSessions(sessions);
-      await vi.waitFor(() => expect(window.location.pathname).toBe("/porta"));
-    });
-
-    it("looks again with a new chat when there was no project", async () => {
-      window.history.replaceState(null, "", "/unknown");
-      answers["GET /api/sessions"] = [200, sessions];
-      open();
-      await userEvent.click(screen.getByRole("button", { name: /New/ }));
-      await vi.waitFor(() => expect(window.location.pathname).toBe("/porta"));
+      expect(window.location.pathname).toBe("/unknown");
+      await vi.waitFor(() => expect(requests).toContain("GET /api/workspaces"));
+      expect(window.location.pathname).toBe("/unknown");
     });
 
     it("sends the first message only to the project that it opens", async () => {
@@ -336,7 +331,6 @@ describe("App", () => {
       expect(window.location.pathname).toBe("/unknown/c1");
 
       await answerSessions(sessions);
-      await screen.findByText(session.title);
       expect(window.location.pathname).toBe("/unknown/c1");
     });
   });
@@ -408,17 +402,7 @@ describe("App", () => {
     const newChat = async () =>
       userEvent.click(await screen.findByRole("button", { name: /New/ }));
     const input = () => screen.getByRole("textbox", { name: "Message" });
-    const folder = () => list("Folder").title;
     const agents = () => screen.findByRole("combobox", { name: "Agent" });
-    const isForCodex = () =>
-      vi.waitFor(async () => expect(await agents()).toHaveTextContent("codex"));
-    const enterFolder = async (path: string) => {
-      await choose("Folder", "Other folder…");
-      await userEvent.type(
-        screen.getByRole("textbox", { name: "Path of the folder" }),
-        path,
-      );
-    };
     /** An iPhone does that when the human taps on a notification. */
     const loadAnew = (path: string) => {
       cleanup();
@@ -426,270 +410,104 @@ describe("App", () => {
       open();
     };
 
-    beforeEach(() => window.history.replaceState(null, "", "/porta"));
-
-    it.each([
-      ["a notification has opened its page", "/porta/th_1", antigravity],
-      ["Porta has started again", "/porta", antigravity],
-      ["Codex was the only one", "/porta", off(antigravity, "Not running.")],
-    ])("is still there for its agent when %s", async (_, path, other) => {
-      offer(other, codex);
-      open();
-      await agents();
-      if (other === antigravity) await choose("Agent", "codex");
-      await isForCodex();
-      await userEvent.type(screen.getByRole("textbox"), "Fix the login");
-
+    beforeEach(() => {
       offer(antigravity, codex);
-      loadAnew(path);
-      await newChat();
-      expect(screen.getByRole("textbox")).toHaveValue("Fix the login");
-      await vi.waitFor(() => expect(sendButton()).toBeEnabled());
-      await isForCodex();
-    });
-
-    /** What the start page would open now. */
-    const openWebsiteFirst = () => {
-      const paths = ["work/website", "old/website", "work/porta"];
+      const paths = ["work/porta", "work/website", "old/website"];
       const workspaceInfos = paths.map((path) => ({
         workspaceUri: `file:///${path}`,
       }));
       answers["GET /api/workspaces"] = [200, { workspaceInfos }];
-    };
+      window.history.replaceState(null, "", "/porta");
+    });
+
+    it.each<[string, () => unknown]>([
+      ["words", () => userEvent.type(input(), "Fix the login")],
+      ["a picture", () => pick(image("a"))],
+    ])("stays with its agent, also if it is only %s", async (_, write) => {
+      open();
+      await agents();
+      await choose("Agent", "codex");
+      await write();
+      await userEvent.click(await screen.findByText(conversation.summary));
+      expect(window.location.pathname).toBe("/porta/c1");
+      await newChat();
+      expect(window.location.pathname).toBe("/porta");
+      expect(await agents()).toHaveTextContent("codex");
+    });
 
     it.each([
-      ["a notification has opened another", "/website/th_1", "/work/porta"],
-      ["the app has started again", "/", "/old/porta"],
-    ])("goes to its project and folder when %s", async (_, path, cwd) => {
-      offer(antigravity, codex);
+      ["a notification has opened its page", "/porta/th_1"],
+      ["Porta has started again", "/porta"],
+    ])("is still there when %s", async (_, path) => {
       open();
       await agents();
-      await choose("Agent", "codex");
-      if (cwd !== "/work/porta") await enterFolder(cwd);
       await userEvent.type(input(), "Fix the login");
-
-      openWebsiteFirst();
       loadAnew(path);
       await newChat();
-      expect(window.location.pathname).toBe("/porta");
       expect(input()).toHaveValue("Fix the login");
       await vi.waitFor(() => expect(sendButton()).toBeEnabled());
-      await userEvent.click(sendButton());
-      await screen.findByRole("button", { name: "Invite" });
-      expect(sent()).toMatchObject({ agents: [{ adapterId: "codex", cwd }] });
     });
 
-    it("goes where the human chooses after writing it", async () => {
-      offer(antigravity, codex);
-      openWebsiteFirst();
+    it("goes along to another project, and back", async () => {
       open();
-      const comeBackLater = async () => {
-        loadAnew("/porta/th_1");
-        await newChat();
-        await isForCodex();
-      };
+      await agents();
       await userEvent.type(input(), "Fix the login");
+      await choose("Workspace", "website/old/website");
+      expect(window.location.pathname).toBe("/website");
+      expect(screen.getByText("/old/website")).toBeVisible();
+      expect(input()).toHaveValue("Fix the login");
+
+      await act(async () => {
+        const isBack = new Promise((resolve) =>
+          window.addEventListener("popstate", resolve, { once: true }),
+        );
+        window.history.back();
+        await isBack;
+      });
+      expect(window.location.pathname).toBe("/porta");
+      expect(list("Workspace")).toHaveTextContent("porta");
+      expect(input()).toHaveValue("Fix the login");
+    });
+
+    it("shows on the page of its project when it was not sent", async () => {
+      answers["POST /api/conversations"] = [503, { error: "Not now." }];
+      open();
+      await agents();
+      await send("Fix the login");
+      await screen.findByText("Failed to send: Not now.");
+      window.history.replaceState(null, "", "/website");
+      loadAnew("/website");
+      await agents();
+      expect(screen.queryByText("Fix the login")).toBeNull();
+
+      await choose("Workspace", "porta");
+      expect(screen.getByText("Fix the login")).toBeVisible();
+      await click("Edit");
+      expect(input()).toHaveValue("Fix the login");
+    });
+
+    it("does not come back once it is sent, and neither does its agent", async () => {
+      open();
       await agents();
       await choose("Agent", "codex");
-      await comeBackLater();
-      await choose("Folder", "website/old/website");
-      expect(window.location.pathname).toBe("/website");
-      await comeBackLater();
-      expect(window.location.pathname).toBe("/website");
-      expect(folder()).toBe("/old/website");
-      await enterFolder("/new/website");
-      await comeBackLater();
-      expect(folder()).toBe("/new/website");
-    });
-
-    it("stays in its folder while a copy of the project is used", async () => {
-      const [original, copy] = ["/home/me/porta", "/home/me/porta/porta"];
-      /** The page would open the first one. */
-      const use = async (...paths: string[]) => {
-        const sessions = paths.map((path, index) => ({
-          ...session,
-          nativeSessionId: path,
-          project: { name: "porta", path },
-          updatedAt: at(9 - index),
-        }));
-        answers["GET /api/sessions"] = [
-          200,
-          { sessions, problems: [], truncated: false },
-        ];
-        // The page does not look again twice in a row.
-        await vi.waitFor(async () => {
-          await comeBack();
-          await userEvent.click(list("Folder"));
-          const [first] = offered();
-          await userEvent.keyboard("{Escape}");
-          expect(first).toBe(`porta${paths[0]}`);
-        }, 5_000);
-      };
-      offer(codex);
-      open();
-      await use(copy, original);
-      expect(folder()).toBe(copy);
-      await use(original, copy);
-      expect(folder()).toBe(original);
-
-      // All of it at once, as from the microphone of a phone.
-      await userEvent.click(input());
-      await userEvent.paste("Fix the login");
-      await use(copy, original);
-      expect(folder()).toBe(original);
-      loadAnew("/porta");
-      await use(copy, original);
-      expect(folder()).toBe(original);
-    });
-
-    it("can be for a project with the name of the settings", async () => {
-      const workspaceInfos = ["porta", "settings"].map((name) => ({
-        workspaceUri: `file:///work/${name}`,
-      }));
-      answers["GET /api/workspaces"] = [200, { workspaceInfos }];
-      open();
-      await userEvent.type(input(), "Fix the login");
-      await vi.waitFor(() => expect(folder()).toBe("/work/porta"));
-      await choose("Folder", "settings");
-      await newChat();
-      expect(window.location.pathname).toBe("/settings");
-      expect(input()).toHaveValue("Fix the login");
-
-      await click("Settings");
-      expect(window.location.pathname).toBe("/settings/settings");
-      expect(screen.getByRole("heading", { name: "Settings" })).toBeVisible();
-    });
-
-    it("belongs to the project that Porta finds meanwhile", async () => {
-      const answerWorkspaces = answerLater("GET /api/workspaces");
-      window.history.replaceState(null, "", "/");
-      open();
-      await userEvent.type(input(), "Fix the login");
-      const workspaceUri = "file:///work/porta";
-      await answerWorkspaces({ workspaceInfos: [{ workspaceUri }] });
-      await vi.waitFor(() => expect(window.location.pathname).toBe("/porta"));
-
-      // A new copy of it comes first in the list.
-      const workspaceInfos = ["old", "work"].map((folder) => ({
-        workspaceUri: `file:///${folder}/porta`,
-      }));
-      answers["GET /api/workspaces"] = [200, { workspaceInfos }];
-      loadAnew("/website/th_1");
-      await newChat();
-      expect(window.location.pathname).toBe("/porta");
-      await userEvent.click(list("Folder"));
-      await screen.findByText("/old/porta");
-      await userEvent.keyboard("{Escape}");
-      expect(folder()).toBe("/work/porta");
-    });
-
-    it("is kept for its agent, but not for one that was only a guess", async () => {
-      const health = { languageServers: [], contractVersion: CONTRACT_VERSION };
-      offer(off(antigravity, "Not running."), codex);
-      const answerHealth = answerLater("GET /api/health");
-      open();
-      await userEvent.type(input(), "Fix");
-      await answerHealth(health);
-      await isForCodex();
-      answers["GET /api/health"] = [200, health];
-      loadAnew("/porta");
-      await isForCodex();
-      await userEvent.type(input(), " the login");
-
-      // Antigravity starts. Somebody writes on before the page knows its agents.
-      offer(antigravity, codex);
-      answerLater("GET /api/health");
-      loadAnew("/porta");
-      await userEvent.type(input(), " page");
-      delete answers["GET /api/health"];
-      loadAnew("/porta");
-      await isForCodex();
-      expect(input()).toHaveValue("Fix the login page");
-    });
-
-    it("stays in its project when another page of a new chat is passed", async () => {
-      window.history.replaceState(null, "", "/website");
-      open();
-      await userEvent.click(await screen.findByText(conversation.summary));
-      await newChat();
-      expect(window.location.pathname).toBe("/porta");
-      await userEvent.type(input(), "Fix the login");
-
-      const goBack = () =>
-        act(async () => {
-          const isBack = new Promise((resolve) =>
-            window.addEventListener("popstate", resolve, { once: true }),
-          );
-          window.history.back();
-          await isBack;
-        });
-      await goBack();
-      expect(window.location.pathname).toBe("/porta/c1");
-      await goBack();
-      expect(window.location.pathname).toBe("/porta");
-      expect(input()).toHaveValue("Fix the login");
-    });
-
-    it("stays in its project when another window shows it", async () => {
-      vi.stubGlobal("innerWidth", 400);
-      window.history.replaceState(null, "", "/website");
-      open();
-      // Somebody writes it in the other window.
-      draftStore.set(NEW_CHAT, "Fix the login");
-      placeStore.set({ project: "porta" });
-      await click("Open menu");
-      expect(input()).toHaveValue("Fix the login");
-      expect(window.location.pathname).toBe("/porta");
-    });
-
-    it("goes back to its project when it was not sent", async () => {
-      offer(codex);
-      openWebsiteFirst();
-      answers["POST /api/threads"] = [503, { error: "Codex is gone." }];
-      open();
-      await agents();
-      await send("Fix the login");
-      await screen.findByText("Not sent. Codex is gone.");
-      await choose("Folder", "website/work/website");
-      expect(window.location.pathname).toBe("/website");
-
-      await click("Edit");
-      expect(window.location.pathname).toBe("/porta");
-      expect(folder()).toBe("/work/porta");
-      expect(input()).toHaveValue("Fix the login");
-    });
-
-    it("leads nowhere while it is only a stray blank", async () => {
-      open();
-      await userEvent.type(input(), " ");
-      loadAnew("/website/th_1");
-      await newChat();
-      expect(window.location.pathname).toBe("/website");
-    });
-
-    it("does not lead to the project of an earlier text", async () => {
-      open();
-      await userEvent.type(input(), "Fix the login");
-      await userEvent.clear(input());
-
-      openWebsiteFirst();
-      loadAnew("/unknown");
-      await userEvent.type(input(), "Plan the trip");
-      await newChat();
-      await vi.waitFor(() => expect(window.location.pathname).toBe("/website"));
-    });
-
-    it("does not come back once it is sent", async () => {
-      offer(codex);
-      open();
-      await agents();
       await send("Fix the login");
       await screen.findByRole("button", { name: "Invite" });
+      expect(window.location.pathname).toBe("/porta/th_1");
 
-      loadAnew("/porta");
-      await agents();
-      expect(screen.getByRole("textbox")).toHaveValue("");
+      await newChat();
+      expect(input()).toHaveValue("");
+      expect(await agents()).toHaveTextContent("Antigravity");
     });
+  });
+
+  it("begins each new chat with the usual agent", async () => {
+    offer(antigravity, codex);
+    window.history.replaceState(null, "", "/porta");
+    open();
+    await screen.findByRole("combobox", { name: "Agent" });
+    await choose("Agent", "codex");
+    await userEvent.click(screen.getByRole("button", { name: /New/ }));
+    expect(list("Agent")).toHaveTextContent("Antigravity");
   });
 
   it("opens the invitation once when a chat becomes a thread", async () => {
@@ -765,9 +583,9 @@ describe("App", () => {
 
     it("shows why it did not work, and keeps the thread open", async () => {
       const entry = await screen.findByText(thread.title, {
-        selector: ".entry-title",
+        selector: ".sidebar-item-title",
       });
-      const row = entry.closest<HTMLElement>(".sidebar-row")!;
+      const row = entry.closest<HTMLElement>(".sidebar-item")!;
       await userEvent.click(
         within(row).getByRole("button", { name: "More options" }),
       );
@@ -814,7 +632,7 @@ describe("App", () => {
 
   describe("the project in the header", () => {
     const shown = () =>
-      document.querySelector(".main-header-project")?.textContent;
+      document.querySelector(".main-header-project")?.textContent?.trim();
 
     it.each([
       ["a thread", "th_1", "website"],
@@ -892,15 +710,20 @@ describe("App", () => {
       window.history.replaceState(null, "", "/porta");
     });
 
-    it("says why, and how to switch on the others", async () => {
+    it("says why", async () => {
       offer(off(antigravity, "Antigravity is not running."));
       open();
       const page = within(screen.getByRole("main"));
       expect(await page.findByRole("alert")).toHaveTextContent(
         /^Antigravity is not running\.$/,
       );
-      expect(page.getByText(/PORTA_AGENTS=/)).toBeVisible();
-      // The list says it in a few words, on every page.
+      // The list has the chats.
+      expect(await screen.findByText(conversation.summary)).toBeVisible();
+      cleanup();
+
+      // It says why there are none.
+      answers["GET /api/conversations"] = [200, { trajectorySummaries: {} }];
+      open();
       expect(await screen.findByText("No agent is running.")).toBeVisible();
     });
 
@@ -909,7 +732,6 @@ describe("App", () => {
       open();
       expect(await screen.findByText("Sign in first.")).toBeVisible();
       expect(list("Agent")).toHaveTextContent("codex");
-      expect(screen.queryByText(/PORTA_AGENTS=/)).toBeNull();
     });
 
     it("does not miss the conversations of an Antigravity that is off", async () => {
@@ -949,52 +771,21 @@ describe("App", () => {
   });
 
   it("does not hand a message that is being written to another agent", async () => {
-    offer(off(antigravity, "Antigravity is not running."), codex);
+    offer(codex);
     window.history.replaceState(null, "", "/porta");
     open();
     const agents = await screen.findByRole("combobox", { name: "Agent" });
-    await vi.waitFor(() => expect(agents).toHaveTextContent("codex"));
     const input = screen.getByRole("textbox", { name: "Message" });
     await userEvent.type(input, "Fix the login");
 
-    // Antigravity starts, and it would be the usual choice.
+    // The server has Antigravity as well now. It would be the usual choice.
     offer(antigravity, codex);
     comeBack();
     await userEvent.click(agents);
-    await vi.waitFor(() =>
-      expect(screen.getByRole("option", { name: "Antigravity" })).toBeEnabled(),
-    );
+    await screen.findByRole("option", { name: "Antigravity" });
     await userEvent.keyboard("{Escape}");
     expect(agents).toHaveTextContent("codex");
     expect(input).toHaveValue("Fix the login");
-
-    await userEvent.clear(input);
-    await vi.waitFor(() => expect(agents).toHaveTextContent("Antigravity"));
-  });
-
-  it.each([
-    ["the last one that was asked", "codex", [antigravity, codex]],
-    ["the only one that is on", undefined, [codex]],
-  ])("asks %s, even if somebody types at once", async (_, last, agents) => {
-    offer(...agents);
-    if (last) {
-      const newChatAgent = { environmentId: "local", adapterId: last };
-      localStorage.setItem("porta:settings", JSON.stringify({ newChatAgent }));
-    }
-    const answerHealth = answerLater("GET /api/health");
-    window.history.replaceState(null, "", "/porta");
-    open();
-    const input = screen.getByRole("textbox", { name: "Message" });
-    await userEvent.type(input, "Fix the login");
-    if (last) expect(input).toHaveAttribute("placeholder", `Ask ${last}`);
-    await answerHealth({
-      languageServers: [{}],
-      contractVersion: CONTRACT_VERSION,
-    });
-    const agent = await screen.findByRole("combobox", { name: "Agent" });
-    await vi.waitFor(() => expect(agent).toHaveTextContent("codex"));
-    expect(input).toHaveValue("Fix the login");
-    expect(input).toBeEnabled();
   });
 
   it("does not begin outside of the project because Porta was away", async () => {
@@ -1034,38 +825,22 @@ describe("App", () => {
     answers["GET /api/conversations"] = [200, { trajectorySummaries: {} }];
     window.history.replaceState(null, "", "/porta");
     open();
-    await userEvent.type(await screen.findByRole("textbox"), "Fix the login");
-    const folders = screen.getByRole("combobox", { name: "Folder" });
-    expect(folders).toHaveTextContent("No folder");
-    expect(sendButton()).toBeEnabled();
+    const input = screen.getByRole("textbox", { name: "Message" });
+    await vi.waitFor(() => expect(requests).toContain("GET /api/workspaces"));
+    await act(async () => {});
+    expect(input).toBeDisabled();
 
     const answerWorkspaces = answerLater("GET /api/workspaces");
     await answerHealth({
       languageServers: [{}],
       contractVersion: CONTRACT_VERSION,
     });
+    await userEvent.type(input, "Fix the login");
     expect(sendButton()).toBeDisabled();
     const workspaceUri = "file:///work/porta";
     await answerWorkspaces({ workspaceInfos: [{ workspaceUri }] });
-    expect(folders).toHaveTextContent("porta");
+    expect(list("Workspace")).toHaveTextContent("porta");
     expect(sendButton()).toBeEnabled();
-  });
-
-  it("knows the folder once its project is open in Antigravity as well", async () => {
-    offer(antigravity);
-    const workspaceInfos = [{ workspaceUri: "file:///work/website" }];
-    answers["GET /api/workspaces"] = [200, { workspaceInfos }];
-    answers["GET /api/conversations"] = [200, { trajectorySummaries: {} }];
-    window.history.replaceState(null, "", "/porta");
-    open();
-    const folders = await screen.findByRole("combobox", { name: "Folder" });
-    await vi.waitFor(() =>
-      expect(folders).toHaveTextContent("Choose a folder"),
-    );
-
-    delete answers["GET /api/workspaces"];
-    comeBack();
-    await vi.waitFor(() => expect(folders).toHaveTextContent("porta"));
   });
 
   describe("what the human writes goes along", () => {
@@ -1099,14 +874,14 @@ describe("App", () => {
       window.history.replaceState(null, "", "/porta");
       open();
       await send("Fix the login");
-      await screen.findByText("Not sent. Not now.");
+      await screen.findByText("Failed to send: Not now.");
       await userEvent.type(field(), written);
       pick(image("a"));
 
       answers["POST /api/conversations"] = [200, { cascadeId: "c2" }];
       answers["POST /api/conversations/c2/messages"] = [503, { error: "No." }];
       await click("Send again");
-      expect(await screen.findByText("Not sent. No.")).toBeVisible();
+      expect(await screen.findByText("Failed to send: No.")).toBeVisible();
       expect(window.location.pathname).toBe("/porta/c2");
       expect(field()).toHaveValue("");
       expect(previews()).toHaveLength(0);
@@ -1187,7 +962,7 @@ describe("App", () => {
     const newChat = screen.getByRole("button", { name: /New/ });
     await userEvent.click(newChat);
     expect(screen.getByText("Do not lose me")).toBeVisible();
-    expect(screen.getByText("Not sent. offline")).toBeVisible();
+    expect(screen.getByText("Failed to send: offline")).toBeVisible();
 
     // It stays until somebody has decided about it.
     await userEvent.click(item);
@@ -1209,12 +984,8 @@ describe("App", () => {
     comeBack();
     await vi.waitFor(() => expect(requests).toContain("GET /api/environments"));
     await breakLine();
-    expect(await screen.findByText("Not sent. offline")).toBeVisible();
+    expect(await screen.findByText("Failed to send: offline")).toBeVisible();
     expect(screen.getByText("Do not lose me")).toBeVisible();
-
-    // The next message is for the other agent.
-    await userEvent.click(screen.getByRole("button", { name: /New/ }));
-    expect(list("Agent")).toHaveTextContent("codex");
   });
 
   it("stays with the chosen agent when a message for another one fails", async () => {
@@ -1229,7 +1000,7 @@ describe("App", () => {
     await choose("Agent", "codex");
     await userEvent.type(screen.getByRole("textbox"), "Fix the login");
     await breakLine();
-    expect(await screen.findByText("Not sent. offline")).toBeVisible();
+    expect(await screen.findByText("Failed to send: offline")).toBeVisible();
     expect(screen.getByText("To Antigravity")).toBeVisible();
     expect(list("Agent")).toHaveTextContent("codex");
 
@@ -1242,7 +1013,7 @@ describe("App", () => {
   });
 
   describe("after a look at another page", () => {
-    /** Codex is the usual choice now, and Antigravity has not answered yet. */
+    /** The next chat is for Codex, and Antigravity has not answered yet. */
     async function prepare() {
       offer(antigravity, codex);
       const breakLine = breakLater("POST /api/conversations");
@@ -1274,9 +1045,8 @@ describe("App", () => {
         if (state === "lost") await breakLine();
         await look();
         await newChat();
-        expect(screen.getByPlaceholderText("Ask codex")).toHaveValue(
-          "Fix the login",
-        );
+        expect(list("Agent")).toHaveTextContent("codex");
+        expect(screen.getByRole("textbox")).toHaveValue("Fix the login");
         const others = screen.queryAllByText("Plan the trip");
         expect(others).toHaveLength(state === "lost" ? 1 : 0);
       },
@@ -1289,10 +1059,9 @@ describe("App", () => {
       await lookAtChat();
       await breakLine();
       await newChat();
-      expect(screen.getByText("Not sent. offline")).toBeVisible();
-      expect(screen.getByPlaceholderText("Ask Antigravity")).toHaveValue(
-        "Water the roses",
-      );
+      expect(screen.getByText("Failed to send: offline")).toBeVisible();
+      expect(list("Agent")).toHaveTextContent("Antigravity");
+      expect(screen.getByRole("textbox")).toHaveValue("Water the roses");
     });
   });
 
@@ -1305,7 +1074,6 @@ describe("App", () => {
       "Porta cannot be reached.",
       "Porta cannot be reached.",
     ]);
-    expect(screen.getByRole("textbox")).toBeEnabled();
   });
 
   it("says why the conversations are not there while it has nothing else", async () => {
@@ -1327,7 +1095,8 @@ describe("App", () => {
     answers["GET /api/threads"] = [503, { error }];
     window.history.replaceState(null, "", "/porta");
     open();
-    expect(await screen.findByRole("alert")).toHaveTextContent(error);
+    expect(await screen.findByText(error)).toBeVisible();
+    expect(await screen.findByText(conversation.summary)).toBeVisible();
   });
 
   it("says which sessions are not in the list", async () => {

@@ -50,7 +50,10 @@ describe("when the page starts", () => {
       "subscribe",
       "/api/push/subscribe",
     ]);
-    expect(push.told?.endpoint).toBe(push.subscription!.endpoint);
+    expect(push.told).toMatchObject({
+      endpoint: push.subscription!.endpoint,
+      isNew: true,
+    });
   });
 
   it("subscribes again when the push service has dropped the old one", async () => {
@@ -80,7 +83,7 @@ describe("when the page starts", () => {
       {
         title: "Notifications are off",
         body: expect.stringMatching(reason),
-        tag: "http://localhost:3000/porta/",
+        tag: "porta:off",
         icon: "/porta/icons/icon-192.png",
         data: { url: "http://localhost:3000/porta/unknown/settings" },
       },

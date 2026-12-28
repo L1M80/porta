@@ -30,6 +30,7 @@ const approval: Required<ApprovalRequest> = {
   kind: "question",
   title: "Input requested",
   subject: "touch notes.txt",
+  isDirectory: false,
   detail: "The agent wants a file.",
   cwd: "/work/porta",
   options: [{ id: "yes", intent: "allow", label: "Allow" }],
@@ -42,6 +43,7 @@ const approval: Required<ApprovalRequest> = {
       ],
       multiSelect: false,
       allowsText: true,
+      answer: { optionIds: ["o1"], text: "One per thread" },
     },
   ],
 };
@@ -104,7 +106,7 @@ const tool: Required<ToolItem> = {
   status: "done",
   createdAt: at,
   category: "search",
-  summary: "Searched for `x`",
+  summary: "Searched `x`",
 };
 
 const activity = (item: ActivityItem): RunEvent => ({

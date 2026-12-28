@@ -4,7 +4,6 @@ import type { AgentInfo, EnvironmentInfo } from "../contract";
 import { useAction } from "../hooks/useAction";
 import { usePolling } from "../hooks/usePolling";
 import { whyUnavailable } from "../utils/agents";
-import { MoreAgentsHint } from "./MoreAgentsHint";
 import { SettingsRow, SettingsSection } from "./SettingsRow";
 import { ConfirmDialog } from "./ui/Dialog";
 import { TextField } from "./ui/Field";
@@ -58,7 +57,7 @@ export function MachinesSettings() {
           />
           <button
             type="submit"
-            className="btn primary"
+            className="main-header-btn"
             disabled={busy || !name.trim()}
           >
             Add
@@ -109,24 +108,19 @@ function Machine({ environment, onRemove }: MachineProps) {
     <SettingsRow
       label={name}
       description={
-        connected ? (
-          <>
-            {agents.map((agent) => (
+        connected
+          ? agents.map((agent) => (
               <span key={agent.adapterId}>
                 {agent.name}
                 {agent.version && ` ${agent.version}`}:{" "}
                 {problemOf(agent) ?? "Ready"}
               </span>
-            ))}
-            <MoreAgentsHint environments={[environment]} />
-          </>
-        ) : (
-          "Not connected"
-        )
+            ))
+          : "Not connected"
       }
     >
       {kind === "remote" && (
-        <button type="button" className="btn danger" onClick={onRemove}>
+        <button type="button" className="main-header-btn" onClick={onRemove}>
           Remove
         </button>
       )}

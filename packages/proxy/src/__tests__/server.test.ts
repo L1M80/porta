@@ -1,7 +1,14 @@
 /** A whole Porta server, with another machine connected to it. */
 
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -144,6 +151,20 @@ describe("Porta server", () => {
       languageServers: [],
     });
     await expect(call("GET", "/api/threads")).resolves.toEqual({ threads: [] });
+  });
+
+  it("leaves nothing behind until there is something to save", async () => {
+    const folder = join(dataFolder, "new");
+    server = await startServer([], { dataFolder: folder });
+    await call("GET", "/api/threads");
+    await call("GET", "/api/sessions");
+    await call("GET", "/api/environments");
+    expect(existsSync(folder)).toBe(false);
+    await call("POST", "/api/environments", { name: "laptop" });
+    expect(readdirSync(folder).sort()).toEqual([
+      "environments.json",
+      "server.lock",
+    ]);
   });
 
   it("brings agents on two machines into one thread", async () => {
@@ -347,14 +368,6 @@ describe("Porta server", () => {
       status: "ok",
     });
   });
-
-  it("names the agents that somebody could switch on", async () => {
-    const agentsOff = [{ adapterId: "codex", name: "Codex" }];
-    server = await startServer([antigravity()], { agentsOff });
-    expect(await call("GET", "/api/environments")).toMatchObject({
-      environments: [{ agents: [{ adapterId: "antigravity" }], agentsOff }],
-    });
-  });
 });
 
 describe("another website", () => {
@@ -390,7 +403,9 @@ describe("another website", () => {
 
   it("cannot make an agent act, not in a one-to-one conversation either", async () => {
     server = await startServer([antigravity()]);
-    for (const path of ["/api/threads", "/api/conversations"]) {
+    // Porta takes these. There is only no Antigravity, and no agent is named.
+    const taken = { "/api/threads": 400, "/api/conversations": 503 };
+    for (const [path, status] of Object.entries(taken)) {
       const post = (headers: Record<string, string>) =>
         fetch(`http://${base}${path}`, { method: "POST", headers, body: "{}" });
       const json = { "content-type": "application/json" };
@@ -405,7 +420,8 @@ describe("another website", () => {
       });
       expect(remove.status).toBe(403);
       const own = await post({ ...json, origin: "https://porta.example.com" });
-      expect(own.status).not.toBe(403);
+      expect(own.status).toBe(status);
+      expect((await post(json)).status).toBe(status);
     }
   });
 
@@ -474,15 +490,21 @@ describe("a Porta that asks for its access token", () => {
       { authorization: "Basic a token/1" },
     ] as Record<string, string>[]) {
       headers = wrong;
-      const paths = ["threads", "sessions", "conversations", "models", "push"];
-      for (const path of paths) {
-        await expect(call("GET", `/api/${path}`)).rejects.toMatchObject({
+      for (const [method, path] of [
+        ["GET", "threads"],
+        ["GET", "sessions"],
+        ["GET", "push"],
+        ["GET", "conversations"],
+        ["GET", "models"],
+        ["GET", "files?uri=x.png"],
+        ["POST", "conversations"],
+        ["POST", "rpc/GetAllCascadeTrajectories"],
+      ]) {
+        const body = method === "POST" ? {} : undefined;
+        await expect(call(method, `/api/${path}`, body)).rejects.toMatchObject({
           status: 401,
         });
       }
-      await expect(
-        call("POST", "/api/rpc/GetAllCascadeTrajectories", {}),
-      ).rejects.toMatchObject({ status: 401 });
       // A program that watches Porta needs no more than that.
       expect(await call("GET", "/api/health")).toEqual({
         status: "ok",
@@ -496,17 +518,24 @@ describe("a Porta that asks for its access token", () => {
     ["a header", { authorization: "Bearer a token/1" }, ""],
     ["the address", {}, "access_token=a%20token%2F1"],
   ])("answers when it comes in %s", async (_name, known, query) => {
-    server = await startServer([], { accessToken: "a token/1" });
+    server = await startServer([antigravity()], { accessToken: "a token/1" });
     headers = known as Record<string, string>;
     expect(await call("GET", `/api/threads?${query}`)).toEqual({ threads: [] });
     expect(await call("GET", `/api/health?${query}`)).toMatchObject({
       contractVersion: 1,
+    });
+    // There is only no Antigravity.
+    await expect(call("GET", `/api/models?${query}`)).rejects.toMatchObject({
+      status: 503,
     });
     const lines = Object.entries(known).map(
       ([key, value]) => `${key}: ${value}`,
     );
     expect(await upgrade(`/api/threads/th_1/ws?${query}`, lines)).toBe(
       "HTTP/1.1 404 Not Found",
+    );
+    expect(await upgrade(`/api/conversations/c-1/ws?${query}`, lines)).toMatch(
+      / 101 /,
     );
   });
 
@@ -588,11 +617,13 @@ describe("notifications", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  /** Switches them on in both browsers, and forgets the first ones. */
+  /** Switches them on in both browsers. */
   async function subscribeBoth(): Promise<void> {
     for (const { subscription } of [phone, computer])
-      await call("POST", "/api/push/subscribe", subscription);
-    pushes.requests.length = 0;
+      await call("POST", "/api/push/subscribe", {
+        ...subscription,
+        isNew: true,
+      });
   }
 
   /** Somebody at the computer looks at the page with this WebSocket. */
@@ -656,8 +687,8 @@ describe("notifications", () => {
 
     const navigate = `https://porta.example/porta/${thread.id}`;
     expect(pushes.shownBy(phone)).toMatchObject([
-      { title: "Claude Code needs your answer", body: "pnpm test", navigate },
-      { title: "Claude Code · New thread", body: "All green.", navigate },
+      { title: "Claude Code needs approval", body: "pnpm test", navigate },
+      { title: "Claude Code job finished", body: "All green.", navigate },
     ]);
     expect(pushes.shownBy(computer)).toEqual([]);
   });
@@ -699,7 +730,7 @@ describe("notifications", () => {
     });
     await waitForNotices(1);
     expect(pushes.shownBy(phone)).toMatchObject([
-      { title: "Antigravity needs your answer", body: "pnpm test" },
+      { title: "Porta needs approval", body: "pnpm test" },
     ]);
     expect(pushes.shownBy(computer)).toEqual([]);
   });
@@ -740,8 +771,8 @@ describe("notifications", () => {
     await waitForNotices(1);
     expect(pushes.shownBy(phone)).toMatchObject([
       {
-        title: "Antigravity needs your answer",
-        body: expect.stringMatching(/^Run the tests: /),
+        title: "Porta needs your answer",
+        body: "Run the tests",
         navigate: `https://porta.example/unknown/${alone.id}`,
       },
     ]);

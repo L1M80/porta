@@ -13,7 +13,7 @@ import { NEEDS_ANSWER } from "./agentState";
 import { activeAgents } from "./threadTimeline";
 
 /** What the screen says where a project is missing. */
-export const NO_PROJECT = "No project";
+export const NO_PROJECT = "No Workspace";
 /** A chat gets its title once Antigravity has read the first message. */
 export const UNTITLED = "Chat";
 
@@ -34,6 +34,8 @@ export interface SidebarEntry {
   project?: string;
   /** Empty when nobody knows. */
   updatedAt: string;
+  /** How long a chat with Antigravity is. */
+  steps?: number;
   status: "idle" | "running" | "waiting";
   /** Not in use any more. Shown less prominently. */
   dimmed: boolean;
@@ -149,6 +151,7 @@ export function toSidebarEntries({
     return chatEntry(id, summary.summary || UNTITLED, {
       project: projectOf(conversation),
       updatedAt: summary.lastModifiedTime,
+      steps: summary.stepCount,
       status: isRunning ? "running" : "idle",
       dimmed: summary.status === "CASCADE_RUN_STATUS_UNLOADED",
     });
@@ -189,21 +192,20 @@ function relativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
-/**
- * What stands below a title: when, and who. The list has the project above its
- * entries, so only the search names it here.
- */
+/** What stands below a title in the list. */
 export function describeEntry(
-  { damaged, status, updatedAt, agents }: SidebarEntry,
-  project?: string,
+  { damaged, status, updatedAt, steps, agents }: SidebarEntry,
+  /** Whether it matters who takes part. */
+  showsAgents: boolean,
 ): string {
   if (damaged) return damaged;
-  const when = {
-    waiting: NEEDS_ANSWER,
-    running: "Working…",
-    idle: updatedAt && relativeTime(updatedAt),
-  }[status];
-  return [when, agents.join(", "), project].filter(Boolean).join(" · ");
+  return [
+    status === "waiting" ? NEEDS_ANSWER : updatedAt && relativeTime(updatedAt),
+    steps !== undefined && `${steps} steps`,
+    showsAgents && agents.join(", "),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const URGENCY = { waiting: 0, running: 1, idle: 2 };

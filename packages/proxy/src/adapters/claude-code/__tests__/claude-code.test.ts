@@ -391,7 +391,7 @@ describe("the answer", () => {
       {
         kind: "tool",
         category: "read",
-        summary: "Read `a.ts`",
+        summary: "Viewed **a\\.ts**",
         status: "done",
       },
     ]);
@@ -416,7 +416,7 @@ describe("the answer", () => {
     expect(recorder.draft()).toBe(result.text);
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "agent_message", text: "Let me look." },
-      { kind: "tool", summary: "Read `a.ts`", status: "done" },
+      { kind: "tool", summary: "Viewed **a\\.ts**", status: "done" },
       { kind: "command", command: "date", status: "done" },
     ]);
   });
@@ -633,7 +633,7 @@ describe("tools", () => {
       { say: "Done." },
     ]);
     expect(itemsOf(recorder)).toMatchObject([
-      { category: "search", summary: "Searched for `` a`b **c** `` in `src`" },
+      { category: "search", summary: "Searched `` a`b **c** `` in **src**" },
       { category: "other", summary: "Used `add_note` from `tracker`" },
     ]);
   });
@@ -667,14 +667,18 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow for this turn", "Allow"]);
+    expect(labels(approval)).toEqual([
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
+    ]);
     expect(approval.detail).toBe(
-      '"Allow for this turn" also covers Read(//work/**).',
+      '"Approve This Turn" also covers Read(//work/**).',
     );
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "command", status: "waiting" },
     ]);
-    await run.respond(approval.id, { optionId: approval.options[1].id });
+    await run.respond(approval.id, { optionId: approval.options[2].id });
 
     await recorder.result();
     expect(claude.answers()).toMatchObject([
@@ -708,7 +712,7 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow"]);
+    expect(labels(approval)).toEqual(["Reject", "Approve"]);
     await expect(
       run.respond(approval.id, { optionId: "allow-longer" }),
     ).rejects.toThrow();

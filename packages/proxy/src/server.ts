@@ -12,7 +12,6 @@ import { createAdaptorServer } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { AgentAdapter } from "./adapters/types.js";
-import type { EnvironmentInfo } from "./contract/index.js";
 import { CONTRACT_VERSION } from "./contract/version.js";
 import {
   EnvironmentDirectory,
@@ -58,8 +57,6 @@ export interface PortaServerOptions {
   name: string;
   /** The agents on this machine. The server closes them. */
   adapters: AgentAdapter[];
-  /** The ones that somebody could switch on. */
-  agentsOff?: EnvironmentInfo["agentsOff"];
   /** The pages that may use Porta from another address. */
   allowedOrigins: string[];
   /** Names under which clients reach Porta. */
@@ -76,7 +73,7 @@ export interface PortaServer {
 
 export function createPortaServer(options: PortaServerOptions): PortaServer {
   const { host, port, dataFolder, name, adapters } = options;
-  const { agentsOff, allowedOrigins, allowedHosts, accessToken } = options;
+  const { allowedOrigins, allowedHosts, accessToken } = options;
   const isOwnHost = (asked: string) =>
     isAllowedHost(
       asked,
@@ -94,7 +91,6 @@ export function createPortaServer(options: PortaServerOptions): PortaServer {
   const agents = new EnvironmentDirectory({
     name,
     adapters,
-    agentsOff,
     store: environments,
     links,
   });

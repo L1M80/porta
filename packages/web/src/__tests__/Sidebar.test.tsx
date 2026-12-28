@@ -1,9 +1,6 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api/client";
-import { chatOutbox, threadOutbox } from "../api/outboxes";
-import { threadsApi } from "../api/threads";
 import { Sidebar } from "../components/Sidebar";
 import type { NativeSession, ThreadSummary } from "../contract";
 import type { ConversationEntry } from "../hooks/useConversations";
@@ -210,49 +207,39 @@ describe("describeEntry", () => {
   beforeEach(() => void vi.setSystemTime(new Date(at(10))));
   afterEach(() => void vi.useRealTimers());
 
-  const describeAll = (...sources: Parameters<typeof entriesOf>) =>
-    entriesOf(...sources).map((entry) => describeEntry(entry));
-
-  it("says when, and who, whatever kind it is", () => {
+  it.each([
+    [
+      true,
+      [
+        "7m ago · codex, claude",
+        "9m ago · 4 steps · Antigravity",
+        "8m ago · Codex",
+      ],
+    ],
+    [false, ["7m ago", "9m ago · 4 steps", "8m ago"]],
+  ])("says when, and who if it matters: %s", (showsAgents, lines) => {
     const gone = agent("gemini", { leftAt: at(2) });
-    expect(
-      describeAll({
-        conversations: [conversation("c1")],
-        sessions: [session("s1")],
-        threads: [
-          thread("th_1", {
-            participants: [human, agent("codex"), gone, agent("claude")],
-          }),
-        ],
-      }),
-    ).toEqual([
-      "7m ago · codex, claude",
-      "9m ago · Antigravity",
-      "8m ago · Codex",
-    ]);
+    const entries = entriesOf({
+      conversations: [conversation("c1")],
+      sessions: [session("s1")],
+      threads: [
+        thread("th_1", {
+          participants: [human, agent("codex"), gone, agent("claude")],
+        }),
+      ],
+    });
+    expect(entries.map((entry) => describeEntry(entry, showsAgents))).toEqual(
+      lines,
+    );
   });
 
-  it("says in place of the time what goes on right now", () => {
-    expect(
-      describeAll({
-        conversations: [conversation("c1", "RUNNING")],
-        sessions: [session("s1", { activity: "running" })],
-        threads: [
-          thread("th_1", { status: "running" }),
-          thread("th_2", { status: "waiting" }),
-        ],
-      }),
-    ).toEqual([
-      "Working… · codex, claude",
+  it("says in place of the time that an agent waits for the human", () => {
+    const [entry] = entriesOf({
+      threads: [thread("th_1", { status: "waiting" })],
+    });
+    expect(describeEntry(entry, true)).toBe(
       "Needs your answer · codex, claude",
-      "Working… · Antigravity",
-      "Working… · Codex",
-    ]);
-  });
-
-  it("names the project only where it is asked to", () => {
-    const [entry] = entriesOf({ sessions: [session("s1")] });
-    expect(describeEntry(entry, "porta")).toBe("8m ago · Codex · porta");
+    );
   });
 });
 
@@ -273,7 +260,9 @@ describe("Sidebar", () => {
       onSettings: vi.fn(),
       onToggle: vi.fn(),
       problem,
-      missing: [],
+      notes: [undefined, "laptop is not connected."],
+      showsAgents: true,
+      connected: true,
       loading: false,
       isOpen: true,
     };
@@ -288,7 +277,7 @@ describe("Sidebar", () => {
     };
   };
   const row = (title: string) =>
-    screen.getByText(title).closest<HTMLElement>(".sidebar-row")!;
+    screen.getByText(title).closest<HTMLElement>(".sidebar-item")!;
   const buttonsOf = (title: string) =>
     within(row(title)).getAllByRole("button");
 
@@ -307,7 +296,7 @@ describe("Sidebar", () => {
       expect(menu).toHaveAccessibleName("More options");
       await userEvent.click(menu);
       await userEvent.click(screen.getByRole("button", { name: "Delete" }));
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     }
     expect(onDelete.mock.calls.map(([{ id }]) => id)).toEqual(["th_1", "c1"]);
     expect(onOpen).not.toHaveBeenCalled();
@@ -330,38 +319,21 @@ describe("Sidebar", () => {
     expect(onOpen.mock.calls).toEqual(entries.map((entry) => [entry]));
   });
 
-  it("says where a message was not sent, as long as nobody has seen to it", async () => {
-    vi.spyOn(api, "sendMessage").mockRejectedValue(new Error("No quota"));
-    vi.spyOn(threadsApi, "post").mockRejectedValue(new Error("offline"));
-    const message = { clientMessageId: "m1", text: "Go" };
-    show(
-      entriesOf({
-        conversations: [conversation("c1"), conversation("c2")],
-        threads: [thread("th_1")],
-      }),
-    );
-    const unsent = () =>
-      [...document.querySelectorAll(".sidebar-row")]
-        .filter((entry) => entry.textContent?.includes("Not sent · "))
-        .map((entry) => entry.querySelector(".entry-title")?.textContent);
-    expect(unsent()).toEqual([]);
-    await act(async () => {
-      await chatOutbox.send("c1", { ...message, plannerType: "planning" });
-      await threadOutbox.send("th_1", { ...message, to: [] });
-    });
-    expect(unsent()).toEqual(["Thread th_1", "Conversation c1"]);
-    act(() => {
-      chatOutbox.discard("c1", "m1");
-      threadOutbox.discard("th_1", "m1");
-    });
-    expect(unsent()).toEqual([]);
+  it("says why there are no conversations", () => {
+    const reason = "API 401: Porta asks for its access token here.";
+    show([], null, reason);
+    expect(screen.getByRole("alert")).toHaveTextContent(reason);
   });
 
-  it("says what is wrong above the entries that it has", () => {
-    const reason = "Porta cannot be reached.";
-    show(entriesOf({ conversations: [conversation("c1")] }), null, reason);
-    expect(screen.getByRole("alert")).toHaveTextContent(reason);
+  it("keeps the conversations it has when one request fails", () => {
+    const entries = entriesOf({ conversations: [conversation("c1")] });
+    show(entries, null, "Porta cannot be reached.");
     expect(screen.getByText("Conversation c1")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Somebody may look for a session in vain.
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^laptop is not connected\.$/,
+    );
   });
 
   it("says what is wrong with a thread in place of its age", () => {
@@ -376,9 +348,7 @@ describe("Sidebar", () => {
         ],
       }),
     );
-    expect(row("Thread th_bad").querySelector(".entry-line")).toHaveTextContent(
-      /^It is damaged at line 4\.$/,
-    );
+    expect(screen.getByText("It is damaged at line 4.")).toBeVisible();
     // Somebody may still want to repair it.
     expect(buttonsOf("Thread th_bad")).toHaveLength(1);
   });
@@ -392,7 +362,7 @@ describe("Sidebar", () => {
         sessions: [session("s1")],
       }),
     );
-    const header = screen.getByRole("button", { name: /^No project/ });
+    const header = screen.getByRole("button", { name: /No Workspace/ });
     expect(header).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByText("Thread th_4")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Show all (4)" }));

@@ -150,9 +150,9 @@ describe("a chat in which the human waits", () => {
     await vi.waitFor(() => expect(notices).toHaveLength(1), 5_000);
     expect(notices).toEqual([
       {
-        title: "Antigravity · Tests",
+        title: "Porta job finished",
         body: "It is fixed.",
-        tag: `porta:${chat.id}:finished`,
+        tag: `porta:${chat.id}:run-finished`,
         path: `porta/${chat.id}`,
       },
     ]);
@@ -160,7 +160,7 @@ describe("a chat in which the human waits", () => {
 
   it("is not looked at any more once the agent rests", async () => {
     send("Fix it.", { kind: "reply", text: "Fixed." });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
     server.write(chat.id, "And this?"); // In the Antigravity window.
     await nobodyLooks();
     expect(told()).toEqual([]);
@@ -168,14 +168,14 @@ describe("a chat in which the human waits", () => {
 
   it("can go on with another message", async () => {
     send("Fix it.", { kind: "reply", text: "Fixed." });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
     send("And this?", { kind: "reply", text: "Also fixed." });
-    await hear("Antigravity · Tests: Also fixed.");
+    await hear("Porta job finished: Also fixed.");
   });
 
   it("is no news any more after the next message", async () => {
     send("Fix it.", { kind: "reply", text: "Fixed." });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
     const isNews = isStillNews!;
     expect(isNews()).toBe(true);
     send("And this?", { kind: "hang", partial: "I will" });
@@ -184,18 +184,18 @@ describe("a chat in which the human waits", () => {
 
   it("says what went wrong instead of repeating an older answer", async () => {
     send("Fix it.", { kind: "reply", text: "Fixed." });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
     send("And this?", { kind: "fail", message: "The quota is used up." });
-    await hear("Antigravity · Tests: The quota is used up.");
+    await hear("Porta job finished: The quota is used up.");
   });
 
   it("does not go back to an older answer when there is no new one", async () => {
     send("Fix it.", { kind: "reply", text: "Fixed." });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
     send("And this?", async (agent) => {
       agent.add({ type: STEP.response, status: STATUS.done });
     });
-    await hear("Antigravity · Tests: Antigravity finished without a message.");
+    await hear("Porta job finished: Tests is now idle.");
   });
 
   it("is not finished when Antigravity stopped in the middle", async () => {
@@ -203,7 +203,7 @@ describe("a chat in which the human waits", () => {
     await vi.waitFor(() => expect(looks()).toBeGreaterThan(0));
     await server.stop();
     await server.start();
-    await hear("Antigravity · Tests: Antigravity stopped before it was done.");
+    await hear("Porta job finished: Antigravity stopped before it was done.");
   });
 
   it("is not finished when only its state tells about an error", async () => {
@@ -213,7 +213,7 @@ describe("a chat in which the human waits", () => {
       await agent.pause(60_000);
     });
     await hear(
-      "Antigravity · Tests: Antigravity reported an error. Open the conversation there to see it.",
+      "Porta job finished: Antigravity reported an error. Open the conversation there to see it.",
     );
   });
 
@@ -227,7 +227,7 @@ describe("a chat in which the human waits", () => {
         metadata,
       });
     });
-    await hear("Antigravity · Tests: Here is my plan.");
+    await hear("Porta job finished: Here is my plan.");
   });
 
   it("is finished even if a step before the answer cannot be read", async () => {
@@ -236,7 +236,7 @@ describe("a chat in which the human waits", () => {
       agent.add({ type: STEP.command, status: STATUS.done });
       await agent.say("Fixed.");
     });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
   });
 
   it("is left alone while no browser wants notifications", async () => {
@@ -278,7 +278,7 @@ describe("a chat in which the human waits", () => {
       await agent.pause(700);
       await agent.say("Fixed.");
     });
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
   });
 });
 
@@ -311,10 +311,10 @@ describe("an agent that something in the background can wake", () => {
       await start(agent);
       await agent.say("The tests are running.");
     });
-    await hear("Antigravity · Tests: The tests are running.");
+    await hear("Porta job finished: The tests are running.");
     await quiet();
     await wake((agent) => agent.say("Three tests fail."));
-    await hear("Antigravity · Tests: Three tests fail.");
+    await hear("Porta job finished: Three tests fail.");
   });
 
   it("is followed on when the sub-agent began long ago", async () => {
@@ -325,9 +325,9 @@ describe("an agent that something in the background can wake", () => {
         agent.add({ type: STEP.command, status: STATUS.done });
       await agent.say("I wait for the tester.");
     });
-    await hear("Antigravity · Tests: I wait for the tester.");
+    await hear("Porta job finished: I wait for the tester.");
     await wake((agent) => agent.say("Three tests fail."));
-    await hear("Antigravity · Tests: Three tests fail.");
+    await hear("Porta job finished: Three tests fail.");
   });
 
   it("does not repeat itself when it has nothing to add", async () => {
@@ -335,7 +335,7 @@ describe("an agent that something in the background can wake", () => {
       await useSubagent(agent);
       await agent.say("The tests are running.");
     });
-    await hear("Antigravity · Tests: The tests are running.");
+    await hear("Porta job finished: The tests are running.");
     await wake((agent) => agent.pause(150));
     await quiet();
     expect(told()).toEqual([]);
@@ -346,10 +346,10 @@ describe("an agent that something in the background can wake", () => {
       await useSubagent(agent);
       await agent.say("The tests are running.");
     });
-    await hear("Antigravity · Tests: The tests are running.");
+    await hear("Porta job finished: The tests are running.");
     isShared = true;
     send("How long?", (agent) => agent.say("Five minutes."));
-    await hear("Antigravity · Tests: Five minutes.");
+    await hear("Porta job finished: Five minutes.");
     await wake((agent) => agent.say("Hello Codex."));
     await nobodyLooks();
     expect(told()).toEqual([]);
@@ -361,7 +361,7 @@ describe("an agent that something in the background can wake", () => {
       await useSubagent(agent);
       await agent.say("The tests are running.");
     });
-    await hear("Antigravity · Tests: The tests are running.");
+    await hear("Porta job finished: The tests are running.");
     await nobodyLooks();
   });
 });
@@ -387,7 +387,7 @@ describe("a chat in which the agent works already", () => {
     server.addConversation({ title: "Older" });
     await follower.resume();
     end.open();
-    await hear("Antigravity · Tests: Fixed.");
+    await hear("Porta job finished: Fixed.");
   });
 
   it("is left to the hub when it belongs to a thread", async () => {
@@ -415,12 +415,12 @@ describe.each(["idle", "running"])(
 
     it("needs an answer once, and goes on after it", async () => {
       send("Test it.", ASKS);
-      await hear("Antigravity needs your answer: pnpm test");
+      await hear("Porta needs approval: pnpm test");
       await quiet();
       expect(told()).toEqual([]);
 
       allow();
-      await hear("Antigravity · Tests: All green.");
+      await hear("Porta job finished: All green.");
     });
 
     it("can ask for one thing after the other", async () => {
@@ -434,27 +434,27 @@ describe.each(["idle", "running"])(
         }
         await agent.say("Both done.");
       });
-      await hear("Antigravity needs your answer: pnpm test");
+      await hear("Porta needs approval: pnpm test");
       allow();
-      await hear("Antigravity needs your answer: pnpm build");
+      await hear("Porta needs approval: pnpm build");
       allow();
-      await hear("Antigravity · Tests: Both done.");
+      await hear("Porta job finished: Both done.");
     });
 
     it("goes on after an answer in Antigravity as well", async () => {
       send("Test it.", ASKS);
-      await hear("Antigravity needs your answer: pnpm test");
+      await hear("Porta needs approval: pnpm test");
       const isNews = isStillNews!;
       await quiet();
       expect(isNews()).toBe(true);
       server.answer(chat.id, { permission: { allow: true } });
-      await hear("Antigravity · Tests: All green.");
+      await hear("Porta job finished: All green.");
       expect(isNews()).toBe(false);
     });
 
     it("needs none any more after the human has stopped it there", async () => {
       send("Test it.", ASKS);
-      await hear("Antigravity needs your answer: pnpm test");
+      await hear("Porta needs approval: pnpm test");
       await quiet();
       server.cancel(chat.id);
       await vi.waitFor(() => expect(isStillNews!()).toBe(false));
@@ -471,16 +471,14 @@ describe.each(["idle", "running"])(
         update({ status: STATUS.done });
         await agent.say("The page is open.");
       });
-      await hear(
-        "Antigravity needs your answer: Open a page in the browser: Answer this in the agent's own app.",
-      );
+      await hear("Porta needs your answer: Open a page in the browser");
       server.answer(chat.id, {});
-      await hear("Antigravity · Tests: The page is open.");
+      await hear("Porta job finished: The page is open.");
     });
 
     it("says no more after the human has stopped it", async () => {
       send("Test it.", ASKS);
-      await hear("Antigravity needs your answer: pnpm test");
+      await hear("Porta needs approval: pnpm test");
       server.cancel(chat.id);
       follower.forget(chat.id);
       expect(isStillNews!()).toBe(false);
@@ -494,10 +492,10 @@ describe("the human", () => {
   it("can take longer than anybody looks at the chat", async () => {
     watch({ restMs: 100 });
     send("Test it.", ASKS);
-    await hear("Antigravity needs your answer: pnpm test");
+    await hear("Porta needs approval: pnpm test");
     await nobodyLooks();
     allow();
-    await hear("Antigravity · Tests: All green.");
+    await hear("Porta job finished: All green.");
   });
 
   it("does not hear about a request that they have answered already", async () => {
@@ -511,7 +509,7 @@ describe("the human", () => {
     // It takes Antigravity a moment to go on.
     await vi.waitFor(() => expect(looks()).toBeGreaterThan(0));
     server.answer(chat.id, { permission: { allow: true } });
-    await hear("Antigravity · Tests: All green.");
+    await hear("Porta job finished: All green.");
   });
 
   it("does not hear twice about a request that a thread has made", async () => {
@@ -527,9 +525,9 @@ describe("the human", () => {
   it("hears about their message to a chat that a thread has as well", async () => {
     isShared = true;
     send("Test it.", ASKS);
-    await hear("Antigravity needs your answer: pnpm test");
+    await hear("Porta needs approval: pnpm test");
     allow();
-    await hear("Antigravity · Tests: All green.");
+    await hear("Porta job finished: All green.");
   });
 
   it("does not hear about a turn that they stopped in Antigravity", async () => {
@@ -559,7 +557,7 @@ describe("the human", () => {
     await isAsked;
     send("And this?", { kind: "reply", text: "Also fixed." });
     goOn();
-    await hear("Antigravity · Tests: Also fixed.");
+    await hear("Porta job finished: Also fixed.");
   });
 
   it("does not hear about a request of an agent that they have just stopped", async () => {
@@ -588,7 +586,7 @@ describe("the human", () => {
     send("Fix it.", { kind: "reply", text: "Fixed." });
     await vi.waitFor(() => expect(notices).toHaveLength(1), 10_000);
     expect(notices[0]).toMatchObject({
-      title: "Antigravity",
+      title: "Porta job finished",
       body: "Fixed.",
       path: `unknown/${chat.id}`,
     });

@@ -30,6 +30,8 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
   const { id: threadId, participants } = thread;
   const agentOf = (run: Run) =>
     participants.find(({ id }) => id === run.participantId)!;
+  const isShared =
+    participants.filter(({ kind }) => kind === "agent").length > 1;
   const approvals = useMemo(
     () => Object.values(approvalsById),
     [approvalsById],
@@ -43,6 +45,7 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
         runs={runs}
         approvals={approvals}
         environments={environments}
+        isShared={isShared}
         onReply={onReply}
         onShare={onShare}
       />
@@ -58,6 +61,7 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
           approvals={approvals.filter(({ runId }) => runId === run.id)}
           draft={drafts[run.id]}
           ownChat={ownChatUrl(thread, agentOf(run).agent!)}
+          isShared={isShared}
           isOneOfMany={working.length > 1}
         />
       ))}
