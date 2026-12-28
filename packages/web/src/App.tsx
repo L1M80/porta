@@ -76,7 +76,7 @@ function ChatView() {
   const activeId = chatId ?? null;
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 480);
   const isMobile = () => window.innerWidth <= 480;
-  const { conversations, loading, refresh, optimisticRemove } = useConversations(15_000);
+  const { conversations, error, loading, refresh, optimisticRemove } = useConversations(15_000);
   const { data: health, refresh: refreshHealth } = usePolling<HealthResponse>(
     api.health,
     30_000,
@@ -295,6 +295,7 @@ function ChatView() {
           if (isMobile()) setSidebarOpen(false);
         }}
         loading={loading}
+        error={error}
         connected={connected}
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen((v) => !v)}

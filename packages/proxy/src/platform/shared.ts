@@ -21,6 +21,11 @@ export function isLanguageServerExecutable(value: string): boolean {
   return /(?:^|[\\/])language_server(?:_[^/\\\s"']+)?(?:\.exe)?$/i.test(value.trim());
 }
 
+/** The Language Server of a window, or the hub, whose program is called agy. */
+export function isAntigravityExecutable(value: string): boolean {
+  return LANGUAGE_SERVER_EXECUTABLE.test(value.trim());
+}
+
 function parseArgValue(args: string, flag: string): string | undefined {
   const escapedFlag = escapeRegExp(flag);
   const match = args.match(

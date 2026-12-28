@@ -67,8 +67,11 @@ describe("GET /api/conversations", () => {
     mockScanDiskConversations.mockResolvedValue([]);
   });
 
-  it("keeps workspace-backed conversations from an unscoped Antigravity 2.x hub LS", async () => {
-    const hubLS = makeInstance({ pid: 1, workspaceId: undefined });
+  it.each([
+    { workspaceId: undefined },
+    { workspaceId: "file_home_user_other", isHub: true },
+  ])("keeps conversations of every project from a hub: %o", async (scope) => {
+    const hubLS = makeInstance({ pid: 1, ...scope });
     mockGetInstances.mockResolvedValue([hubLS]);
     mockRpcCall.mockResolvedValue({
       trajectorySummaries: {
@@ -322,8 +325,11 @@ describe("POST /api/conversations", () => {
     expect(mockRpcCall).not.toHaveBeenCalled();
   });
 
-  it("sets the Antigravity 2.x required trajectory source and caches unscoped hub ownership", async () => {
-    const hubLS = makeInstance({ pid: 4, workspaceId: undefined });
+  it.each([
+    { workspaceId: undefined },
+    { workspaceId: "file_home_user_other", isHub: true },
+  ])("sets the Antigravity 2.x required trajectory source and caches hub ownership: %o", async (scope) => {
+    const hubLS = makeInstance({ pid: 4, ...scope });
     mockGetInstances.mockResolvedValue([hubLS]);
     mockRpcCall.mockResolvedValue({ cascadeId: "new-cascade" });
 
