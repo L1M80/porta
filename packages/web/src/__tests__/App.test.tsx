@@ -291,6 +291,33 @@ describe("App", () => {
       );
     });
 
+    it("keeps a moved draft in its destination without requiring another edit", async () => {
+      window.history.replaceState(null, "", "/porta?folder=work");
+      open();
+      await screen.findByRole("button", { name: "Add project" });
+      await userEvent.type(
+        screen.getByRole("textbox", { name: "Message" }),
+        "Check the old copy",
+      );
+      await click("New chat in /old/porta");
+      await click("Move draft");
+      expect(window.location.search).toBe("?folder=old");
+      // This conversation is in /work/porta. Do not send the draft there.
+      await userEvent.click(await screen.findByText(conversation.summary));
+      await vi.waitFor(() =>
+        expect(window.location.pathname).toBe("/porta/c1"),
+      );
+      await click("New Chat");
+      expect(window.location.search).toBe("?folder=old");
+      await vi.waitFor(() => expect(sendButton()).toBeEnabled());
+      await userEvent.click(sendButton());
+      expect(sent()).toMatchObject({
+        project: { path: "/old/porta" },
+        agents: [{ cwd: "/old/porta" }],
+        message: { text: "Check the old copy" },
+      });
+    });
+
     it("can start with a saved folder even without any workspace or history", async () => {
       window.history.replaceState(null, "", "/");
       answers["GET /api/workspaces"] = [200, { workspaceInfos: [] }];
