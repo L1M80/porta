@@ -8,11 +8,9 @@ import type {
 import { pathFromUri } from "../file-paths.js";
 import { oneLine } from "./text.js";
 
-const MAX_CODE_CHARS = 200;
-
 /** Markdown that shows any text unchanged, on one line. */
 export function code(text: string): string {
-  const shown = oneLine(text, MAX_CODE_CHARS);
+  const shown = oneLine(text);
   const longest = Math.max(
     0,
     ...(shown.match(/`+/g) ?? []).map((run) => run.length),
@@ -22,16 +20,21 @@ export function code(text: string): string {
   return `${fence}${space}${shown || " "}${space}${fence}`;
 }
 
-/** The name of a file or folder. A whole path is too long for a phone. */
-export function nameOf(pathOrUri: string): string {
-  const path = pathFromUri(pathOrUri) ?? pathOrUri;
-  return code(
-    path
-      .split(/[\\/]+/)
-      .filter(Boolean)
-      .at(-1) ?? path,
-  );
-}
+/** The same as plain text. Each of these characters can have a meaning. */
+export const plain = (text: string): string =>
+  oneLine(text).replace(/[!-/:-@[-`{-~]/g, "\\$&");
+
+const bold = (text: string): string => `**${plain(text)}**`;
+
+/** The last part of a path. All of it is too long for a phone. */
+const lastPart = (pathOrUri: string): string =>
+  (pathFromUri(pathOrUri) ?? pathOrUri)
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .at(-1) ?? "";
+
+export const fileName = (pathOrUri: string): string =>
+  bold(lastPart(pathOrUri) || "unknown");
 
 /** For example "3 results". */
 export const amountOf = (amount: number, thing: string): string =>
@@ -52,28 +55,33 @@ interface Search {
   found?: number;
 }
 
+/** What comes after a search or a folder. Empty as long as nobody knows it. */
+const foundIn = (found: number | undefined, thing: string): string =>
+  found === undefined ? "" : ` — ${amountOf(found, thing)}`;
+
 const searchLine = (what: string, { place, found }: Search): ToolItem =>
   line(
     "search",
-    [
-      what,
-      place ? ` in ${nameOf(place)}` : "",
-      found === undefined ? "" : ` — ${amountOf(found, "result")}`,
-    ].join(""),
+    `${what}${place ? ` in ${fileName(place)}` : ""}${foundIn(found, "result")}`,
   );
 
 /** The lines for what every agent can do. */
 export const toolLine = {
   /** Without `last`, the agent read up to the end of the file. */
   read(path: string, first = 1, last?: number): ToolItem {
-    const upTo = last ? `, lines ${first} to ${last}` : "";
-    const from = !last && first > 1 ? `, from line ${first}` : "";
-    return line("read", `Read ${nameOf(path)}${upTo}${from}`);
+    const isPart = first > 1 || last !== undefined;
+    const range = isPart ? ` #L${first}-${last ?? ""}` : "";
+    return line("read", `Viewed ${fileName(path)}${range}`);
   },
+  list: (path: string, found?: number): ToolItem =>
+    line(
+      "list",
+      `Listed ${bold(`${lastPart(path)}/`)}${foundIn(found, "item")}`,
+    ),
   search: (text: string, search: Search = {}): ToolItem =>
-    searchLine(`Searched for ${code(text)}`, search),
+    searchLine(`Searched ${code(text)}`, search),
   findFiles: (pattern: string, search: Search = {}): ToolItem =>
-    searchLine(`Looked for files like ${code(pattern)}`, search),
+    searchLine(`Find ${code(pattern)}`, search),
   searchWeb: (query?: string): ToolItem =>
     line("web", `Searched the web${query ? ` for ${code(query)}` : ""}`),
   open: (address: string): ToolItem => line("web", `Opened ${code(address)}`),
@@ -96,14 +104,15 @@ export const fileWord = (operation?: FileOperation): string =>
 
 // ── Subagents ──
 
-const some = (amount: number): string =>
-  amount > 1 ? `${amount} subagents` : "a subagent";
+/** Stands for one without a name. */
+export const SUBAGENT = "Subagent";
 
 export const subagentTitle = {
-  started: (amount = 1): string => `Started ${some(amount)}`,
-  stopped: (amount = 1): string => `Stopped ${some(amount)}`,
-  messaged: (name = some(1)): string => `Sent a message to ${name}`,
-  listed: "Listed the subagents",
+  invoke: (amount = 1): string =>
+    amount === 1 ? "Subagent Invoked" : `${amount} Subagents Invoked`,
+  message: (name = SUBAGENT): string => `Message to ${name}`,
+  list: "List Subagents",
+  stop: "Stop Subagents",
   /** Anything else. */
-  managed: "Managed the subagents",
+  manage: "Manage Subagents",
 };

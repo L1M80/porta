@@ -2,7 +2,11 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentCapabilities } from "../../contract/index.js";
+import type {
+  AccessOption,
+  AgentCapabilities,
+  AgentModels,
+} from "../../contract/index.js";
 import type { AgentCommand } from "../agent-process.js";
 import { requireFolder } from "../folder.js";
 import {
@@ -20,9 +24,9 @@ import {
 } from "../types.js";
 import { CodexConnection, type ConnectionEvents } from "./connection.js";
 import { LookupProcess } from "./lookup-process.js";
-import type { Account } from "./protocol.js";
+import type { Account, Model } from "./protocol.js";
 import { CodexRun, type CodexServers, type Task } from "./run.js";
-import { listSessions, readSession } from "./sessions.js";
+import { collect, listSessions, readSession } from "./sessions.js";
 
 const TIMING = {
   /** How long the shared server may take to answer before Porta does without. */
@@ -44,6 +48,37 @@ const TIMING = {
   answerMs: 60_000,
 };
 
+/**
+ * The choices as Codex shows them. Its window leaves out the last one, and has
+ * one more for humans who set rules of their own in config.toml.
+ */
+const ACCESS_LEVELS: AccessOption[] = [
+  {
+    level: "edit",
+    name: "Ask for approval",
+    description: "Always ask to edit external files and use the internet",
+  },
+  {
+    level: "auto",
+    name: "Approve for me",
+    description: "Only ask for actions detected as potentially unsafe",
+  },
+  {
+    level: "full",
+    name: "Full access",
+    description:
+      "Unrestricted access to the internet and any file on your computer",
+  },
+  {
+    level: "ask",
+    name: "Read Only",
+    description:
+      "Read workspace files, with approval required for edits or internet access",
+  },
+];
+/** Far more than Codex has. */
+const MAX_MODELS = 200;
+
 /** An agent sets these for the commands it runs, and Porta can be one of them. */
 const OUTER_SESSION =
   /^(AI_AGENT$|CLAUDECODE$|CLAUDE_(PID$|EFFORT$|AGENT_SDK_|CODE_)|CODEX_(CI$|INTERNAL_|SANDBOX|SESSION_|THREAD_|TOOL_CALL_))/;
@@ -63,7 +98,7 @@ export class CodexAdapter implements AgentAdapter {
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
     searchContent: true,
-    accessLevels: true,
+    accessLevels: ACCESS_LEVELS,
   };
 
   private readonly timing: typeof TIMING;
@@ -103,6 +138,23 @@ export class CodexAdapter implements AgentAdapter {
       this.checked = { at: now, status: this.check() };
     }
     return this.checked.status;
+  }
+
+  async models(): Promise<AgentModels> {
+    const [{ found }, { config }] = await this.lookup.ask((codex) =>
+      Promise.all([
+        collect<Model>(codex, "model/list", {}, MAX_MODELS),
+        codex.request<{ config: { model: string | null } }>("config/read", {}),
+      ]),
+    );
+    return {
+      models: found.map(({ model, displayName, description }) => ({
+        id: model,
+        name: displayName,
+        description,
+      })),
+      usual: config.model ?? found.find(({ isDefault }) => isDefault)?.model,
+    };
   }
 
   listSessions(query: SessionQuery): Promise<SessionPage> {

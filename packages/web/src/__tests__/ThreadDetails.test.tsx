@@ -2,9 +2,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { threadsApi } from "../api/threads";
+import { agentsApi, threadsApi } from "../api/threads";
 import { ThreadDetails } from "../components/thread/ThreadDetails";
-import { agent, environment, snapshot } from "../test/threads";
+import { choose, list } from "../test/select";
+import { agent, environment, MODELS, snapshot } from "../test/threads";
 
 vi.mock("../api/threads");
 
@@ -26,6 +27,7 @@ const continuing = (id: string, environmentId = "local") =>
 describe("ThreadDetails", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
     const { thread } = snapshot();
     render(
       <ThreadDetails
@@ -68,23 +70,24 @@ describe("ThreadDetails", () => {
     expect(settingsOf("codex")).not.toHaveTextContent("PORTA_AGENTS");
   });
 
-  it("changes the model only when the human saves it", async () => {
-    const model = screen.getByRole("textbox", { name: "Model of codex" });
-    await userEvent.type(model, " gpt-6 ");
-    await userEvent.tab();
-    expect(update).not.toHaveBeenCalled();
-    await userEvent.type(model, "{Enter}");
-    expect(update.mock.calls).toEqual([["th_1", "codex", { model: "gpt-6" }]]);
+  it("changes the model and the access of each agent", async () => {
+    const settings = settingsOf("claude");
+    await choose("Model", "Large 2", settings);
+    await choose("Access", "Edit files", settings);
+    expect(update.mock.calls).toEqual([
+      ["th_1", "claude", { model: "large" }],
+      ["th_1", "claude", { access: "edit" }],
+    ]);
   });
 
   it("says what went wrong next to the agent", async () => {
     update.mockRejectedValue(new Error("codex does not have this model."));
-    const model = screen.getByRole("textbox", { name: "Model of codex" });
-    await userEvent.type(model, "x{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const settings = settingsOf("codex");
+    await choose("Model", "Large 2", settings);
+    expect(await within(settings).findByRole("alert")).toHaveTextContent(
       "codex does not have this model.",
     );
-    expect(model).toHaveValue("x");
+    expect(list("Model", settings)).toHaveTextContent("Small 2");
   });
 
   it("asks before it removes an agent", async () => {

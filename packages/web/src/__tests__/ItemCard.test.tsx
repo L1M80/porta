@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ItemCard, ReasoningCard } from "../components/ItemCards";
-import type { AgentMessageItem, CommandItem, ToolItem } from "../contract";
+import { ItemCard } from "../components/ItemCards";
+import type { CommandItem, ToolItem } from "../contract";
 
 const command: CommandItem = {
   kind: "command",
@@ -16,99 +16,61 @@ const command: CommandItem = {
     subject: "npm install",
     cwd: "/app",
     options: [
-      { id: "deny", intent: "deny", label: "Deny" },
-      { id: "allow", intent: "allow", label: "Allow" },
+      { id: "deny", intent: "deny", label: "Reject" },
+      { id: "allow", intent: "allow", label: "Approve" },
     ],
   },
 };
-const request = () =>
-  screen.queryByRole("group", { name: "Run this command?" });
+const approve = () => screen.queryByRole("button", { name: "Approve" });
 
 describe("ItemCard", () => {
-  it("shows a command as its request, but only while it waits", async () => {
+  it("lets the reader answer a command, but only while it waits", async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(
-      <ItemCard item={command} onRespond={onRespond} />,
+    const show = (item: CommandItem) => (
+      <ItemCard item={item} onRespond={onRespond} />
     );
-    expect(request()).toHaveTextContent("npm install");
-    expect(request()).toHaveTextContent("/app");
-    await userEvent.click(screen.getByRole("button", { name: "Allow" }));
+    const { rerender } = render(show(command));
+    expect(screen.getByText("Waiting for approval")).toBeInTheDocument();
+    await userEvent.click(approve()!);
     expect(onRespond).toHaveBeenCalledExactlyOnceWith("command-1", {
       optionId: "allow",
     });
 
-    rerender(
-      <ItemCard
-        item={{ ...command, status: "running" }}
-        onRespond={onRespond}
-      />,
-    );
-    expect(request()).toBeNull();
+    rerender(show({ ...command, status: "running" }));
     expect(screen.getByText("npm install")).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for approval")).toBeNull();
+    expect(approve()).toBeNull();
   });
 
-  it("offers nothing where nobody can answer", () => {
+  it("offers no answer where nobody can give one", () => {
     render(<ItemCard item={command} />);
 
-    expect(request()).toHaveTextContent("Answer this in the agent's own app.");
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("npm install")).toBeInTheDocument();
+    expect(
+      screen.getByText("Answer this in the agent's own app."),
+    ).toBeInTheDocument();
+    expect(approve()).toBeNull();
   });
 
   it("gives every tool a line, and says there what went wrong", () => {
     const calls: ToolItem[] = [
       { kind: "tool", category: "read", summary: "Read `a.ts`" },
-      { kind: "tool", category: "web", summary: "Searched", status: "failed" },
+      { kind: "tool", category: "read", summary: "Read b", status: "failed" },
     ];
     render(<ItemCard item={{ kind: "tools", calls }} />);
 
-    const lines = [...document.querySelectorAll(".step-line")];
-    expect(lines.map(({ textContent }) => textContent)).toEqual([
-      "Read a.ts ",
-      "Searched Failed",
-    ]);
-    expect(lines.every((line) => line.querySelector("svg"))).toBe(true);
+    const card = document.querySelector(".info-card")!;
+    expect(card.querySelectorAll("br")).toHaveLength(1);
+    expect(card).toHaveTextContent(/^Read a\.ts\s*Read b — Failed$/);
+    expect(card.querySelectorAll("svg")).toHaveLength(1);
     expect(screen.getByText("a.ts").localName).toBe("code");
   });
 
   it("says what has ended the turn", () => {
     render(<ItemCard item={{ kind: "error", message: "Overloaded" }} />);
 
-    expect(screen.getByText("Overloaded")).toBeInTheDocument();
+    const card = screen.getByText("Overloaded").closest(".info-card")!;
+    expect(card).toHaveClass("failed");
+    expect(card.querySelector("svg")).toBeInTheDocument();
   });
-});
-
-describe("ReasoningCard", () => {
-  const reasoning: AgentMessageItem = {
-    kind: "agent_message",
-    text: "",
-    reasoning: "## Inspect **first**\n\nThen patch.",
-    reasoningDuration: "3.412s",
-  };
-
-  it("shows the beginning, and all of it on request", async () => {
-    render(<ReasoningCard item={reasoning} />);
-    const line = screen.getByRole("button", { name: /^Thoughts/ });
-    expect(line).toHaveTextContent("Thoughts Inspect first Then patch. 3.4s");
-    expect(screen.queryByRole("heading")).toBeNull();
-
-    await userEvent.click(line);
-    expect(screen.getByRole("heading")).toHaveTextContent("Inspect first");
-  });
-
-  it("calls a plan a plan, and opens it while the agent follows it", () => {
-    render(<ReasoningCard item={{ ...reasoning, plan: "x" }} isLive />);
-
-    expect(
-      screen.getByRole("button", { name: /^Implementation plan.*Live$/ }),
-    ).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it.each([undefined, "", "soon"])(
-    "leaves out a duration that it cannot read: %j",
-    (reasoningDuration) => {
-      render(<ReasoningCard item={{ ...reasoning, reasoningDuration }} />);
-
-      expect(document.querySelector(".step-word")).toBeNull();
-    },
-  );
 });

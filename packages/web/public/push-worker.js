@@ -11,14 +11,14 @@ self.addEventListener("push", (event) => {
     title = "Porta",
     body = "Open Porta to see what is new.",
     navigate = self.registration.scope,
+    tag = "porta",
   } = read(event.data);
   // iOS takes the permission away from an app that shows nothing.
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      // What is new about a chat takes the place of what is outdated by then.
-      tag: navigate,
-      // Without this, it would come without a sound.
+      tag,
+      // Without this, one with the same tag would come without a sound.
       renotify: true,
       icon: "icons/icon-192.png",
       data: { url: navigate },
@@ -49,9 +49,9 @@ async function open(url) {
     type: "window",
     includeUncontrolled: true,
   });
-  const porta = pages.find((page) =>
-    page.url.startsWith(self.registration.scope),
-  );
+  const porta =
+    pages.find((page) => page.url === url) ??
+    pages.find((page) => page.url.startsWith(self.registration.scope));
   if (!porta) return self.clients.openWindow(url);
   porta.postMessage({ type: "open", url });
   return porta.focus();

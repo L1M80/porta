@@ -147,6 +147,79 @@ describe("starting Claude Code", () => {
     ]);
   });
 
+  it("knows every level that it offers, and is careful with any other", async () => {
+    const offered = claude.adapter.capabilities.accessLevels;
+    for (const { level } of offered) {
+      await play([{ say: "Done." }], { access: level });
+    }
+    await play([{ say: "Done." }], { access: "full" });
+    const modes = claude
+      .starts()
+      .map(({ args }) => args[args.indexOf("--permission-mode") + 1]);
+    expect(modes).toEqual(["manual", "acceptEdits", "plan", "auto", "manual"]);
+    expect(offered.map(({ name }) => name)).toEqual([
+      "Manual",
+      "Accept edits",
+      "Plan",
+      "Auto",
+    ]);
+  });
+
+  it("lists the models without a session, hooks or tools of other programs", async () => {
+    expect(await claude.adapter.models()).toEqual({
+      models: [
+        {
+          id: "default",
+          name: "Default (recommended)",
+          description: "Use the default model (currently Opus 5.5)",
+        },
+        {
+          id: "opus",
+          name: "Opus",
+          description: "Opus 5.5 · For complex work and everyday tasks",
+        },
+        {
+          id: "sonnet",
+          name: "Sonnet 5.5",
+          description: "Most efficient for simpler tasks",
+        },
+      ],
+      usual: "default",
+    });
+    expect(claude.starts()[0].args).toEqual(
+      expect.arrayContaining([
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        '--settings={"disableAllHooks":true}',
+      ]),
+    );
+  });
+
+  it.each([
+    ["sonnet", "sonnet"],
+    ["claude-sonnet-5-5", "sonnet"],
+    // The default is the same one at the moment.
+    ["opus", "opus"],
+  ])(
+    "knows the model in the human's settings, given as %s",
+    async (chosen, usual) => {
+      await claude.dispose();
+      await setUp({ env: { FAKE_CLAUDE_MODEL: chosen } });
+      expect((await claude.adapter.models()).usual).toBe(usual);
+    },
+  );
+
+  it("does not wait forever for the models", async () => {
+    await claude.dispose();
+    await setUp({
+      env: { FAKE_CLAUDE_MODELS: "none" },
+      timing: { modelsMs: 300 },
+    });
+    await expect(claude.adapter.models()).rejects.toThrow(
+      "Claude Code did not answer in time.",
+    );
+  });
+
   it.each([
     "SendMessage",
     "ListAgents",
@@ -233,6 +306,7 @@ describe("starting Claude Code", () => {
 
   it("explains a missing installation", async () => {
     const adapter = new ClaudeCodeAdapter({ command: "porta-no-such-agent" });
+    await expect(adapter.models()).rejects.toThrow(/could not find/);
     expect(await adapter.status()).toMatchObject({
       state: "unavailable",
       detail: expect.stringContaining("porta-no-such-agent"),
@@ -317,7 +391,7 @@ describe("the answer", () => {
       {
         kind: "tool",
         category: "read",
-        summary: "Read `a.ts`",
+        summary: "Viewed **a\\.ts**",
         status: "done",
       },
     ]);
@@ -342,7 +416,7 @@ describe("the answer", () => {
     expect(recorder.draft()).toBe(result.text);
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "agent_message", text: "Let me look." },
-      { kind: "tool", summary: "Read `a.ts`", status: "done" },
+      { kind: "tool", summary: "Viewed **a\\.ts**", status: "done" },
       { kind: "command", command: "date", status: "done" },
     ]);
   });
@@ -375,11 +449,39 @@ describe("the answer", () => {
         ],
       },
     ]);
-    // Three messages with 150 and 7 tokens each, one of them by the subagent.
+    // Three messages with 120 and 7 tokens each, one of them by the subagent.
+    // Another 30 came from the cache.
     expect(recorder.of("usage").at(-1)?.usage).toEqual({
-      inputTokens: 450,
+      inputTokens: 360,
       outputTokens: 21,
-      totalTokens: 471,
+      totalTokens: 381,
+    });
+  });
+
+  it("is not taken for an error when Auto could not check an action", async () => {
+    const { result } = await play(
+      [
+        { use: "Bash", input: { command: "make" }, error: "It did not run." },
+        { say: "I could not build it." },
+        { unchecked: "Bash" },
+      ],
+      { access: "auto" },
+    );
+    expect(result).toEqual({
+      status: "completed",
+      text: "I could not build it.",
+      notice:
+        "Auto mode could not check some actions Claude tried, so they did not run: Bash. To run them, use another permission mode.",
+    });
+  });
+
+  it("gives the reason when there is no answer besides", async () => {
+    const { result } = await play([{ unchecked: "Bash" }], { access: "auto" });
+    expect(result).toMatchObject({
+      status: "failed",
+      error: {
+        message: expect.stringMatching(/^Auto mode could not .* mode\.$/),
+      },
     });
   });
 
@@ -531,7 +633,7 @@ describe("tools", () => {
       { say: "Done." },
     ]);
     expect(itemsOf(recorder)).toMatchObject([
-      { category: "search", summary: "Searched for `` a`b **c** `` in `src`" },
+      { category: "search", summary: "Searched `` a`b **c** `` in **src**" },
       { category: "other", summary: "Used `add_note` from `tracker`" },
     ]);
   });
@@ -565,14 +667,18 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow for this turn", "Allow"]);
+    expect(labels(approval)).toEqual([
+      "Reject",
+      "Approve Once",
+      "Approve This Turn",
+    ]);
     expect(approval.detail).toBe(
-      '"Allow for this turn" also covers Read(//work/**).',
+      '"Approve This Turn" also covers Read(//work/**).',
     );
     expect(itemsOf(recorder)).toMatchObject([
       { kind: "command", status: "waiting" },
     ]);
-    await run.respond(approval.id, { optionId: approval.options[1].id });
+    await run.respond(approval.id, { optionId: approval.options[2].id });
 
     await recorder.result();
     expect(claude.answers()).toMatchObject([
@@ -606,7 +712,7 @@ describe("requests to the human", () => {
     const { run, recorder } = start();
     const approval = await recorder.approval();
 
-    expect(labels(approval)).toEqual(["Deny", "Allow"]);
+    expect(labels(approval)).toEqual(["Reject", "Approve"]);
     await expect(
       run.respond(approval.id, { optionId: "allow-longer" }),
     ).rejects.toThrow();

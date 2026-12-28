@@ -4,7 +4,12 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { AccessLevel, AgentCapabilities } from "../../contract/index.js";
+import type {
+  AccessLevel,
+  AccessOption,
+  AgentCapabilities,
+  AgentModels,
+} from "../../contract/index.js";
 import { hasInName } from "../../name-search.js";
 import { findCommand, type AgentCommand } from "../agent-process.js";
 import { requireFolder } from "../folder.js";
@@ -23,6 +28,7 @@ import {
   type SessionPage,
   type SessionQuery,
 } from "../types.js";
+import { readModels } from "./models.js";
 import { readOpenSessions, type OpenSession } from "./open-sessions.js";
 import { belongsTo, isPath, projectName } from "./projects.js";
 import { RecoveredRun, type RecoveryTiming } from "./recovered-run.js";
@@ -32,10 +38,38 @@ import { Transcripts, type Summary, type Transcript } from "./transcripts.js";
 import { lastRunAt, readTurns, type Turn } from "./turns.js";
 
 /** The human's own default can allow more, so the mode is always given. */
-const PERMISSION_MODES: Record<AccessLevel, string> = {
+const PERMISSION_MODES: Partial<Record<AccessLevel, string>> = {
   ask: "manual",
   edit: "acceptEdits",
+  plan: "plan",
+  auto: "auto",
 };
+/**
+ * The modes as Claude Code shows them. It hides "Bypass permissions" until the
+ * human turns that on in its settings, so Porta does not offer it either.
+ */
+const ACCESS_LEVELS: AccessOption[] = [
+  {
+    level: "ask",
+    name: "Manual",
+    description: "Asks before edits and most commands",
+  },
+  {
+    level: "edit",
+    name: "Accept edits",
+    description: "Edits and deletes project files without asking",
+  },
+  {
+    level: "plan",
+    name: "Plan",
+    description: "Explores and presents a plan before editing",
+  },
+  {
+    level: "auto",
+    name: "Auto",
+    description: "Runs what it judges lower-risk, blocks the rest, rarely asks",
+  },
+];
 /**
  * Tools that reach beyond the run, although Claude Code does not ask before it
  * uses them. They write to its other sessions, make appointments that only a
@@ -88,6 +122,8 @@ export interface ClaudeCodeTiming extends RunTiming, RecoveryTiming {
   statusMs: number;
   /** When a search has to end. */
   searchMs: number;
+  /** How long it may take to say which models it has. */
+  modelsMs: number;
 }
 
 const DEFAULT_TIMING: ClaudeCodeTiming = {
@@ -96,6 +132,7 @@ const DEFAULT_TIMING: ClaudeCodeTiming = {
   pollMs: 1_000,
   statusMs: 30_000,
   searchMs: 3_000,
+  modelsMs: 15_000,
 };
 
 interface ClaudeCodeAdapterOptions extends Partial<AgentCommand> {
@@ -112,7 +149,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   readonly capabilities: AgentCapabilities = {
     newSessions: true,
     searchContent: true,
-    accessLevels: true,
+    accessLevels: ACCESS_LEVELS,
   };
 
   private readonly command: string;
@@ -179,6 +216,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         detail: `Claude Code did not start. Run "${this.command} --version" in a terminal to see why.`,
       };
     }
+  }
+
+  models(): Promise<AgentModels> {
+    const { command, args, env } = this;
+    return readModels({ command, args, env }, this.timing.modelsMs);
   }
 
   // ── Sessions ──
@@ -363,7 +405,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       ...RUN_ARGS,
       settingsFor(promptId),
       "--permission-mode",
-      PERMISSION_MODES[access],
+      PERMISSION_MODES[access] ?? "manual",
     ];
     if (model) {
       if (!MODEL_NAME.test(model)) {

@@ -74,8 +74,8 @@ const freeText = { question: "What else?" };
 describe("answers to a permission", () => {
   it.each([
     ["Deny", { allow: false, scope: 0 }],
-    ["Allow for this conversation", { allow: true, scope: 2 }],
-    ["Allow once", { allow: true, scope: 1 }],
+    ["Allow Once", { allow: true, scope: 1 }],
+    ["Allow This Conversation", { allow: true, scope: 2 }],
   ])("passes on %s for file access", (label, answer) => {
     expect(choose(fileAccess, label)).toEqual({
       ...TARGET,
@@ -85,7 +85,7 @@ describe("answers to a permission", () => {
 
   it.each([
     ["web access", webAccess(), "Allow", "Deny"],
-    ["a command", command, "Allow", "Deny"],
+    ["a command", command, "Approve", "Reject"],
     [
       "file access without a scope",
       {
@@ -219,7 +219,7 @@ describe("the ID of a request", () => {
 
   it("does not change when a question is answered", () => {
     const answered = question({ ...store, selectedOptionIds: ["a"] });
-    expect(requestFor(answered).detail).toBe("Answered: SQLite");
+    expect(requestFor(answered).questions?.[0].answer).toBeDefined();
     expect(idFor(answered)).toBe(idFor(question(store)));
   });
 
@@ -292,7 +292,7 @@ describe("the ID of a request", () => {
     // Each fits one kind of request, so the ID alone is the reason.
     for (const response of [
       { optionId: "allow" },
-      { optionId: "once" },
+      { optionId: "allow-longer" },
       { optionId: "skip" },
     ]) {
       expect(
@@ -331,13 +331,12 @@ describe("a response that does not fit", () => {
     }
   });
 
-  it("does not take the choices of another kind of permission", () => {
-    expect(() =>
-      buildInteraction(idFor(fileAccess), { optionId: "allow" }),
-    ).toThrow(InvalidApprovalError);
-    expect(() =>
-      buildInteraction(idFor(command), { optionId: "once" }),
-    ).toThrow(InvalidApprovalError);
+  it("allows nothing for longer that can only be allowed once", () => {
+    for (const step of [command, webAccess()]) {
+      expect(() =>
+        buildInteraction(idFor(step), { optionId: "allow-longer" }),
+      ).toThrow(InvalidApprovalError);
+    }
   });
 
   it.each([

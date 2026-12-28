@@ -18,7 +18,7 @@ let store: PushStore;
 let pushes: FakePushService;
 let phone: FakeBrowser;
 /** Throws while another server has the data folder. */
-let assertAvailable: () => void;
+let claimFolder: () => void;
 const onFirst = vi.fn();
 
 beforeEach(() => {
@@ -27,7 +27,7 @@ beforeEach(() => {
   store = new PushStore(folder);
   pushes = new FakePushService();
   phone = new FakeBrowser();
-  assertAvailable = () => {};
+  claimFolder = () => {};
   onFirst.mockClear();
 });
 
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 async function call(method: string, path = "", body?: unknown) {
-  const hub = { assertAvailable: () => assertAvailable() } as ThreadHub;
+  const hub = { claimFolder: () => claimFolder() } as ThreadHub;
   const notifier = new Notifier(store, new Presence());
   const app = pushRoutes(notifier, hub, onFirst);
   const response = await app.request(`/${path}`, {
@@ -48,6 +48,10 @@ async function call(method: string, path = "", body?: unknown) {
   });
   return { status: response.status, body: await response.json() };
 }
+
+/** The browser has made the subscription right now. */
+const subscribe = (subscription: object) =>
+  call("POST", "subscribe", { ...subscription, isNew: true });
 
 const known = () => store.list().map(({ endpoint }) => endpoint);
 
@@ -61,15 +65,18 @@ describe("/api/push", () => {
 
   it("switches notifications on and off for one browser", async () => {
     const computer = new FakeBrowser();
-    for (const { subscription } of [phone, computer, phone])
-      expect(await call("POST", "subscribe", subscription)).toEqual({
+    for (const { subscription } of [phone, computer])
+      expect(await subscribe(subscription)).toEqual({
         status: 200,
         body: { ok: true },
       });
-    expect(pushes.shownBy(phone)).toMatchObject([
-      { title: "Notifications are on" },
-    ]);
-    expect(known()).toHaveLength(2);
+    // It says so again when it opens Porta the next time.
+    expect(await call("POST", "subscribe", phone.subscription)).toEqual({
+      status: 200,
+      body: { ok: true },
+    });
+    expect(pushes.shownBy(phone)).toEqual([]);
+    expect(store.list()).toEqual([phone.subscription, computer.subscription]);
 
     const { endpoint } = phone.subscription;
     for (let times = 0; times < 2; times++)
@@ -82,12 +89,10 @@ describe("/api/push", () => {
 
   it("tells the server when somebody wants them and nobody did before", async () => {
     const { subscription } = phone;
-    pushes.answers.set(subscription.endpoint, 403);
     await call("POST", "subscribe", subscription);
     expect(onFirst).not.toHaveBeenCalled();
-    pushes.answers.clear();
     for (const one of [subscription, new FakeBrowser().subscription])
-      await call("POST", "subscribe", one);
+      await subscribe(one);
     expect(onFirst).toHaveBeenCalledOnce();
   });
 
@@ -97,8 +102,7 @@ describe("/api/push", () => {
       "http://web.push.apple.com/a",
       undefined,
     ]) {
-      const subscription = { ...phone.subscription, endpoint };
-      expect(await call("POST", "subscribe", subscription)).toEqual({
+      expect(await subscribe({ ...phone.subscription, endpoint })).toEqual({
         status: 400,
         body: {
           code: "invalid",
@@ -112,24 +116,20 @@ describe("/api/push", () => {
   });
 
   it("says why it cannot reach a browser", async () => {
-    pushes.answers.set(phone.subscription.endpoint, 403);
-    expect(await call("POST", "subscribe", phone.subscription)).toEqual({
-      status: 409,
-      body: {
-        code: "push_refused",
-        error:
-          "The push service of this browser did not accept the notification. Try again.",
-      },
-    });
-    pushes.answers.set(phone.subscription.endpoint, new TypeError("failed"));
     expect(await call("POST", "subscribe", phone.subscription)).toMatchObject({
+      status: 409,
+      body: { code: "push_forgotten" },
+    });
+    const { origin } = new URL(phone.subscription.endpoint);
+    pushes.answers.set(origin, new TypeError("failed"));
+    expect(await subscribe(phone.subscription)).toMatchObject({
       status: 503,
       body: { code: "push_unreachable" },
     });
   });
 
   it("does nothing while another server has the data folder", async () => {
-    assertAvailable = () => {
+    claimFolder = () => {
       throw conflict("threads_unavailable", "Another server is using it.");
     };
     const { endpoint } = phone.subscription;

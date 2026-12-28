@@ -10,6 +10,7 @@ import type {
   AccessLevel,
   ActivityItem,
   AgentCapabilities,
+  AgentModels,
   ApprovalRequest,
   ApprovalResponse,
   Attachment,
@@ -122,8 +123,8 @@ export interface RunRequest {
   promptId: string;
   access: AccessLevel;
   /**
-   * The human did not ask for this turn. So the agent needs their permission for
-   * all that it does, also where Porta cannot see to that.
+   * The human did not ask for this turn. Even with automatic review, ask
+   * before handing it to a client where Porta cannot enforce that choice.
    */
   unasked?: boolean;
   /**
@@ -218,6 +219,8 @@ export interface AgentAdapter {
 
   /** Cheap enough to call on every page load. */
   status(): Promise<AdapterStatus>;
+  /** What `RunRequest.model` can be. Without it, the agent uses its usual one. */
+  models(): Promise<AgentModels>;
   listSessions(query: SessionQuery): Promise<SessionPage>;
   /** Rejects with `session_not_found` when there is no such session. */
   readSession(

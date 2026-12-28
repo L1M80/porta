@@ -33,8 +33,6 @@ import { conversationSignals } from "../signals.js";
 import { askedNotice, finishedNotice, type Conversation } from "./notices.js";
 import type { Notifier } from "./notifier.js";
 
-const AGENT = "Antigravity";
-
 interface FollowerTiming extends Partial<StreamTiming> {
   /** Antigravity is gone when it has told nothing for this long. */
   silenceMs: number;
@@ -168,7 +166,7 @@ export class ChatFollower {
     request: ApprovalRequest,
     isOpen: () => boolean,
   ): Promise<void> {
-    const notice = askedNotice(await describe(id), AGENT, request);
+    const notice = askedNotice(await describe(id), request);
     if (isOpen()) await this.notifier.notify(id, notice, isOpen);
   }
 
@@ -180,7 +178,7 @@ export class ChatFollower {
     // An agent can wake up and rest again without another word.
     if (ending === undefined || ending === chat.told) return;
     chat.told = ending;
-    const notice = finishedNotice(await describe(id), AGENT, ending);
+    const notice = finishedNotice(await describe(id), ending);
     // The human has seen it if there is another message by now.
     const isNews = () => this.chats.get(id)?.told === ending;
     if (isNews()) await this.notifier.notify(id, notice, isNews);
@@ -224,7 +222,7 @@ function endingOf(turn: NativeTurn, runStatus?: string): string | undefined {
     default:
       return outcome.status === "completed" || endsWithTool(turn)
         ? answerOf(turn)
-        : `${AGENT} stopped before it was done.`;
+        : "Antigravity stopped before it was done.";
   }
 }
 

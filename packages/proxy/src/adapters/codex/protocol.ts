@@ -164,10 +164,19 @@ export interface FileChange {
   diff: string;
 }
 
+export interface Model {
+  model: string;
+  displayName: string;
+  description: string;
+  /** Codex uses it when the user's settings name none. */
+  isDefault: boolean;
+}
+
 export interface TokenCount {
+  /** Includes what came from the cache. */
   inputTokens: number;
+  cachedInputTokens: number;
   outputTokens: number;
-  totalTokens: number;
 }
 
 // ── What the server sends ──

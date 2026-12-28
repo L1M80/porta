@@ -29,12 +29,6 @@ const PORTA_FOLDER = fileURLToPath(new URL("../../..", import.meta.url));
  */
 const DEFAULT_AGENTS = ["antigravity"];
 
-const ALL_AGENTS = [
-  { adapterId: "antigravity", name: "Antigravity" },
-  { adapterId: "codex", name: "Codex" },
-  { adapterId: "claude-code", name: "Claude Code" },
-];
-
 /**
  * The environment that the user's own terminal gives to a program, without what
  * Porta and its start scripts add. Otherwise, npm would ask Porta's registry
@@ -93,11 +87,4 @@ export function createLocalAgents(settings: NodeJS.ProcessEnv): AgentAdapter[] {
     }
     return known[name]();
   });
-}
-
-/** The agents that somebody could switch on in addition to these. */
-export function agentsOff(adapters: AgentAdapter[]): typeof ALL_AGENTS {
-  return ALL_AGENTS.filter(
-    ({ adapterId }) => !adapters.some(({ id }) => id === adapterId),
-  );
 }

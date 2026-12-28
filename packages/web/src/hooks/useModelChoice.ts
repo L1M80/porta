@@ -18,8 +18,9 @@ export interface ModelChoice {
 export function useModelChoice(
   { defaultModel, defaultPlannerType }: ClientSettings,
   isConnected: boolean,
+  isInSettings: boolean,
 ): ModelChoice {
-  const list = useModels(isConnected);
+  const list = useModels(isConnected, isInSettings);
   const [chosen, setModel] = useChoice(defaultModel);
   const [mode, setMode] = useChoice(defaultPlannerType);
   const find = (id?: string | null) =>

@@ -1,11 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "../components/ChatPanel";
 import type { TranscriptStream } from "../hooks/useTranscriptStream";
 import type { ApprovalItem, ApprovalOption, TranscriptItem } from "../contract";
-import { aSecondLater } from "../test/time";
 
 type Outgoing = ComponentProps<typeof ChatPanel>["outgoing"];
 
@@ -28,7 +27,6 @@ function renderPanel(first: Partial<TranscriptStream>, outgoing: Outgoing = []) 
         hardRefresh: () => {},
         ...transcript,
       }}
-      state={transcript.wsRunning ? "Thinking…" : undefined}
       outgoing={outgoing}
       onSendAgain={() => {}}
       onDiscard={() => {}}
@@ -81,8 +79,6 @@ const thinking = (plan: string, reasoningDuration: string): TranscriptItem => ({
   plan,
 });
 
-beforeEach(aSecondLater);
-
 describe("ChatPanel", () => {
   describe("requests of the agent", () => {
     it("sends an answer with the ID of its request", async () => {
@@ -129,7 +125,6 @@ describe("ChatPanel", () => {
       });
       await userEvent.click(screen.getByRole("button", { name: "Allow" }));
 
-      aSecondLater();
       update({ items: [webApproval("web-2", "example.org")] });
       expect(screen.getByText("example.org")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Deny" }));
@@ -145,7 +140,7 @@ describe("ChatPanel", () => {
       });
 
       expect(screen.getByText("Name it")).toBeInTheDocument();
-      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toBeDisabled();
       expect(screen.queryByText("Submit")).not.toBeInTheDocument();
     });
 
@@ -178,96 +173,60 @@ describe("ChatPanel", () => {
     });
   });
 
-  describe("a turn of Antigravity", () => {
-    const at = (minute: number) => `2026-01-01T10:0${minute}:00.000Z`;
-    const ask = { ...user("Look around"), createdAt: at(1) };
-    const read: TranscriptItem = { kind: "tool", category: "read", summary: "Read a.ts", createdAt: at(2) };
-    const command: TranscriptItem = {
+  it("shows below everything else that Antigravity is at work", () => {
+    const request = {
+      clientMessageId: "o1",
+      text: "And then?",
+      model: "m",
+      plannerType: "conversational" as const,
+    };
+    const dots = () => document.querySelector<HTMLElement>(".typing-indicator");
+    const { update } = renderPanel({ items: [user("Go")], wsRunning: true });
+    expect(dots()).not.toBeNull();
+    update({ items: [user("Go")] });
+    expect(dots()).toBeNull();
+
+    // The message has not arrived there yet.
+    renderPanel({ items: [user("Go")] }, [{ request }]);
+    const message = screen.getByText("And then?").closest(".message")!;
+    expect(message.nextElementSibling).toContainElement(dots());
+  });
+
+  it("says what has ended a turn", () => {
+    renderPanel({
+      items: [user("Go"), { kind: "error", message: "Overloaded" }],
+    });
+
+    expect(screen.getByText("Overloaded")).toBeInTheDocument();
+  });
+
+  it("keeps a card open when the turn ends, and when older items load", async () => {
+    const command = {
       kind: "command",
       command: "ls",
       output: "a.ts",
       status: "running",
-      createdAt: at(3),
-    };
-    const headers = () =>
-      [...document.querySelectorAll<HTMLElement>(".message-header")].filter((header) =>
-        header.textContent?.includes("Antigravity"),
-      );
-    const dots = () => document.querySelector(".typing-indicator");
-    const line = () => screen.queryByRole("region");
-
-    it("has one header, above whatever comes first", () => {
-      renderPanel({
-        items: [ask, read, command, { ...agent("Done."), createdAt: at(4) }, user("Go on"), agent("Hello")],
-      });
-
-      expect(headers()).toHaveLength(2);
-      const [first, second] = headers();
-      expect(first.nextElementSibling).toHaveTextContent("Read a.ts");
-      expect(first.querySelector("time")).toHaveAttribute("dateTime", at(2));
-      expect(second.nextElementSibling).toHaveTextContent("Hello");
-      expect(dots()).toBeNull();
+    } satisfies TranscriptItem;
+    const { update } = renderPanel({
+      items: [command],
+      offset: 10,
+      wsRunning: true,
     });
+    await userEvent.click(screen.getByTitle("Toggle output"));
+    const output = screen.getByText("a.ts");
 
-    it("says there what it does, and only later when it was", () => {
-      const { update } = renderPanel({ items: [ask, read, command], wsRunning: true });
-
-      const [header] = headers();
-      expect(within(header).getByText("Thinking…")).toBeInTheDocument();
-      expect(header.querySelector("time")).toBeNull();
-      expect(dots()).not.toBeNull();
-      // Nobody has to read the name twice.
-      expect(line()).toBeNull();
-
-      update({ items: [ask, read, command] });
-      expect(headers()).toEqual([header]);
-      expect(header.querySelector("time")).toHaveAttribute("dateTime", at(2));
-      expect(dots()).toBeNull();
+    update({ items: [{ ...command, status: "done" }], offset: 10 });
+    expect(screen.getByText("a.ts")).toBe(output);
+    update({
+      items: [
+        user("Look around"),
+        agent("I will."),
+        { ...command, status: "done" },
+        agent("Done."),
+      ],
+      offset: 8,
     });
-
-    it("has a line of its own below a question until it begins", () => {
-      const { update } = renderPanel({ items: [read, ask], wsRunning: true });
-      expect(line()).toHaveAccessibleName("Antigravity: Thinking…");
-      expect(line()!.previousElementSibling).toHaveTextContent("Look around");
-      expect(within(headers()[0]).queryByText("Thinking…")).toBeNull();
-
-      update({ items: [read, ask, command], wsRunning: true });
-      expect(line()).toBeNull();
-      expect(within(headers()[1]).getByText("Thinking…")).toBeInTheDocument();
-    });
-
-    it("has it below a message that is still on its way, too", () => {
-      const request = { clientMessageId: "o1", text: "And then?", model: "m", plannerType: "conversational" as const };
-      renderPanel({ items: [ask, agent("Done.")], wsRunning: true }, [{ request }]);
-
-      expect(line()!.previousElementSibling).toHaveTextContent("Sending…And then?");
-      expect(headers()).toHaveLength(2);
-    });
-
-    it("stays there when a message has failed to reach it", () => {
-      const request = { clientMessageId: "o1", text: "And then?", model: "m", plannerType: "conversational" as const };
-      renderPanel({ items: [ask, read], wsRunning: true }, [{ request, problem: "Not sent." }]);
-
-      expect(line()).toBeNull();
-      expect(within(headers()[0]).getByText("Thinking…")).toBeInTheDocument();
-    });
-
-    it("says what has ended it", () => {
-      renderPanel({ items: [ask, command, { kind: "error", message: "Overloaded" }] });
-
-      expect(screen.getByText("Overloaded")).toBeInTheDocument();
-    });
-
-    it("keeps a card open when it ends, and when older items load", async () => {
-      const { update } = renderPanel({ items: [command], offset: 10, wsRunning: true });
-      await userEvent.click(screen.getByRole("button", { name: "ls Running" }));
-      const output = screen.getByText("a.ts");
-
-      update({ items: [{ ...command, status: "done" }], offset: 10 });
-      expect(screen.getByText("a.ts")).toBe(output);
-      update({ items: [ask, read, { ...command, status: "done" }, agent("Done.")], offset: 8 });
-      expect(screen.getByText("a.ts")).toBe(output);
-    });
+    expect(screen.getByText("a.ts")).toBe(output);
   });
 
   describe("implementation plan", () => {
@@ -277,17 +236,41 @@ describe("ChatPanel", () => {
       thinking("Inspect first, then patch the UI.", "1.2s"),
       { kind: "command", command: "ls" },
     ] satisfies TranscriptItem[];
-    const plans = () => screen.getAllByRole("button", { name: /^Implementation plan/ });
-    const isOpen = (plan: HTMLElement) => plan.getAttribute("aria-expanded") === "true";
+    const plans = () => [
+      ...document.querySelectorAll<HTMLDetailsElement>(
+        ".implementation-plan-block",
+      ),
+    ];
+
+    it("stands in the message of the agent", () => {
+      renderPanel({
+        items: [
+          {
+            ...thinking("Inspect the current chat UI.", "3.4s"),
+            text: "I will make the change.",
+          } as TranscriptItem,
+        ],
+      });
+
+      const [plan] = plans();
+      expect(plan.querySelector("summary")).toHaveTextContent(
+        "Implementation plan3.4sView",
+      );
+      expect(plan).toHaveTextContent("Inspect the current chat UI.");
+      expect(plan.closest(".message")).toHaveTextContent(
+        "I will make the change.",
+      );
+    });
 
     it("is open and stands at the end while the agent works", () => {
       renderPanel({ items: steps, wsRunning: true });
 
       const [older, live] = plans();
       expect(older).not.toHaveTextContent("Live");
-      expect(isOpen(older)).toBe(false);
-      expect(live).toHaveTextContent("Live");
-      expect(isOpen(live)).toBe(true);
+      expect(older.open).toBe(false);
+      expect(live).toHaveTextContent("Live implementation plan");
+      expect(live).toHaveTextContent("Hide");
+      expect(live.open).toBe(true);
       expect(screen.getByText("ls").compareDocumentPosition(live)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
@@ -295,18 +278,21 @@ describe("ChatPanel", () => {
 
     it("opens also when the page hears later that the agent works", () => {
       const { update } = renderPanel({ items: steps });
-      expect(isOpen(plans()[1])).toBe(false);
+      expect(plans()[1].open).toBe(false);
 
       update({ items: steps, wsRunning: true });
-      expect(isOpen(plans()[1])).toBe(true);
+      expect(plans()[1].open).toBe(true);
     });
 
     it("stays shut when the reader has shut it", async () => {
       const { update } = renderPanel({ items: steps, wsRunning: true });
-      await userEvent.click(plans()[1]);
+      await userEvent.click(plans()[1].querySelector("summary")!);
 
-      update({ items: [...steps, { kind: "command", command: "pwd" }], wsRunning: true });
-      expect(isOpen(plans()[1])).toBe(false);
+      update({
+        items: [...steps, { kind: "command", command: "pwd" }],
+        wsRunning: true,
+      });
+      expect(plans()[1].open).toBe(false);
     });
 
     it("keeps the plan pinned above the answer after the run ends", () => {
@@ -320,6 +306,7 @@ describe("ChatPanel", () => {
       const finished = [...items, agent("Final answer.")];
       update({ items: finished, offset: 100 });
       expect(plans()[0]).toHaveTextContent("1.2s");
+      expect(plans()[0]).not.toHaveTextContent("Live");
       expectPlanAboveAnswer();
 
       update({ items: [user("Earlier"), ...finished], offset: 99 });
@@ -330,8 +317,10 @@ describe("ChatPanel", () => {
     function expectPlanAboveAnswer() {
       const [plan, ...others] = plans();
       expect(others).toEqual([]);
-      expect(isOpen(plan)).toBe(true);
-      expect(plan.closest(".message")!.nextElementSibling).toHaveTextContent("Final answer.");
+      expect(plan.open).toBe(true);
+      const message = plan.closest(".message")!;
+      expect(message).toHaveClass("pinned-implementation-plan-message");
+      expect(message.nextElementSibling).toHaveTextContent("Final answer.");
     }
   });
 

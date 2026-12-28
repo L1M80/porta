@@ -56,8 +56,8 @@ describe("permissions", () => {
   it("are given for the turn, for the session, or not at all", () => {
     expect(results(pending)).toEqual([
       ["Deny", { permissions: {}, scope: "turn" }],
-      ["Allow for this turn", { permissions, scope: "session" }],
-      ["Allow", { permissions, scope: "turn" }],
+      ["Allow Once", { permissions, scope: "turn" }],
+      ["Allow This Turn", { permissions, scope: "session" }],
     ]);
   });
 });
@@ -141,7 +141,7 @@ describe("a command", () => {
       command: "ls",
     });
     for (const response of [
-      { optionId: "allow_session" },
+      { optionId: "allow-longer" },
       { optionId: "constructor" },
       { answers: [] },
     ]) {
@@ -252,11 +252,11 @@ describe("an MCP server", () => {
     });
     expect(results(pending)).toEqual([
       ["Deny", { action: "decline", content: null, _meta: null }],
+      ["Allow Once", { action: "accept", content: {}, _meta: null }],
       [
-        "Allow for this turn",
+        "Allow This Turn",
         { action: "accept", content: {}, _meta: { persist: "session" } },
       ],
-      ["Allow", { action: "accept", content: {}, _meta: null }],
     ]);
   });
 
@@ -266,10 +266,10 @@ describe("an MCP server", () => {
     const shared = approval(method, useTool, { shared: true });
     expect(shared?.request.options.map(({ label }) => label)).toEqual([
       "Deny",
-      "Allow for this session",
-      "Allow",
+      "Allow Once",
+      "Allow This Session",
     ]);
-    const answer = { optionId: "allow_session" };
+    const answer = { optionId: "allow-longer" };
     expect(shared?.resultFor(answer)).toEqual(own?.resultFor(answer));
   });
 

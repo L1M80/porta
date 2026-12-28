@@ -11,13 +11,13 @@ export function IconButton({
   icon,
   label,
   title = label,
-  className = "",
+  className = "msg-action-btn",
   ...rest
 }: Props) {
   return (
     <button
       type="button"
-      className={`icon-btn ${className}`}
+      className={className}
       aria-label={label}
       title={title}
       {...rest}

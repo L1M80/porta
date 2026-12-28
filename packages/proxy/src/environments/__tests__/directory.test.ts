@@ -213,21 +213,6 @@ describe("EnvironmentDirectory", () => {
       expect(laptop.agent("codex").name).toBe("Codex");
     });
 
-    it("names the agents that a machine leaves out", async () => {
-      lab = await LinkLab.open();
-      const agents = [new ScriptedAdapter()];
-      const laptop = await lab.connectMachine("Laptop", agents);
-      const leftOut = async () => (await lab.directory.list())[1].agentsOff;
-      expect(await leftOut()).toBeUndefined();
-
-      await laptop.host.close();
-      await laptop.offline();
-      laptop.agentsOff = [{ adapterId: "codex", name: "Codex" }];
-      laptop.start(agents);
-      await laptop.online();
-      expect(await leftOut()).toEqual(laptop.agentsOff);
-    });
-
     it("does not wait for an agent that is slow or broken", async () => {
       const slow = new ScriptedAdapter({ id: "slow", name: "Slow" });
       slow.status = () => new Promise(() => {});

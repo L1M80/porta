@@ -135,7 +135,8 @@ describe("ConversationMessageTracker", () => {
   it("knows a message until its day is over, or it is undone", () => {
     const tracker = new ConversationMessageTracker();
     const DAY = 24 * 60 * 60 * 1000;
-    const knows = (id: string, now: number) => tracker.hasMessage("conv-1", id, now);
+    const knows = (id: string, now: number) =>
+      tracker.hasMessage("conv-1", id, now);
     expect(knows("opt-1", 0)).toBe(false);
 
     tracker.trackPendingMessage("conv-1", "opt-1", 5, 0);

@@ -1,5 +1,6 @@
 /** What Porta does with Antigravity conversations, whoever asks for it. */
 
+import type { AgentModels } from "../../contract/index.js";
 import type { LSInstance } from "../../discovery.js";
 import { messageTracker } from "../../message-tracker.js";
 import { extractConversationWorkspaces, getMetadata } from "../../metadata.js";
@@ -10,6 +11,7 @@ import {
   getStepCount,
   normalizeWorkspaceId,
   rpc,
+  rpcAny,
   rpcForConversation,
   servesAllProjects,
   uriToWorkspaceId,
@@ -276,36 +278,64 @@ interface ModelChoice {
   isRecommended?: boolean;
 }
 
+interface ModelConfig {
+  defaultOverrideModelConfig?: ModelChoice;
+  clientModelConfigs?: ModelChoice[];
+}
+
+/** The ID of the model that Antigravity's own picker starts with. */
+const usualModel = ({
+  defaultOverrideModelConfig,
+  clientModelConfigs = [],
+}: ModelConfig): string | undefined =>
+  (
+    defaultOverrideModelConfig ??
+    clientModelConfigs.find(({ isRecommended }) => isRecommended)
+  )?.modelOrAlias?.model;
+
+/** By name, because their IDs mean nothing to the reader of a thread. */
+export async function listModels(): Promise<AgentModels> {
+  const config = await rpcAny<ModelConfig>("GetCascadeModelConfigData");
+  const { clientModelConfigs = [] } = config;
+  const usual = usualModel(config);
+  return {
+    models: clientModelConfigs.flatMap(({ label }) =>
+      label ? { id: label, name: label } : [],
+    ),
+    usual: clientModelConfigs.find(
+      ({ modelOrAlias }) => modelOrAlias?.model === usual,
+    )?.label,
+  };
+}
+
 /**
- * The ID of a model that is given by its name or its ID. Without one, it is the
- * model that Antigravity's own picker starts with. Every Language Server has
- * models of its own, so this asks the one that gets the message.
+ * The ID of a model that is given by its name or its ID, or of the usual one.
+ * Every Language Server has models of its own, so this asks the one that gets
+ * the message.
  */
 export async function findModel(
   cascadeId: string,
   wanted?: string,
 ): Promise<string | undefined> {
-  const { defaultOverrideModelConfig, clientModelConfigs = [] } =
-    await rpcForConversation<{
-      defaultOverrideModelConfig?: ModelChoice;
-      clientModelConfigs?: ModelChoice[];
-    }>("GetCascadeModelConfigData", cascadeId);
-  const choice = wanted
-    ? clientModelConfigs.find(({ label, modelOrAlias }) =>
-        [label, modelOrAlias?.model].some(
-          (name) => name?.toLowerCase() === wanted.toLowerCase(),
-        ),
-      )
-    : (defaultOverrideModelConfig ??
-      clientModelConfigs.find(({ isRecommended }) => isRecommended));
-  if (wanted && !choice) {
+  const config = await rpcForConversation<ModelConfig>(
+    "GetCascadeModelConfigData",
+    cascadeId,
+  );
+  if (!wanted) return usualModel(config);
+  const { clientModelConfigs = [] } = config;
+  const choice = clientModelConfigs.find(({ label, modelOrAlias }) =>
+    [label, modelOrAlias?.model].some(
+      (name) => name?.toLowerCase() === wanted.toLowerCase(),
+    ),
+  );
+  if (!choice) {
     const names = clientModelConfigs.flatMap(({ label }) => label ?? []);
     throw new AdapterError(
       "agent_error",
       `Antigravity has no model "${wanted}". Choose from: ${names.join(", ")}.`,
     );
   }
-  return choice?.modelOrAlias?.model;
+  return choice.modelOrAlias?.model;
 }
 
 interface OutgoingMessage {
