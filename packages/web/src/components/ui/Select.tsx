@@ -1,11 +1,5 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
-import { findPlace } from "../../utils/findPlace";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { placeList } from "../../utils/placeList";
 
 export interface SelectOption {
   value: string;
@@ -29,8 +23,10 @@ interface Props {
   placeholder?: string;
   icon?: ReactNode;
   disabled?: boolean;
-  /** Says more than the label, for example why nothing can be chosen. */
+  /** What the pointer shows, for example why nothing can be chosen. */
   title?: string;
+  /** Present when the options could not be loaded. Loads them again. */
+  onRetry?: () => void;
 }
 
 /**
@@ -46,19 +42,25 @@ export function Select({
   placeholder = "",
   icon,
   disabled = false,
-  title = label,
+  title = `Select ${label.toLowerCase()}`,
+  onRetry,
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
-  /** Where the list stands, as long as it is open. */
-  const [place, setPlace] = useState<CSSProperties>();
-  const isOpen = !!place;
+  const [isOpen, setOpen] = useState(false);
   const chosen = options.find((option) => option.value === value);
   const groups = [...new Set(options.map(({ group }) => group))];
+
+  // The options can come after the list has opened.
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const [button, list] = root.current!.children as Iterable<HTMLElement>;
+    placeList(list, button);
+  }, [isOpen, options.length]);
 
   useLayoutEffect(() => {
     if (!isOpen) return;
     const [button, list] = root.current!.children as Iterable<HTMLElement>;
-    const close = () => setPlace(undefined);
+    const close = () => setOpen(false);
     const enabled = () => [
       ...list.querySelectorAll<HTMLElement>("[role=option]:enabled"),
     ];
@@ -69,11 +71,8 @@ export function Select({
     if (isWithKeyboard) first?.focus();
     else if (first) list.scrollTop = first.offsetTop - list.clientHeight / 2;
 
-    const onPointerDown = (event: PointerEvent) => {
-      if (root.current!.contains(event.target as Node)) return;
-      close();
-      // Beside a window, the same click would close that as well.
-      if (event.target instanceof HTMLDialogElement) event.preventDefault();
+    const onPointerDown = ({ target }: PointerEvent) => {
+      if (!root.current!.contains(target as Node)) close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       const all = enabled();
@@ -103,62 +102,72 @@ export function Select({
           key={option.value}
           type="button"
           role="option"
-          className="select-option"
+          className={`model-option ${option === chosen ? "active" : ""}`}
           tabIndex={-1}
           aria-selected={option === chosen}
           disabled={option.disabled}
           title={option.title}
           onClick={() => {
-            setPlace(undefined);
+            setOpen(false);
             onChange(option.value);
           }}
         >
-          {option.label}
-          {option.note && <span className="select-note">{option.note}</span>}
+          <span className="model-option-label">{option.label}</span>
+          {option.note && (
+            <span className="model-option-meta">{option.note}</span>
+          )}
         </button>
       ));
 
   return (
     <div
       ref={root}
-      className="select"
+      className="model-selector"
       // Whoever writes something keeps the focus there, and a phone its keyboard.
       onMouseDown={(event) => event.preventDefault()}
     >
       <button
         type="button"
         role="combobox"
-        className="select-btn"
+        className="model-selector-btn"
         aria-label={label}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         title={title}
         disabled={disabled}
-        onClick={({ currentTarget }) =>
-          setPlace(isOpen ? undefined : findPlace(currentTarget))
-        }
+        onClick={() => {
+          if (!isOpen) onRetry?.();
+          setOpen(!isOpen);
+        }}
       >
-        {icon}
-        <span className="select-text one-line">
-          {chosen?.label ?? placeholder}
+        <span className="model-selector-label">
+          {icon} {chosen?.label ?? placeholder}
         </span>
-        <span className="select-caret" aria-hidden="true">
+        <span className="model-selector-caret" aria-hidden="true">
           ▾
         </span>
       </button>
       {isOpen && (
         <div
           role="listbox"
-          className="select-list"
+          className="model-selector-dropdown"
           aria-label={label}
-          style={place}
         >
+          {onRetry && (
+            <button
+              type="button"
+              className="model-option retry"
+              onClick={onRetry}
+            >
+              ⟳ Retry loading models
+            </button>
+          )}
           {groups.map((group) =>
             group === undefined ? (
               listed()
             ) : (
               <div key={group} role="group" aria-label={group}>
-                <div className="select-group">{group}</div>
+                <div className="model-group">{group}</div>
                 {listed(group)}
               </div>
             ),

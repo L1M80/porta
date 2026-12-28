@@ -1,14 +1,13 @@
-/** What notifications say, and which page they open. */
+/** The notifications that go to phones, and which page they open. */
 
 import { createHash } from "node:crypto";
 import type { ApprovalRequest, ProjectRef } from "../contract/index.js";
 import { outcomeOf } from "../hub/run-outcome.js";
 import type { ThreadHub, ThreadNews } from "../hub/thread-hub.js";
 import type { Notice } from "./notifier.js";
+import { askedWords, finishedWords } from "./words.js";
 
-// A push service takes no more than 4 KB. Beyond that, nothing would arrive, so
-// every part of a notice has a limit.
-const MAX_CHARS = 180;
+/** In the address, which is part of a message of at most 4 KB. */
 const MAX_PROJECT_CHARS = 100;
 
 /** A thread, or a one-to-one chat. */
@@ -27,11 +26,11 @@ export function threadNotice(news: ThreadNews): Notice {
   if (news.type === "asked") {
     const { id, participantId, request } = news.approval;
     // The agents number their requests on their own, so these can be the same.
-    return askedNotice(thread, nameOf(participantId), { ...request, id });
+    return askedNotice(thread, { ...request, id }, nameOf(participantId));
   }
   const { run, reply } = news;
   const name = nameOf(run.participantId);
-  return finishedNotice(thread, name, outcomeOf(run, name) ?? reply?.text);
+  return finishedNotice(thread, outcomeOf(run, name) ?? reply?.text, name);
 }
 
 /** The human can be faster than a notice that has to wait for its way out. */
@@ -50,46 +49,31 @@ export function isStillNews(
   }
 }
 
+/** @param agent Who asks, in a thread. */
 export const askedNotice = (
   conversation: Conversation,
-  agentName: string,
   request: ApprovalRequest,
+  agent?: string,
 ): Notice => ({
-  title: preview(`${agentName} needs your answer`),
-  body: preview(whatIsAsked(request)),
+  ...askedWords(request, agent),
   // Antigravity's IDs hold the whole question.
   tag: `porta:${conversation.id}:${digestOf(request.id)}`,
   path: pathTo(conversation),
 });
 
-function whatIsAsked(request: ApprovalRequest): string {
-  const { questions, subject, title, options } = request;
-  if (questions?.[0]?.text) return questions[0].text;
-  const what = subject?.replace(/^file:\/\//, "") || title.replace(/:$/, "");
-  // There is no button for it in Porta. The card there says the same.
-  const where = "Answer this in the agent's own app.";
-  return options.length > 0 ? what : `${what}: ${where}`;
-}
-
-/** `ending` is what the agent has said last, or what went wrong. */
+/**
+ * @param ending What the agent has said last, or what went wrong.
+ * @param agent Who was the last to work, in a thread.
+ */
 export const finishedNotice = (
   conversation: Conversation,
-  agentName: string,
-  ending = "",
+  ending?: string,
+  agent?: string,
 ): Notice => ({
-  title: preview([agentName, conversation.title].filter(Boolean).join(" · ")),
-  body: preview(ending) || `${agentName} finished without a message.`,
-  tag: `porta:${conversation.id}:finished`,
+  ...finishedWords(conversation.title, ending, agent),
+  tag: `porta:${conversation.id}:run-finished`,
   path: pathTo(conversation),
 });
-
-function preview(text: string): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  if (line.length <= MAX_CHARS) return line;
-  // The cut can go through the middle of an emoji.
-  const start = line.slice(0, MAX_CHARS - 1).replace(/[\ud800-\udbff]$/, "");
-  return `${start}…`;
-}
 
 const digestOf = (id: string) =>
   createHash("sha256").update(id).digest("hex").slice(0, 16);

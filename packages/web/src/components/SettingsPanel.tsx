@@ -3,40 +3,38 @@
 import { useEffect, useState } from "react";
 import type { ModelList } from "../hooks/useModels";
 import { useNotifications } from "../hooks/useNotifications";
-import type { ClientSettings } from "../types";
-import { IconCheck } from "./Icons";
+import type { ClientSettings, PlannerType } from "../types";
+import { IconCheck, IconChevronLeft } from "./Icons";
 import { MachinesSettings } from "./MachinesSettings";
-import { ModelSelect, ModeSelect } from "./ModelSelect";
-import { PageHeader } from "./PageHeader";
 import { SettingsRow, SettingsSection } from "./SettingsRow";
-import { ConfirmDialog } from "./ui/Dialog";
+import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
 
 /** How long the page says that something was saved. */
 const SAVED_MS = 1500;
+
+/** The value of the choice that leaves the model to Antigravity. */
+const NO_MODEL = "__none__";
 
 interface Props {
   settings: ClientSettings;
   onUpdate: (patch: Partial<ClientSettings>) => void;
   /** What Antigravity has. */
   models: ModelList;
-  onMenuToggle: () => void;
   onBack: () => void;
-  /** False for a server that knows no other agents. */
+  /** Whether other agents or machines take part. */
   hasMachines?: boolean;
 }
 
 export function SettingsPanel({
   settings,
   onUpdate,
-  models,
-  onMenuToggle,
+  models: { models, failed },
   onBack,
   hasMachines = false,
 }: Props) {
   const [savedFlash, setSavedFlash] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const notifications = useNotifications();
+  const notifications = useNotifications(settings, onUpdate);
 
   useEffect(() => {
     if (!savedFlash) return;
@@ -51,95 +49,106 @@ export function SettingsPanel({
   const changeNotifications = async (isOn: boolean) => {
     if (await notifications.change(isOn)) setSavedFlash(true);
   };
+  const reset = () => {
+    save({ defaultModel: null, defaultPlannerType: "conversational" });
+    if (notifications.isOn) void notifications.change(false);
+  };
 
   return (
-    <>
-      <PageHeader title="Settings" onMenuToggle={onMenuToggle} onBack={onBack}>
+    <div className="settings-panel">
+      <div className="settings-header">
+        <IconButton
+          className="settings-back-btn"
+          icon={<IconChevronLeft size={18} />}
+          label="Back to chat"
+          onClick={onBack}
+        />
+        <h1 className="settings-title">Settings</h1>
         <span className={`settings-saved-badge ${savedFlash ? "visible" : ""}`}>
           <IconCheck size={12} /> Saved
         </span>
-      </PageHeader>
+      </div>
 
-      <div className="settings-panel">
-        <div className="settings-body">
-          <SettingsSection title="Antigravity">
-            <SettingsRow
-              label="Default model"
-              description="For messages where you do not choose another one."
-            >
-              <ModelSelect
-                allowsUsual
-                list={models}
-                value={settings.defaultModel}
-                onChange={(defaultModel) => save({ defaultModel })}
-              />
-            </SettingsRow>
-            <SettingsRow
-              label="Default mode"
-              description="Fast answers in one step. Plan works out the steps of a complex task first."
-            >
-              <ModeSelect
-                value={settings.defaultPlannerType}
-                onChange={(defaultPlannerType) => save({ defaultPlannerType })}
-              />
-            </SettingsRow>
-          </SettingsSection>
-
-          <SettingsSection title="Notifications">
-            <SettingsRow
-              label="On this device"
-              description={
-                notifications.hint ??
-                "When an agent asks something or has finished, also while Porta is closed."
+      <div className="settings-body">
+        <SettingsSection title="Model">
+          <SettingsRow
+            label="Default Model"
+            description="The model used when you haven't explicitly selected one per-message. Changes apply to new messages only."
+          >
+            <select
+              className="settings-select"
+              aria-label="Default Model"
+              value={settings.defaultModel ?? NO_MODEL}
+              onChange={({ target: { value } }) =>
+                save({ defaultModel: value === NO_MODEL ? null : value })
               }
             >
-              <span className="hint">{notifications.status}</span>
+              <option value={NO_MODEL}>Server default</option>
+              {failed && <option disabled>⚠ Failed to load models</option>}
+              {models.map(
+                ({ label, modelOrAlias, supportsImages, isRecommended }) => (
+                  <option key={modelOrAlias.model} value={modelOrAlias.model}>
+                    {label}
+                    {supportsImages ? " [Vision]" : ""}
+                    {isRecommended ? " (Recommended)" : ""}
+                  </option>
+                ),
+              )}
+            </select>
+          </SettingsRow>
+        </SettingsSection>
+
+        <SettingsSection title="Planner">
+          <SettingsRow
+            label="Default Mode"
+            description="Fast gives direct single-step responses. Plan uses a multi-step structured approach for complex tasks."
+          >
+            <select
+              className="settings-select"
+              aria-label="Default Mode"
+              value={settings.defaultPlannerType}
+              onChange={({ target }) =>
+                save({ defaultPlannerType: target.value as PlannerType })
+              }
+            >
+              <option value="conversational">Fast</option>
+              <option value="planning">Plan</option>
+            </select>
+          </SettingsRow>
+        </SettingsSection>
+
+        <SettingsSection title="Notifications">
+          <SettingsRow
+            label="Browser Notifications"
+            description={
+              notifications.hint ?? "Run completion and approval requests."
+            }
+          >
+            <div className="settings-notification-control">
+              <span className="settings-permission-status">
+                {notifications.status}
+              </span>
               <label className="settings-switch">
                 <input
                   type="checkbox"
                   checked={notifications.isOn}
                   disabled={!notifications.canChange}
                   onChange={(e) => void changeNotifications(e.target.checked)}
-                  aria-label="Notifications on this device"
+                  aria-label="Browser Notifications"
                 />
                 <span className="settings-switch-track" />
               </label>
-            </SettingsRow>
-            {notifications.problem && (
-              <Problem>{notifications.problem}</Problem>
-            )}
-          </SettingsSection>
+            </div>
+          </SettingsRow>
+          {notifications.problem && <Problem>{notifications.problem}</Problem>}
+        </SettingsSection>
 
-          {hasMachines && <MachinesSettings />}
+        {hasMachines && <MachinesSettings />}
 
-          <button
-            type="button"
-            className="btn danger"
-            onClick={() => setResetting(true)}
-          >
-            Reset all settings to defaults
-          </button>
-        </div>
+        <button type="button" className="settings-reset-btn" onClick={reset}>
+          Reset all settings to defaults
+        </button>
       </div>
-
-      {resetting && (
-        <ConfirmDialog
-          question="Reset all settings?"
-          action="Reset"
-          onConfirm={async () => {
-            if (notifications.isOn) await notifications.change(false);
-            save({
-              defaultModel: null,
-              defaultPlannerType: "conversational",
-              newChatAgent: undefined,
-            });
-          }}
-          onClose={() => setResetting(false)}
-        >
-          Only the settings of this browser, including its notifications. Chats
-          and machines stay.
-        </ConfirmDialog>
-      )}
-    </>
+    </div>
   );
 }

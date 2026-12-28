@@ -19,23 +19,30 @@ const active: Discussion = {
   waiting: [],
 };
 
-const show = (
-  discussion?: Discussion,
-  isWorking = false,
-  more: Partial<ComponentProps<typeof DiscussionBar>> = {},
-) =>
-  render(
-    <DiscussionBar
-      threadId="th_1"
-      discussion={discussion}
-      isWorking={isWorking}
-      listeners={[]}
-      withoutLevels={[]}
-      hasAntigravity={false}
-      {...more}
-    />,
-  );
+type More = Partial<ComponentProps<typeof DiscussionBar>>;
+const barWith = (discussion?: Discussion, isWorking = false, more?: More) => (
+  <DiscussionBar
+    threadId="th_1"
+    discussion={discussion}
+    isWorking={isWorking}
+    belowMinimum={false}
+    listeners={[]}
+    withoutLevels={[]}
+    autoReviewers={[]}
+    hasAntigravity={false}
+    {...more}
+  />
+);
+const show = (...what: Parameters<typeof barWith>) => render(barWith(...what));
 const bar = () => screen.getByRole("region", { name: "Discussion" });
+const buttons = () =>
+  within(bar())
+    .getAllByRole("button")
+    .map((button) => button.ariaLabel ?? button.textContent);
+const fill = async (label: string, value: string) => {
+  await userEvent.clear(screen.getByLabelText(label));
+  await userEvent.type(screen.getByLabelText(label), value);
+};
 const click = (name: string) =>
   userEvent.click(screen.getByRole("button", { name }));
 
@@ -46,9 +53,8 @@ describe("DiscussionBar", () => {
     show();
     expect(bar()).toHaveTextContent("Agents answer only when you ask them.");
     await click("Let them discuss");
-    await userEvent.clear(screen.getByLabelText("Turns"));
-    await userEvent.type(screen.getByLabelText("Turns"), "4");
-    await userEvent.type(screen.getByLabelText("Token budget"), "20000");
+    await fill("Turns", "4");
+    await fill("Token budget", "20000");
     await click("Start");
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
       action: "start",
@@ -60,13 +66,9 @@ describe("DiscussionBar", () => {
   it("offers the way back first, and the main button last", async () => {
     show();
     await click("Let them discuss");
-    const buttons = within(bar()).getAllByRole("button");
-    expect(buttons.map(({ textContent }) => textContent)).toEqual([
-      "Cancel",
-      "Start",
-    ]);
+    expect(buttons()).toEqual(["Cancel", "Start"]);
     await click("Cancel");
-    expect(screen.getByRole("button")).toHaveTextContent("Let them discuss");
+    expect(buttons()).toEqual(["Let them discuss"]);
     expect(threadsApi.discuss).not.toHaveBeenCalled();
   });
 
@@ -78,20 +80,62 @@ describe("DiscussionBar", () => {
       screen.getByRole("radio", { name: "also join in by themselves" }),
     );
     expect(bar()).toHaveTextContent("how much they want to speak");
-    await userEvent.clear(screen.getByLabelText("Turns per message"));
-    await userEvent.type(screen.getByLabelText("Turns per message"), "8");
+    await fill("Turns per message", "8");
+    expect(screen.getByLabelText("Least number to speak")).toHaveValue(0.3);
+    await fill("Least number to speak", "0.1");
     await click("Start");
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
       action: "start",
       open: true,
       maxTurns: 8,
+      minConfidence: 0.1,
     });
+  });
+
+  it("begins with what the human chose the last time", async () => {
+    show({
+      ...active,
+      status: "ended",
+      open: true,
+      maxTurns: 9,
+      tokenBudget: 5_000,
+      minConfidence: 0.15,
+    });
+    await click("Let them discuss");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      open: true,
+      maxTurns: 9,
+      tokenBudget: 5_000,
+      minConfidence: 0.15,
+    });
+  });
+
+  it.each([
+    [undefined, "0.3"],
+    [0.55, "0.55"],
+  ])("says that no number is high enough: %s", (minConfidence, least) => {
+    show({ ...active, open: true, minConfidence }, false, {
+      belowMinimum: true,
+    });
+    expect(bar()).toHaveTextContent(
+      `Nobody speaks, because all numbers are below ${least}.`,
+    );
+  });
+
+  it("shows who uses automatic review when changing a discussion", async () => {
+    show(active, false, { autoReviewers: ["Claude Code", "Codex"] });
+    await click("Change the settings");
+    expect(bar()).toHaveTextContent("Automatic review: Claude Code and Codex.");
   });
 
   it("names the agents that ask only when their own settings say so", async () => {
     const { unmount } = show();
     await click("Let them discuss");
-    expect(bar()).toHaveTextContent("agents ask you before they change files");
+    expect(bar()).toHaveTextContent(/Participants and settings.*choose Auto/);
+    expect(bar()).toHaveTextContent("including Full access, do not carry over");
+    expect(bar()).not.toHaveTextContent("Automatic review:");
     expect(bar()).not.toHaveTextContent("only goes by its own settings");
     unmount();
     show(undefined, false, { withoutLevels: ["Antigravity"] });
@@ -204,9 +248,107 @@ describe("DiscussionBar", () => {
 
   it("only offers to turn it off while nobody works", async () => {
     show({ ...active, open: true });
-    const buttons = within(bar()).getAllByRole("button");
-    expect(buttons.map(({ textContent }) => textContent)).toEqual(["Turn off"]);
+    expect(buttons()).toEqual(["Change the settings", "Turn off"]);
     await click("Turn off");
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", { action: "stop" });
+  });
+});
+
+describe("the settings of a discussion that goes on", () => {
+  const settings = {
+    open: true,
+    maxTurns: 6,
+    tokenBudget: 50_000,
+    minConfidence: 0.2,
+  };
+
+  it.each([
+    ["an agent works", active, true, ["Pause", "Stop"]],
+    ["nobody works", active, false, ["Turn off"]],
+    [
+      "it is paused",
+      { ...active, status: "paused" },
+      false,
+      ["Resume", "Turn off"],
+    ],
+  ] satisfies [string, Discussion, boolean, string[]][])(
+    "can be changed while %s",
+    async (_when, discussion, isWorking, others) => {
+      show({ ...discussion, ...settings }, isWorking);
+      expect(buttons()).toEqual(["Change the settings", ...others]);
+      await click("Change the settings");
+      expect(buttons()).toEqual(["Cancel", "Save"]);
+      await fill("Turns per message", "12");
+      await fill("Least number to speak", "0.05");
+      await click("Save");
+      expect(vi.mocked(threadsApi.discuss).mock.calls).toEqual([
+        [
+          "th_1",
+          {
+            ...settings,
+            action: "change",
+            maxTurns: 12,
+            minConfidence: 0.05,
+          },
+        ],
+      ]);
+      // The bar says again how it goes.
+      expect(buttons()).toEqual(["Change the settings", ...others]);
+    },
+  );
+
+  it("can lose their limit, and the way in which the agents talk", async () => {
+    show({ ...active, ...settings });
+    await click("Change the settings");
+    await userEvent.clear(screen.getByLabelText("Token budget"));
+    await userEvent.click(
+      screen.getByRole("radio", {
+        name: "answer when another agent speaks to them",
+      }),
+    );
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      maxTurns: 6,
+    });
+  });
+
+  it("begin with what another device has set, and end with what is typed", async () => {
+    const { rerender } = show(active);
+    rerender(barWith({ ...active, maxTurns: 9 }));
+    await click("Change the settings");
+    expect(screen.getByLabelText("Turns")).toHaveValue(9);
+    await fill("Turns", "20");
+    rerender(barWith({ ...active, maxTurns: 9, turnsUsed: 3 }, true));
+    expect(screen.getByLabelText("Turns")).toHaveValue(20);
+    await click("Cancel");
+    await click("Change the settings");
+    expect(screen.getByLabelText("Turns")).toHaveValue(9);
+  });
+
+  it("belong to a new discussion once this one is over", async () => {
+    const { rerender } = show(active, true);
+    await click("Change the settings");
+    rerender(
+      barWith({ ...active, status: "ended", endReason: "turn_limit" }, false),
+    );
+    expect(buttons()).toEqual(["Cancel", "Start"]);
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      maxTurns: 6,
+    });
+  });
+
+  it("stay on the page with the reason when Porta does not take them", async () => {
+    vi.mocked(threadsApi.discuss).mockRejectedValue(
+      new Error("No discussion is running."),
+    );
+    show(active);
+    await click("Change the settings");
+    await fill("Turns", "7");
+    await click("Save");
+    expect(bar()).toHaveTextContent("No discussion is running.");
+    expect(screen.getByLabelText("Turns")).toHaveValue(7);
   });
 });

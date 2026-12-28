@@ -3,7 +3,8 @@ import { threadsApi } from "../../api/threads";
 import type { Run } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import { outcomeOf } from "../../transforms/threadTimeline";
-import { Outcome } from "../Outcome";
+import { IconAlertTriangle } from "../Icons";
+import { InfoCard } from "../StepCard";
 import { Problem } from "../ui/Problem";
 
 interface Props {
@@ -24,34 +25,36 @@ export function RunOutcome({ threadId, run, name, canRetry, ownChat }: Props) {
   if (!outcome && !run.notice) return null;
 
   return (
-    <Outcome
-      hasFailed={!!run.error}
-      text={outcome}
-      actions={
-        canRetry &&
-        run.status !== "completed" && (
-          <>
-            {run.error?.code === "session_busy" && ownChat && (
-              <Link className="btn small" to={ownChat}>
-                Open its own chat
-              </Link>
-            )}
-            <button
-              type="button"
-              className="btn small"
-              disabled={busy}
-              onClick={() =>
-                void act(() => threadsApi.retryRun(threadId, run.id))
-              }
-            >
-              Ask again
-            </button>
-          </>
-        )
-      }
-    >
-      {run.notice && <span>{run.notice}</span>}
+    <>
+      <InfoCard
+        icon={run.error && IconAlertTriangle}
+        hasFailed={!!run.error}
+        actions={
+          canRetry &&
+          run.status !== "completed" && (
+            <>
+              {run.error?.code === "session_busy" && ownChat && (
+                <Link className="main-header-btn" to={ownChat}>
+                  Open its own chat
+                </Link>
+              )}
+              <button
+                type="button"
+                className="main-header-btn"
+                disabled={busy}
+                onClick={() =>
+                  void act(() => threadsApi.retryRun(threadId, run.id))
+                }
+              >
+                Ask again
+              </button>
+            </>
+          )
+        }
+      >
+        {[outcome, run.notice].filter(Boolean).join(" ")}
+      </InfoCard>
       {problem && <Problem>{problem}</Problem>}
-    </Outcome>
+    </>
   );
 }

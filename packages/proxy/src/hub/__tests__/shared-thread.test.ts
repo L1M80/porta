@@ -174,6 +174,46 @@ describe("a thread with one agent", () => {
   });
 });
 
+describe("a thread that begins with several agents", () => {
+  const begin = async (text: string, to?: string[]) => {
+    const { thread } = await hub.create({
+      agents: [
+        { ...CODEX, cwd: "/work/porta" },
+        { ...CLAUDE, cwd: "/work/porta" },
+      ],
+      message: { text, clientMessageId: randomUUID(), ...(to ? { to } : {}) },
+    });
+    const under = new ThreadUnderTest(hub, thread.id);
+    await under.settled();
+    return under;
+  };
+
+  it("asks all of them", async () => {
+    codex.script = () => "A map.";
+    claude.script = () => "A table.";
+    const thread = await begin("Which one?");
+    expect(thread.transcript).toEqual([
+      "You: Which one?",
+      "Codex: A map.",
+      "Claude Code: A table.",
+    ]);
+    // Only the first message goes to everybody by itself.
+    await thread.ask("Thanks.");
+    expect(codex.started).toHaveLength(1);
+  });
+
+  it("asks only those that the human mentions", async () => {
+    const thread = await begin("@claude which one?");
+    expect(thread.transcript).toHaveLength(2);
+    expect(codex.started).toEqual([]);
+  });
+
+  it("asks nobody when the human says so", async () => {
+    const thread = await begin("Only a note.", []);
+    expect(thread.transcript).toEqual(["You: Only a note."]);
+  });
+});
+
 describe("inviting another agent", () => {
   it("shows it only the messages the human selected", async () => {
     codex.script = ({ prompt }) => `Codex on: ${prompt.slice(0, 20)}`;

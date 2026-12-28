@@ -9,7 +9,7 @@ export const Field = ({
   children: ReactNode;
 }) => (
   <div className="field">
-    <span className="field-label">{label}</span>
+    <span>{label}</span>
     {children}
   </div>
 );
@@ -33,6 +33,6 @@ interface ChoiceProps extends Omit<ComponentProps<"input">, "onChange"> {
 export const Choice = ({ children, ...rest }: ChoiceProps) => (
   <label className="choice">
     <input {...rest} />
-    <span className="choice-text">{children}</span>
+    <span>{children}</span>
   </label>
 );

@@ -59,7 +59,7 @@ export function SessionOpener({
         {problem && (
           <button
             type="button"
-            className="btn"
+            className="main-header-btn"
             onClick={() => setAttempt(attempt + 1)}
           >
             Try again

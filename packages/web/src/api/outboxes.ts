@@ -2,6 +2,7 @@
 
 import type {
   AccessLevel,
+  AgentInvite,
   AgentRef,
   Message,
   PostMessageRequest,
@@ -73,6 +74,8 @@ export interface NewChatRequest extends ChatRequest {
   /** Where the agent works. Without a name, Porta makes one from the path. */
   folder?: Partial<ProjectFolder>;
   access: AccessLevel;
+  /** More agents that take part from the start. */
+  others?: AgentInvite[];
   /** The project in the address of the page. */
   project?: string;
 }
@@ -86,13 +89,23 @@ export interface StartedChat {
 
 export const newChatOutbox = new Outbox<NewChatRequest, StartedChat>(
   async (_, request) => {
-    const { agent, folder = {}, access, project, ...message } = request;
-    if (!isSameAgent(agent, LOCAL_ANTIGRAVITY)) {
-      const { clientMessageId, text, images } = message;
+    const {
+      agent,
+      folder = {},
+      access,
+      others = [],
+      project,
+      ...message
+    } = request;
+    if (!isSameAgent(agent, LOCAL_ANTIGRAVITY) || others.length > 0) {
+      const { clientMessageId, text, images, model } = message;
       const { name, path } = folder;
       const { thread } = await threadsApi.create({
         ...(name ? { project: { name, path } } : {}),
-        agents: [{ ...agent, access, cwd: path }],
+        agents: [
+          { ...agent, access, cwd: path, ...(model ? { model } : {}) },
+          ...others,
+        ],
         message: { clientMessageId, text, ...(images ? { images } : {}) },
       });
       return { id: thread.id, url: threadUrl(thread) };

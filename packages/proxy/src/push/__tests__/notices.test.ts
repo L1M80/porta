@@ -30,22 +30,6 @@ const request = (more: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
   ...more,
 });
 
-const QUESTION: Partial<ApprovalRequest> = {
-  kind: "question",
-  title: "Input requested",
-  subject: undefined,
-  options: [],
-  questions: [
-    {
-      id: "0",
-      text: "Which store?",
-      options: [],
-      multiSelect: false,
-      allowsText: true,
-    },
-  ],
-};
-
 describe("news from a shared thread", () => {
   const thread = {
     id: "th_1",
@@ -57,7 +41,7 @@ describe("news from a shared thread", () => {
     ],
   } as Thread;
 
-  const asked = (more?: Partial<ApprovalRequest>) =>
+  const asked = () =>
     threadNotice({
       type: "asked",
       thread,
@@ -65,7 +49,7 @@ describe("news from a shared thread", () => {
         id: "ap_1",
         runId: "r1",
         participantId: "p1",
-        request: request(more),
+        request: request(),
         status: "pending",
         requestedAt: "2026-01-01T00:00:00.000Z",
       },
@@ -81,23 +65,18 @@ describe("news from a shared thread", () => {
 
   it("names the agent that asks, and leads to the thread", () => {
     expect(asked()).toEqual({
-      title: "Codex needs your answer",
+      title: "Codex needs approval",
       body: "pnpm test",
       tag: expect.stringMatching(/^porta:th_1:[0-9a-f]{16}$/),
       path: "my%20project%20%231/th_1",
     });
   });
 
-  it("shows the question, if there is one", () => {
-    expect(asked(QUESTION).body).toBe("Which store?");
-    expect(asked({ subject: undefined }).body).toBe("Run this command?");
-  });
-
-  it("shows the last answer in one line", () => {
-    expect(finished({ replyId: "m1" }, "Use\n\na cache. ")).toEqual({
-      title: "Codex · Cache",
+  it("shows the last answer", () => {
+    expect(finished({ replyId: "m1" }, "Use a cache.")).toEqual({
+      title: "Codex job finished",
       body: "Use a cache.",
-      tag: "porta:th_1:finished",
+      tag: "porta:th_1:run-finished",
       path: "my%20project%20%231/th_1",
     });
   });
@@ -175,26 +154,22 @@ describe("news from a thread that had to wait", () => {
 
 describe("a one-to-one chat", () => {
   const asked = (more?: Partial<ApprovalRequest>) =>
-    askedNotice(chat, "Antigravity", request(more));
+    askedNotice(chat, request(more));
 
-  it("says the same as a thread", () => {
+  it("speaks as Porta, and leads to the chat", () => {
     expect(asked()).toEqual({
-      title: "Antigravity needs your answer",
+      title: "Porta needs approval",
       body: "pnpm test",
       tag: expect.stringMatching(/^porta:c-1:[0-9a-f]{16}$/),
       path: "porta/c-1",
     });
-    expect(
-      finishedNotice(chat, "Antigravity", "Build completed.\n\nI updated it."),
-    ).toEqual({
-      title: "Antigravity · Tests",
-      body: "Build completed. I updated it.",
-      tag: "porta:c-1:finished",
+    expect(finishedNotice(chat, "All tests pass.")).toEqual({
+      title: "Porta job finished",
+      body: "All tests pass.",
+      tag: "porta:c-1:run-finished",
       path: "porta/c-1",
     });
-    expect(finishedNotice(chat, "Antigravity", " \n").body).toBe(
-      "Antigravity finished without a message.",
-    );
+    expect(finishedNotice(chat, "").body).toBe("Tests is now idle.");
   });
 
   it("does not repeat the request in the tag, which only tells it apart", () => {
@@ -205,40 +180,12 @@ describe("a one-to-one chat", () => {
     expect(asked({ id: `${id}y` }).tag).not.toBe(tag);
   });
 
-  it("shows files without the beginning of their address", () => {
-    const file = { kind: "file_access", subject: "file:///app/src/App.tsx" };
-    expect(asked(file as Partial<ApprovalRequest>).body).toBe(
-      "/app/src/App.tsx",
-    );
-  });
-
-  it("says where to answer when there is no button for it in Porta", () => {
-    const title = "Antigravity needs an answer:";
-    const where = "Answer this in the agent's own app.";
-    expect(asked({ title, options: [] }).body).toBe(`pnpm test: ${where}`);
-    expect(asked({ title, options: [], subject: "" }).body).toBe(
-      `Antigravity needs an answer: ${where}`,
-    );
-    expect(asked({ ...QUESTION }).body).toBe("Which store?");
-  });
-
   it("can do without a title and a project", () => {
-    expect(finishedNotice({ id: "c-1" }, "Antigravity", "Done.")).toEqual({
-      title: "Antigravity",
-      body: "Done.",
-      tag: "porta:c-1:finished",
+    expect(finishedNotice({ id: "c-1" })).toEqual({
+      title: "Porta job finished",
+      body: "The current session is now idle.",
+      tag: "porta:c-1:run-finished",
       path: "unknown/c-1",
     });
   });
-});
-
-it("a long text is cut, because a notification shows only its beginning", () => {
-  const text = "x".repeat(181);
-  const cut = `${"x".repeat(179)}…`;
-  expect(finishedNotice(chat, "Codex", text).body).toBe(cut);
-  expect(finishedNotice(chat, "Codex", text.slice(1)).body).toBe(text.slice(1));
-  expect(askedNotice(chat, "Codex", request({ subject: text })).body).toBe(cut);
-  // Half an emoji would show up as a question mark.
-  const emoji = `${"x".repeat(178)}😀 and more`;
-  expect(finishedNotice(chat, "Codex", emoji).body).toBe(`${"x".repeat(178)}…`);
 });

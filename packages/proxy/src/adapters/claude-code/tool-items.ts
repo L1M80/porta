@@ -13,6 +13,7 @@ import {
   code,
   fileWord,
   line,
+  SUBAGENT,
   subagentTitle,
   toolLine,
 } from "../step-words.js";
@@ -71,11 +72,11 @@ function subagent(input: Json): SubagentItem {
   return {
     kind: "subagent",
     action: "invoke",
-    title: subagentTitle.started(),
+    title: subagentTitle.invoke(),
     description: description || undefined,
     agents: [
       {
-        role: description || "Subagent",
+        role: description || SUBAGENT,
         typeName: asText(input.subagent_type) || "general-purpose",
         model: asText(input.model) || undefined,
         details: [

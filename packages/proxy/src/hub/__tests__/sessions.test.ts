@@ -75,6 +75,45 @@ describe("opening a session", () => {
     });
   });
 
+  it("uses the agent's usual access for a session opened from the list", async () => {
+    codex.capabilities.accessLevels.reverse(); // edit, then ask
+    const thread = await open();
+    expect(thread.snapshot.thread.participants[1].agent?.access).toBe("edit");
+    await thread.ask("Please check it.");
+    expect(codex.started[0].access).toBe("edit");
+  });
+
+  it("does not silently take Full access from the first option", async () => {
+    codex.capabilities.accessLevels.unshift({
+      level: "full",
+      name: "Full access",
+      description: "",
+    });
+    const thread = await open();
+    expect(thread.snapshot.thread.participants[1].agent?.access).toBe("ask");
+  });
+
+  it("starts together without importing the invited session or losing the first question", async () => {
+    codex.script = () => "One.";
+    claude.script = () => "Two.";
+    const { thread } = await hub.create({
+      agents: [{ environmentId: "local", adapterId: "claude" }, SESSION],
+      message: { text: "Both?", clientMessageId: "first" },
+    });
+    const view = new ThreadUnderTest(hub, thread.id);
+    await view.settled();
+    expect(view.message("Both?").to).toHaveLength(2);
+    expect(view.transcript).toHaveLength(3);
+    expect(view.transcript).toContain("Codex: One.");
+    expect(view.transcript).toContain("Claude Code: Two.");
+    expect(codex.started[0].nativeSessionId).toBe("s-1");
+    expect(claude.prompts[0]).not.toContain("Design the cache.");
+    codex.addTurn("s-1", "Later", "OK");
+    await view.ask("@codex check again");
+    expect(view.transcript).toContain("You: Later");
+    expect(view.transcript).not.toContain("You: Design the cache.");
+  });
+
   it("does not send the agent its own history again", async () => {
     const thread = await open();
     await thread.ask("And eviction?");

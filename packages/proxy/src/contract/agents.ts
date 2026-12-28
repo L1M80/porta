@@ -1,14 +1,36 @@
 /** Where agents run, what they can do, and the sessions they already have. */
 
 /**
- * What an agent may do without asking.
+ * What an agent may do without asking. No agent has to know all of these.
  *
  * - `ask`: read files freely, ask before running commands or changing files.
  * - `edit`: also change files in the project without asking.
- *
- * Porta has no "allow everything" level.
+ * - `plan`: read files, and show a plan before anything is changed.
+ * - `auto`: the agent itself decides what it has to ask for.
+ * - `full`: everything.
  */
-export type AccessLevel = "ask" | "edit";
+export type AccessLevel = "ask" | "edit" | "plan" | "auto" | "full";
+
+/** An access level, in the words that the agent's own clients use for it. */
+export interface AccessOption {
+  level: AccessLevel;
+  name: string;
+  description: string;
+}
+
+/** A model, in the words that the agent's own clients use for it. */
+export interface AgentModel {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+/** The models of an agent, in the order of its own list. */
+export interface AgentModels {
+  models: AgentModel[];
+  /** ID of the one that it uses when nobody chooses, if Porta knows it. */
+  usual?: string;
+}
 
 export interface AgentCapabilities {
   /** Can start a new session in a chosen project. */
@@ -16,10 +38,10 @@ export interface AgentCapabilities {
   /** Search covers message text, not only titles and project names. */
   searchContent: boolean;
   /**
-   * Keeps to the access level that Porta gives it. Otherwise, only its own
-   * settings decide what it asks for.
+   * The levels it offers, its usual one first. Empty when only its own settings
+   * decide what it asks for.
    */
-  accessLevels: boolean;
+  accessLevels: AccessOption[];
 }
 
 export interface AgentInfo {
@@ -41,8 +63,6 @@ export interface EnvironmentInfo {
   kind: "local" | "remote";
   connected: boolean;
   agents: AgentInfo[];
-  /** Porta knows them, but offers them only once PORTA_AGENTS names them. */
-  agentsOff?: Pick<AgentInfo, "adapterId" | "name">[];
 }
 
 /** Which agent on which machine. */

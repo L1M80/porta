@@ -77,6 +77,9 @@ export class CodexRun implements AdapterRun {
   };
   private steps: Promise<void> = Promise.resolve();
   private connection: CodexConnection | undefined;
+  /** Unlike the other settings, this one still decides who sees an MCP request. */
+  private previousReviewer?: string;
+  private closing?: Promise<void>;
   private threadId = "";
   /** Not certain to be the run's own turn until the prompt is accepted. */
   private turnId = "";
@@ -144,7 +147,7 @@ export class CodexRun implements AdapterRun {
   /** Porta stops. A turn that another client can see goes on without it. */
   async stop(): Promise<void> {
     this.stopReason ??= "server_stopped";
-    const closing = this.connection?.close();
+    const closing = this.release();
     this.wake();
     await closing;
     await this.steps;
@@ -205,19 +208,21 @@ export class CodexRun implements AdapterRun {
     });
     this.checkWanted();
     this.goesOnAlone = codex.shared;
+    const rules = rulesFor(access, opened);
     const { turn } = await codex
       .request<{ turn: Turn }>("turn/start", {
         threadId: this.threadId,
         clientUserMessageId: promptId,
         input: inputOf(request),
-        // Codex can also let another agent approve. In Porta only the human may.
-        approvalsReviewer: "user",
-        ...rulesFor(access, opened),
+        ...rules,
         ...(model ? { model } : {}),
       })
       .catch(this.refused);
-    // This only counts for later turns. The user can start one in another client
-    // as soon as this one is over, so it cannot wait until then.
+    // Put the sandbox, policy and model back at once for the next client.
+    // Codex 0.177 reads the session reviewer again at each MCP call, even the
+    // first one. Restoring that here can also turn a manual review into Auto.
+    if (rules.approvalsReviewer !== opened.approvalsReviewer)
+      this.previousReviewer = opened.approvalsReviewer;
     codex
       .request("thread/settings/update", settingsOf(opened, !!model))
       .catch(() => {});
@@ -352,7 +357,9 @@ export class CodexRun implements AdapterRun {
       const lookedAt = performance.now();
       const isQueued = await prompt.isQueued();
       // Asked second, because it is there soon after it has left the queue.
-      const turn = isQueued ? undefined : await prompt.findTurn();
+      const turn = isQueued
+        ? undefined
+        : await prompt.findTurn({ recentOnly: true });
       if (turn) return turn;
       if (this.stopReason === "canceled") {
         if (!isQueued) await this.end(this.stoppedElsewhere());
@@ -372,6 +379,8 @@ export class CodexRun implements AdapterRun {
           now === before && !isRunning && !(await prompt.isBeginning(newest));
         before = now;
         if (isStuck && !isQueued) {
+          const completed = await prompt.findTurn();
+          if (completed) return completed;
           await this.end(prompt.wasQueued ? takenOut : notReceived);
           continue;
         }
@@ -778,7 +787,7 @@ export class CodexRun implements AdapterRun {
       result.status = "canceled";
       result.notice = "It was stopped in another Codex client.";
     }
-    await this.end(result);
+    await this.end(result, true);
   }
 
   private resultOf({ status, error }: Turn): RunResult {
@@ -817,7 +826,7 @@ export class CodexRun implements AdapterRun {
     );
   }
 
-  private async end(result: RunResult): Promise<void> {
+  private async end(result: RunResult, turnEnded = false): Promise<void> {
     this.approvals.clear();
     this.catchingUp = false;
     const commands = this.report.settle(
@@ -827,10 +836,30 @@ export class CodexRun implements AdapterRun {
       result.notice = `This was still running when Codex answered, and Porta cannot keep it running: ${commands.map(firstLine).join(", ")}`;
     }
     // The next prompt can follow at once, so the session has to be free first.
-    this.closeAfterGrace();
-    await this.connection?.close();
-    clearTimeout(this.graceTimer);
+    await this.release(turnEnded);
     this.emitter.finish(result);
+  }
+
+  private release(turnEnded = false): Promise<void> | undefined {
+    if (!this.connection) return;
+    return (this.closing ??= this.closeConnection(this.connection, turnEnded));
+  }
+
+  private async closeConnection(codex: CodexConnection, turnEnded: boolean) {
+    this.closeAfterGrace();
+    const approvalsReviewer = this.previousReviewer;
+    // An unfinished turn can keep running on a shared server. Never switch
+    // that turn from manual to automatic review when Porta disconnects.
+    if (approvalsReviewer && (turnEnded || approvalsReviewer === "user")) {
+      await codex
+        .request("thread/settings/update", {
+          threadId: this.threadId,
+          approvalsReviewer,
+        })
+        .catch(() => {}); // The session may already have closed.
+    }
+    await codex.close();
+    clearTimeout(this.graceTimer);
   }
 
   private closeAfterGrace(): void {
@@ -888,19 +917,19 @@ const notReceived: RunResult = {
   },
 };
 
-/** Codex keeps the settings of a turn, so the user's own have to be put back. */
+/** What can go back to the user's settings while the turn is still running. */
 function settingsOf(opened: OpenedThread, withModel: boolean): object {
-  const { thread, approvalPolicy, approvalsReviewer, model, sandbox } = opened;
+  const { thread, approvalPolicy, model, sandbox } = opened;
   const profile = opened.activePermissionProfile;
   return {
     threadId: thread.id,
     approvalPolicy,
-    approvalsReviewer,
     ...(withModel ? { model } : {}),
     ...(profile ? { permissions: profile.id } : { sandboxPolicy: sandbox }),
   };
 }
 
+const EVERYTHING: SandboxPolicy = { type: "dangerFullAccess" };
 const READ_ONLY: SandboxPolicy = { type: "readOnly", networkAccess: false };
 const PROJECT_ONLY: SandboxPolicy = {
   type: "workspaceWrite",
@@ -917,15 +946,29 @@ const PROJECT_ONLY: SandboxPolicy = {
 function rulesFor(
   access: AccessLevel,
   { sandbox, approvalPolicy, activePermissionProfile: profile }: OpenedThread,
-): { approvalPolicy: string; sandboxPolicy?: SandboxPolicy } {
+): {
+  approvalPolicy: string;
+  approvalsReviewer: string;
+  sandboxPolicy?: SandboxPolicy;
+} {
+  // Whom Codex asks. With "auto_review", another agent of its own comes first.
+  const approvalsReviewer = access === "auto" ? "auto_review" : "user";
+  if (access === "full") {
+    return {
+      approvalPolicy: "never",
+      approvalsReviewer,
+      sandboxPolicy: EVERYTHING,
+    };
+  }
   // Can hide files, and with a policy of Porta's Codex could read them all.
   const isUsersOwn = !!profile && !profile.id.startsWith(":");
-  if (access === "edit") {
+  if (access === "edit" || access === "auto") {
     const fits =
       sandbox.type === "workspaceWrite" ||
       (isUsersOwn && sandbox.type === "readOnly");
     return {
       approvalPolicy: "on-request",
+      approvalsReviewer,
       ...(fits ? {} : { sandboxPolicy: PROJECT_ONLY }),
     };
   }
@@ -934,6 +977,7 @@ function rulesFor(
   const asksForAll = approvalPolicy === "untrusted" || (isUsersOwn && !fits);
   return {
     approvalPolicy: asksForAll ? "untrusted" : "on-request",
+    approvalsReviewer,
     ...(fits || isUsersOwn ? {} : { sandboxPolicy: READ_ONLY }),
   };
 }

@@ -17,8 +17,8 @@ const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
   "canceled",
   "interrupted",
 ]);
-/** An agent that wants to speak less than this stays silent. */
-const MIN_CONFIDENCE = 0.3;
+/** What an agent has to say at least to speak, unless the human chose a number. */
+export const MIN_CONFIDENCE = 0.3;
 
 /** Porta stopped before it offered this turn, so the agent never had it. */
 export const isUnsentOffer = ({ optional, startedAt, error }: Run): boolean =>
@@ -35,18 +35,21 @@ export const hasOnlyRead = ({
   automatic && !!optional && status === "completed" && !replyId && !steps;
 
 /** Whether an agent has said that it wants to speak. */
-const wantsToSpeak = ({ bid }: Run): boolean =>
-  (bid?.confidence ?? 0) >= MIN_CONFIDENCE;
+const wantsToSpeak = (
+  { bid }: Run,
+  { minConfidence = MIN_CONFIDENCE }: Partial<Discussion> = {},
+): boolean => bid?.confidence !== undefined && bid.confidence >= minConfidence;
 
 /** Where an agent has said that it wants to speak about the message of a turn. */
 export const bidFor = (
   { participantId, triggerId }: Run,
   runs: Run[],
+  discussion: Discussion | undefined,
 ): Run | undefined =>
   runs.find(
     (run) =>
       run.participantId === participantId &&
-      wantsToSpeak(run) &&
+      wantsToSpeak(run, discussion) &&
       run.messageIds.includes(triggerId),
   );
 
@@ -81,6 +84,7 @@ export function highestBid(
   agents: Participant[],
   messages: Message[],
   runs: Run[],
+  discussion: Discussion,
 ): Discussion["waiting"][number] | undefined {
   const turns = runs.filter((run) => !isUnsentOffer(run));
   const byQuiet = byLastTurn(turns);
@@ -88,7 +92,7 @@ export function highestBid(
     .flatMap(({ id: participantId }) => {
       const last = turns[lastTurnOf(participantId, turns)];
       const newest = newestFor(participantId, messages);
-      if (!last || !newest || !wantsToSpeak(last)) return [];
+      if (!last || !newest || !wantsToSpeak(last, discussion)) return [];
       const confidence = last.bid!.confidence!;
       return hasRead(last, newest)
         ? [{ participantId, messageId: newest.id, confidence }]

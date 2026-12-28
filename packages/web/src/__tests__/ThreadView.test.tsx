@@ -9,7 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { threadsApi } from "../api/threads";
+import { agentsApi, threadsApi } from "../api/threads";
 import { ThreadView } from "../components/thread/ThreadView";
 import type {
   PostMessageResponse,
@@ -20,13 +20,14 @@ import type {
 import { useImagePicker } from "../hooks/useImagePicker";
 import { useThread } from "../hooks/useThread";
 import { image, pick, previews, uploaded } from "../test/images";
-import { choose, list } from "../test/select";
+import { choose, list, offered } from "../test/select";
 import {
   agent,
   at,
   environment,
   human,
   message,
+  MODELS,
   run,
   snapshot,
 } from "../test/threads";
@@ -138,6 +139,7 @@ function openThread(
     <ThreadView
       threadId="th_1"
       directory={{ ...directory, environments }}
+      browserNotificationsEnabled={false}
       picker={useImagePicker("th_1")}
       onMenuToggle={() => {}}
       onChanged={() => {}}
@@ -159,7 +161,9 @@ const click = (name: string | RegExp) =>
   userEvent.click(screen.getByRole("button", { name }));
 /** Who answers the next message, as the page says it. */
 const receiver = () =>
-  list("Who answers").querySelector(".select-text")?.textContent;
+  list("Who answers")
+    .querySelector(".model-selector-label")
+    ?.textContent?.trim();
 const ask = (name: string) => choose("Who answers", name);
 
 const buttonIn = (messageId: string, name: string) =>
@@ -170,6 +174,7 @@ const replyTo = (messageId: string) =>
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
   post.mockResolvedValue(stored);
 });
 
@@ -391,7 +396,9 @@ describe("ThreadView", () => {
 
     // Nobody answers, and the numbers say why.
     become(bid("codex", 0.1), bid("claude", 0));
-    expect(discussion()).toHaveTextContent("No agent has anything to add.");
+    expect(discussion()).toHaveTextContent(
+      "Nobody speaks, because all numbers are below 0.3.",
+    );
     expect(question.getByRole("note")).toHaveTextContent(
       "codex 0.1 · claude 0.0",
     );
@@ -495,7 +502,7 @@ describe("ThreadView", () => {
       const change = openThread({ thread: joining });
       await write("Any ideas?");
       await click("Send");
-      await screen.findByText("Not sent. The connection was lost.");
+      await screen.findByText("Failed to send: The connection was lost.");
       await click("Edit");
       expect(receiver()).toBe("Whoever wants to");
       act(() => change({ thread: paused }));
@@ -503,10 +510,39 @@ describe("ThreadView", () => {
     });
   });
 
+  it("has the settings of a single agent in the message field, like a chat with Antigravity", async () => {
+    const controls = () =>
+      within(document.querySelector<HTMLElement>(".chat-input-bottom-right")!)
+        .getAllByRole("combobox")
+        .map((element) => element.getAttribute("aria-label"));
+    const change = openThread({ thread: participants("codex") });
+    expect(controls()).toEqual(["Model", "Access"]);
+    await choose("Model", "Large 2");
+    await choose("Access", "Edit files");
+    expect(vi.mocked(threadsApi.updateParticipant).mock.calls).toEqual([
+      ["th_1", "codex", { model: "large" }],
+      ["th_1", "codex", { access: "edit" }],
+    ]);
+    act(() => change({ thread: participants("codex", "claude") }));
+    expect(controls()).toEqual(["Who answers"]);
+  });
+
+  it("does not say which model an agent has that goes on with its own session", async () => {
+    const goingOn = agent("codex", {
+      agent: { ...agent("codex").agent!, joinedAfterTurn: "t1" },
+    });
+    openThread({
+      thread: { ...snapshot().thread, participants: [human, goingOn] },
+    });
+    await userEvent.click(list("Model"));
+    expect(offered()).toEqual(["Large 2For complex work", "Small 2"]);
+    expect(list("Model")).toHaveTextContent(/^Model/);
+  });
+
   it("warns of an agent that Porta cannot tell to ask", async () => {
     const machine = environment();
     const [codex, claude] = machine.agents;
-    const capabilities = { ...claude.capabilities, accessLevels: false };
+    const capabilities = { ...claude.capabilities, accessLevels: [] };
     openThread({}, [
       { ...machine, agents: [codex, { ...claude, capabilities }] },
     ]);
@@ -564,7 +600,7 @@ describe("ThreadView", () => {
     await quote();
     await write("Why?");
     await click("Send");
-    await screen.findByText("Not sent. The connection was lost.");
+    await screen.findByText("Failed to send: The connection was lost.");
     // Somebody opens the thread again, and it has become long.
     act(() => change({ messages: [message("m3", 11)], hasMoreMessages: true }));
     expect(screen.getByText("a cache")).toBeVisible();
@@ -643,7 +679,7 @@ describe("ThreadView", () => {
     await write("Why?");
     await click("Send");
     expect(
-      await screen.findByText("Not sent. The connection was lost."),
+      await screen.findByText("Failed to send: The connection was lost."),
     ).toBeVisible();
     post.mockResolvedValue({ message: message("m3", 11) });
     await click("Send again");
@@ -671,11 +707,11 @@ describe("ThreadView", () => {
     await write("Why?");
     await ask("Everyone");
     await click("Send");
-    await screen.findByText("Not sent. It is too long.");
+    await screen.findByText("Failed to send: It is too long.");
     await write("And how?");
     await click("Edit");
 
-    expect(screen.queryByText("Not sent. It is too long.")).toBeNull();
+    expect(screen.queryByText("Failed to send: It is too long.")).toBeNull();
     expect(composer()).toHaveValue("Why?\n\nAnd how?");
     expect(composer()).toHaveFocus();
     await click("Send");
@@ -692,7 +728,7 @@ describe("ThreadView", () => {
       post.mockRejectedValueOnce(new Error("It is too long."));
       await write("Why?");
       await click("Send");
-      await screen.findByText("Not sent. It is too long.");
+      await screen.findByText("Failed to send: It is too long.");
       await replyTo("m2");
       await click("Edit");
       await click("Send");
@@ -750,7 +786,7 @@ describe("ThreadView", () => {
     openThread();
     await write("First");
     await click("Send");
-    await screen.findByText("Not sent. It is too long.");
+    await screen.findByText("Failed to send: It is too long.");
 
     let prepare!: () => void;
     const { readAsDataURL } = FileReader.prototype;
@@ -817,9 +853,9 @@ describe("ThreadView", () => {
     openThread();
     pick(image("a", "image/webp"));
     await click("Send");
-    await screen.findByText("Not sent. The connection was lost.");
+    await screen.findByText("Failed to send: The connection was lost.");
     expect(
-      document.querySelector(".message.user:last-child .message-body img"),
+      [...document.querySelectorAll(".message.user img")].at(-1),
     ).toHaveAttribute("src", `data:image/webp;base64,${btoa("a")}`);
 
     pick(image("b"));
@@ -838,7 +874,7 @@ describe("ThreadView", () => {
     openThread();
     pick(...["a", "b", "c", "d"].map((name) => image(name)));
     await click("Send");
-    await screen.findByText("Not sent. The connection was lost.");
+    await screen.findByText("Failed to send: The connection was lost.");
     pick(...["x", "y", "z"].map((name) => image(name)));
     await click("Edit");
     expect(previews()).toHaveLength(7);
@@ -1044,7 +1080,7 @@ describe("ThreadView", () => {
         run("r3", { status: "completed" }),
       ],
     });
-    await userEvent.click(screen.getByTitle("Stop"));
+    await userEvent.click(screen.getByTitle("Stop generation"));
     expect(vi.mocked(threadsApi.cancelRun).mock.calls).toEqual([
       ["th_1", "r1"],
       ["th_1", "r2"],

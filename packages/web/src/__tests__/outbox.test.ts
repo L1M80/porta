@@ -44,8 +44,8 @@ describe("Outbox", () => {
 
     const reopened = open();
     expect(reopened.list("th_1")).toEqual([
-      { request: request("c1"), problem: "Not sent. The disk is full." },
-      { request: request("c2"), problem: "Not sent. The disk is full." },
+      { request: request("c1"), problem: "Failed to send: The disk is full." },
+      { request: request("c2"), problem: "Failed to send: The disk is full." },
     ]);
     reopened.discard("th_1", "c1");
     deliver.mockResolvedValue(8);
@@ -61,7 +61,10 @@ describe("Outbox", () => {
     const withPicture = { ...request("c1"), images: [uploaded("a")] };
     await open().send("th_1", withPicture);
     expect(open().list("th_1")).toEqual([
-      { request: withPicture, problem: "Not sent. The connection was lost." },
+      {
+        request: withPicture,
+        problem: "Failed to send: The connection was lost.",
+      },
     ]);
 
     const setItem = Storage.prototype.setItem;
@@ -79,12 +82,12 @@ describe("Outbox", () => {
     // As long as the page is open, nothing is missing.
     expect(outbox.list("th_1").at(-1)).toEqual({
       request: big,
-      problem: "Not sent. The connection was lost.",
+      problem: "Failed to send: The connection was lost.",
     });
     expect(open().list("th_1").at(-1)).toEqual({
       request: request("c2"),
       problem:
-        "Not sent. The connection was lost. Your browser had no room to keep its pictures.",
+        "Failed to send: The connection was lost. Your browser had no room to keep its pictures.",
       lostImages: true,
     });
   });

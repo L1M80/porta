@@ -183,13 +183,70 @@ describe("automatic turns", () => {
     expect(discussion()).toMatchObject({ status: "active", turnsUsed: 0 });
   });
 
-  it("never change files without asking, whatever the human allowed before", async () => {
+  it("do not inherit edit access from a human request", async () => {
     argueForever();
     hub.discuss(thread.id, { action: "start", maxTurns: 1 });
     await thread.ask("@codex begin.");
     await ended("turn_limit");
     expect(codex.started[0].access).toBe("edit");
     expect(claude.started[0].access).toBe("ask");
+  });
+
+  it("use each agent's current Auto setting, but never inherit Full access", async () => {
+    argueForever();
+    codex.capabilities.accessLevels.push({
+      level: "full",
+      name: "Full access",
+      description: "",
+    });
+    claude.capabilities.accessLevels.push({
+      level: "auto",
+      name: "Auto",
+      description: "",
+    });
+    hub.updateParticipant(thread.id, thread.participant("codex"), {
+      access: "full",
+    });
+    const other = thread.participant("claude");
+    hub.updateParticipant(thread.id, other, { access: "auto" });
+    hub.discuss(thread.id, { action: "start", maxTurns: 3 });
+    // The setting changes while the discussion is in progress.
+    const next = gate();
+    const answer = claude.script;
+    claude.script = async (tools) => {
+      await next.opened;
+      return answer(tools);
+    };
+    thread.post("@codex begin.");
+    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+    hub.updateParticipant(thread.id, other, { access: "ask" });
+    next.open();
+    await ended("turn_limit");
+    expect(thread.runs.map(({ access }) => access)).toEqual([
+      "full",
+      "auto",
+      "ask",
+      "ask",
+    ]);
+    expect(claude.started).toMatchObject([
+      { access: "auto", unasked: true },
+      { access: "ask", unasked: true },
+    ]);
+    expect(codex.started[1]).toMatchObject({ access: "ask", unasked: true });
+  });
+
+  it("falls back to asking if an agent no longer offers Auto", async () => {
+    argueForever();
+    const levels = claude.capabilities.accessLevels;
+    levels.push({ level: "auto", name: "Auto", description: "" });
+    hub.updateParticipant(thread.id, thread.participant("claude"), {
+      access: "auto",
+    });
+    levels.pop();
+    hub.discuss(thread.id, { action: "start", maxTurns: 1 });
+    await thread.ask("@codex begin.");
+    await ended("turn_limit");
+    expect(claude.started[0]).toMatchObject({ access: "ask", unasked: true });
   });
 
   it("need at least two agents and a sensible limit", async () => {
@@ -465,6 +522,26 @@ describe("tool approvals", () => {
     );
     return thread.snapshot.approvals.at(-1)!;
   };
+
+  it("leaves a request that gets past automatic review for the human", async () => {
+    codex.script = () => "@claude your turn.";
+    claudeAsks();
+    claude.capabilities.accessLevels.push({
+      level: "auto",
+      name: "Auto",
+      description: "",
+    });
+    hub.updateParticipant(thread.id, thread.participant("claude"), {
+      access: "auto",
+    });
+    hub.discuss(thread.id, { action: "start", maxTurns: 1 });
+    thread.post("@codex begin.");
+    const { id } = await pending();
+    expect(claude.started[0]).toMatchObject({ access: "auto", unasked: true });
+    await hub.respond(thread.id, id, { optionId: "no" });
+    await ended("turn_limit");
+    expect(thread.transcript.at(-1)).toBe("Claude Code: Kept.");
+  });
 
   describe("after a lost connection", () => {
     /** Ends the request. The response is the one that Claude has. */

@@ -2,6 +2,7 @@
 
 import type {
   AccessLevel,
+  AgentModels,
   AgentRef,
   EnvironmentInfo,
   NativeSession,
@@ -10,6 +11,7 @@ import type {
 import type { ApprovalResponse } from "./approvals.js";
 import type { Attachment, TranscriptItem } from "./items.js";
 import type {
+  Discussion,
   Message,
   MessageReply,
   Participant,
@@ -58,6 +60,9 @@ export interface EnvironmentsResponse {
   problem?: string;
 }
 
+/** GET /api/environments/:environmentId/agents/:adapterId/models */
+export type AgentModelsResponse = AgentModels;
+
 /** POST /api/environments */
 export interface AddEnvironmentRequest {
   name: string;
@@ -78,11 +83,37 @@ export interface SessionsResponse {
   truncated: boolean;
 }
 
+// ── Projects on the machine running Porta ──
+
+/** A folder kept in the sidebar even before it has any threads. */
+export interface FolderProject {
+  id: string;
+  name: string;
+  path: string;
+  uri: string;
+}
+
+/** POST /api/projects and /api/projects/browse */
+export interface ProjectFolderRequest {
+  path: string;
+}
+
+/** One level only. There are no files in the list. */
+export interface FolderListing {
+  path: string;
+  parent?: string;
+  folders: { name: string; path: string }[];
+  truncated: boolean;
+}
+
 // ── Threads ──
 
 /** GET /api/threads?q= */
 export interface ThreadsResponse {
   threads: ThreadSummary[];
+  /** Included in the sidebar list, not in search results or on older servers. */
+  projects?: FolderProject[];
+  projectProblem?: string;
 }
 
 export interface AgentInvite extends AgentRef {
@@ -91,7 +122,7 @@ export interface AgentInvite extends AgentRef {
   /** Project directory for a new session. */
   cwd?: string;
   model?: string;
-  /** Default "ask". */
+  /** The agent's usual level unless chosen explicitly. */
   access?: AccessLevel;
 }
 
@@ -145,7 +176,7 @@ export interface PostMessageRequest {
   /**
    * Agents that should answer. An empty list posts a note nobody answers.
    * Left out, Porta uses the mentions, then the agent being replied to, then
-   * the only agent in the thread.
+   * the only agent in the thread. The first message of a thread is for all.
    */
   to?: string[];
   replyTo?: MessageReply;
@@ -193,15 +224,17 @@ export interface RespondToApprovalRequest {
   response: ApprovalResponse;
 }
 
+/** What the human sets. What is left out has no limit, or its usual value. */
+export type DiscussionSettings = Pick<
+  Discussion,
+  "open" | "maxTurns" | "tokenBudget" | "minConfidence"
+>;
+
 /** POST /api/threads/:id/discussion */
 export type DiscussionRequest =
-  | {
-      action: "start";
-      /** Agents also join in when nobody asked them. */
-      open?: boolean;
-      maxTurns: number;
-      tokenBudget?: number;
-    }
+  | ({ action: "start" } & DiscussionSettings)
+  /** Goes on with other settings. What was used so far still counts. */
+  | ({ action: "change" } & DiscussionSettings)
   | { action: "pause" }
   | { action: "resume" }
   | { action: "stop" };

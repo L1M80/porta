@@ -415,9 +415,9 @@ export function followSteps(
   return {
     sync(fromOffset) {
       corrections++;
-      lastStepCount = fromOffset;
+      lastStepCount = Math.max(0, fromOffset);
       // Placeholders after it are missing as well.
-      minFetchOffset = Math.min(minFetchOffset, fromOffset);
+      minFetchOffset = Math.min(minFetchOffset, lastStepCount);
       void fetchAndReport(true);
     },
     refresh() {

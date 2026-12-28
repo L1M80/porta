@@ -60,23 +60,19 @@ afterEach(() => {
 
 const known = () => store.list().map(({ endpoint }) => endpoint);
 
-/** Both browsers are subscribed, and have read what they got for that. */
+/** Both browsers have subscribed. */
 async function subscribeBoth(): Promise<void> {
-  await notifier.subscribe(phone.subscription);
-  await notifier.subscribe(computer.subscription);
+  await notifier.subscribe(phone.subscription, true);
+  await notifier.subscribe(computer.subscription, true);
   pushes.requests.length = 0;
 }
 
 describe("a browser that wants notifications", () => {
-  it("gets a first one, which says so", async () => {
-    await notifier.subscribe(phone.subscription);
-    expect(pushes.shownBy(phone)).toEqual([
-      {
-        title: "Notifications are on",
-        body: "Porta tells you here when an agent asks something or has finished.",
-        tag: "porta:on",
-        navigate: "https://porta.example/app/",
-      },
+  it("is remembered once there is a way to its push service", async () => {
+    pushes.answers.set("https://web.push.apple.com", 404);
+    await notifier.subscribe(phone.subscription, true);
+    expect(pushes.requests).toMatchObject([
+      { endpoint: "https://web.push.apple.com", method: "HEAD" },
     ]);
     expect(store.list()).toEqual([phone.subscription]);
   });
@@ -88,20 +84,22 @@ describe("a browser that wants notifications", () => {
     expect(known()).toHaveLength(2);
   });
 
-  it.each([400, 403, 404, 410, 413, 429, 500])(
-    "is not remembered when its push service answers with %i",
-    async (status) => {
-      pushes.answers.set(phone.subscription.endpoint, status);
-      await expect(
-        notifier.subscribe(phone.subscription),
-      ).rejects.toMatchObject({ status: 409, code: "push_refused" });
-      expect(known()).toEqual([]);
-    },
-  );
+  it("needs a new subscription when Porta has forgotten the old one", async () => {
+    await subscribeBoth();
+    pushes.answers.set(phone.subscription.endpoint, 410);
+    await notifier.notify("th_1", NOTICE);
+    await expect(notifier.subscribe(phone.subscription)).rejects.toMatchObject({
+      status: 409,
+      code: "push_forgotten",
+    });
+    expect(known()).toEqual([computer.subscription.endpoint]);
+  });
 
   it("hears that Porta has no way to its push service", async () => {
-    pushes.answers.set(phone.subscription.endpoint, NO_NETWORK);
-    await expect(notifier.subscribe(phone.subscription)).rejects.toMatchObject({
+    pushes.answers.set("https://web.push.apple.com", NO_NETWORK);
+    await expect(
+      notifier.subscribe(phone.subscription, true),
+    ).rejects.toMatchObject({
       status: 503,
       message: expect.stringContaining("could not reach web.push.apple.com"),
     });
@@ -151,7 +149,7 @@ describe("a notification", () => {
     async (length) => {
       const page = `https://porta.example/${"a".repeat(477)}/`;
       const browser = new FakeBrowser({ page });
-      await notifier.subscribe(browser.subscription);
+      await notifier.subscribe(browser.subscription, true);
       // Nothing takes up more room than these, in JSON and in an address.
       const text = "\u0001".repeat(500);
       const project = { name: "あ".repeat(length) };
@@ -162,9 +160,9 @@ describe("a notification", () => {
         title: text,
         options: [],
       };
-      await notifier.notify(chat.id, askedNotice(chat, text, request));
+      await notifier.notify(chat.id, askedNotice(chat, request, text));
       await notifier.notify(chat.id, finishedNotice(chat, text, text));
-      expect(pushes.shownBy(browser)).toHaveLength(3);
+      expect(pushes.shownBy(browser)).toHaveLength(2);
     },
   );
 
@@ -181,7 +179,8 @@ describe("a notification", () => {
     const before = notifier.publicKey;
     rmSync(join(folder, "push.json"));
     expect(notifier.publicKey).not.toBe(before);
-    await notifier.subscribe(phone.subscription);
+    await subscribeBoth();
+    await notifier.notify("th_1", NOTICE);
     expect(pushes.requests[0].headers.get("authorization")).toContain(
       notifier.publicKey,
     );

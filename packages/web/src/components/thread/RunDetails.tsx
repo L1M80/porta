@@ -2,7 +2,7 @@ import { useState } from "react";
 import { threadsApi } from "../../api/threads";
 import type { Run, RunActivity, ThreadApproval } from "../../contract";
 import { useAction } from "../../hooks/useAction";
-import { Chevron } from "../ui/Chevron";
+import { Chevron } from "../StepCard";
 import { Problem } from "../ui/Problem";
 import { ActivityList } from "./ActivityList";
 
@@ -39,7 +39,7 @@ export function RunDetails({ threadId, run, approvals, machine }: Props) {
         onClick={toggle}
       >
         {steps === 0 ? "Requests" : steps === 1 ? "1 step" : `${steps} steps`}
-        <Chevron />
+        <Chevron isOpen={open} />
       </button>
       {open && problem && <Problem>{problem}</Problem>}
       {open && (

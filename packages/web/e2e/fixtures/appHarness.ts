@@ -327,7 +327,7 @@ class CdpPage {
   }
 
   /** Touches the screen where the first match is, as soon as one can see it. */
-  async tap(selector: string) {
+  async tap(selector: string, againAfterMs?: number) {
     const find = `document.querySelector(${JSON.stringify(selector)})`;
     await this.waitFor(
       `${find}?.checkVisibility({ checkOpacity: true }) &&
@@ -340,22 +340,29 @@ class CdpPage {
         return { x: x + width / 2, y: y + height / 2 };
       })()`,
     );
-    for (const [type, touchPoints] of [
-      ["touchStart", [middle]],
-      ["touchEnd", []],
-    ]) {
-      await this.connection.send(
-        "Input.dispatchTouchEvent",
-        { type, touchPoints },
-        this.sessionId,
-      );
+    const touch = async () => {
+      for (const [type, touchPoints] of [
+        ["touchStart", [middle]],
+        ["touchEnd", []],
+      ]) {
+        await this.connection.send(
+          "Input.dispatchTouchEvent",
+          { type, touchPoints },
+          this.sessionId,
+        );
+      }
+    };
+    await touch();
+    if (againAfterMs !== undefined) {
+      await delay(againAfterMs);
+      await touch();
     }
   }
 
   /** Opens a drop-down list, and takes one of its options. */
-  async select(name: string, option: string) {
-    await this.click(`[role="combobox"][aria-label="${name}"]`);
-    await this.clickText('[role="option"]', option);
+  async select(name: string, option: string, within = "body") {
+    await this.click(`${within} [role="combobox"][aria-label="${name}"]`);
+    await this.clickText(".model-option-label", option);
   }
 
   async exists(selector: string) {

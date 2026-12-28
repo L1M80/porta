@@ -88,7 +88,13 @@ const fails: AgentScript = () => {
   throw new Error("Out of credit");
 };
 
-const open = (more: { maxTurns?: number; tokenBudget?: number } = {}) =>
+const open = (
+  more: {
+    maxTurns?: number;
+    tokenBudget?: number;
+    minConfidence?: number;
+  } = {},
+) =>
   hub.discuss(thread.id, {
     action: "start",
     open: true,
@@ -131,6 +137,38 @@ const started = (count: number) =>
   );
 
 describe("several agents that could speak", () => {
+  it.each([true, false])(
+    "respects a lowered turn limit even with a winner (paused: %s)",
+    async (paused) => {
+      wants(codex, [0.2], "First.", "Too late.");
+      wants(claude, [0.9], "Second.");
+      wants(agy, [0.2, 0.2]);
+      open({ minConfidence: 0.8 });
+      await thread.ask("@codex begin.");
+      await rest();
+      expect(discussion().turnsUsed).toBe(1);
+      if (paused) hub.discuss(thread.id, { action: "pause" });
+      hub.discuss(thread.id, {
+        action: "change",
+        open: true,
+        maxTurns: 1,
+        minConfidence: 0.1,
+      });
+      if (paused) hub.discuss(thread.id, { action: "resume" });
+      await rest();
+      expect(turns).toEqual(["codex", "claude"]);
+      expect(discussion().turnsUsed).toBe(1);
+      hub.discuss(thread.id, {
+        action: "change",
+        open: true,
+        maxTurns: 2,
+        minConfidence: 0.1,
+      });
+      await rest();
+      expect(discussion().turnsUsed).toBe(2);
+    },
+  );
+
   it("say at once how much they want to, and the highest number goes first", async () => {
     wants(codex, [0.4]);
     wants(claude, [0.9], "I have an idea.");
@@ -184,6 +222,40 @@ describe("several agents that could speak", () => {
     expect(discussion()).toMatchObject({ status: "active", turnsUsed: 0 });
   });
 
+  it.each([
+    [0.5, []],
+    [0.4, ["codex"]],
+    [0, ["codex", "claude", "agy"]],
+  ])(
+    "speak from the number on that the human has set: %d",
+    async (minConfidence, expected) => {
+      wants(codex, [0.4]);
+      open({ minConfidence });
+      await askAll("The list is slow.");
+      expect(turns).toEqual(expected);
+      expect(discussion()).toMatchObject({ minConfidence });
+    },
+  );
+
+  it("speak at once when the human lowers the number", async () => {
+    wants(codex, [0.2], "Then I say it anyway.");
+    open();
+    await askAll("The list is slow.");
+    expect(turns).toEqual([]);
+
+    open({ minConfidence: 0.1 });
+    await rest();
+    expect(turns).toEqual(["codex"]);
+    // Nobody had to say again how much they want to speak about the question.
+    expect(numbers().slice(0, 3)).toEqual(["codex 0.2", "claude 0", "agy 0"]);
+  });
+
+  it.each([-0.1, 1.1])("do not take %d for a number", (minConfidence) => {
+    expect(() => open({ minConfidence })).toThrow(
+      "Choose a number from 0 to 1.",
+    );
+  });
+
   it.each(["passes", "fails"])(
     "go on with the next number when the first one %s",
     async (how) => {
@@ -199,11 +271,10 @@ describe("several agents that could speak", () => {
       expect(thread.transcript.slice(1)).toEqual([
         "Claude Code: A cache is missing.",
       ]);
-      // Whoever fails is left out until the human writes again. Then Antigravity
-      // is the only one that has not read Claude's answer, and nobody competes.
-      const rounds = how === "fails" ? 1 : 2;
-      expect(bidsOf("codex")).toHaveLength(rounds);
-      expect(bidsOf("agy")).toHaveLength(rounds);
+      // Whoever fails is left out until the human writes again. Antigravity
+      // still has to meet the minimum, even when nobody competes.
+      expect(bidsOf("codex")).toHaveLength(how === "fails" ? 1 : 2);
+      expect(bidsOf("agy")).toHaveLength(2);
     },
   );
 
@@ -371,6 +442,8 @@ describe("the human", () => {
   });
 
   it("can stop one of them, which stays quiet then", async () => {
+    wants(codex, [0.5], "Use a map.");
+    wants(claude, [0.6], "Use a list.");
     await hub.cancelRun(thread.id, bidsOf("agy")[0].id);
     await rest();
     expect(turns).toEqual([]);
@@ -392,6 +465,8 @@ describe("the human", () => {
   });
 
   it("can remove one of them", async () => {
+    wants(codex, [0.5], "Use a map.");
+    wants(claude, [0.6], "Use a list.");
     await hub.removeParticipant(thread.id, thread.participant("agy"));
     await rest();
     expect(discussion().status).toBe("active");
@@ -467,21 +542,23 @@ describe("a message of the human for nobody in particular", () => {
     expect(agy.prompts.at(-1)).toContain("Respond to message 2.");
   });
 
-  it("asks the only one that has not read it, without a number", async () => {
+  it("asks the only one that has not read it after its number", async () => {
     open();
     await askAll("Please fix it.");
-    wants(codex, [], "Done.");
+    wants(codex, [0.9], "Done.");
     await hub.invite(thread.id, { ...invite("codex"), share: { mode: "all" } });
     await rest();
-    expect(bidsOf("codex-2")).toEqual([]);
+    expect(bidsOf("codex-2")).toHaveLength(1);
     expect(thread.transcript).toEqual([
       "You: Please fix it.",
       "Codex 2: Done.",
     ]);
-    expect(codex.started[1].access).toBe("edit");
-    expect(codex.started[1].unasked).toBeUndefined();
-    expect(codex.prompts[1]).not.toMatch(NOBODY);
-    expect(codex.prompts[1]).toContain("Any agent can answer message 1");
+    expect(codex.started[1]).toMatchObject({ access: "ask", unasked: true });
+    expect(codex.started[2].access).toBe("edit");
+    expect(codex.started[2].unasked).toBeUndefined();
+    expect(codex.prompts[2]).not.toMatch(NOBODY);
+    expect(codex.prompts[1]).toContain("Please fix it.");
+    expect(codex.prompts[2]).toContain("Respond to message 1.");
   });
 
   it.each([
@@ -596,7 +673,7 @@ describe("a message of the human for nobody in particular", () => {
     await rest();
     const [turn] = codex.started.slice(-1);
     expect(codex.prompts.at(-1)).toContain("Please fix it.");
-    expect(codex.prompts.at(-1)).toMatch(NOBODY);
+    expect(bidsOf("codex-2")).toHaveLength(1);
     expect(turn).toMatchObject({ access: "ask", unasked: true });
   });
 

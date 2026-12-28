@@ -1,10 +1,11 @@
-import { useMemo } from "react";
-import { api } from "../api/client";
+import { useEffect, useMemo, useReducer, useState } from "react";
+import { api, ContractMismatchError } from "../api/client";
+import { retryPause } from "../utils/retry";
 import {
   workspaceNameFromMetadata,
   workspaceNameFromUri,
 } from "../utils/workspaceNames";
-import { usePolling } from "./usePolling";
+import { useAppResume } from "./useAppResume";
 
 /** Extract a short slug from a workspace URI: file:///home/user/work/porta → porta */
 function slugFromUri(uri: string): string {
@@ -35,9 +36,12 @@ interface ConversationEntry {
   };
 }
 
+/** What Antigravity has open. */
+type OpenWorkspaces = { workspaceUri: string }[];
+
 /** Puts together what Antigravity has open and what its conversations name. */
 function merge(
-  open: { workspaceUri: string }[],
+  open: OpenWorkspaces,
   conversations: ConversationEntry[],
 ): Workspace[] {
   const names = new Map<string, string>();
@@ -61,6 +65,8 @@ function merge(
   );
 }
 
+const NOTHING_OPEN: OpenWorkspaces = [];
+
 interface UseWorkspacesResult {
   workspaces: Workspace[];
   currentWorkspaceUri: string | undefined;
@@ -78,11 +84,55 @@ export function useWorkspaces(
   /** Whether Antigravity answers. It can start later than the page. */
   connected: boolean,
 ): UseWorkspacesResult {
-  const { data, loading } = usePolling(api.getWorkspaces, 30_000, connected);
+  const [answer, setAnswer] = useState<{
+    connected: boolean;
+    /** Undefined as long as every request has failed. */
+    open?: OpenWorkspaces;
+  }>();
+  const { open = NOTHING_OPEN } = answer ?? {};
+  const [resume, refresh] = useReducer((count: number) => count + 1, 0);
+  useAppResume(refresh, { enabled: connected });
+
+  useEffect(() => {
+    let isOld = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async (failedBefore = 0) => {
+      try {
+        const { workspaceInfos } = await api.getWorkspaces();
+        if (isOld) return;
+        setAnswer({ connected, open: workspaceInfos ?? [] });
+        // A new workspace may have no conversations yet. A background page
+        // catches up on resume instead of polling while it is hidden.
+        if (connected)
+          timer = setTimeout(() => {
+            if (!document.hidden) void ask();
+          }, 30_000);
+      } catch (err) {
+        if (isOld) return;
+        // A server without Antigravity does not know the path.
+        const isHopeless = err instanceof ContractMismatchError;
+        // What was open before still counts.
+        setAnswer((before) => ({
+          connected,
+          open: isHopeless ? [] : before?.open,
+        }));
+        if (isHopeless) return;
+        timer = setTimeout(
+          () => void ask(failedBefore + 1),
+          retryPause(failedBefore),
+        );
+      }
+    };
+    void ask();
+    return () => {
+      isOld = true;
+      clearTimeout(timer);
+    };
+  }, [conversations, connected, resume]);
 
   const workspaces = useMemo(
-    () => merge(data?.workspaceInfos ?? [], conversations),
-    [data, conversations],
+    () => merge(open, conversations),
+    [open, conversations],
   );
   const currentWorkspaceUri = useMemo(
     () => (projectSlug ? uriFromSlug(projectSlug, workspaces) : undefined),
@@ -93,7 +143,9 @@ export function useWorkspaces(
     workspaces,
     currentWorkspaceUri,
     // Without any, a chat would begin outside of its project.
-    isLoaded: !loading && (!!data || workspaces.length > 0),
+    isLoaded:
+      answer?.connected === connected &&
+      (!!answer.open || workspaces.length > 0),
   };
 }
 

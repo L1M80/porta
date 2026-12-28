@@ -138,6 +138,11 @@ export class CuttableLink implements AgentAdapter {
     return this.agent.status();
   }
 
+  async models() {
+    this.assertConnected();
+    return this.agent.models();
+  }
+
   async listSessions(query: SessionQuery) {
     this.assertConnected();
     return this.agent.listSessions(query);
@@ -340,10 +345,11 @@ export class HubLab {
 
   async start(
     machines: Record<string, AgentAdapter[]>,
+    dataFolder = this.folder,
   ): Promise<{ hub: ThreadHub; directory: TestDirectory }> {
     const directory = new TestDirectory(machines);
     const hub = new ThreadHub({
-      dataFolder: this.folder,
+      dataFolder,
       agents: directory,
       onNews: (news) => this.news.push(news),
       timing: FAST,

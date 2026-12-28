@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import type { OutgoingMessage, OutgoingRequest } from "../api/outbox";
 import { dataUrl } from "../utils/imageAttachments";
-import { Bubble, MessageFrame, MessageHeader } from "./Message";
-import { Outcome } from "./Outcome";
+import { IconAlertTriangle } from "./Icons";
+import { Bubble, TurnHeader } from "./Message";
 import { Quote } from "./Quote";
+import { InfoCard } from "./StepCard";
 import { CopyButton } from "./ui/CopyButton";
 
 interface Actions<R extends OutgoingRequest> {
@@ -11,7 +12,10 @@ interface Actions<R extends OutgoingRequest> {
   /** Puts a message back into the composer, unless that is busy. */
   onEdit?: (request: R) => void;
   onDiscard: (request: R) => void;
-  /** Says who gets a message, and where. Empty where that is obvious. */
+  /**
+   * Says who was meant to get a message, and where. Empty where that is
+   * obvious. Only for a chat that has not begun.
+   */
   receiverOf?: (request: R) => string;
 }
 
@@ -25,7 +29,7 @@ export function OutgoingMessages<R extends OutgoingRequest, A>({
   ...actions
 }: Props<R, A>) {
   return messages.map((message) => (
-    <OutgoingBubble
+    <Outgoing
       key={message.request.clientMessageId}
       message={message}
       {...actions}
@@ -33,31 +37,21 @@ export function OutgoingMessages<R extends OutgoingRequest, A>({
   ));
 }
 
-interface BubbleProps<R extends OutgoingRequest, A> extends Actions<R> {
+interface OutgoingProps<R extends OutgoingRequest, A> extends Actions<R> {
   message: OutgoingMessage<R, A>;
 }
 
-function OutgoingBubble<R extends OutgoingRequest, A>({
+function Outgoing<R extends OutgoingRequest, A>({
   message: { request, problem, lostImages },
   onSendAgain,
   onEdit,
   onDiscard,
   receiverOf,
-}: BubbleProps<R, A>) {
-  const pictures = useMemo(
-    () => request.images?.map(dataUrl),
-    [request.images],
-  );
-  const quote = request.replyTo?.quote;
-  const receiver = receiverOf?.(request);
-  const to = receiver && `To ${receiver}`;
-  const ref = useRef<HTMLElement>(null);
-
-  // The human may have answered something far above.
-  // Braces matter: scrollIntoView returns a promise in newer browsers.
-  useEffect(() => {
-    ref.current?.scrollIntoView({ block: "end" });
-  }, []);
+}: OutgoingProps<R, A>) {
+  const { text, images, replyTo } = request;
+  const pictures = useMemo(() => images?.map(dataUrl), [images]);
+  const isFirst = !!receiverOf;
+  const receiver = problem && receiverOf?.(request);
 
   const edit =
     onEdit &&
@@ -68,7 +62,7 @@ function OutgoingBubble<R extends OutgoingRequest, A>({
   const button = (label: string, onClick?: () => void) => (
     <button
       type="button"
-      className="btn small"
+      className="main-header-btn"
       disabled={!onClick}
       onClick={onClick}
     >
@@ -76,24 +70,20 @@ function OutgoingBubble<R extends OutgoingRequest, A>({
     </button>
   );
   return (
-    <MessageFrame ref={ref} isOwn className={problem ? "" : "unconfirmed"}>
-      {(to || !problem) && (
-        <MessageHeader to={to}>
-          {/* The time stands here as soon as the message has arrived. */}
-          {!problem && <span>Sending…</span>}
-        </MessageHeader>
-      )}
+    <>
+      {receiver && <TurnHeader isOwn to={`To ${receiver}`} />}
       <Bubble
-        quote={quote && <Quote text={quote} />}
+        isOwn
+        isUnconfirmed={!problem}
+        quote={replyTo?.quote && <Quote text={replyTo.quote} />}
         pictures={pictures}
-        text={request.text}
-        // It has the same height as soon as it has arrived.
-        actions={!problem && request.text && <CopyButton text={request.text} />}
+        text={text}
+        isPlain={isFirst}
+        actions={text !== "" && !isFirst && <CopyButton text={text} />}
       />
       {problem && (
-        <Outcome
-          hasFailed
-          text={problem}
+        <InfoCard
+          icon={IconAlertTriangle}
           role="alert"
           actions={
             <>
@@ -102,8 +92,10 @@ function OutgoingBubble<R extends OutgoingRequest, A>({
               {button("Discard", () => onDiscard(request))}
             </>
           }
-        />
+        >
+          {problem}
+        </InfoCard>
       )}
-    </MessageFrame>
+    </>
   );
 }

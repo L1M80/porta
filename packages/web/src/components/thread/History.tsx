@@ -11,7 +11,7 @@ import { bidsOn, cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
 import { otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
-import { MessageFrame, MessageHeader } from "../Message";
+import { Turn, TurnHeader } from "../Message";
 import { RunDetails } from "./RunDetails";
 import { RunOutcome } from "./RunOutcome";
 import { ThreadMessage } from "./ThreadMessage";
@@ -22,6 +22,8 @@ interface Props {
   runs: Record<string, Run>;
   approvals: ThreadApproval[];
   environments: EnvironmentInfo[];
+  /** More than one agent has taken part, so it matters who speaks to whom. */
+  isShared: boolean;
   onReply: (message: Message, quote?: string) => void;
   onShare: (participant: Participant, message: Message) => void;
 }
@@ -36,6 +38,7 @@ export const History = memo(function History({
   runs,
   approvals,
   environments,
+  isShared,
   onReply,
   onShare,
 }: Props) {
@@ -50,7 +53,6 @@ export const History = memo(function History({
   );
   const askedAgain = new Set(Object.values(runs).map(({ retryOf }) => retryOf));
   const allBids = Object.values(runs).filter(({ bid }) => bid);
-  const agentCount = participants.filter(({ kind }) => kind === "agent").length;
   const machineOf = ({ agent }: Participant) =>
     agent && otherMachine(environments, agent);
 
@@ -81,16 +83,17 @@ export const History = memo(function History({
       const { run } = entry;
       const { name, agent } = people.get(run.participantId)!;
       return (
-        <MessageFrame key={run.id}>
-          <MessageHeader
-            name={name}
-            adapterId={agent!.adapterId}
-            time={run.finishedAt}
-          >
-            {run.automatic && <span>automatic turn</span>}
-          </MessageHeader>
+        <Turn key={run.id}>
+          {isShared && (
+            <TurnHeader
+              name={name}
+              adapterId={agent!.adapterId}
+              time={run.finishedAt}
+              notes={[run.automatic && "automatic turn"]}
+            />
+          )}
           {ending(run)}
-        </MessageFrame>
+        </Turn>
       );
     }
 
@@ -117,10 +120,9 @@ export const History = memo(function History({
             : undefined
         }
         askedAgents={
-          author.kind === "human" && agentCount > 1
-            ? askedAgents(message, people)
-            : undefined
+          author.kind === "human" ? askedAgents(message, people) : undefined
         }
+        isShared={isShared}
         hiddenFrom={hiddenFrom}
         automatic={run?.automatic ?? false}
         onReply={onReply}

@@ -9,8 +9,8 @@ export interface PushResponse {
 /**
  * POST /api/push/subscribe
  *
- * A browser that Porta does not know yet gets a first notification, and Porta
- * keeps the subscription only when its push service has accepted that.
+ * A browser says so again whenever it opens Porta. If Porta does not know the
+ * subscription any more, it answers with 409, and the browser needs a new one.
  */
 export interface SubscribeRequest {
   /** Where the push service takes messages for this browser. */
@@ -19,6 +19,8 @@ export interface SubscribeRequest {
   keys: { p256dh: string; auth: string };
   /** Where this browser opens Porta, such as "https://porta.example/app/". */
   page: string;
+  /** The browser has subscribed right now. */
+  isNew?: boolean;
 }
 
 /** POST /api/push/unsubscribe */
