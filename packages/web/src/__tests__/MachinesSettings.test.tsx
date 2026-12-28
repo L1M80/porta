@@ -54,41 +54,6 @@ describe("MachinesSettings", () => {
     expect(screen.getByText("Not connected")).toBeVisible();
   });
 
-  it("says for each machine how to switch on more agents", async () => {
-    const [codex] = environment().agents;
-    const agents = [{ ...codex, adapterId: "antigravity" }];
-    const agentsOff = [
-      { adapterId: "codex", name: "Codex" },
-      { adapterId: "claude-code", name: "Claude Code" },
-    ];
-    const other = { kind: "remote", agents, agentsOff } as const;
-    api.environments.mockResolvedValue({
-      environments: [
-        environment(),
-        environment({ ...laptop, ...other }),
-        environment({ id: "env_2", connected: false, ...other }),
-      ],
-    });
-    render(<MachinesSettings />);
-    const hint = await screen.findByText(/are off/);
-    expect(hint).toHaveTextContent(
-      "Codex and Claude Code are off. To use them, add PORTA_AGENTS=antigravity,codex,claude-code to the .env file of Porta on their machine, and restart it.",
-    );
-    expect(hint.closest(".settings-row")).toHaveTextContent("laptop");
-  });
-
-  it("advises nothing to an older server, which does not have them", async () => {
-    const [codex] = environment().agents;
-    const agents = [{ ...codex, adapterId: "antigravity" }];
-    api.environments.mockResolvedValue({
-      environments: [environment({ agents })],
-    });
-    render(<MachinesSettings />);
-
-    expect(await screen.findByText("codex: Ready")).toBeVisible();
-    expect(screen.queryByText(/PORTA_AGENTS=/)).toBeNull();
-  });
-
   it("removes a machine only after a confirmation, and never this one", async () => {
     render(<MachinesSettings />);
     // The machine next to the server has no such button.

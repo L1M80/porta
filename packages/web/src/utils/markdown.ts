@@ -1,8 +1,6 @@
 import { marked, type Tokens } from "marked";
 import { pathFromUri } from "../transforms/projectFolders";
 
-const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-
 /** Images on the server's machine, as `rewriteFileUris` writes them. */
 const FILE_PREVIEW = `${import.meta.env.VITE_API_BASE ?? ""}/api/files?uri=`;
 
@@ -15,74 +13,12 @@ function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
-/** A number that stands for no character must not stop the whole page. */
-function characterFor(code: number): string {
-  return code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
-}
-
-function decodeHtmlEntities(text: string): string {
-  return text.replace(
-    /&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/g,
-    (_match, dec, hex, named) => {
-      if (dec) {
-        return characterFor(parseInt(dec, 10));
-      }
-      if (hex) {
-        return characterFor(parseInt(hex, 16));
-      }
-      switch (named.toLowerCase()) {
-        case "colon":
-          return ":";
-        case "tab":
-          return "\t";
-        case "newline":
-          return "\n";
-        case "amp":
-          return "&";
-        default:
-          return _match;
-      }
-    },
-  );
-}
-
-function stripUnsafeUriChars(text: string): string {
-  return Array.from(text)
-    .filter((char) => {
-      const code = char.charCodeAt(0);
-      return code > 0x20 && (code < 0x7f || code > 0x9f);
-    })
-    .join("");
-}
-
-function isSafeUri(
-  uri: string | null | undefined,
-  allowedProtocols: ReadonlySet<string>,
-): boolean {
-  if (!uri) return false;
-
-  const normalized = stripUnsafeUriChars(decodeHtmlEntities(uri.trim()))
-    .toLowerCase();
-
-  if (!normalized) return false;
-
-  if (
-    normalized.startsWith("#") ||
-    normalized.startsWith("/") ||
-    normalized.startsWith("./") ||
-    normalized.startsWith("../") ||
-    normalized.startsWith("?") ||
-    normalized.startsWith("//")
-  ) {
-    return true;
-  }
-
-  const schemeMatch = normalized.match(/^([a-z][a-z0-9+.-]*:)/);
-  if (!schemeMatch) {
-    return true;
-  }
-
-  return allowedProtocols.has(schemeMatch[1]);
+/**
+ * Agents also link to files by their paths, and Porta has no page for those.
+ * Neither do its messages have places that a link can lead to.
+ */
+function leadsSomewhere(address: string): boolean {
+  return /^((https?:)?\/\/|mailto:)/i.test(address);
 }
 
 const renderer = new marked.Renderer();
@@ -98,9 +34,7 @@ renderer.html = function ({ text }: Tokens.HTML | Tokens.Tag) {
 };
 
 renderer.link = function (token: Tokens.Link) {
-  if (!isSafeUri(token.href, SAFE_LINK_PROTOCOLS)) {
-    return this.parser.parseInline(token.tokens);
-  }
+  if (!leadsSomewhere(token.href)) return this.parser.parseInline(token.tokens);
 
   linkDepth++;
   const html = originalLink(token);

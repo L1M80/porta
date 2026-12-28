@@ -1,24 +1,32 @@
+import { useEffect, useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsPanel } from "../components/SettingsPanel";
 import { FakePush, KEYS, REFUSED } from "../test/push";
+import type { ClientSettings } from "../types";
 
 let push: FakePush;
+/** What this browser keeps. */
+let settings: ClientSettings;
 
-const open = () =>
-  render(
+function Page() {
+  const [kept, keep] = useState(settings);
+  useEffect(() => void (settings = kept), [kept]);
+  return (
     <SettingsPanel
-      settings={{ defaultModel: null, defaultPlannerType: "conversational" }}
-      onUpdate={vi.fn()}
+      settings={kept}
+      onUpdate={(patch) => keep((known) => ({ ...known, ...patch }))}
       models={{ models: [], failed: false, load: () => {} }}
-      onMenuToggle={vi.fn()}
       onBack={vi.fn()}
-    />,
+    />
   );
+}
+const open = () => render(<Page />);
 const theSwitch = () =>
-  screen.getByRole("checkbox", { name: "Notifications on this device" });
-const status = () => theSwitch().closest(".settings-row-control")!.textContent;
+  screen.getByRole("checkbox", { name: "Browser Notifications" });
+const status = () =>
+  document.querySelector(".settings-permission-status")!.textContent;
 const isSaved = () => screen.getByText("Saved").matches(".visible");
 /** All that an iPhone tells when the human returns from another app. */
 const comeBack = () => fireEvent(document, new Event("visibilitychange"));
@@ -35,6 +43,11 @@ async function openAndWait(expected = "Off") {
 
 beforeEach(() => {
   push = new FakePush();
+  settings = {
+    defaultModel: null,
+    defaultPlannerType: "conversational",
+    browserNotificationsEnabled: false,
+  };
 });
 
 afterEach(() => {
@@ -42,9 +55,74 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "standalone");
   Reflect.deleteProperty(navigator, "maxTouchPoints");
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
-describe("the switch for notifications", () => {
+it("goes back to the first settings with one click", async () => {
+  settings = { ...settings, defaultPlannerType: "planning" };
+  open();
+  await userEvent.click(screen.getByRole("button", { name: /^Reset all/ }));
+  expect(settings.defaultPlannerType).toBe("conversational");
+  expect(isSaved()).toBe(true);
+});
+
+describe("the switch for notifications on a computer", () => {
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  });
+
+  it("asks the human, and does without the server", async () => {
+    open();
+    expect(status()).toBe("Off");
+    await userEvent.click(theSwitch());
+    expect(status()).toBe("On");
+    expect(theSwitch()).toBeChecked();
+    expect(settings.browserNotificationsEnabled).toBe(true);
+    expect(isSaved()).toBe(true);
+    expect(push.log).toEqual(["ask"]);
+
+    await userEvent.click(theSwitch());
+    expect(status()).toBe("Off");
+    expect(settings.browserNotificationsEnabled).toBe(false);
+    expect(push.log).toEqual(["ask"]);
+  });
+
+  it.each([
+    ["denied", "Blocked"],
+    ["default", "Off"],
+  ] as const)("stays off when the answer is %s", async (answer, shown) => {
+    push.says = answer;
+    open();
+    await userEvent.click(theSwitch());
+    expect(status()).toBe(shown);
+    expect(settings.browserNotificationsEnabled).toBe(false);
+    expect(isSaved()).toBe(false);
+  });
+
+  it("goes off when the browser does not allow them any more", async () => {
+    push.permission = "granted";
+    settings = { ...settings, browserNotificationsEnabled: true };
+    open();
+    expect(status()).toBe("On");
+
+    push.permission = "denied";
+    fireEvent.focus(window);
+    expect(status()).toBe("Blocked");
+    expect(settings.browserNotificationsEnabled).toBe(false);
+    expect(theSwitch()).toBeDisabled();
+  });
+
+  it("goes off with all other settings", async () => {
+    push.permission = "granted";
+    settings = { ...settings, browserNotificationsEnabled: true };
+    open();
+    await userEvent.click(screen.getByRole("button", { name: /^Reset all/ }));
+    expect(status()).toBe("Off");
+    expect(settings.browserNotificationsEnabled).toBe(false);
+  });
+});
+
+describe("the switch for notifications on a phone", () => {
   it("asks the human right in the click, and loads nothing after that", async () => {
     await openAndWait();
     fireEvent.click(theSwitch());
@@ -200,7 +278,6 @@ describe("the switch for notifications", () => {
     it("switches them off with all other settings", async () => {
       await openAndWait("On");
       await userEvent.click(screen.getByRole("button", { name: /^Reset all/ }));
-      await userEvent.click(screen.getByRole("button", { name: "Reset" }));
       await waitFor(() => expect(theSwitch()).not.toBeChecked());
       expect(push.subscription).toBeNull();
     });
@@ -217,19 +294,30 @@ describe("the switch for notifications", () => {
     });
   });
 
-  it("waits for a server that cannot be reached", async () => {
-    push.answers["/api/push"] = new TypeError("Failed to fetch");
-    open();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Porta cannot be reached.",
-    );
-    expect(theSwitch()).toBeDisabled();
+  it.each([
+    ["the human comes back to the app", comeBack],
+    ["it has waited for a while", () => vi.advanceTimersByTimeAsync(10_000)],
+  ])(
+    "asks a server that could not be reached again when %s",
+    async (_, act) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      push.answers["/api/push"] = new TypeError("Failed to fetch");
+      open();
+      const problem = await screen.findByRole("alert");
+      expect(problem).toHaveTextContent("Porta cannot be reached.");
+      expect(theSwitch()).toBeDisabled();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(screen.getByRole("alert")).toBe(problem);
 
-    push.answers = {};
-    comeBack();
-    await waitFor(() => expect(theSwitch()).toBeEnabled());
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
+      push.answers = {};
+      await act();
+      await waitFor(() => expect(theSwitch()).toBeEnabled());
+      expect(screen.queryByRole("alert")).toBeNull();
+      push.log.length = 0;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(push.log).toEqual([]);
+    },
+  );
 
   it("asks to update an older server", async () => {
     push.answers["/api/push"] = [404, "404 Not Found"];
@@ -268,7 +356,7 @@ describe("the switch for notifications", () => {
           Reflect.deleteProperty(window, "PushManager");
           become(MAC);
         },
-        "This browser has no push notifications. Update it, or try another one.",
+        "This browser has no notifications. Update it, or try another one.",
       ],
     ])("says what to do: %s", async (_, change, hint) => {
       change();

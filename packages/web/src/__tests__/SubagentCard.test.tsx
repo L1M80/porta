@@ -4,75 +4,76 @@ import { describe, expect, it } from "vitest";
 import { SubagentCard } from "../components/ItemCards";
 import type { ItemStatus, SubagentItem } from "../contract";
 
-function reviewers(status: ItemStatus = "done"): SubagentItem {
-  return {
-    kind: "subagent",
-    status,
-    action: "invoke",
-    title: "Started 2 subagents",
-    description: "Running two reviews",
-    agents: [
-      {
-        role: "Integration Reviewer",
-        typeName: "general-purpose",
-        model: "MODEL_TIER_PRO",
-        details: [{ label: "Instructions", text: "Review the integration" }],
-      },
-      {
-        role: "Security Reviewer",
-        typeName: "research",
-        details: [
-          { label: "Instructions", text: "Review security boundaries" },
-        ],
-      },
-    ],
-  };
-}
+const reviewers = (status: ItemStatus = "done"): SubagentItem => ({
+  kind: "subagent",
+  status,
+  action: "invoke",
+  title: "2 Subagents Invoked",
+  description: "Running two reviews",
+  agents: [
+    {
+      role: "Integration Reviewer",
+      typeName: "general-purpose",
+      model: "MODEL_TIER_PRO",
+      details: [{ label: "Instructions", text: "Review the integration" }],
+    },
+    {
+      role: "Security Reviewer",
+      typeName: "research",
+      details: [{ label: "Instructions", text: "Review security boundaries" }],
+    },
+  ],
+});
 
 describe("SubagentCard", () => {
-  it("shows every subagent and all about it on request", async () => {
+  it("shows every subagent, and every instruction on request", async () => {
     render(<SubagentCard item={reviewers()} />);
 
-    const line = screen.getByRole("button", { name: /Started 2 subagents/ });
-    expect(line).toHaveTextContent("Running two reviews");
-    expect(line).toHaveTextContent("Done");
-    expect(screen.queryByText("Security Reviewer")).not.toBeInTheDocument();
-
-    await userEvent.click(line);
-
+    expect(screen.getByText("Running two reviews")).toBeInTheDocument();
     expect(screen.getByText("Integration Reviewer")).toBeInTheDocument();
     expect(screen.getByText("general-purpose")).toBeInTheDocument();
     expect(screen.getByText("MODEL_TIER_PRO")).toBeInTheDocument();
-    expect(screen.getByText("Review the integration")).toBeInTheDocument();
     expect(screen.getByText("Security Reviewer")).toBeInTheDocument();
+    expect(screen.getByText("research")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the integration"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /2 Subagents Invoked/ }),
+    );
+
+    expect(screen.getAllByText("Instructions:")).toHaveLength(2);
+    expect(screen.getByText("Review the integration")).toBeInTheDocument();
     expect(screen.getByText("Review security boundaries")).toBeInTheDocument();
   });
 
-  it("names the subagents where nothing else says what they do", () => {
-    const { description, ...item } = reviewers();
-    expect(description).toBeDefined();
-    render(<SubagentCard item={item} />);
+  it.each([
+    ["pending", "Pending", "cmd-wait"],
+    ["failed", "Failed", "cmd-fail"],
+    ["canceled", "Canceled", "cmd-fail"],
+    ["interrupted", "Interrupted", "cmd-fail"],
+    ["done", "Done", "cmd-ok"],
+  ] as const)("shows the state %s", (status, word, className) => {
+    render(<SubagentCard item={reviewers(status)} />);
 
-    expect(screen.getByRole("button")).toHaveTextContent(
-      "Integration Reviewer, Security Reviewer",
-    );
+    const card = screen.getByText(word).closest(".step-card");
+    expect(card).toHaveClass("subagent-card", className);
   });
 
-  it("is one line when there is no more to say", () => {
+  it("has nothing to open when there is no more to say", () => {
+    const { agents, ...item } = reviewers();
     render(
       <SubagentCard
         item={{
-          kind: "subagent",
-          action: "invoke",
-          title: "Reviewer",
-          agents: [{ role: "reviewer", typeName: "general", details: [] }],
+          ...item,
+          agents: agents.map((agent) => ({ ...agent, details: [] })),
         }}
       />,
     );
 
-    // The title says already who it is.
-    expect(document.body).toHaveTextContent(/^Reviewer$/);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/Toggle/)).not.toBeInTheDocument();
+    expect(screen.queryByText("▾")).not.toBeInTheDocument();
   });
 
   it("shows untrusted labels as text, not as HTML", () => {
@@ -82,7 +83,7 @@ describe("SubagentCard", () => {
         item={{
           kind: "subagent",
           action: "invoke",
-          title: "Started a subagent",
+          title: "Subagent Invoked",
           agents: [{ role, typeName: "subagent", details: [] }],
         }}
       />,

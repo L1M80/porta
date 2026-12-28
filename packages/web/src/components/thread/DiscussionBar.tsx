@@ -1,13 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
+import { MIN_CONFIDENCE } from "../../../../proxy/src/hub/listeners.js";
 import { threadsApi } from "../../api/threads";
 import type { Discussion, DiscussionRequest } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import { usedUp } from "../../transforms/discussion";
 import { joinNames } from "../../utils/agents";
-import { Choice, TextField } from "../ui/Field";
+import { IconGear } from "../Icons";
+import { IconButton } from "../ui/IconButton";
 import { Problem } from "../ui/Problem";
-
-const DEFAULT_TURNS = 6;
+import { DiscussionForm } from "./DiscussionForm";
 
 interface Props {
   threadId: string;
@@ -16,10 +17,14 @@ interface Props {
   openQuestion?: { from: string; to: string };
   /** An agent works, or is about to. */
   isWorking: boolean;
+  /** The bids for the newest message are all below the minimum. */
+  belowMinimum: boolean;
   /** The agents that read the newest messages, when nobody else works. */
   listeners: string[];
   /** Agents that Porta cannot tell to ask before they change something. */
   withoutLevels: string[];
+  /** Agents that review their own actions in this discussion. */
+  autoReviewers: string[];
   /** Antigravity is there. It does not report its tokens. */
   hasAntigravity: boolean;
 }
@@ -30,34 +35,26 @@ export function DiscussionBar({
   discussion,
   openQuestion,
   isWorking,
+  belowMinimum,
   listeners,
   withoutLevels,
+  autoReviewers,
   hasAntigravity,
 }: Props) {
   const [choosing, setChoosing] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [turns, setTurns] = useState(String(DEFAULT_TURNS));
-  const [budget, setBudget] = useState("");
   const { problem, busy, run } = useAction();
+  const isRunning = discussion && discussion.status !== "ended";
+  const isPaused = discussion?.status === "paused";
 
   const act = async (request: DiscussionRequest) => {
     if (await run(() => threadsApi.discuss(threadId, request))) {
       setChoosing(false);
     }
   };
-  const start = (event: FormEvent) => {
-    event.preventDefault();
-    void act({
-      action: "start",
-      ...(open ? { open } : {}),
-      maxTurns: Number(turns),
-      ...(budget ? { tokenBudget: Number(budget) } : {}),
-    });
-  };
   const button = (label: string, action: "pause" | "resume" | "stop") => (
     <button
       type="button"
-      className={`btn small ${action === "resume" ? "primary" : ""}`}
+      className="main-header-btn"
       disabled={busy}
       onClick={() => void act({ action })}
     >
@@ -65,111 +62,59 @@ export function DiscussionBar({
     </button>
   );
 
-  const way = (isThisWay: boolean, label: string) => (
-    <Choice
-      type="radio"
-      name="discussion"
-      checked={open === isThisWay}
-      onChange={() => setOpen(isThisWay)}
-    >
-      {label}
-    </Choice>
-  );
-  const limit = (
-    label: string,
-    value: string,
-    onChange: (value: string) => void,
-    more: { max?: number; required?: boolean; placeholder?: string },
-  ) => (
-    <label className="discussion-limit">
-      {label}
-      <TextField
-        label={label}
-        type="number"
-        min={1}
-        value={value}
-        onChange={({ target }) => onChange(target.value)}
-        {...more}
-      />
-    </label>
-  );
-
-  const isRunning = discussion && discussion.status !== "ended";
   return (
     <div className="discussion-bar" role="region" aria-label="Discussion">
-      {isRunning ? (
+      {choosing ? (
+        <DiscussionForm
+          settings={discussion}
+          action={isRunning ? "Save" : "Start"}
+          busy={busy}
+          withoutLevels={withoutLevels}
+          autoReviewers={autoReviewers}
+          hasAntigravity={hasAntigravity}
+          onSubmit={(settings) =>
+            void act({ action: isRunning ? "change" : "start", ...settings })
+          }
+          onCancel={() => setChoosing(false)}
+        />
+      ) : isRunning ? (
         <>
           <span className="discussion-text">
-            {discussion.status === "paused"
-              ? `Paused. ${discussion.note ?? ""}`
-              : isWorking
-                ? workOf(discussion, listeners)
-                : restOf(discussion)}{" "}
-            <span className="hint">{progressOf(discussion)}</span>
+            {isPaused ? (
+              `Paused. ${discussion.note ?? ""}`
+            ) : isWorking ? (
+              <>
+                {workOf(discussion, listeners)}{" "}
+                <span className="hint">{progressOf(discussion)}</span>
+              </>
+            ) : (
+              restOf(discussion, belowMinimum)
+            )}
           </span>
-          {discussion.status === "active"
-            ? button("Pause", "pause")
-            : button("Resume", "resume")}
-          {button("Stop", "stop")}
+          <IconButton
+            icon={<IconGear size={14} />}
+            label="Change the settings"
+            onClick={() => setChoosing(true)}
+          />
+          {isPaused && button("Resume", "resume")}
+          {isWorking && !isPaused && button("Pause", "pause")}
+          {/* While nobody works, there is nothing to stop. */}
+          {button(isWorking ? "Stop" : "Turn off", "stop")}
         </>
-      ) : choosing ? (
-        <form className="discussion-form" onSubmit={start}>
-          <fieldset>
-            <legend>The agents</legend>
-            {way(false, "answer when another agent speaks to them")}
-            {way(true, "also join in by themselves")}
-          </fieldset>
-          {limit(open ? "Turns per message" : "Turns", turns, setTurns, {
-            max: 50,
-            required: true,
-          })}
-          {limit("Token budget", budget, setBudget, {
-            placeholder: "No limit",
-          })}
-          {hasAntigravity && (
-            <span className="hint">
-              Antigravity does not report its tokens. Porta can only guess them,
-              so rely on the turns.
-            </span>
-          )}
-          {open && (
-            <span className="hint">
-              The agents say how much they want to speak, from 0 to 1, and the
-              highest number goes first. This goes on until you stop it, and the
-              turns count again from each of your messages. Agents with nothing
-              to add stay silent, but reading along uses their quota as well.
-            </span>
-          )}
-          <span className="hint">
-            When they answer each other, agents ask you before they change
-            files, unless their own settings allow it.{" "}
-            {withoutLevels.length > 0 && warningOf(withoutLevels)}
-          </span>
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setChoosing(false)}
-            >
-              Cancel
-            </button>
-            <button type="submit" className="btn primary" disabled={busy}>
-              Start
-            </button>
-          </div>
-        </form>
       ) : (
         <>
           <span className="discussion-text">
-            {openQuestion
-              ? `${openQuestion.from} spoke to ${openQuestion.to}.`
-              : discussion
-                ? endOf(discussion)
-                : "Agents answer only when you ask them."}
+            {[
+              discussion && endOf(discussion),
+              openQuestion &&
+                `${openQuestion.from} spoke to ${openQuestion.to}.`,
+            ]
+              .filter(Boolean)
+              .join(" ") || "Agents answer only when you ask them."}
           </span>
           <button
             type="button"
-            className={`btn small ${openQuestion ? "primary" : ""}`}
+            className="main-header-btn"
             onClick={() => setChoosing(true)}
           >
             Let them discuss
@@ -181,28 +126,24 @@ export function DiscussionBar({
   );
 }
 
-const warningOf = (names: string[]): string =>
-  names.length === 1
-    ? `${names[0]} only goes by its own settings, so it may change files without asking you.`
-    : `${joinNames(names)} only go by their own settings, so they may change files without asking you.`;
-
 function workOf({ open }: Discussion, listeners: string[]): string {
   if (!open) return "The agents answer each other.";
   if (listeners.length === 0) return "The agents talk to each other.";
   return `${joinNames(listeners)} ${listeners.length === 1 ? "is" : "are"} reading along.`;
 }
 
-/** Why nobody works. Only a message of the human changes that. */
-function restOf(discussion: Discussion): string {
+/** Why nobody works. Only the human changes that. */
+function restOf(discussion: Discussion, belowMinimum: boolean): string {
+  if (!discussion.open) return "No agent has a question to answer.";
   const limit = usedUp(discussion);
-  const reason = !discussion.open
-    ? "No agent has a question to answer."
-    : limit === "turns"
-      ? `The agents have used all ${discussion.maxTurns} turns.`
-      : limit === "tokens"
-        ? "The agents have used up their budget."
-        : "No agent has anything to add.";
-  return `${reason} Write a message to go on.`;
+  const { minConfidence = MIN_CONFIDENCE } = discussion;
+  if (!limit)
+    return belowMinimum
+      ? `Nobody speaks, because all numbers are below ${minConfidence}.`
+      : "No agent has anything to add.";
+  return limit === "turns"
+    ? `All ${discussion.maxTurns} turns are used. Write a message to go on.`
+    : "The budget is used up. Write a message to go on.";
 }
 
 function tokens(count: number): string {

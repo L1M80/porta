@@ -373,8 +373,11 @@ describe("POST /api/conversations", () => {
     mockScanDiskConversations.mockResolvedValue([]);
   });
 
-  it("sets the Antigravity 2.x required trajectory source and caches unscoped hub ownership", async () => {
-    const hubLS = makeInstance({ pid: 4, workspaceId: undefined });
+  it.each([
+    { workspaceId: undefined },
+    { workspaceId: "file_home_user_other", isHub: true },
+  ])("sets the Antigravity 2.x required trajectory source and caches hub ownership: %o", async (scope) => {
+    const hubLS = makeInstance({ pid: 4, ...scope });
     mockGetInstances.mockResolvedValue([hubLS]);
     mockRpcCall.mockResolvedValue({ cascadeId: "new-cascade" });
 
@@ -1408,14 +1411,14 @@ describe("POST /api/conversations/:id/approvals", () => {
     [
       "Allow file access once",
       fileAccess,
-      { optionId: "once" },
+      { optionId: "allow" },
       "file-permission",
       { allow: true, scope: 1, absolutePathUri: path },
     ],
     [
       "Allow file access for the conversation",
       fileAccess,
-      { optionId: "conversation" },
+      { optionId: "allow-longer" },
       "file-permission",
       { allow: true, scope: 2, absolutePathUri: path },
     ],

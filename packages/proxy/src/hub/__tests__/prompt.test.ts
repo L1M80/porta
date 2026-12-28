@@ -358,7 +358,7 @@ describe("buildPrompt", () => {
     it("brings in the other side, as something from before", () => {
       expect(split.context).toContain("went on in two places");
       expect(split.context).toContain(
-        "Message 1 from the user, which you have dealt with already:\nCall it Porta.",
+        "Message 1 from the user, which you have got already:\nCall it Porta.",
       );
       expect(split.context).toContain("Message 2 from you:\nPorta it is.");
       expect(split.context).toContain(
@@ -366,6 +366,45 @@ describe("buildPrompt", () => {
       );
       expect(split.text).toContain("Answer message 3.");
       expect(whole(split)).not.toContain("ther agents");
+    });
+
+    it("holds the agent back only from what it has got before", () => {
+      expect(split.context).not.toContain("Do not act");
+      expect(split.text).toContain(
+        "Do not act again on what you have got already, unless message 3 asks for it.",
+      );
+    });
+
+    const splitBefore = (text: string, participants = [person, codex]) =>
+      prompt(
+        stateOf(participants, [
+          { authorId: "human", text: "Call it Porta.", to: ["codex"] },
+          { authorId: "human", text, to: ["codex"] },
+        ]),
+        codex,
+        { missed: new Set(["m1"]) },
+      );
+
+    it("leaves a command alone, and brings in the other side later", () => {
+      expect(splitBefore("/compact")).toEqual({
+        text: "/compact",
+        messageIds: ["m2"],
+        leftOut: 0,
+        images: [],
+        imagesLeftOut: 0,
+      });
+    });
+
+    it.each(["/var/log/porta.log is empty.", "Run /compact.", " /compact"])(
+      "does not take %j for a command",
+      (text) => {
+        expect(splitBefore(text).messageIds).toEqual(["m1", "m2"]);
+      },
+    );
+
+    it("knows no commands in a thread with several agents", () => {
+      const { messageIds } = splitBefore("/compact", [person, codex, claude]);
+      expect(messageIds).toEqual(["m1", "m2"]);
     });
 
     it("does not make that look like a question later on", () => {

@@ -59,8 +59,8 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
   /** What the reader sees while older entries are on their way. */
   const inSight = useRef<ReturnType<typeof visibleEntries>>([]);
 
-  // Older entries push down what the reader sees, unless the browser prevents
-  // that. Comparing positions works in both cases.
+  // The spinner and the older entries push down what the reader sees, unless
+  // the browser prevents that. Comparing positions works in both cases.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const held = inSight.current.find(({ entry }) => entry.isConnected);
@@ -136,6 +136,9 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
 
   const loadMore = useCallback(() => {
     isLoadingOlder.current = true;
+    inSight.current = scrollRef.current
+      ? visibleEntries(scrollRef.current)
+      : [];
     setOlderLoad({ isRunning: true, hasFailed: false });
     loadOlder()
       .catch(() => 0) // The next scroll tries again.
@@ -235,10 +238,9 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
       onTouchMove={hideKeyboard}
     >
       <div className="chat-area-inner" ref={innerRef} onClick={handleClick}>
-        {/* The spinner has its own place: nothing moves when it appears. */}
-        {hasMore && (
+        {olderLoad.isRunning && (
           <div className="loading-older">
-            {olderLoad.isRunning && <Spinner />}
+            <Spinner />
           </div>
         )}
         {children}

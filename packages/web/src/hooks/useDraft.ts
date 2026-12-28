@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import type { OutgoingRequest } from "../api/outbox";
 import { toFile, type PrepareOptions } from "../utils/imageAttachments";
 import { newId } from "../utils/newId";
@@ -28,6 +28,11 @@ export function useDraft(
   picker: ImagePicker,
 ): Draft {
   const input = useRef<HTMLTextAreaElement>(null);
+  /** The human can go on writing until a message comes back. */
+  const newest = useRef(text);
+  useLayoutEffect(() => {
+    newest.current = text;
+  }, [text]);
 
   const send: Draft["send"] = (deliver, options) => {
     const picked = picker.images;
@@ -40,11 +45,16 @@ export function useDraft(
     void picker.prepare(options).then((images) => images && handOver(images));
   };
 
-  const putBack: Draft["putBack"] = ({ text: earlier, images = [] }) => {
-    setText([earlier, text].filter((part) => part.trim()).join("\n\n"));
-    picker.putBack(images.map(toFile));
-    input.current?.focus();
-  };
+  const { putBack: putBackImages } = picker;
+  const putBack = useCallback<Draft["putBack"]>(
+    ({ text: earlier, images = [] }) => {
+      const parts = [earlier, newest.current];
+      setText(parts.filter((part) => part.trim()).join("\n\n"));
+      putBackImages(images.map(toFile));
+      input.current?.focus();
+    },
+    [setText, putBackImages],
+  );
 
   return { text, setText, picker, input, send, putBack };
 }

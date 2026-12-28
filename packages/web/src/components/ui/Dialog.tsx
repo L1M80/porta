@@ -6,17 +6,17 @@ import {
   type ReactNode,
 } from "react";
 import { useAction } from "../../hooks/useAction";
-import { IconX } from "../Icons";
-import { IconButton } from "./IconButton";
 import { Problem } from "./Problem";
 
 interface ModalProps {
-  className?: string;
-  /** Where the window stands, if only the caller knows it. */
+  /** The look of the layer that covers the page. */
+  className: string;
   style?: CSSProperties;
   /** The name of the window, or the ID of the element that has it. */
   label?: string;
   labelledBy?: string;
+  /** The human can write at once. Else a phone would open its keyboard. */
+  startsWithField?: boolean;
   /** The human has closed it, or wants to. */
   onClose: () => void;
   children: ReactNode;
@@ -24,33 +24,48 @@ interface ModalProps {
 
 /** A window above the page. The browser keeps the focus inside. */
 export function Modal({
-  className = "",
+  className,
   style,
   label,
   labelledBy,
+  startsWithField = false,
   onClose,
   children,
 }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  /** Else it is the end of a selection, or only closes a list in the window. */
+  const isPressedBeside = useRef(false);
 
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    // The focus goes back to where it was. After a click, that would leave a
+    // frame around the button.
+    const before = document.activeElement as HTMLElement | null;
+    if (!before?.matches(":focus-visible")) before?.blur();
+    dialog.toggleAttribute("autofocus", !startsWithField);
     dialog.showModal();
-    // Gives the focus back to where it was.
     return () => dialog.close();
-  }, []);
+  }, [startsWithField]);
 
   return (
     <dialog
       ref={ref}
-      className={`modal ${className}`}
+      className={`overlay ${className}`}
       style={style}
+      tabIndex={-1}
       aria-label={label}
       aria-labelledby={labelledBy}
       // The browser does it with Escape. In strict mode it is open again by now.
       onClose={() => ref.current?.open === false && onClose()}
-      // The window itself is only hit outside of its content.
-      onMouseDown={(event) => event.target === ref.current && onClose()}
+      // The layer itself is only hit beside the window.
+      onPointerDown={({ target, currentTarget }) => {
+        isPressedBeside.current =
+          target === currentTarget &&
+          !currentTarget.querySelector("[aria-expanded=true]");
+      }}
+      onClick={({ target, currentTarget }) => {
+        if (target === currentTarget && isPressedBeside.current) onClose();
+      }}
     >
       {children}
     </dialog>
@@ -59,24 +74,26 @@ export function Modal({
 
 interface DialogProps {
   title: string;
+  /** It has controls with names, which are read line by line. */
+  isForm?: boolean;
   onClose: () => void;
   children: ReactNode;
 }
 
 /** A window with a title, for a form or a question. */
-export function Dialog({ title, onClose, children }: DialogProps) {
+export function Dialog({
+  title,
+  isForm = false,
+  onClose,
+  children,
+}: DialogProps) {
   const titleId = useId();
   return (
-    <Modal className="dialog" labelledBy={titleId} onClose={onClose}>
-      <div className="dialog-content">
-        <header className="dialog-header">
-          <h2 id={titleId}>{title}</h2>
-          <IconButton
-            icon={<IconX size={14} />}
-            label="Close"
-            onClick={onClose}
-          />
-        </header>
+    <Modal className="modal-overlay" labelledBy={titleId} onClose={onClose}>
+      <div className={`modal-card ${isForm ? "form" : ""}`}>
+        <h2 id={titleId} className="modal-title">
+          {title}
+        </h2>
         {children}
       </div>
     </Modal>
@@ -107,15 +124,19 @@ export function ConfirmDialog({
   };
   return (
     <Dialog title={question} onClose={onClose}>
-      {children && <p>{children}</p>}
+      {children && <p className="modal-body">{children}</p>}
       {problem && <Problem>{problem}</Problem>}
-      <div className="dialog-actions">
-        <button type="button" className="btn" onClick={onClose}>
+      <div className="modal-actions">
+        <button
+          type="button"
+          className="modal-btn modal-btn-secondary"
+          onClick={onClose}
+        >
           Cancel
         </button>
         <button
           type="button"
-          className="btn danger primary"
+          className="modal-btn modal-btn-primary"
           disabled={busy}
           onClick={() => void confirm()}
         >

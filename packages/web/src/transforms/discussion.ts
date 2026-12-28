@@ -11,6 +11,7 @@ import {
   highestBid,
   isUnsentOffer,
   listeners,
+  MIN_CONFIDENCE,
 } from "../../../proxy/src/hub/listeners.js";
 import { hasRead } from "../../../proxy/src/hub/thread-state.js";
 import type { Discussion, Participant, Run, ThreadApproval } from "../contract";
@@ -23,14 +24,14 @@ import { activeAgents, byStart, isOffer } from "./threadTimeline";
  * wants to speak, or was asked with the others, is at work on an answer.
  */
 export function isReadingAlong(
-  { activity, drafts, messages, runs }: ThreadState,
+  { activity, drafts, messages, runs, thread }: ThreadState,
   run: Run,
 ): boolean {
   const steps = activity[run.id] ?? [];
   const isAnswering =
     !run.bid &&
     (messages.some(({ id, toAnybody }) => toAnybody && id === run.triggerId) ||
-      bidFor(run, Object.values(runs)) !== undefined);
+      bidFor(run, Object.values(runs), thread.discussion) !== undefined);
   return (
     isOffer(run) &&
     !isAnswering &&
@@ -77,6 +78,22 @@ export function bidsOn(
     .join(" · ");
 }
 
+/** A high bidder may already have had a turn and passed. */
+export function allBelowMinimum({
+  thread,
+  messages,
+  runs,
+}: ThreadState): boolean {
+  const newest = messages.at(-1)?.id;
+  const minimum = thread.discussion?.minConfidence ?? MIN_CONFIDENCE;
+  const numbers = Object.values(runs).flatMap(({ triggerId, bid }) =>
+    triggerId === newest && bid?.confidence !== undefined
+      ? [bid.confidence]
+      : [],
+  );
+  return numbers.length > 0 && numbers.every((number) => number < minimum);
+}
+
 /** What the agents have used up. Only the human can give them more. */
 export function usedUp({
   turnsUsed,
@@ -92,7 +109,9 @@ export function usedUp({
 export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   const { discussion, participants } = thread;
   if (discussion?.status !== "active") return false;
-  const isUsedUp = usedUp(discussion) !== undefined;
+  const limit = usedUp(discussion);
+  if (limit === "turns") return false;
+  const isUsedUp = limit !== undefined;
   if (discussion.waiting.length > 0) return !isUsedUp;
   if (!discussion.open) return false;
   const agents = activeAgents(participants);
@@ -100,7 +119,7 @@ export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   const inOrder = Object.values(runs).sort(byStart);
   // Whoever wants to speak most still does, even when the budget is used up.
   return (
-    highestBid(agents, messages, inOrder) !== undefined ||
+    highestBid(agents, messages, inOrder, discussion) !== undefined ||
     (!isUsedUp && listeners(agents, messages, inOrder).length > 0)
   );
 }

@@ -121,6 +121,16 @@ export class MockApiServer {
     });
   }
 
+  setConversationStatus(id: string, status: string) {
+    const conversation = this.conversations.get(id);
+    if (!conversation) {
+      throw new Error(`Conversation not found: ${id}`);
+    }
+
+    conversation.status = status;
+    conversation.lastModifiedTime = nowIso();
+  }
+
   setConversationItems(id: string, items: TranscriptItem[]) {
     const conversation = this.conversations.get(id);
     if (!conversation) {
@@ -203,6 +213,15 @@ export class MockApiServer {
 
       if (method === "GET" && pathname === "/api/push") {
         sendJson(res, 200, { publicKey: PUSH_KEY });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/unsubscribe") {
+        const { endpoint } = await readJson<{ endpoint: string }>(req);
+        this.subscribers = this.subscribers.filter(
+          (one) => one.endpoint !== endpoint,
+        );
+        sendJson(res, 200, { ok: true });
         return;
       }
 

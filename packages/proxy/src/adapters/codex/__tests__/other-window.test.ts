@@ -178,6 +178,34 @@ describe("a prompt for a session that another window has open", () => {
     expect(codex.sent("turn/start")).toHaveLength(1);
   });
 
+  it("does not report a handed-off answer as lost after a long gap between polls", async () => {
+    const window = await codex.window(sessionId);
+    codex.next(reply("Two."));
+    after("thread/queue/add", async () => {
+      await untilTaken();
+      await until(async () =>
+        expect(await answers()).toEqual(["One.", "Two."]),
+      );
+      await window.close();
+      // The client completed more than one page before Porta looked again.
+      codex.edit(sessionId, ({ turns }) => ({
+        turns: [
+          ...turns,
+          ...Array.from({ length: 101 }, (_, i) => ({
+            ...turns[0],
+            id: `later-${i}`,
+          })),
+        ],
+      }));
+    });
+    const { recorder } = ask();
+    expect(await recorder.result()).toMatchObject({
+      status: "completed",
+      text: "Two.",
+    });
+    expect(codex.sent("turn/start")).toHaveLength(1);
+  });
+
   it("waits for the work that Codex has there already", async () => {
     const window = await busyWindow();
     codex.next(reply("Two."));
@@ -387,30 +415,33 @@ describe("a prompt that nobody asked for", () => {
   const optionsOf = (recorder: RunRecorder) =>
     recorder.of("approval").at(-1)!.request.options;
 
-  it("only goes to the other window when the human allows it", async () => {
-    await codex.window(sessionId);
-    const { run, recorder } = ask({ unasked: true });
-    const { id, title } = await recorder.approval();
-    expect(title).toBe("Let Codex answer in its other window?");
-    expect(optionsOf(recorder).map(({ label }) => label)).toEqual([
-      "Deny",
-      "Allow for this session",
-      "Allow",
-    ]);
-    await run.respond(id, { optionId: "deny" });
-    expect(await recorder.result()).toEqual({
-      status: "canceled",
-      text: "",
-      notice: "You did not let Codex answer in its other window.",
-    });
-    expect(codex.sent("thread/queue/add")).toEqual([]);
-  });
+  it.each(["ask", "auto"] as const)(
+    "only goes to the other window with the human's permission (%s)",
+    async (access) => {
+      await codex.window(sessionId);
+      const { run, recorder } = ask({ unasked: true, access });
+      const { id, title } = await recorder.approval();
+      expect(title).toBe("Let Codex answer in its other window?");
+      expect(optionsOf(recorder).map(({ label }) => label)).toEqual([
+        "Deny",
+        "Allow Once",
+        "Allow This Session",
+      ]);
+      await run.respond(id, { optionId: "deny" });
+      expect(await recorder.result()).toEqual({
+        status: "canceled",
+        text: "",
+        notice: "You did not let Codex answer in its other window.",
+      });
+      expect(codex.sent("thread/queue/add")).toEqual([]);
+    },
+  );
 
   it("needs that every time, unless it is allowed for the session", async () => {
     await codex.window(sessionId);
     for (const [optionLabel, answer] of [
-      ["Allow", "Two."],
-      ["Allow for this session", "Three."],
+      ["Allow Once", "Two."],
+      ["Allow This Session", "Three."],
     ]) {
       codex.next(reply(answer));
       const { run, recorder } = ask({ unasked: true });
@@ -440,9 +471,7 @@ describe("a prompt that nobody asked for", () => {
     codex.next(reply("Two."));
     const { run, recorder } = offer();
     const { id } = await recorder.approval();
-    const forSession = optionsOf(recorder).find(({ label }) =>
-      label.includes("session"),
-    )!;
+    const forSession = optionsOf(recorder).at(-1)!;
     await run.respond(id, { optionId: forSession.id });
     expect((await recorder.result()).text).toBe("Two.");
 

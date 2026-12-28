@@ -15,6 +15,7 @@ const thread = (id: string, props: Props) => (
     threadId="th_1"
     message={message(id, 7)}
     author={human}
+    isShared
     hiddenFrom={[]}
     automatic={false}
     onReply={() => {}}
@@ -39,7 +40,7 @@ describe("ThreadMessage", () => {
 
     const target = document.getElementById("m1")!;
     expect(scroll.mock.contexts).toEqual([target]);
-    await vi.waitFor(() => expect(target).toHaveClass("message", "found"));
+    await vi.waitFor(() => expect(target).toHaveClass("turn", "found"));
     scroll.mockRestore();
   });
 

@@ -13,6 +13,7 @@ import {
   code,
   fileWord,
   line,
+  SUBAGENT,
   subagentTitle,
   toolLine,
 } from "../step-words.js";
@@ -40,25 +41,25 @@ const SUBAGENT_TOOLS: Record<
   string,
   { action: SubagentAction; title: string }
 > = {
-  spawnAgent: { action: "invoke", title: subagentTitle.started() },
-  sendInput: { action: "message", title: subagentTitle.messaged() },
-  sendMessage: { action: "message", title: subagentTitle.messaged() },
-  followupTask: { action: "message", title: subagentTitle.messaged() },
-  resumeAgent: { action: "manage", title: "Resumed a subagent" },
-  wait: { action: "manage", title: "Waited for subagents" },
-  closeAgent: { action: "manage", title: "Closed a subagent" },
-  interruptAgent: { action: "manage", title: subagentTitle.stopped() },
-  listAgents: { action: "manage", title: subagentTitle.listed },
+  spawnAgent: { action: "invoke", title: subagentTitle.invoke() },
+  sendInput: { action: "message", title: subagentTitle.message() },
+  sendMessage: { action: "message", title: subagentTitle.message() },
+  followupTask: { action: "message", title: subagentTitle.message() },
+  resumeAgent: { action: "manage", title: "Resume Subagent" },
+  wait: { action: "manage", title: "Wait for Subagents" },
+  closeAgent: { action: "manage", title: "Close Subagent" },
+  interruptAgent: { action: "manage", title: subagentTitle.stop },
+  listAgents: { action: "manage", title: subagentTitle.list },
 };
 
 const SUBAGENT_EVENTS: Record<
   string,
   { action: SubagentAction; title: string }
 > = {
-  started: { action: "invoke", title: subagentTitle.started() },
-  interacted: { action: "message", title: subagentTitle.messaged() },
-  interrupted: { action: "manage", title: subagentTitle.stopped() },
-  completed: { action: "manage", title: "A subagent finished" },
+  started: { action: "invoke", title: subagentTitle.invoke() },
+  interacted: { action: "message", title: subagentTitle.message() },
+  interrupted: { action: "manage", title: subagentTitle.stop },
+  completed: { action: "manage", title: "Subagent Finished" },
 };
 
 const DIFF_LINE_TYPES: Record<string, DiffLine["type"]> = {
@@ -97,7 +98,7 @@ export function toActivity(item: ThreadItem, done: boolean): Activity[] {
     case "fileChange":
       return item.changes.map((change, index) => ({
         id: `${item.id}/${index}`,
-        item: { ...fileChange(change), status },
+        item: { ...fileItem(change), status },
       }));
     case "mcpToolCall":
       return one(toolLine.use(item.tool, item.server));
@@ -118,7 +119,7 @@ export function toActivity(item: ThreadItem, done: boolean): Activity[] {
 
 // ── Files ──
 
-function fileChange({ path, kind, diff }: FileChange): FileChangeItem {
+export function fileItem({ path, kind, diff }: FileChange): FileChangeItem {
   const change = { kind: "file_change", path } as const;
   switch (kind.type) {
     case "add":
@@ -192,7 +193,7 @@ function webSearch({ query, action }: ItemOf<"webSearch">): ToolItem {
 function subagentCall(item: ItemOf<"collabAgentToolCall">): SubagentItem {
   const { action, title } = SUBAGENT_TOOLS[item.tool] ?? {
     action: "manage",
-    title: subagentTitle.managed,
+    title: subagentTitle.manage,
   };
   const label = action === "invoke" ? "Instructions" : "Message";
   const answers = Object.values(item.agentsStates).map(
@@ -204,7 +205,7 @@ function subagentCall(item: ItemOf<"collabAgentToolCall">): SubagentItem {
     title,
     agents: [
       {
-        role: "Subagent",
+        role: SUBAGENT,
         typeName: "subagent",
         model: item.model || undefined,
         details: [
@@ -225,7 +226,7 @@ function subagentEvent({
 }: ItemOf<"subAgentActivity">): SubagentItem {
   const { action, title } = SUBAGENT_EVENTS[kind] ?? {
     action: "manage",
-    title: subagentTitle.managed,
+    title: subagentTitle.manage,
   };
   return {
     kind: "subagent",
@@ -233,7 +234,7 @@ function subagentEvent({
     title,
     agents: [
       {
-        role: agentPath.split("/").at(-1) || "Subagent",
+        role: agentPath.split("/").at(-1) || SUBAGENT,
         typeName: "subagent",
         model: model ?? undefined,
         details: [],

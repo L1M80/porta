@@ -61,7 +61,7 @@ describe("SessionOpener", () => {
     create.mockReturnValue(new Promise(() => {}));
     render(opener);
     const header = document.querySelector(".main-header");
-    expect(header).toHaveTextContent("Speed up the logincodexporta");
+    expect(header).toHaveTextContent("Speed up the logincodex porta");
   });
 
   it("says why it cannot be opened, and tries again", async () => {

@@ -124,8 +124,10 @@ export class ClaudeRun implements AdapterRun {
     const text = this.emitter.draft.trimEnd();
     const notice = this.noticeFor(launch);
     const result = this.live?.turn.result;
-    if (result?.subtype === "success" && !result.is_error) {
-      const answer = asText(result.result).trimEnd();
+    const answer = asText(result?.result).trimEnd();
+    // It then also marks a good answer as an error.
+    const unchecked = answer && uncheckedActions(result?.errors);
+    if (result?.subtype === "success" && (!result.is_error || unchecked)) {
       const tooLate =
         this.halted && "The answer was complete before the agent was stopped.";
       return {
@@ -133,7 +135,8 @@ export class ClaudeRun implements AdapterRun {
         // The result only has the last block of the text. A command that
         // Claude Code handles itself has no text apart from the result.
         text: text.endsWith(answer) ? text : answer,
-        notice: [tooLate, notice].filter(Boolean).join(" ") || undefined,
+        notice:
+          [tooLate, unchecked, notice].filter(Boolean).join(" ") || undefined,
       };
     }
     if (this.halted) return { ...this.halted, text, notice };
@@ -174,6 +177,13 @@ function contentOf({ context, images = [], prompt }: RunRequest): Json[] {
   ];
 }
 
+/** What it did not run in the mode "auto", because it could not check it. */
+function uncheckedActions(errors: unknown): string | undefined {
+  const mark = " [auto_mode_unchecked]";
+  const found = asTexts(errors).find((error) => error.endsWith(mark));
+  return found?.slice(0, -mark.length);
+}
+
 function explain({ result, errors }: Json): Error {
   // Diagnostics are written for the developers of Claude Code.
   const reasons = asTexts(errors).filter(
@@ -181,6 +191,7 @@ function explain({ result, errors }: Json): Error {
   );
   const reason =
     asText(result) ||
+    uncheckedActions(errors) ||
     reasons.join(" ") ||
     "Claude Code failed without saying why.";
   return /\/login\b/.test(reason)

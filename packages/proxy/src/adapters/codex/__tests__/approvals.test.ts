@@ -1,11 +1,16 @@
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { toApproval } from "../approvals.js";
-import type { ServerRequest } from "../protocol.js";
+import type { FileChange, ServerRequest } from "../protocol.js";
 
-const approval = (method: string, params: object, shared = false) =>
+const approval = (
+  method: string,
+  params: object,
+  { shared = false, changes = [] as FileChange[] } = {},
+) =>
   toApproval(
     { id: 1, method, params: { threadId: "t1", ...params } } as ServerRequest,
-    [],
+    changes,
     shared,
   );
 
@@ -51,9 +56,57 @@ describe("permissions", () => {
   it("are given for the turn, for the session, or not at all", () => {
     expect(results(pending)).toEqual([
       ["Deny", { permissions: {}, scope: "turn" }],
-      ["Allow for this turn", { permissions, scope: "session" }],
-      ["Allow", { permissions, scope: "turn" }],
+      ["Allow Once", { permissions, scope: "turn" }],
+      ["Allow This Turn", { permissions, scope: "session" }],
     ]);
+  });
+});
+
+describe("a change of files", () => {
+  const ask = (changes: FileChange[]) =>
+    approval(
+      "item/fileChange/requestApproval",
+      { itemId: "call-1", reason: "It is outside the project." },
+      { changes },
+    )?.request;
+  const change = (path: string, diff: string): FileChange => ({
+    path,
+    kind: { type: "add" },
+    diff,
+  });
+
+  it("names a single file only once", () => {
+    expect(ask([change("/work/other/a.ts", "one\ntwo\n")])).toMatchObject({
+      title: "Change this file?",
+      subject: "/work/other/a.ts (new)",
+      detail: "It is outside the project.\n+ one\n+ two",
+    });
+  });
+
+  it("says when a file is lost to one that Codex adds or moves", () => {
+    const here = fileURLToPath(import.meta.url);
+    const update = (path: string, move_path: string | null): FileChange => ({
+      path,
+      kind: { type: "update", move_path },
+      diff: "",
+    });
+    const cases: [FileChange, string][] = [
+      [change(here, ""), `${here} (replace)`],
+      [update("/work/a.ts", here), `/work/a.ts → ${here} (replace)`],
+      [update(here, "/work/b.ts"), `${here} → /work/b.ts`],
+      [update(here, null), here],
+    ];
+    for (const [one, subject] of cases)
+      expect(ask([one])?.subject).toBe(subject);
+  });
+
+  it("does not become longer with every file", () => {
+    const changes = Array.from({ length: 50 }, (_, index) =>
+      change(`/work/other/${index}.ts`, "x\n".repeat(5_000)),
+    );
+    const { detail } = ask(changes)!;
+    expect(detail!.length).toBeLessThan(21_000);
+    expect(detail).toContain("Porta left out");
   });
 });
 
@@ -88,7 +141,7 @@ describe("a command", () => {
       command: "ls",
     });
     for (const response of [
-      { optionId: "allow_session" },
+      { optionId: "allow-longer" },
       { optionId: "constructor" },
       { answers: [] },
     ]) {
@@ -199,24 +252,24 @@ describe("an MCP server", () => {
     });
     expect(results(pending)).toEqual([
       ["Deny", { action: "decline", content: null, _meta: null }],
+      ["Allow Once", { action: "accept", content: {}, _meta: null }],
       [
-        "Allow for this turn",
+        "Allow This Turn",
         { action: "accept", content: {}, _meta: { persist: "session" } },
       ],
-      ["Allow", { action: "accept", content: {}, _meta: null }],
     ]);
   });
 
   it("can keep that permission when another client has the session open", () => {
     const method = "mcpServer/elicitation/request";
     const own = approval(method, useTool);
-    const shared = approval(method, useTool, true);
+    const shared = approval(method, useTool, { shared: true });
     expect(shared?.request.options.map(({ label }) => label)).toEqual([
       "Deny",
-      "Allow for this session",
-      "Allow",
+      "Allow Once",
+      "Allow This Session",
     ]);
-    const answer = { optionId: "allow_session" };
+    const answer = { optionId: "allow-longer" };
     expect(shared?.resultFor(answer)).toEqual(own?.resultFor(answer));
   });
 

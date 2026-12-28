@@ -105,7 +105,9 @@ describe("PushStore", () => {
       () => store.remove("https://web.push.apple.com/a"),
     ]) {
       expect(use).toThrow(`Porta cannot read ${file}: `);
-      expect(use).toThrow("delete it and open Porta again on every device");
+      expect(use).toThrow(
+        "delete it and close Porta on every device and open it again",
+      );
       expect(use).not.toThrow("secret");
     }
     expect(readFileSync(file, "utf8")).toBe(content);

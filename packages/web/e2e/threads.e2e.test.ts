@@ -1,7 +1,10 @@
 /** Shared threads: two clients, a real server and two scripted agents. */
 
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CreateThreadResponse } from "../src/contract";
+import type { CreateThreadResponse, ThreadSnapshot } from "../src/contract";
 import { threadUrl } from "../src/utils/threadUrl";
 import { API_PORT, AppHarness } from "./fixtures/appHarness";
 import { shiftWhileOlderLoad } from "./fixtures/readingPlace";
@@ -23,18 +26,20 @@ afterAll(async () => {
   await harness?.stop();
 });
 
-/** Who said what, as the page shows it. */
+/** Who said what, as the page shows it. Nobody has a name until it matters. */
 const transcriptOn = (page: Page) =>
   page.evaluate<string[]>(
-    `[...document.querySelectorAll("article.message > .bubble")].map(
+    `[...document.querySelectorAll(".turn .message > .message-body")].map(
       (element) => {
-        const author = element.parentElement.querySelector(".agent-name");
+        const isOwn = element.closest(".message.user");
+        const author = element.closest(".turn").querySelector(".agent-name");
         const body = element.cloneNode(true);
         body
           .querySelectorAll(".msg-actions, .quote")
           .forEach((control) => control.remove());
         const text = body.textContent.trim().split(/\\s+/).join(" ");
-        return (author?.innerText ?? "You") + ": " + text;
+        const name = isOwn ? "You" : (author?.innerText ?? "The agent");
+        return name + ": " + text;
       },
     )`,
   );
@@ -79,12 +84,16 @@ describe("a shared thread", () => {
     await desktop.waitFor(`location.pathname.startsWith("/porta/th_")`);
 
     await phone.navigate(harness.url(await desktop.path()));
-    await expectTranscript(transcript);
+    // With one agent, it looks like any other chat.
+    await expectTranscript([
+      "You: How should we speed up the thread list?",
+      "The agent: Put a small cache in front of the store.",
+    ]);
   });
 
   it("takes in a second agent, which reads only what was selected", async () => {
     await desktop.clickText(".main-header button", "Invite");
-    await desktop.select("dialog select", "Claude Code");
+    await desktop.select("Agent", "Claude Code");
     await desktop.clickText("dialog label", "Selected");
     await desktop.waitFor(
       `document.querySelectorAll(".share-list .choice").length === 2`,
@@ -114,8 +123,8 @@ describe("a shared thread", () => {
       "Claude Code: That settles it.",
     );
     await expectTranscript(transcript);
-    await desktop.waitForText("2 of 6 turns");
-    await desktop.clickText(".discussion-bar button", "Stop");
+    await desktop.waitForText("No agent has a question to answer.");
+    await desktop.clickText(".discussion-bar button", "Turn off");
     await phone.waitForText("The discussion ended after 2 turns.");
   });
 
@@ -125,6 +134,8 @@ describe("a shared thread", () => {
       ".discussion-bar label",
       "also join in by themselves",
     );
+    // With no minimum, a single listener can answer without a separate bid.
+    await phone.fill('[aria-label="Least number to speak"]', "0");
     await phone.clickText(".discussion-bar button", "Start");
     await desktop.waitForText("No agent has anything to add.");
     await expectTranscript(transcript);
@@ -138,13 +149,22 @@ describe("a shared thread", () => {
     await expectTranscript(transcript);
     for (const page of [desktop, phone]) {
       await page.waitForText("No agent has anything to add.");
-      await page.waitForText("1 of 6 turns");
     }
   });
 
-  it("lets the agent answer that wants to speak most", async () => {
-    await phone.waitForText("Any agent can answer.");
+  it("lets the agent answer that wants to speak most, if that is enough", async () => {
+    const setLeast = async (page: Page, number: string) => {
+      await page.click('[aria-label="Change the settings"]');
+      await page.fill('[aria-label="Least number to speak"]', number);
+      await page.clickText(".discussion-bar button", "Save");
+    };
+    await phone.waitForText("Whoever wants to");
+    await setLeast(desktop, "1");
     await send(phone, "What else is missing?");
+    for (const page of [desktop, phone]) {
+      await page.waitForText("Nobody speaks, because all numbers are below 1.");
+    }
+    await setLeast(phone, "0.5");
     transcript.push(
       "You: What else is missing?",
       "Claude Code: It has no limit.",
@@ -152,21 +172,24 @@ describe("a shared thread", () => {
     await expectTranscript(transcript);
     for (const page of [desktop, phone]) {
       await page.waitForText("Claude Code 0.9 · Codex 0.2");
-      await page.waitForText("No agent has anything to add.");
+      // Codex is the only listener now. Its 0.2 still cannot start a turn.
+      await page.waitForText(
+        "Nobody speaks, because all numbers are below 0.5.",
+      );
     }
-    await phone.clickText(".discussion-bar button", "Stop");
+    await phone.clickText(".discussion-bar button", "Turn off");
     await desktop.waitForText("The discussion ended after 1 turn.");
   });
 
   it("asks for a permission on every client and takes one answer", async () => {
     await send(desktop, "@codex Run the tests");
     for (const page of [desktop, phone]) {
-      await page.waitForText("Run this command?");
+      await page.waitForText("Waiting for approval");
     }
     await phone.clickText("button", "Allow");
     transcript.push("You: @codex Run the tests", "Codex: All 12 tests pass.");
     await expectTranscript(transcript);
-    expect(await desktop.exists(".request")).toBe(false);
+    expect(await desktop.exists(".approve-btn")).toBe(false);
   });
 
   it("hands a picture to an agent and shows it on every client", async () => {
@@ -199,7 +222,11 @@ describe("a shared thread", () => {
     await phone.waitFor(
       `document.querySelector(".lightbox-img")?.naturalHeight === 512`,
     );
-    await phone.click(".lightbox-overlay");
+    await phone.evaluate(`(() => {
+      const beside = document.querySelector(".lightbox-overlay");
+      beside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      beside.click();
+    })()`);
     await phone.waitFor(`!document.querySelector(".lightbox-img")`);
   });
 
@@ -239,5 +266,186 @@ describe("a shared thread", () => {
     await phone.navigate(harness.url(threadUrl(thread)));
     await phone.waitForText("Note 120");
     expect(await shiftWhileOlderLoad(phone)).toBeLessThan(2);
+  });
+
+  it("keeps an unsent message addressed to the same agent on reload", async () => {
+    await phone.navigate(harness.url("/porta"));
+    await phone.waitFor(
+      `!!document.querySelector('.new-chat-choices [aria-label="Agent"]')`,
+    );
+    await phone.select("Agent", "Claude Code", ".new-chat-choices");
+    await phone.fill(".chat-input", "Review this");
+    await phone.navigate(harness.url("/porta"));
+    await phone.waitFor(
+      `document.querySelector('.chat-input')?.value === "Review this"`,
+    );
+    await phone.waitFor(
+      `document.querySelector('[aria-label="Agent"]')?.textContent.includes("Claude Code")`,
+    );
+    await phone.fill(".chat-input", "");
+  });
+
+  it("begins with several agents, each with its own model and access", async () => {
+    await phone.navigate(harness.url("/porta"));
+    await phone.clickText(".main-header button", "Invite");
+    await phone.select("Agent", "Claude Code", "dialog");
+    await phone.select("Model", "Large", "dialog");
+    await phone.clickText("dialog button", "Invite");
+    await phone.waitForText("Claude Code");
+    await phone.select("Access", "Writer", ".new-chat-choices");
+    await send(phone, "How should we speed up the thread list?");
+    await phone.waitFor(`location.pathname.startsWith("/porta/th_")`);
+
+    await phone.waitForText("Put a small cache in front of the store.");
+    await phone.waitForText("Who invalidates it?");
+    const id = (await phone.path()).split("/").at(-1);
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
+    );
+    const { thread } = (await response.json()) as ThreadSnapshot;
+    expect(thread.participants.flatMap(({ agent }) => agent ?? [])).toEqual([
+      expect.objectContaining({ adapterId: "codex", access: "edit" }),
+      expect.objectContaining({
+        adapterId: "claude-code",
+        access: "ask",
+        model: "large",
+        cwd: "/work/porta",
+      }),
+    ]);
+  });
+
+  it("uses Auto for discussion replies but not for bids", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        access: "edit",
+      })),
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Let them discuss");
+    await phone.click('[aria-label="Participants and settings"]');
+    await phone.waitFor(
+      `document.querySelectorAll('dialog .agent-settings').length === 2`,
+    );
+    await phone.select("Access", "Auto", "dialog .agent-settings");
+    await phone.waitFor(
+      `document.querySelector('dialog [aria-label="Access"]')?.textContent.includes("Auto")`,
+    );
+    await phone.select(
+      "Access",
+      "Auto",
+      "dialog .agent-settings + .agent-settings",
+    );
+    await phone.waitFor(
+      `document.querySelectorAll('dialog [aria-label="Access"]')[1]?.textContent.includes("Auto")`,
+    );
+    await phone.clickText("dialog button", "Close");
+    await phone.clickText(".discussion-bar button", "Let them discuss");
+    await phone.waitForText("Automatic review: Codex and Claude Code.");
+    await phone.clickText(
+      ".discussion-bar label",
+      "also join in by themselves",
+    );
+    await phone.tap('.discussion-form button[type="submit"]');
+    await phone.waitForText("Whoever wants to");
+    await send(phone, "@codex Is the cache tested?");
+    await phone.waitForText("It has no limit.");
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const { runs } = (await response.json()) as ThreadSnapshot;
+    const claude = thread.participants.find(
+      ({ agent }) => agent?.adapterId === "claude-code",
+    )!;
+    expect(
+      runs.filter(({ participantId }) => participantId === claude.id),
+    ).toMatchObject([
+      { access: "ask", automatic: true, bid: { confidence: 0.9 } },
+      { access: "auto", automatic: true },
+    ]);
+  });
+
+  it("adds a folder from a phone, then starts a thread there from another client", async () => {
+    const root = await mkdtemp(join(tmpdir(), "porta-project-"));
+    const path = join(root, "my notes");
+    try {
+      await mkdir(path);
+      await phone.becomePhone();
+      await phone.navigate(harness.url("/porta"));
+      await phone.tap('[aria-label="Open menu"]');
+      await phone.clickText(".sidebar-actions button", "Add project");
+      await phone.fill('[aria-label="Project folder"]', root);
+      await phone.clickText("dialog button", "Open");
+      await phone.clickText(".folder-browser button", "my notes");
+      await phone.waitForText("No visible subfolders");
+      await phone.tap(".modal-btn-primary:enabled");
+      await phone.waitForPath("/my%20notes");
+      const search = await phone.evaluate<string>("location.search");
+      expect(search).toMatch(/^\?folder=/);
+
+      await desktop.navigate(harness.url("/porta"));
+      await desktop.waitFor(
+        `document.querySelector(".workspace-group-path")?.textContent === ${JSON.stringify(path)}`,
+      );
+      await desktop.click(".project-actions .sidebar-icon-btn");
+      await desktop.waitForPath("/my%20notes");
+      expect(await desktop.evaluate("location.search")).toBe(search);
+      await desktop.navigate(harness.url("/my%20notes" + search));
+      await desktop.clickText(".main-header button", "Invite");
+      await desktop.select("Agent", "Claude Code", "dialog");
+      await desktop.clickText("dialog button", "Invite");
+      await desktop.waitForText("Claude Code");
+      await send(desktop, "Review my notes.");
+      await desktop.waitFor(`location.pathname.startsWith("/my%20notes/th_")`);
+      const id = (await desktop.path()).split("/").at(-1);
+      const response = await fetch(
+        `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
+      );
+      const { thread } = (await response.json()) as ThreadSnapshot;
+      expect(thread.project).toEqual({ name: "my notes", path });
+      expect(
+        thread.participants.flatMap(({ agent }) => agent?.cwd ?? []),
+      ).toEqual([path, path]);
+      await desktop.waitFor(
+        `!!document.querySelector(".workspace-group:has(.project-actions) .sidebar-item.active")`,
+      );
+      await desktop.click(".project-actions .sidebar-item-menu-btn");
+      await desktop.clickText(".context-menu button", "Remove project");
+      await desktop.clickText("dialog button", "Remove project");
+      await desktop.waitFor(
+        `!document.querySelector(".project-actions") && !!document.querySelector(".sidebar-item.active")`,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not approve two requests by double tapping the same spot", async () => {
+    const agent = {
+      environmentId: "local",
+      adapterId: "codex",
+      cwd: "/work/porta",
+    };
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: [agent, agent],
+      message: { clientMessageId: "double-tap", text: "Run the tests" },
+    });
+    await phone.becomePhone();
+    await phone.navigate(harness.url(threadUrl(thread)));
+    const allow = ".command-action-btn.approve";
+    await phone.waitFor(`document.querySelectorAll("${allow}").length === 2`);
+    await phone.tap(`.turn:last-of-type ${allow}`, 170);
+    await phone.waitForText("All 12 tests pass.");
+    await phone.waitFor(`document.querySelectorAll("${allow}").length === 1`);
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const { approvals } = (await response.json()) as ThreadSnapshot;
+    expect(approvals.filter(({ status }) => status === "pending")).toHaveLength(
+      1,
+    );
   });
 });

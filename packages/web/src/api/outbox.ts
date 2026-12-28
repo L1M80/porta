@@ -29,8 +29,10 @@ export interface OutgoingMessage<
 }
 
 /** A message as the browser keeps it. */
-interface StoredMessage<R extends OutgoingRequest>
-  extends OutgoingMessage<R, never> {
+interface StoredMessage<R extends OutgoingRequest> extends OutgoingMessage<
+  R,
+  never
+> {
   /** Its place among the others. */
   order: number;
 }
@@ -133,7 +135,7 @@ export class Outbox<R extends OutgoingRequest, A> {
     try {
       result = { accepted: await this.deliver(chatId, request) };
     } catch (err) {
-      result = { problem: `Not sent. ${describeError(err)}` };
+      result = { problem: `Failed to send: ${describeError(err)}` };
     }
     // The chat can show a message before this answer comes. It is gone then.
     this.save(

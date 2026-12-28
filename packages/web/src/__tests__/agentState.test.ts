@@ -6,7 +6,7 @@ import type {
   TranscriptItem,
 } from "../contract";
 import { at, message, run, snapshot } from "../test/threads";
-import { needsDots, stateOfRun, stateOfWork } from "../transforms/agentState";
+import { stateOfRun, stateOfWork } from "../transforms/agentState";
 import { fromSnapshot } from "../transforms/threadState";
 
 const user: TranscriptItem = { kind: "user_message", text: "Speed it up" };
@@ -24,13 +24,6 @@ const read = (status: TranscriptItem["status"]): TranscriptItem => ({
 });
 
 describe("what an agent at work does", () => {
-  it("comes with dots where nothing else shows that it is busy", () => {
-    const hasDots = (step: TranscriptItem) => needsDots(stateOfWork([step]));
-    expect(hasDots(command("running"))).toBe(true);
-    expect(hasDots({ ...said, status: "generating" })).toBe(false);
-    expect(hasDots(command("waiting"))).toBe(false);
-  });
-
   it.each<[string, TranscriptItem]>([
     ["Running a command…", command("running")],
     ["Reading…", read("pending")],

@@ -20,9 +20,10 @@ const answer = {
 const settings = (defaultModel: string | null): ClientSettings => ({
   defaultModel,
   defaultPlannerType: "conversational",
+  browserNotificationsEnabled: false,
 });
 const choose = (defaultModel: string | null) =>
-  renderHook((usual) => useModelChoice(settings(usual), false), {
+  renderHook((usual) => useModelChoice(settings(usual), false, false), {
     initialProps: defaultModel,
   });
 
@@ -97,7 +98,7 @@ describe("the model of the next message", () => {
     vi.useFakeTimers();
     askForModels.mockRejectedValue(new Error("No answer"));
     const { result, rerender } = renderHook(
-      (isConnected) => useModelChoice(settings("M1"), isConnected),
+      (isConnected) => useModelChoice(settings("M1"), isConnected, false),
       { initialProps: false },
     );
     await act(() => vi.advanceTimersByTimeAsync(60_000));

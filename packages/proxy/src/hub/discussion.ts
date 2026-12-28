@@ -5,9 +5,9 @@
  * has to be asked by another one, and the discussion ends at the limit the
  * human set. In an open discussion, each agent is also offered a turn when it
  * has not read the newest message. It joins in or passes, and so the discussion
- * rests as soon as everybody has read that. When several have not read it, all
- * of them first say how much they want to speak, and the highest number goes
- * first. There, the limit counts from the human's last message, and an agent
+ * rests as soon as everybody has read that. With competition or a minimum,
+ * listeners first say how much they want to speak. The highest qualifying
+ * number goes first. The limit counts from the human's last message. An agent
  * that fails does not stop the others.
  *
  * The functions here work out what comes next. Starting and stopping runs is up
@@ -19,13 +19,14 @@ import type {
   Discussion,
   DiscussionEndReason,
   DiscussionRequest,
+  DiscussionSettings,
   Message,
   Participant,
   Run,
   TokenUsage,
 } from "../contract/index.js";
 import { conflict, invalid } from "./errors.js";
-import { highestBid, listeners } from "./listeners.js";
+import { highestBid, listeners, MIN_CONFIDENCE } from "./listeners.js";
 import { HUMAN_ID, isUnfinished, type ThreadState } from "./thread-state.js";
 
 const MAX_TURNS = 50;
@@ -43,6 +44,8 @@ export function changeDiscussion(
   if (!discussion || discussion.status === "ended") {
     throw conflict("no_discussion", "No discussion is running.");
   }
+  if (request.action === "change")
+    return withSettings(state, discussion, request);
   const { note: _note, ...current } = discussion;
   switch (request.action) {
     case "pause":
@@ -60,33 +63,73 @@ export function changeDiscussion(
   }
 }
 
-function newDiscussion(
-  state: ThreadState,
-  {
-    open,
-    maxTurns,
-    tokenBudget,
-  }: Extract<DiscussionRequest, { action: "start" }>,
-): Discussion {
+/** Checks what the human has set. */
+function checked({
+  open,
+  maxTurns,
+  tokenBudget,
+  minConfidence,
+}: DiscussionSettings): DiscussionSettings {
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > MAX_TURNS) {
     throw invalid(`Choose between 1 and ${MAX_TURNS} turns.`);
   }
   if (tokenBudget !== undefined && !(tokenBudget >= 1)) {
     throw invalid("A token budget must be more than zero.");
   }
+  if (
+    minConfidence !== undefined &&
+    !(minConfidence >= 0 && minConfidence <= 1)
+  )
+    throw invalid("Choose a number from 0 to 1.");
+  return {
+    ...(open ? { open } : {}),
+    maxTurns,
+    ...(tokenBudget ? { tokenBudget: Math.floor(tokenBudget) } : {}),
+    ...(minConfidence === undefined ? {} : { minConfidence }),
+  };
+}
+
+function newDiscussion(
+  state: ThreadState,
+  request: DiscussionSettings,
+): Discussion {
+  const settings = checked(request);
   if (state.agents().length < 2)
     throw invalid("A discussion needs two agents.");
   return {
     id: `d_${randomUUID()}`,
-    ...(open ? { open } : {}),
+    ...settings,
     status: "active",
     startedAt: new Date().toISOString(),
-    maxTurns,
     turnsUsed: 0,
-    ...(tokenBudget ? { tokenBudget: Math.floor(tokenBudget) } : {}),
     tokensUsed: 0,
     waiting: openTurns(state),
   };
+}
+
+/** The same discussion with other settings. What was used so far still counts. */
+function withSettings(
+  state: ThreadState,
+  discussion: Discussion,
+  request: DiscussionSettings,
+): Discussion {
+  const {
+    open: wasOpen,
+    tokenBudget: _tokenBudget,
+    minConfidence: _minConfidence,
+    ...rest
+  } = discussion;
+  const settings = checked(request);
+  const atWork = state
+    .unfinishedRuns()
+    .filter(({ discussionId }) => discussionId === discussion.id);
+  // A turn counts when it begins, but in an open discussion once it has an answer.
+  const begun = atWork.filter(({ bid }) => !bid).length;
+  const turnsUsed =
+    discussion.turnsUsed + (wasOpen ? begun : 0) - (settings.open ? begun : 0);
+  const next = { ...rest, ...settings, turnsUsed };
+  // Whoever is at work may finish.
+  return atWork.length > 0 ? next : endedAtLimit(next);
 }
 
 /** Turns to begin with: what was left over, or whom the last message asked. */
@@ -120,8 +163,9 @@ const hasAnswered = (
   ) && !state.unreadBy(participantId).some(({ id }) => id === messageId);
 
 export interface NextTurn {
-  /** When there are several, each only says how much it wants to speak. */
   turns: Discussion["waiting"];
+  /** Ask for a number rather than an answer. */
+  bid?: boolean;
   /** Nobody asked the agent. */
   optional?: boolean;
   /** The discussion once this turn has begun. */
@@ -132,6 +176,9 @@ export interface NextTurn {
 export function nextTurn(state: ThreadState): NextTurn | undefined {
   const { discussion } = state;
   if (discussion?.status !== "active") return undefined;
+  // A number is not a turn. The limit may have changed since we asked
+  // for it, including while the discussion was paused.
+  if (discussion.turnsUsed >= discussion.maxTurns) return undefined;
   const [asked, ...waiting] = discussion.waiting;
   if (!discussion.open) {
     const turnsUsed = discussion.turnsUsed + 1;
@@ -145,12 +192,19 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   const agents = state.agents();
   const { messages } = state;
   const runs = [...state.runs.values()];
-  const speaker = asked ? undefined : highestBid(agents, messages, runs);
+  const speaker = asked
+    ? undefined
+    : highestBid(agents, messages, runs, discussion);
   // Else the numbers could use up the whole budget, and nobody would speak.
   if (limitReached(discussion) && !speaker) return undefined;
   if (asked) return { turns: [asked], discussion: { ...discussion, waiting } };
   const turns = speaker ? [speaker] : listeners(agents, messages, runs);
-  return turns.length > 0 ? { turns, optional: true, discussion } : undefined;
+  if (turns.length === 0) return undefined;
+  // Only an explicit zero lets a lone listener skip the minimum. A winner
+  // has already given its number and a direct question needs no bid.
+  const minimum = discussion.minConfidence ?? MIN_CONFIDENCE;
+  const bid = !speaker && (turns.length > 1 || minimum > 0);
+  return { turns, bid, optional: true, discussion };
 }
 
 /**
@@ -337,27 +391,32 @@ export function discussionAfterRun(
     waiting,
     turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
   };
-  const endReason = next.open ? undefined : limitReached(next);
-  if (endReason) {
-    return {
-      ...next,
-      status: "ended",
-      endedAt: new Date().toISOString(),
-      endReason,
-    };
-  }
   // In an open discussion the others can go on, and so they can without an
   // agent that the human has removed. A run that was over before, or that the
   // human has stopped, has paused it once already.
   const isNeeded = !next.open && !agent.leftAt && isUnfinished(before);
-  if (after.status !== "completed" && next.status === "active" && isNeeded) {
+  const last = endedAtLimit(next);
+  if (after.status !== "completed" && last.status === "active" && isNeeded) {
     return {
-      ...next,
+      ...last,
       status: "paused",
       note: `${agent.name} did not finish its turn.`,
     };
   }
-  return next;
+  return last;
+}
+
+/** The discussion, or its end. An open one waits for the human instead. */
+function endedAtLimit(discussion: Discussion): Discussion {
+  const endReason = discussion.open ? undefined : limitReached(discussion);
+  return endReason
+    ? {
+        ...discussion,
+        status: "ended",
+        endedAt: new Date().toISOString(),
+        endReason,
+      }
+    : discussion;
 }
 
 function limitReached({

@@ -5,7 +5,6 @@
  * When another client has the session open, that one gets the prompt.
  */
 
-import { stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
   AccessLevel,
@@ -24,6 +23,7 @@ import {
   type RunResult,
   wholePrompt,
 } from "../types.js";
+import { requireFolder } from "../folder.js";
 import {
   toApproval,
   toPassOn,
@@ -61,6 +61,13 @@ export interface CodexServers {
 /** Only the first one ever sends a prompt. */
 export type Task = { send: RunRequest } | { lookUp: RecoverRequest };
 
+interface OpenApproval {
+  approval: PendingApproval;
+  answer: (result: unknown) => void;
+  /** The item that waits for the answer. */
+  itemId?: string;
+}
+
 export class CodexRun implements AdapterRun {
   private readonly emitter: RunEmitter;
   private readonly report: TurnReport;
@@ -70,6 +77,9 @@ export class CodexRun implements AdapterRun {
   };
   private steps: Promise<void> = Promise.resolve();
   private connection: CodexConnection | undefined;
+  /** Unlike the other settings, this one still decides who sees an MCP request. */
+  private previousReviewer?: string;
+  private closing?: Promise<void>;
   private threadId = "";
   /** Not certain to be the run's own turn until the prompt is accepted. */
   private turnId = "";
@@ -79,12 +89,9 @@ export class CodexRun implements AdapterRun {
   private readonly threads = new Set<string>();
   /** Sessions on the shared server that have nothing to do with this run. */
   private readonly otherThreads = new Set<string>();
-  private readonly approvals = new Map<
-    string,
-    { approval: PendingApproval; answer: (result: unknown) => void }
-  >();
+  private readonly approvals = new Map<string, OpenApproval>();
   /** By item ID, because a request to change files does not name them. */
-  private readonly changedFiles = new Map<string, string[]>();
+  private readonly changes = new Map<string, FileChange[]>();
   /** Set until Codex has repeated the requests that are still open. */
   private catchingUp: boolean;
   private stopReason: "canceled" | "server_stopped" | undefined;
@@ -133,14 +140,14 @@ export class CodexRun implements AdapterRun {
       );
     }
     const result = open.approval.resultFor(response);
-    this.approvals.delete(approvalId);
+    this.closeApproval(approvalId);
     open.answer(result);
   }
 
   /** Porta stops. A turn that another client can see goes on without it. */
   async stop(): Promise<void> {
     this.stopReason ??= "server_stopped";
-    const closing = this.connection?.close();
+    const closing = this.release();
     this.wake();
     await closing;
     await this.steps;
@@ -164,8 +171,8 @@ export class CodexRun implements AdapterRun {
   // ── A new prompt ──
 
   private async send(request: RunRequest): Promise<void> {
-    const { nativeSessionId, cwd, promptId } = request;
-    if (!nativeSessionId) await requireFolder(cwd);
+    const { nativeSessionId, promptId } = request;
+    const cwd = nativeSessionId ? undefined : await requireFolder(request.cwd);
     const codex = await this.servers.open(this.events);
     this.connection = codex;
     this.checkWanted();
@@ -201,19 +208,21 @@ export class CodexRun implements AdapterRun {
     });
     this.checkWanted();
     this.goesOnAlone = codex.shared;
+    const rules = rulesFor(access, opened);
     const { turn } = await codex
       .request<{ turn: Turn }>("turn/start", {
         threadId: this.threadId,
         clientUserMessageId: promptId,
         input: inputOf(request),
-        // Codex can also let another agent approve. In Porta only the human may.
-        approvalsReviewer: "user",
-        ...rulesFor(access, opened),
+        ...rules,
         ...(model ? { model } : {}),
       })
       .catch(this.refused);
-    // This only counts for later turns. The user can start one in another client
-    // as soon as this one is over, so it cannot wait until then.
+    // Put the sandbox, policy and model back at once for the next client.
+    // Codex 0.177 reads the session reviewer again at each MCP call, even the
+    // first one. Restoring that here can also turn a manual review into Auto.
+    if (rules.approvalsReviewer !== opened.approvalsReviewer)
+      this.previousReviewer = opened.approvalsReviewer;
     codex
       .request("thread/settings/update", settingsOf(opened, !!model))
       .catch(() => {});
@@ -326,9 +335,10 @@ export class CodexRun implements AdapterRun {
   private askToPassOn(): Promise<PassOnAnswer | undefined> {
     return new Promise((resolve) => {
       this.wake = () => resolve(undefined);
-      this.show("pass_on", toPassOn(), (answer) =>
-        resolve(answer as PassOnAnswer),
-      );
+      this.show("pass_on", {
+        approval: toPassOn(),
+        answer: (answer) => resolve(answer as PassOnAnswer),
+      });
     });
   }
 
@@ -347,7 +357,9 @@ export class CodexRun implements AdapterRun {
       const lookedAt = performance.now();
       const isQueued = await prompt.isQueued();
       // Asked second, because it is there soon after it has left the queue.
-      const turn = isQueued ? undefined : await prompt.findTurn();
+      const turn = isQueued
+        ? undefined
+        : await prompt.findTurn({ recentOnly: true });
       if (turn) return turn;
       if (this.stopReason === "canceled") {
         if (!isQueued) await this.end(this.stoppedElsewhere());
@@ -367,6 +379,8 @@ export class CodexRun implements AdapterRun {
           now === before && !isRunning && !(await prompt.isBeginning(newest));
         before = now;
         if (isStuck && !isQueued) {
+          const completed = await prompt.findTurn();
+          if (completed) return completed;
           await this.end(prompt.wasQueued ? takenOut : notReceived);
           continue;
         }
@@ -652,7 +666,7 @@ export class CodexRun implements AdapterRun {
       }
       case "serverRequest/resolved": {
         const approvalId = this.approvalIdOf(message.params.requestId);
-        if (this.approvals.delete(approvalId)) {
+        if (this.closeApproval(approvalId)) {
           this.emitter.emit({ type: "approval_closed", approvalId });
         }
         return;
@@ -672,7 +686,7 @@ export class CodexRun implements AdapterRun {
   /** Subagents have sessions of their own, and their changes need approval too. */
   private noteFiles(item: ThreadItem): void {
     if (item.type === "fileChange") {
-      this.changedFiles.set(item.id, item.changes.map(describeChange));
+      this.changes.set(item.id, item.changes);
     }
   }
 
@@ -686,29 +700,52 @@ export class CodexRun implements AdapterRun {
       setTimeout(() => codex.refuse(request.id), waitMs).unref();
       return;
     }
-    const answer = (result: unknown) => codex.respond(request.id, result);
-    this.show(this.approvalIdOf(request.id), approval, answer);
-  }
-
-  private show(
-    id: string,
-    approval: PendingApproval,
-    answer: (result: unknown) => void,
-  ): void {
-    this.approvals.set(id, { approval, answer });
-    this.emitter.emit({
-      type: "approval",
-      request: { ...approval.request, id },
+    this.show(this.approvalIdOf(request.id), {
+      approval,
+      answer: (result) => codex.respond(request.id, result),
+      itemId: approval.isCut ? undefined : this.itemOf(request),
     });
   }
 
+  private show(id: string, open: OpenApproval): void {
+    this.approvals.set(id, open);
+    if (open.itemId) this.report.setWaiting(open.itemId, true);
+    this.emitter.emit({
+      type: "approval",
+      request: { ...open.approval.request, id },
+    });
+  }
+
+  /** Returns false when it was not open. */
+  private closeApproval(id: string): boolean {
+    const itemId = this.approvals.get(id)?.itemId;
+    if (itemId) this.report.setWaiting(itemId, false);
+    return this.approvals.delete(id);
+  }
+
+  /** The item that waits for the answer, if Codex has told about one. */
+  private itemOf({ method, params }: ServerRequest): string | undefined {
+    switch (method) {
+      case "mcpServer/elicitation/request": {
+        // Without a tool, the server asks in the middle of its work.
+        const tool = params._meta?.tool_name;
+        return tool && this.report.openCall(params.serverName, tool);
+      }
+      case "item/commandExecution/requestApproval":
+        // The command that gets this input is at work already.
+        return params.kind === "writeStdin" ? undefined : params.itemId;
+      default:
+        return params.itemId;
+    }
+  }
+
   private approvalFor(request: ServerRequest): PendingApproval | undefined {
-    const files =
+    const changes =
       request.method === "item/fileChange/requestApproval"
-        ? this.changedFiles.get(request.params.itemId)
+        ? this.changes.get(request.params.itemId)
         : undefined;
     try {
-      return toApproval(request, files ?? [], this.connection!.shared);
+      return toApproval(request, changes ?? [], this.connection!.shared);
     } catch {
       return undefined; // A newer Codex can ask in a way Porta does not know.
     }
@@ -750,7 +787,7 @@ export class CodexRun implements AdapterRun {
       result.status = "canceled";
       result.notice = "It was stopped in another Codex client.";
     }
-    await this.end(result);
+    await this.end(result, true);
   }
 
   private resultOf({ status, error }: Turn): RunResult {
@@ -789,7 +826,7 @@ export class CodexRun implements AdapterRun {
     );
   }
 
-  private async end(result: RunResult): Promise<void> {
+  private async end(result: RunResult, turnEnded = false): Promise<void> {
     this.approvals.clear();
     this.catchingUp = false;
     const commands = this.report.settle(
@@ -799,32 +836,36 @@ export class CodexRun implements AdapterRun {
       result.notice = `This was still running when Codex answered, and Porta cannot keep it running: ${commands.map(firstLine).join(", ")}`;
     }
     // The next prompt can follow at once, so the session has to be free first.
-    this.closeAfterGrace();
-    await this.connection?.close();
-    clearTimeout(this.graceTimer);
+    await this.release(turnEnded);
     this.emitter.finish(result);
+  }
+
+  private release(turnEnded = false): Promise<void> | undefined {
+    if (!this.connection) return;
+    return (this.closing ??= this.closeConnection(this.connection, turnEnded));
+  }
+
+  private async closeConnection(codex: CodexConnection, turnEnded: boolean) {
+    this.closeAfterGrace();
+    const approvalsReviewer = this.previousReviewer;
+    // An unfinished turn can keep running on a shared server. Never switch
+    // that turn from manual to automatic review when Porta disconnects.
+    if (approvalsReviewer && (turnEnded || approvalsReviewer === "user")) {
+      await codex
+        .request("thread/settings/update", {
+          threadId: this.threadId,
+          approvalsReviewer,
+        })
+        .catch(() => {}); // The session may already have closed.
+    }
+    await codex.close();
+    clearTimeout(this.graceTimer);
   }
 
   private closeAfterGrace(): void {
     this.graceTimer ??= setTimeout(
       () => void this.connection?.close(),
       this.timing.graceMs,
-    );
-  }
-}
-
-/** Codex would start in a folder that is not there, and every command would fail. */
-async function requireFolder(cwd: string | undefined): Promise<void> {
-  const isFolder = await stat(cwd ?? "").then(
-    (entry) => entry.isDirectory(),
-    () => false,
-  );
-  if (!isFolder) {
-    throw new AdapterError(
-      "agent_error",
-      cwd
-        ? `There is no folder ${cwd} on this machine. Choose another project.`
-        : "Codex needs a project folder for a new session. Choose one.",
     );
   }
 }
@@ -876,19 +917,19 @@ const notReceived: RunResult = {
   },
 };
 
-/** Codex keeps the settings of a turn, so the user's own have to be put back. */
+/** What can go back to the user's settings while the turn is still running. */
 function settingsOf(opened: OpenedThread, withModel: boolean): object {
-  const { thread, approvalPolicy, approvalsReviewer, model, sandbox } = opened;
+  const { thread, approvalPolicy, model, sandbox } = opened;
   const profile = opened.activePermissionProfile;
   return {
     threadId: thread.id,
     approvalPolicy,
-    approvalsReviewer,
     ...(withModel ? { model } : {}),
     ...(profile ? { permissions: profile.id } : { sandboxPolicy: sandbox }),
   };
 }
 
+const EVERYTHING: SandboxPolicy = { type: "dangerFullAccess" };
 const READ_ONLY: SandboxPolicy = { type: "readOnly", networkAccess: false };
 const PROJECT_ONLY: SandboxPolicy = {
   type: "workspaceWrite",
@@ -905,15 +946,29 @@ const PROJECT_ONLY: SandboxPolicy = {
 function rulesFor(
   access: AccessLevel,
   { sandbox, approvalPolicy, activePermissionProfile: profile }: OpenedThread,
-): { approvalPolicy: string; sandboxPolicy?: SandboxPolicy } {
+): {
+  approvalPolicy: string;
+  approvalsReviewer: string;
+  sandboxPolicy?: SandboxPolicy;
+} {
+  // Whom Codex asks. With "auto_review", another agent of its own comes first.
+  const approvalsReviewer = access === "auto" ? "auto_review" : "user";
+  if (access === "full") {
+    return {
+      approvalPolicy: "never",
+      approvalsReviewer,
+      sandboxPolicy: EVERYTHING,
+    };
+  }
   // Can hide files, and with a policy of Porta's Codex could read them all.
   const isUsersOwn = !!profile && !profile.id.startsWith(":");
-  if (access === "edit") {
+  if (access === "edit" || access === "auto") {
     const fits =
       sandbox.type === "workspaceWrite" ||
       (isUsersOwn && sandbox.type === "readOnly");
     return {
       approvalPolicy: "on-request",
+      approvalsReviewer,
       ...(fits ? {} : { sandboxPolicy: PROJECT_ONLY }),
     };
   }
@@ -922,13 +977,9 @@ function rulesFor(
   const asksForAll = approvalPolicy === "untrusted" || (isUsersOwn && !fits);
   return {
     approvalPolicy: asksForAll ? "untrusted" : "on-request",
+    approvalsReviewer,
     ...(fits || isUsersOwn ? {} : { sandboxPolicy: READ_ONLY }),
   };
-}
-
-function describeChange({ path, kind }: FileChange): string {
-  if (kind.move_path) return `${path} → ${kind.move_path}`;
-  return kind.type === "delete" ? `${path} (delete)` : path;
 }
 
 function firstLine(text: string): string {

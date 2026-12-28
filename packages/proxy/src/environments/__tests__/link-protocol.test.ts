@@ -30,6 +30,7 @@ const approval: Required<ApprovalRequest> = {
   kind: "question",
   title: "Input requested",
   subject: "touch notes.txt",
+  isDirectory: false,
   detail: "The agent wants a file.",
   cwd: "/work/porta",
   options: [{ id: "yes", intent: "allow", label: "Allow" }],
@@ -42,6 +43,7 @@ const approval: Required<ApprovalRequest> = {
       ],
       multiSelect: false,
       allowsText: true,
+      answer: { optionIds: ["o1"], text: "One per thread" },
     },
   ],
 };
@@ -104,7 +106,7 @@ const tool: Required<ToolItem> = {
   status: "done",
   createdAt: at,
   category: "search",
-  summary: "Searched for `x`",
+  summary: "Searched `x`",
 };
 
 const activity = (item: ActivityItem): RunEvent => ({
@@ -308,14 +310,14 @@ describe("the link protocol", () => {
     expect(() => parseRunEvent(event)).toThrow(ParseError);
   });
 
-  it("refuses more access than Porta has levels for", () => {
+  it("refuses access that Porta does not know", () => {
     const order = {
       type: "start",
       agent: "codex",
-      request: { ...request, access: "full" },
+      request: { ...request, access: "everything" },
     };
     expect(() => parseServerMessage(order)).toThrow(
-      "message.request.access must be one of: ask, edit",
+      "message.request.access must be one of: ask, edit, plan, auto, full",
     );
   });
 
@@ -361,7 +363,9 @@ describe("the link protocol", () => {
       capabilities: {
         newSessions: true,
         searchContent: true,
-        accessLevels: false,
+        accessLevels: [
+          { level: "auto", name: "Auto", description: "Rarely asks" },
+        ],
       },
     };
     const hello = {
@@ -381,6 +385,15 @@ describe("the link protocol", () => {
       ["an endless name", [{ ...agent, name: "x".repeat(101) }]],
       ["an ID with a path", [{ ...agent, adapterId: "../codex" }]],
       ["a handle with a space", [{ ...agent, handle: "co dex" }]],
+      [
+        "text instead of a flag",
+        [
+          {
+            ...agent,
+            capabilities: { ...agent.capabilities, accessLevels: "true" },
+          },
+        ],
+      ],
       ["too many agents", Array.from({ length: 51 }, () => agent)],
     ])("refuses %s", (_case, agents) => {
       expect(() => parseHello({ ...hello, agents })).toThrow(ParseError);

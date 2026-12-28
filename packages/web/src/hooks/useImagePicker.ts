@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { NEW_CHAT } from "../api/outboxes";
 import type { Attachment } from "../contract";
 import {
   isImageType,
@@ -27,6 +28,8 @@ export interface ImagePicker {
   remove: (images: PickedImage[]) => void;
   /** Takes the pictures along to a chat that has none yet. */
   moveTo: (chatId: string) => void;
+  /** Whether there are pictures for a new chat, whichever chat is open. */
+  hasForNewChat: boolean;
   /** Makes the pictures ready to be sent. Undefined when that fails. */
   prepare: (options?: PrepareOptions) => Promise<Attachment[] | undefined>;
 }
@@ -44,15 +47,18 @@ const toPicked = (file: File): PickedImage => ({
  * only until the page is closed. Without an ID, they belong to a new chat.
  */
 export function useImagePicker(chatId: string | null): ImagePicker {
-  const key = chatId ?? "__new__";
+  const key = chatId ?? NEW_CHAT;
   const [byChat, setByChat] = useState<Record<string, PickedImage[]>>({});
   const [problem, setProblem] = useState<string>();
   const [isPreparing, setPreparing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const images = byChat[key] ?? NO_IMAGES;
 
-  const change = (next: (images: PickedImage[]) => PickedImage[]) =>
-    setByChat((all) => ({ ...all, [key]: next(all[key] ?? NO_IMAGES) }));
+  const change = useCallback(
+    (next: (images: PickedImage[]) => PickedImage[]) =>
+      setByChat((all) => ({ ...all, [key]: next(all[key] ?? NO_IMAGES) })),
+    [key],
+  );
   const report = (message: string) => {
     setProblem(message);
     clearTimeout(timer.current);
@@ -72,10 +78,13 @@ export function useImagePicker(chatId: string | null): ImagePicker {
     change((before) => [...before, ...added]);
   };
 
-  const putBack = (files: File[]) => {
-    const added = files.map(toPicked);
-    change((after) => [...added, ...after]);
-  };
+  const putBack = useCallback(
+    (files: File[]) => {
+      const added = files.map(toPicked);
+      change((after) => [...added, ...after]);
+    },
+    [change],
+  );
 
   const remove = (gone: PickedImage[]) => {
     change((before) => before.filter((image) => !gone.includes(image)));
@@ -118,6 +127,7 @@ export function useImagePicker(chatId: string | null): ImagePicker {
     putBack,
     remove,
     moveTo,
+    hasForNewChat: !!byChat[NEW_CHAT]?.length,
     prepare,
   };
 }

@@ -6,7 +6,7 @@ import { list, matching, object } from "../parse.js";
 import { subscription } from "./subscription.js";
 import { newPrivateKey } from "./vapid.js";
 
-export type Subscription = SubscribeRequest;
+export type Subscription = Omit<SubscribeRequest, "isNew">;
 
 interface PushFile {
   /** Browsers subscribe for the key that belongs to it, and for no other. */
@@ -62,7 +62,7 @@ export class PushStore {
     return readDataFile(
       this.file,
       parseFile,
-      "open Porta again on every device",
+      "close Porta on every device and open it again",
     );
   }
 
