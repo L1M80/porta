@@ -1,9 +1,17 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { useAgentDirectory } from "../hooks/useAgentDirectory";
 import { chatOutbox, NEW_CHAT, newChatOutbox } from "../api/outboxes";
 import {
   CONTRACT_VERSION,
@@ -209,6 +217,19 @@ describe("App", () => {
       window.history.replaceState(null, "", "/porta?folder=old");
       offer(antigravity, codex);
       answers["GET /api/threads"] = [200, { threads: [], projects }];
+    });
+
+    it("keeps the thread refresh callback stable while updating the sidebar", async () => {
+      const { result } = renderHook(() => useAgentDirectory(true, []));
+      await vi.waitFor(() => expect(result.current.refreshing).toBe(false));
+      const finish = answerLater("GET /api/threads");
+      const { refresh } = result.current;
+      await act(async () => refresh());
+      expect(result.current.refreshing).toBe(true);
+      expect(result.current.refresh).toBe(refresh);
+      await finish({ threads: [], projects: [] });
+      expect(result.current.refreshing).toBe(false);
+      expect(result.current.refresh).toBe(refresh);
     });
 
     it("starts in the selected copy even when the workspace has the same name", async () => {

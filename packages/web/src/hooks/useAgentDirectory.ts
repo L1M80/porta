@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { agentsApi, threadsApi } from "../api/threads";
 import type {
   EnvironmentInfo,
@@ -45,6 +45,12 @@ export function useAgentDirectory(
 
   const { refresh: refreshThreads } = threads;
   const { refresh: refreshSessions } = sessions;
+  // ThreadView refreshes when its status or this callback changes. Starting
+  // or completing a refresh must not trigger yet another one.
+  const refresh = useCallback(() => {
+    refreshThreads();
+    refreshSessions();
+  }, [refreshThreads, refreshSessions]);
   return useMemo(
     () => ({
       // `usePolling` asks once even if it is not enabled.
@@ -66,10 +72,7 @@ export function useAgentDirectory(
             )
           : [],
       workspaces,
-      refresh: () => {
-        refreshThreads();
-        refreshSessions();
-      },
+      refresh,
     }),
     [
       enabled,
@@ -80,8 +83,7 @@ export function useAgentDirectory(
       environments.data,
       sessions.data,
       workspaces,
-      refreshThreads,
-      refreshSessions,
+      refresh,
     ],
   );
 }
