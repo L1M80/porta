@@ -18,7 +18,6 @@ const runners = [
     ["--filter", "@porta/proxy", "start"],
     path.join(logsDir, "proxy.log"),
     {
-      NODE_ENV: "production",
       PORTA_HOST: process.env.PORTA_HOST || "127.0.0.1",
       PORTA_PORT: process.env.PORTA_PORT || "3170",
       // It accepts requests from the page there.

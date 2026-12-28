@@ -38,7 +38,7 @@ no authentication means anyone who learns the hostname can do the same.** Use bo
    Do not use `PORTA_ALLOWED_HOSTS=*` for a public deployment.
 
    The web app, API and chat WebSockets then require the token. The proxy can still
-   report minimal health information without a token.
+   report minimal health information, and a connected agent host uses its own token.
    Sign in once by visiting `https://<your-host>/?access_token=<TOKEN>`; that sets an HttpOnly
    cookie for all later requests. The gate is **fail-closed**: enabled with no token = deny all.
    The managed runner pins these validated values into its process environment, so an inherited

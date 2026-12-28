@@ -1,251 +1,97 @@
-import { useMemo, useState, useRef, useEffect, useCallback } from "react";
-import type { ConversationEntry } from "../hooks/useConversations";
-import { api } from "../api/client";
-import { workspaceNameFromMetadata } from "../utils/workspaceNames";
+import { useEffect, useMemo, useState } from "react";
+import type { FolderProject } from "../contract";
 import {
+  describeEntry,
+  groupByProject,
+  NO_PROJECT,
+  type SidebarEntry,
+} from "../transforms/sidebarEntries";
+import {
+  IconFolder,
+  IconGear,
+  IconMenu,
   IconPlus,
   IconSearch,
-  IconMenu,
-  IconMore,
-  IconX,
   IconSpinner,
-  IconGear,
 } from "./Icons";
+import { Spinner } from "./ui/Busy";
+import { IconButton } from "./ui/IconButton";
+import { Menu } from "./ui/Menu";
 
 interface Props {
-  conversations: ConversationEntry[];
+  entries: SidebarEntry[];
+  projects?: {
+    folders: FolderProject[];
+    add: () => void;
+    open: (folder: FolderProject) => void;
+    remove: (folder: FolderProject) => void;
+  };
+  /** ID of the open conversation or thread. */
   activeId: string | null;
-  onSelect: (id: string) => void;
+  onOpen: (entry: SidebarEntry) => void;
   onNew: () => void;
-  onDelete: (id: string) => void;
+  onSearch: () => void;
+  onDelete: (entry: SidebarEntry) => void;
   onSettings: () => void;
-  loading: boolean;
-  /** Why the list could not be loaded. */
-  error: string | null;
+  /** Why there are no entries. */
+  problem?: string;
+  /** What else there is to know about the list, in sentences. */
+  notes: (string | undefined)[];
+  /** Whether it matters who takes part. */
+  showsAgents: boolean;
+  /** Antigravity runs. */
   connected: boolean;
+  loading: boolean;
   isOpen: boolean;
   onToggle: () => void;
 }
 
-interface WorkspaceGroup {
-  name: string;
-  conversations: ConversationEntry[];
-  hasRunning: boolean;
-}
-
 const PREVIEW_COUNT = 3;
 
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
-function extractWorkspaceName(conv: ConversationEntry): string {
-  if (conv.summary.projectName) {
-    return conv.summary.projectName;
-  }
-  const name = workspaceNameFromMetadata(conv.summary.workspaces?.[0], {
-    collapseAntigravityPlayground: true,
-  });
-  return name === "Others" ? "No Workspace" : name;
-}
-
-function isArchived(conv: ConversationEntry): boolean {
-  return conv.summary.status === "CASCADE_RUN_STATUS_UNLOADED";
-}
-
-/** Three-dot context menu */
-function ContextMenu({
-  onDelete,
-  onClose,
-}: {
-  onDelete: () => void;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [onClose]);
-
-  return (
-    <div ref={ref} className="context-menu">
-      <button
-        className="context-menu-item danger"
-        onClick={(e) => {
-          e.stopPropagation();
-          onDelete();
-          onClose();
-        }}
-      >
-        Delete
-      </button>
-    </div>
-  );
-}
-
-// ── Sidebar action items ──
-
-interface SidebarAction {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  active?: boolean;
-}
+/** Turns one key on or off. */
+const toggle = (key: string) => (on: Record<string, boolean>) => ({
+  ...on,
+  [key]: !on[key],
+});
 
 export function Sidebar({
-  conversations,
+  entries,
+  projects,
   activeId,
-  onSelect,
+  onOpen,
   onNew,
+  onSearch,
   onDelete,
   onSettings,
-  loading,
-  error,
+  problem,
+  notes,
+  showsAgents,
   connected,
+  loading,
   isOpen,
   onToggle,
 }: Props) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  /** Projects whose entries are hidden, and those that show all of them. */
+  const [shut, setShut] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [menuOpen, setMenuOpen] = useState<string | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<
-    | {
-        id: string;
-        title: string;
-        snippets: string[];
-        matchCount: number;
-      }[]
-    | null
-  >(null);
-  const [searching, setSearching] = useState(false);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const closeMenu = useCallback(() => setMenuOpen(null), []);
+  const folders = projects?.folders;
+  const groups = useMemo(
+    () => groupByProject(entries, folders),
+    [entries, folders],
+  );
 
-  const groups = useMemo<WorkspaceGroup[]>(() => {
-    const map = new Map<string, ConversationEntry[]>();
-
-    for (const conv of conversations) {
-      const name = extractWorkspaceName(conv);
-      const list = map.get(name) ?? [];
-      list.push(conv);
-      map.set(name, list);
-    }
-
-    return Array.from(map.entries())
-      .map(([name, convs]) => {
-        // Sort within group: running first, then by lastModifiedTime desc
-        convs.sort((a, b) => {
-          const aRunning = a.summary.status === "CASCADE_RUN_STATUS_RUNNING";
-          const bRunning = b.summary.status === "CASCADE_RUN_STATUS_RUNNING";
-          if (aRunning !== bRunning) return aRunning ? -1 : 1;
-          return (
-            new Date(b.summary.lastModifiedTime).getTime() -
-            new Date(a.summary.lastModifiedTime).getTime()
-          );
-        });
-        return {
-          name,
-          conversations: convs,
-          hasRunning: convs.some(
-            (c) => c.summary.status === "CASCADE_RUN_STATUS_RUNNING",
-          ),
-        };
-      })
-      .sort((a, b) => {
-        // Keep "No Workspace" group at the bottom
-        if (a.name === "No Workspace" && b.name !== "No Workspace") return 1;
-        if (a.name !== "No Workspace" && b.name === "No Workspace") return -1;
-
-        const aHasActive = a.conversations.some((c) => !isArchived(c));
-        const bHasActive = b.conversations.some((c) => !isArchived(c));
-        if (aHasActive !== bHasActive) return aHasActive ? -1 : 1;
-        if (a.hasRunning !== b.hasRunning) return a.hasRunning ? -1 : 1;
-        const aTime = Math.max(
-          ...a.conversations.map((c) =>
-            new Date(c.summary.lastModifiedTime).getTime(),
-          ),
-        );
-        const bTime = Math.max(
-          ...b.conversations.map((c) =>
-            new Date(c.summary.lastModifiedTime).getTime(),
-          ),
-        );
-
-        return bTime - aTime;
-      });
-  }, [conversations]);
-
-  const toggleGroup = (name: string) => {
-    setCollapsed((prev) => ({ ...prev, [name]: !prev[name] }));
-  };
-
-  const toggleExpanded = (name: string) => {
-    setExpanded((prev) => ({ ...prev, [name]: !prev[name] }));
-  };
-
-  const actions: SidebarAction[] = [
-    { icon: <IconPlus size={14} />, label: "New Chat", onClick: onNew },
-    {
-      icon: <IconSearch size={14} />,
-      label: "Search",
-      onClick: () => {
-        setSearchOpen(true);
-        setTimeout(() => searchInputRef.current?.focus(), 50);
-      },
-    },
-    { icon: <IconGear size={14} />, label: "Settings", onClick: onSettings },
+  const actions = [
+    { Icon: IconPlus, label: "New Chat", onClick: onNew },
+    ...(projects
+      ? [{ Icon: IconFolder, label: "Add project", onClick: projects.add }]
+      : []),
+    { Icon: IconSearch, label: "Search", onClick: onSearch },
+    { Icon: IconGear, label: "Settings", onClick: onSettings },
   ];
 
-  // Debounced search
-  const handleSearchInput = useCallback((value: string) => {
-    setSearchQuery(value);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-
-    if (!value.trim()) {
-      setSearchResults(null);
-      setSearching(false);
-      return;
-    }
-
-    setSearching(true);
-    searchTimer.current = setTimeout(async () => {
-      try {
-        const data = await api.search(value.trim());
-        setSearchResults(data.results);
-      } catch {
-        setSearchResults([]);
-      } finally {
-        setSearching(false);
-      }
-    }, 400);
-  }, []);
-
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
-    setSearchQuery("");
-    setSearchResults(null);
-    setSearching(false);
-  }, []);
-
-  // Track when each conversation was last "seen" by the user.
-  // Stored as { convId: lastModifiedTime-at-moment-of-opening }.
+  // Track when each entry was last "seen" by the user.
+  // Stored as { id: updatedAt-at-moment-of-opening }.
   const [seenAt, setSeenAt] = useState<Record<string, string>>(() => {
     try {
       return JSON.parse(localStorage.getItem("porta:seenAt") ?? "{}");
@@ -254,75 +100,62 @@ export function Sidebar({
     }
   });
 
-  const markSeen = useCallback(
-    (convId: string) => {
-      const conv = conversations.find((c) => c.id === convId);
-      if (!conv) return;
-      setSeenAt((prev) => {
-        const next = { ...prev, [convId]: conv.summary.lastModifiedTime };
-        try {
-          localStorage.setItem("porta:seenAt", JSON.stringify(next));
-        } catch {
-          // localStorage can be unavailable in restricted browser contexts.
-        }
-        return next;
-      });
-    },
-    [conversations],
-  );
-
-  // Auto-mark active thread as seen when it receives updates
+  // What is open counts as seen, also when it receives updates.
+  const active = entries.find(({ id }) => id === activeId);
+  if (active && seenAt[active.id] !== active.updatedAt) {
+    setSeenAt({ ...seenAt, [active.id]: active.updatedAt });
+  }
   useEffect(() => {
-    if (activeId) markSeen(activeId);
-  }, [activeId, conversations, markSeen]);
+    try {
+      localStorage.setItem("porta:seenAt", JSON.stringify(seenAt));
+    } catch {
+      // localStorage can be unavailable in restricted browser contexts.
+    }
+  }, [seenAt]);
 
-  const renderItem = (conv: ConversationEntry) => {
-    const isRunning = conv.summary.status === "CASCADE_RUN_STATUS_RUNNING";
-    const lastSeen = seenAt[conv.id];
+  const renderItem = (entry: SidebarEntry) => {
+    const { key, id, status } = entry;
+    const isActive = id === activeId;
+    const lastSeen = seenAt[id];
     // Show update dot only if the thread was *previously opened* and
     // has been modified since we last saw it.
     // No seenAt record = never opened → no "update" concept → no dot.
     const hasUpdates =
-      !isRunning &&
-      conv.id !== activeId &&
+      status === "idle" &&
+      !isActive &&
       !!lastSeen &&
-      new Date(conv.summary.lastModifiedTime).getTime() >
-        new Date(lastSeen).getTime();
+      new Date(entry.updatedAt).getTime() > new Date(lastSeen).getTime();
 
     return (
       <div
-        key={conv.id}
-        className={`sidebar-item ${conv.id === activeId ? "active" : ""} ${isArchived(conv) ? "dimmed" : ""}`}
-        onClick={() => {
-          markSeen(conv.id);
-          onSelect(conv.id);
-        }}
+        key={key}
+        className={`sidebar-item ${isActive ? "active" : ""} ${entry.dimmed ? "dimmed" : ""}`}
+        onClick={() => onOpen(entry)}
       >
-        <div className="sidebar-item-content">
-          <div className="sidebar-item-title">{conv.summary.summary}</div>
-          <div className="sidebar-item-meta">
-            {relativeTime(conv.summary.lastModifiedTime)}
-            {" · "}
-            {conv.summary.stepCount} steps
+        {/* A keyboard needs something to press. */}
+        <button
+          type="button"
+          className="sidebar-item-content"
+          aria-current={isActive ? "page" : undefined}
+        >
+          <div className="sidebar-item-title">{entry.title}</div>
+          <div className={`sidebar-item-meta ${status}`}>
+            {describeEntry(entry, showsAgents)}
           </div>
-        </div>
+        </button>
         <div className="sidebar-item-right">
-          {isRunning && <IconSpinner size={13} className="item-indicator" />}
-          {hasUpdates && <span className="item-dot" />}
-          <button
-            className="sidebar-item-menu-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen(menuOpen === conv.id ? null : conv.id);
-            }}
-            title="More options"
-          >
-            <IconMore size={13} />
-          </button>
-          {menuOpen === conv.id && (
-            <ContextMenu
-              onDelete={() => onDelete(conv.id)}
-              onClose={closeMenu}
+          {status === "running" && (
+            <IconSpinner size={13} className="item-indicator" />
+          )}
+          {status === "waiting" && <span className="item-dot waiting" />}
+          {hasUpdates && (
+            <span className="item-dot" role="img" aria-label="New" />
+          )}
+          {/* Sessions belong to their agent. Porta does not delete them. */}
+          {entry.kind !== "session" && !entry.damaged && (
+            <Menu
+              label="More options"
+              items={[{ label: "Delete", onClick: () => onDelete(entry) }]}
             />
           )}
         </div>
@@ -330,33 +163,31 @@ export function Sidebar({
     );
   };
 
+  const connection = connected ? "Connected" : "Disconnected";
+  const said = notes.filter(Boolean);
+
   // ── Collapsed state: icon strip ──
   if (!isOpen) {
     return (
       <aside className="sidebar sidebar-collapsed">
         <div className="sidebar-collapsed-icons">
-          <button
+          <IconButton
             className="sidebar-icon-btn"
+            icon={<IconMenu size={16} />}
+            label="Expand sidebar"
             onClick={onToggle}
-            title="Expand sidebar"
-          >
-            <IconMenu size={16} />
-          </button>
-          {actions.map((action, i) => (
-            <button
-              key={i}
-              className={`sidebar-icon-btn ${action.active ? "active" : ""}`}
-              onClick={action.onClick}
-              title={action.label}
-            >
-              {action.icon}
-            </button>
+          />
+          {actions.map(({ Icon, label, onClick }) => (
+            <IconButton
+              key={label}
+              className="sidebar-icon-btn"
+              icon={<Icon size={14} />}
+              label={label}
+              onClick={onClick}
+            />
           ))}
         </div>
-        <div
-          className="sidebar-collapsed-bottom"
-          title={connected ? "Connected" : "Disconnected"}
-        />
+        <div className="sidebar-collapsed-bottom" title={connection} />
       </aside>
     );
   }
@@ -364,161 +195,131 @@ export function Sidebar({
   // ── Open state ──
   return (
     <aside className="sidebar">
-      {/* Header: brand + collapse */}
       <div className="sidebar-header">
-        <span
-          className="sidebar-brand"
-          title={connected ? "Connected" : "Disconnected"}
-        >
+        <span className="sidebar-brand" title={connection}>
           Porta
         </span>
-        <button
+        <IconButton
           className="sidebar-icon-btn"
+          icon={<IconMenu size={16} />}
+          label="Collapse sidebar"
           onClick={onToggle}
-          title="Collapse sidebar"
-        >
-          <IconMenu size={16} />
-        </button>
+        />
       </div>
 
-      {/* Action buttons */}
       <div className="sidebar-actions">
-        {actions.map((action, i) => (
+        {actions.map(({ Icon, label, onClick }) => (
           <button
-            key={i}
-            className={`sidebar-action-btn ${action.active ? "active" : ""}`}
-            onClick={action.onClick}
+            key={label}
+            type="button"
+            className="sidebar-action-btn"
+            onClick={onClick}
           >
-            <span className="sidebar-action-icon">{action.icon}</span>
-            <span className="sidebar-action-label">{action.label}</span>
+            <span className="sidebar-action-icon">
+              <Icon size={14} />
+            </span>
+            <span className="sidebar-action-label">{label}</span>
           </button>
         ))}
       </div>
 
-      {/* Conversation list */}
       <div className="sidebar-list">
-        {loading && conversations.length === 0 ? (
-          <div
-            style={{ display: "flex", justifyContent: "center", padding: 20 }}
-          >
-            <div className="loading-spinner" />
-          </div>
-        ) : error && conversations.length === 0 ? (
-          <p className="sidebar-empty" role="alert">
-            {error}
-          </p>
-        ) : (
-          groups.map((group) => {
-            const totalCount = group.conversations.length;
-            const isGroupCollapsed = collapsed[group.name] ?? false;
-            const isExpanded = expanded[group.name] ?? false;
-            const visibleItems = isExpanded
-              ? group.conversations
-              : group.conversations.slice(0, PREVIEW_COUNT);
-            const hiddenCount = totalCount - PREVIEW_COUNT;
-
-            return (
-              <div key={group.name} className="workspace-group">
+        {entries.length === 0 &&
+          (loading ? (
+            <div
+              style={{ display: "flex", justifyContent: "center", padding: 20 }}
+            >
+              <Spinner />
+            </div>
+          ) : (
+            problem && (
+              <p className="sidebar-empty" role="alert">
+                {problem}
+              </p>
+            )
+          ))}
+        {groups.map(({ project, entries: all, folder }) => {
+          const name = folder
+            ? `folder:${folder.id}`
+            : `group:${project ?? ""}`;
+          const isExpanded = expanded[name];
+          const empty = folder && all.length === 0;
+          return (
+            <div key={name} className="workspace-group">
+              <div className="workspace-group-row">
                 <button
+                  type="button"
                   className="workspace-group-header"
-                  onClick={() => toggleGroup(group.name)}
+                  title={folder?.path}
+                  aria-expanded={empty ? undefined : !shut[name]}
+                  onClick={() =>
+                    empty ? projects?.open(folder) : setShut(toggle(name))
+                  }
                 >
-                  <span
-                    className={`workspace-group-chevron ${isGroupCollapsed ? "collapsed" : ""}`}
-                  >
-                    ▾
-                  </span>
-                  <span className="workspace-group-name">{group.name}</span>
-                  <span className="workspace-group-count">{totalCount}</span>
-                </button>
-
-                {!isGroupCollapsed && (
-                  <div className="workspace-group-items">
-                    {visibleItems.map(renderItem)}
-
-                    {hiddenCount > 0 && (
-                      <button
-                        className="see-all-btn"
-                        onClick={() => toggleExpanded(group.name)}
-                      >
-                        {isExpanded ? "Show less" : `Show all (${totalCount})`}
-                      </button>
+                  {empty ? (
+                    <IconFolder size={12} />
+                  ) : (
+                    <span
+                      className={`workspace-group-chevron ${shut[name] ? "collapsed" : ""}`}
+                    >
+                      ▾
+                    </span>
+                  )}
+                  <span className="workspace-group-name">
+                    {project ?? NO_PROJECT}
+                    {folder && (
+                      <span className="workspace-group-path">
+                        <bdi dir="ltr">{folder.path}</bdi>
+                      </span>
                     )}
+                  </span>
+                  <span className="workspace-group-count">{all.length}</span>
+                </button>
+                {folder && projects && (
+                  <div className="project-actions">
+                    <IconButton
+                      className="sidebar-icon-btn"
+                      icon={<IconPlus size={14} />}
+                      label={`New chat in ${folder.path}`}
+                      onClick={() => projects.open(folder)}
+                    />
+                    <Menu
+                      label={`Project options for ${folder.path}`}
+                      items={[
+                        {
+                          label: "Remove project",
+                          onClick: () => projects.remove(folder),
+                        },
+                      ]}
+                    />
                   </div>
                 )}
               </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Search Modal */}
-      {searchOpen && (
-        <div className="search-modal-overlay" onClick={closeSearch}>
-          <div
-            className="search-modal"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") closeSearch();
-            }}
-          >
-            <div className="search-modal-header">
-              <IconSearch size={16} className="search-modal-icon" />
-              <input
-                ref={searchInputRef}
-                className="search-modal-input"
-                type="text"
-                placeholder="Search conversations..."
-                value={searchQuery}
-                onChange={(e) => handleSearchInput(e.target.value)}
-                autoFocus
-              />
-              <button className="search-modal-close" onClick={closeSearch}>
-                <IconX size={13} />
-              </button>
-            </div>
-            <div className="search-modal-results">
-              {searching ? (
-                <div className="search-modal-status">
-                  <div className="loading-spinner" />
+              {!shut[name] && (
+                <div className="workspace-group-items">
+                  {(isExpanded ? all : all.slice(0, PREVIEW_COUNT)).map(
+                    renderItem,
+                  )}
+                  {all.length > PREVIEW_COUNT && (
+                    <button
+                      type="button"
+                      className="see-all-btn"
+                      onClick={() => setExpanded(toggle(name))}
+                    >
+                      {isExpanded ? "Show less" : `Show all (${all.length})`}
+                    </button>
+                  )}
                 </div>
-              ) : searchResults === null ? (
-                <div className="search-modal-status">
-                  Type to search across all conversations
-                </div>
-              ) : searchResults.length === 0 ? (
-                <div className="search-modal-status">
-                  No results for "{searchQuery}"
-                </div>
-              ) : (
-                searchResults.map((result) => (
-                  <button
-                    key={result.id}
-                    className="search-result-item"
-                    onClick={() => {
-                      onSelect(result.id);
-                      closeSearch();
-                    }}
-                  >
-                    <div className="search-result-title">{result.title}</div>
-                    <div className="search-result-snippets">
-                      {result.snippets.map((s, i) => (
-                        <div key={i} className="search-result-snippet">
-                          {s}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="search-result-meta">
-                      {result.matchCount} match
-                      {result.matchCount !== 1 ? "es" : ""}
-                    </div>
-                  </button>
-                ))
               )}
             </div>
+          );
+        })}
+        {said.length > 0 && (
+          <div className="list-note" role="status">
+            {said.join(" ")}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </aside>
   );
 }

@@ -1,0 +1,525 @@
+/** The human changes the settings of a discussion while it goes on. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Discussion, DiscussionSettings } from "../../contract/index.js";
+import { gate, HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
+import { isBid, ScriptedAdapter } from "../../testing/scripted-adapter.js";
+import type { ThreadHub } from "../thread-hub.js";
+
+let lab: HubLab;
+let hub: ThreadHub;
+let codex: ScriptedAdapter;
+let claude: ScriptedAdapter;
+let thread: ThreadUnderTest;
+/** Who had a turn to speak, in order. */
+let turns: string[];
+
+beforeEach(async () => {
+  lab = new HubLab();
+  codex = new ScriptedAdapter({ id: "codex", name: "Codex" });
+  claude = new ScriptedAdapter({ id: "claude", name: "Claude Code" });
+  ({ hub } = await lab.start({ local: [codex, claude] }));
+  turns = [];
+  says(codex);
+  says(claude);
+  const { thread: created } = await hub.create({
+    agents: ["codex", "claude"].map((adapterId) => ({
+      environmentId: "local",
+      adapterId,
+    })),
+  });
+  thread = new ThreadUnderTest(hub, created.id);
+});
+
+afterEach(() => lab.dispose());
+
+/** What an agent says in its turns. After that, it has nothing to say. */
+function says(agent: ScriptedAdapter, ...answers: string[]): void {
+  agent.script = ({ prompt, usage }) => {
+    if (isBid(prompt)) return answers.length > 0 ? "0.2" : "0.0";
+    turns.push(agent.id);
+    usage({ inputTokens: 900, outputTokens: 100, totalTokens: 1_000 });
+    return answers.shift() ?? "[pass]";
+  };
+}
+
+/** Both agents keep asking each other, forever if nobody stops them. */
+function argueForever(): void {
+  says(codex, ...Array<string>(60).fill("@claude your turn."));
+  says(claude, ...Array<string>(60).fill("@codex your turn."));
+}
+
+/** Holds an agent back in its next turn, until the returned function is called. */
+function hold(agent: ScriptedAdapter): () => void {
+  const { script } = agent;
+  const { opened, open: release } = gate();
+  agent.script = async (tools) => {
+    if (isBid(tools.prompt)) return script(tools);
+    agent.script = script;
+    await opened;
+    return script(tools);
+  };
+  return release;
+}
+
+const start = (settings: DiscussionSettings) =>
+  hub.discuss(thread.id, { action: "start", ...settings });
+const change = (settings: DiscussionSettings) =>
+  hub.discuss(thread.id, { action: "change", ...settings });
+const discussion = (): Discussion => thread.snapshot.thread.discussion!;
+
+/** Until nobody has anything to add. */
+const rest = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await thread.settled();
+};
+const working = (agent: ScriptedAdapter) =>
+  thread.waitFor(() => expect(agent.started).toHaveLength(1));
+
+describe("goals", () => {
+  const goal = "Add the cache and test it";
+
+  it("hands work back for fixes, then requires a different agent to verify it", async () => {
+    says(
+      codex,
+      "Added the cache.\nGoal: ready",
+      "Added two tests.\nGoal: ready",
+    );
+    says(
+      claude,
+      "No tests found.\nGoal: continue",
+      "Both tests passed.\nGoal: verified",
+    );
+    start({ goal });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude", "codex", "claude"]);
+    expect(thread.snapshot.messages[0].text).toBe(goal);
+    expect(codex.started[0]).toMatchObject({ access: "ask", unasked: true });
+    expect(claude.started[0].prompt).toContain("Independently check");
+    expect(codex.started[1].context).toContain("No tests found.");
+    expect(claude.started[1].context).toContain(goal);
+    expect(discussion()).toMatchObject({
+      goal,
+      status: "ended",
+      endReason: "goal_verified",
+      turnsUsed: 4,
+      tokensUsed: 4000,
+    });
+  });
+
+  it("neither accepts self-certification nor treats silence as completion", async () => {
+    says(codex, "Trust me.\nGoal: verified");
+    start({ goal });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude"]);
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/no clear handoff/),
+    });
+  });
+
+  it("stops a loop of identical progress reports", async () => {
+    const progress = "Starting.\nGoal: continue";
+    says(codex, progress, progress);
+    says(claude, progress);
+    start({ goal });
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/repeated/),
+    });
+  });
+
+  it("waits for the user while blocked, preserves its checkpoint on restart and resumes", async () => {
+    says(codex, "Which branch?\nGoal: blocked");
+    start({ goal });
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/needs your help/),
+    });
+    hub.stop();
+    ({ hub } = await lab.start({ local: [codex, claude] }));
+    thread = new ThreadUnderTest(hub, thread.id);
+    expect(discussion().status).toBe("paused");
+    await thread.ask("Use develop.", { to: [] });
+    expect(codex.started).toHaveLength(1);
+    says(codex, "Develop is ready.\nGoal: ready");
+    says(claude, "Independently tested.\nGoal: verified");
+    hub.discuss(thread.id, { action: "resume" });
+    await thread.settled();
+    expect(codex.started[1].context).toContain("Use develop.");
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+
+  it("does not let an old verification cover newer instructions", async () => {
+    says(codex, "Ready.\nGoal: ready", "Need details.\nGoal: blocked");
+    says(claude, "Checked old work.\nGoal: verified");
+    const release = hold(claude);
+    start({ goal });
+    await working(claude);
+    thread.post("Additional requirement.", { to: [] });
+    release();
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude", "codex"]);
+    expect(discussion().status).toBe("paused");
+  });
+
+  it("honors a token budget and rejects an empty or contradictory goal", async () => {
+    expect(() => start({ goal: " " })).toThrow(/Enter a goal/);
+    expect(() => start({ goal, open: true })).toThrow(/neither/);
+    expect(() => start({ goal, maxTurns: 2 })).toThrow(/neither/);
+    says(codex, "Done.\nGoal: ready");
+    start({ goal, tokenBudget: 1_000 });
+    await thread.settled();
+    expect(turns).toEqual(["codex"]);
+    expect(discussion().endReason).toBe("token_budget");
+  });
+});
+
+describe("wall-clock limits", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("can go past 50 turns, but never hands off at the eight-hour deadline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const end = Date.now() + 8 * 60 * 60 * 1000;
+    let count = 0;
+    codex.script = claude.script = () => {
+      if (++count === 51) vi.setSystemTime(end);
+      if (count > 52) throw Error("overrun");
+      return "Step " + count + ".\nGoal: continue";
+    };
+    start({ goal: "Finish all steps", durationMinutes: 480 });
+    await thread.settled();
+    expect(count).toBe(51);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "time_limit",
+      turnsUsed: 51,
+      endsAt: new Date(end).toISOString(),
+    });
+  });
+
+  it("ends a paused discussion on time, including after changing settings", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    start({ open: true, durationMinutes: 480 });
+    const end = discussion().endsAt;
+    vi.advanceTimersByTime(60_000);
+    change({ open: true, durationMinutes: 480, tokenBudget: 1234 });
+    expect(discussion().endsAt).toBe(end);
+    hub.discuss(thread.id, { action: "pause" });
+    vi.advanceTimersByTime(479 * 60_000);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "time_limit",
+    });
+    expect(() => hub.discuss(thread.id, { action: "resume" })).toThrow(
+      /No discussion/,
+    );
+  });
+
+  it("keeps a timed open discussion's cumulative budget across posts", async () => {
+    says(codex, "@claude one", "@claude two");
+    says(claude, "First", "Second");
+    start({ open: true, durationMinutes: 480, tokenBudget: 2_000 });
+    await thread.ask("@codex begin.");
+    const first = discussion().tokensUsed;
+    // Includes the estimate for the other agent's bid.
+    expect(first).toBeGreaterThanOrEqual(1000);
+    await thread.ask("@codex again.");
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "token_budget",
+      tokensUsed: first + 1000,
+    });
+  });
+
+  it("removes the old timer and limit when switching modes", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    start({ maxTurns: 2 });
+    change({ durationMinutes: 1 });
+    expect(discussion().maxTurns).toBeUndefined();
+    change({ maxTurns: 3 });
+    vi.advanceTimersByTime(61_000);
+    expect(discussion().endsAt).toBeUndefined();
+    expect(discussion().durationMinutes).toBeUndefined();
+    expect(discussion().status).toBe("active");
+  });
+});
+
+describe("agents that answer when somebody speaks to them", () => {
+  it("go on for longer, and what they have used still counts", async () => {
+    argueForever();
+    const release = hold(claude);
+    start({ maxTurns: 2 });
+    const { id, startedAt } = discussion();
+    thread.post("@codex begin.");
+    await working(claude);
+    change({ maxTurns: 4 });
+    release();
+    await rest();
+    expect(turns).toEqual(["codex", "claude", "codex", "claude", "codex"]);
+    expect(discussion()).toMatchObject({
+      id,
+      startedAt,
+      status: "ended",
+      endReason: "turn_limit",
+      maxTurns: 4,
+      turnsUsed: 4,
+      tokensUsed: 4_000,
+    });
+  });
+
+  it("finish the turn at work when the new limit is reached already", async () => {
+    argueForever();
+    start({ maxTurns: 10 });
+    const release = hold(claude);
+    thread.post("@codex begin.");
+    await working(claude);
+    change({ maxTurns: 1 });
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
+    release();
+    await rest();
+    expect(turns).toEqual(["codex", "claude"]);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "turn_limit",
+      turnsUsed: 1,
+    });
+  });
+
+  it.each([
+    ["turns", { maxTurns: 1 }, "turn_limit"],
+    ["tokens", { maxTurns: 9, tokenBudget: 1_000 }, "token_budget"],
+  ])(
+    "end at once when nobody works and the new limit of %s is reached",
+    async (_what, settings, endReason) => {
+      says(codex, "@claude your turn.");
+      says(claude, "I agree.");
+      start({ maxTurns: 5 });
+      await thread.ask("@codex begin.");
+      await rest();
+      expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
+      change(settings);
+      expect(discussion()).toMatchObject({ status: "ended", endReason });
+      expect(discussion().endedAt).toBeDefined();
+    },
+  );
+
+  it("do not count what the human asks for as a turn at work", async () => {
+    says(codex, "@claude your turn.");
+    says(claude, "I agree.");
+    start({ maxTurns: 5 });
+    await thread.ask("@codex begin.");
+    await rest();
+    says(codex, "Done.");
+    const release = hold(codex);
+    thread.post("@codex summarize it.");
+    await thread.waitFor(() => expect(codex.started).toHaveLength(2));
+    change({ maxTurns: 1 });
+    expect(discussion()).toMatchObject({ status: "ended", turnsUsed: 1 });
+    release();
+    await rest();
+    expect(thread.transcript.at(-1)).toBe("Codex: Done.");
+  });
+
+  it("stay paused, and go on with the new limit when the human resumes", async () => {
+    argueForever();
+    const { script } = claude;
+    claude.script = () => {
+      throw new Error("Out of credit");
+    };
+    start({ maxTurns: 9 });
+    await thread.ask("@codex begin.");
+    await rest();
+    const paused = {
+      status: "paused",
+      note: "Claude Code did not finish its turn.",
+      turnsUsed: 1,
+    };
+    expect(discussion()).toMatchObject(paused);
+
+    change({ maxTurns: 3 });
+    await rest();
+    expect(discussion()).toMatchObject({ ...paused, maxTurns: 3 });
+    expect(turns).toEqual(["codex"]);
+
+    claude.script = script;
+    await thread.ask("@claude go on.");
+    hub.discuss(thread.id, { action: "resume" });
+    await rest();
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "turn_limit",
+      turnsUsed: 3,
+    });
+  });
+
+  it("have no limit of tokens any more when the human takes it away", async () => {
+    argueForever();
+    const release = hold(claude);
+    start({ maxTurns: 3, tokenBudget: 1_000 });
+    thread.post("@codex begin.");
+    await working(claude);
+    change({ maxTurns: 3 });
+    release();
+    await rest();
+    expect(discussion()).toMatchObject({
+      endReason: "turn_limit",
+      tokensUsed: 3_000,
+    });
+    expect(discussion()).not.toHaveProperty("tokenBudget");
+  });
+});
+
+describe("agents that join in by themselves", () => {
+  it("checks the minimum even for the only possible listener", async () => {
+    says(codex, "First.");
+    says(claude, "Second.");
+    start({ open: true, maxTurns: 4, minConfidence: 1 });
+    await thread.ask("@codex start.");
+    await rest();
+    expect(turns).toEqual(["codex"]);
+    expect(thread.runs.at(-1)?.bid).toEqual({ confidence: 0.2 });
+    expect(discussion().turnsUsed).toBe(0);
+    change({ open: true, maxTurns: 4, minConfidence: 0.2 });
+    await rest();
+    expect(turns).toEqual(["codex", "claude"]);
+    expect(discussion().turnsUsed).toBe(1);
+  });
+
+  it("speak at once when the least number is lower, without a new number", async () => {
+    says(codex, "A cache is missing.");
+    start({ open: true, maxTurns: 9, minConfidence: 0.5 });
+    await thread.ask("The list is slow.", { to: [] });
+    await rest();
+    expect(turns).toEqual([]);
+    const asked = codex.started.length;
+
+    change({ open: true, maxTurns: 9, minConfidence: 0.1 });
+    expect(discussion()).toMatchObject({ minConfidence: 0.1 });
+    await rest();
+    expect(thread.transcript.at(-1)).toBe("Codex: A cache is missing.");
+    expect(turns).toEqual(["codex"]);
+    expect(claude.started).toHaveLength(2);
+    expect(codex.started).toHaveLength(asked + 1);
+  });
+
+  it("go on when they get more turns", async () => {
+    says(codex, "One.", "Three.");
+    says(claude, "Two.", "Four.");
+    start({ open: true, minConfidence: 0.2, maxTurns: 1 });
+    await thread.ask("@codex begin.");
+    await rest();
+    expect(thread.transcript.at(-1)).toBe("Claude Code: Two.");
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
+
+    change({ open: true, minConfidence: 0.2, maxTurns: 2 });
+    await rest();
+    expect(thread.transcript.at(-1)).toBe("Codex: Three.");
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 2 });
+  });
+
+  it("wait for the human when the new limit is reached already", async () => {
+    says(codex, "One.");
+    says(claude, "Two.");
+    start({ open: true, minConfidence: 0.2, maxTurns: 9 });
+    await thread.ask("@codex begin.");
+    await rest();
+    change({ open: true, minConfidence: 0.2, maxTurns: 1 });
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
+  });
+
+  it("only begin with it when the human switches that on", async () => {
+    says(codex, "Use a map.");
+    start({ maxTurns: 9 });
+    await thread.ask("@codex how do we cache this?");
+    await rest();
+    expect(turns).toEqual(["codex"]);
+
+    says(claude, "It will grow forever.");
+    change({ open: true, minConfidence: 0.2, maxTurns: 9 });
+    await rest();
+    expect(thread.transcript.at(-1)).toBe("Claude Code: It will grow forever.");
+  });
+
+  it("only answer each other when the human switches it off", async () => {
+    start({ open: true, maxTurns: 9, minConfidence: 0.1 });
+    change({ maxTurns: 9 });
+    expect(discussion()).not.toHaveProperty("open");
+    expect(discussion()).not.toHaveProperty("minConfidence");
+    says(codex, "Use a map.", "@claude is that right?");
+    says(claude, "Yes.");
+    await thread.ask("@codex how do we cache this?");
+    await rest();
+    expect(turns).toEqual(["codex"]);
+    await thread.ask("@codex are you sure?");
+    await rest();
+    expect(turns).toEqual(["codex", "codex", "claude"]);
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
+  });
+});
+
+it("counts no turn for a number when the human switches joining in off meanwhile", async () => {
+  says(codex, "One.");
+  says(claude, "Two.");
+  const numbers = gate();
+  for (const agent of [codex, claude]) {
+    const { script } = agent;
+    agent.script = async (tools) => {
+      await numbers.opened;
+      return script(tools);
+    };
+  }
+  start({ open: true, maxTurns: 9, minConfidence: 0.1 });
+  thread.post("The list is slow.", { to: [] });
+  await working(claude);
+  change({ maxTurns: 9 });
+  numbers.open();
+  await rest();
+  expect(turns).toEqual([]);
+  expect(discussion()).toMatchObject({ status: "active", turnsUsed: 0 });
+});
+
+it.each([
+  ["on", {}, { open: true }],
+  ["off", { open: true }, {}],
+])(
+  "counts a turn once when the human switches joining in %s meanwhile",
+  async (_how, before, after) => {
+    says(codex, "@claude is that right?");
+    says(claude, "Yes.");
+    const release = hold(claude);
+    start({ ...before, maxTurns: 9 });
+    thread.post("@codex begin.");
+    await working(claude);
+    change({ ...after, maxTurns: 9 });
+    release();
+    await rest();
+    expect(turns.slice(0, 2)).toEqual(["codex", "claude"]);
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 1 });
+  },
+);
+
+describe("the settings", () => {
+  it.each([
+    [{ maxTurns: 0 }, "Choose between 1 and 50 turns."],
+    [{ maxTurns: 51 }, "Choose between 1 and 50 turns."],
+    [{ maxTurns: 3, tokenBudget: 0 }, "A token budget must be more than zero."],
+    [{ maxTurns: 3, minConfidence: 1.1 }, "Choose a number from 0 to 1."],
+  ])("stay as they are when %j makes no sense", (settings, reason) => {
+    start({ maxTurns: 5 });
+    const before = discussion();
+    expect(() => change(settings)).toThrow(reason);
+    expect(discussion()).toEqual(before);
+  });
+
+  it("cannot change when no discussion is going on", () => {
+    expect(() => change({ maxTurns: 5 })).toThrow("No discussion is running.");
+    start({ maxTurns: 5 });
+    hub.discuss(thread.id, { action: "stop" });
+    expect(() => change({ maxTurns: 5 })).toThrow("No discussion is running.");
+  });
+});

@@ -184,6 +184,7 @@ export class RPCClient {
               new RPCError(`Stream ${method} failed: ${responseBody}`, "unknown"),
             );
           });
+          res.on("error", reject);
           return;
         }
         resolve(res);
@@ -253,6 +254,7 @@ export class RPCClient {
           const data = Buffer.concat(chunks).toString("utf-8");
           resolve({ statusCode: res.statusCode ?? 500, body: data });
         });
+        res.on("error", reject); // It can break off in the middle.
       });
 
       req.on("error", reject);
@@ -290,6 +292,7 @@ export class RPCClient {
           const data = Buffer.concat(chunks).toString("utf-8");
           resolve({ statusCode: res.statusCode ?? 500, body: data });
         });
+        res.on("error", reject); // It can break off in the middle.
       });
 
       req.on("error", reject);

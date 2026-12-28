@@ -1,7 +1,13 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { DEFAULT_MODEL } from "../../src/constants";
+import { CONTRACT_VERSION } from "../../src/contract";
+import type {
+  RespondToConversationApproval,
+  SubscribeRequest,
+  TranscriptItem,
+  TranscriptPage,
+} from "../../src/contract";
 
 interface ConversationState {
   id: string;
@@ -10,27 +16,25 @@ interface ConversationState {
   summary: string;
   status: string;
   workspaceUri: string;
-  steps: unknown[];
+  items: TranscriptItem[];
 }
+
+/** Browsers subscribe for it. Nobody has the other half. */
+const PUSH_KEY = `B${"-_".repeat(42)}wA`;
 
 function nowIso() {
   return new Date().toISOString();
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson<T = Record<string, unknown>>(
+  req: IncomingMessage,
+): Promise<T> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
 
-  if (chunks.length === 0) {
-    return {};
-  }
-
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<
-    string,
-    unknown
-  >;
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as T;
 }
 
 function sendJson(
@@ -44,6 +48,12 @@ function sendJson(
 }
 
 export class MockApiServer {
+  /** The answers to requests that the app has sent. */
+  answers: RespondToConversationApproval[] = [];
+  /** The browsers that want notifications, each time they say so. */
+  subscribers: SubscribeRequest[] = [];
+  /** False makes this a server from before the contract. */
+  servesItems = true;
   private readonly server;
   private readonly host = "127.0.0.1";
   private readonly workspaceUri = "file:///tmp/porta";
@@ -80,6 +90,9 @@ export class MockApiServer {
   }
 
   reset() {
+    this.answers = [];
+    this.subscribers = [];
+    this.servesItems = true;
     this.conversations.clear();
     this.nextConversationNumber = 1;
   }
@@ -89,11 +102,11 @@ export class MockApiServer {
     {
       summary = "New Chat",
       status = "CASCADE_RUN_STATUS_IDLE",
-      steps = [],
+      items = [],
     }: {
       summary?: string;
       status?: string;
-      steps?: unknown[];
+      items?: TranscriptItem[];
     } = {},
   ) {
     const createdTime = nowIso();
@@ -104,7 +117,7 @@ export class MockApiServer {
       summary,
       status,
       workspaceUri: this.workspaceUri,
-      steps,
+      items,
     });
   }
 
@@ -118,20 +131,20 @@ export class MockApiServer {
     conversation.lastModifiedTime = nowIso();
   }
 
-  setConversationSteps(id: string, steps: unknown[]) {
+  setConversationItems(id: string, items: TranscriptItem[]) {
     const conversation = this.conversations.get(id);
     if (!conversation) {
       throw new Error(`Conversation not found: ${id}`);
     }
 
-    conversation.steps = steps;
+    conversation.items = items;
     conversation.lastModifiedTime = nowIso();
   }
 
   private conversationSummary(conversation: ConversationState) {
     return {
       summary: conversation.summary,
-      stepCount: conversation.steps.length,
+      stepCount: conversation.items.length,
       lastModifiedTime: conversation.lastModifiedTime,
       trajectoryId: conversation.id,
       status: conversation.status,
@@ -186,15 +199,35 @@ export class MockApiServer {
           clientModelConfigs: [
             {
               label: "Mock Default",
-              modelOrAlias: { model: DEFAULT_MODEL },
+              modelOrAlias: { model: "mock-default" },
               supportsImages: true,
               isRecommended: true,
             },
           ],
           defaultOverrideModelConfig: {
-            modelOrAlias: { model: DEFAULT_MODEL },
+            modelOrAlias: { model: "mock-default" },
           },
         });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/push") {
+        sendJson(res, 200, { publicKey: PUSH_KEY });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/unsubscribe") {
+        const { endpoint } = await readJson<{ endpoint: string }>(req);
+        this.subscribers = this.subscribers.filter(
+          (one) => one.endpoint !== endpoint,
+        );
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/push/subscribe") {
+        this.subscribers.push(await readJson<SubscribeRequest>(req));
+        sendJson(res, 200, { ok: true });
         return;
       }
 
@@ -233,43 +266,51 @@ export class MockApiServer {
           summary: "New Chat",
           status: "CASCADE_RUN_STATUS_IDLE",
           workspaceUri,
-          steps: [],
+          items: [],
         };
         this.conversations.set(conversation.id, conversation);
         sendJson(res, 200, { cascadeId: conversation.id });
         return;
       }
 
-      const stepsMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/steps$/);
-      if (method === "GET" && stepsMatch) {
-        const conversation = this.conversations.get(stepsMatch[1]);
+      const itemsMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/items$/);
+      if (method === "GET" && itemsMatch && !this.servesItems) {
+        // A server that does not know the path answers in plain text.
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("404 Not Found");
+        return;
+      }
+      if (method === "GET" && itemsMatch) {
+        const conversation = this.conversations.get(itemsMatch[1]);
         if (!conversation) {
           sendJson(res, 404, { error: "Conversation not found" });
           return;
         }
 
-        const allSteps = conversation.steps;
+        const allItems = conversation.items;
         const offsetParam = Number(url.searchParams.get("offset") ?? "0");
         const limitParam = url.searchParams.get("limit");
         const tailParam = url.searchParams.get("tail");
 
         let offset = Math.max(0, offsetParam);
-        let steps = allSteps.slice(offset);
+        let items = allItems.slice(offset);
 
         if (tailParam) {
           const tail = Math.max(0, Number(tailParam));
-          offset = Math.max(0, allSteps.length - tail);
-          steps = allSteps.slice(offset);
+          offset = Math.max(0, allItems.length - tail);
+          items = allItems.slice(offset);
         } else if (limitParam) {
           const limit = Math.max(0, Number(limitParam));
-          steps = allSteps.slice(offset, offset + limit);
+          items = allItems.slice(offset, offset + limit);
         }
 
-        sendJson(res, 200, {
-          steps,
+        const page: TranscriptPage = {
+          contractVersion: CONTRACT_VERSION,
           offset,
-          stepCount: allSteps.length,
-        });
+          items,
+          total: allItems.length,
+        };
+        sendJson(res, 200, page);
         return;
       }
 
@@ -293,21 +334,14 @@ export class MockApiServer {
 
         conversation.summary = text || "New Chat";
         conversation.lastModifiedTime = nowIso();
-        conversation.steps = [
+        conversation.items = [
+          { kind: "user_message", text, clientMessageId },
           {
-            type: "CORTEX_STEP_TYPE_USER_INPUT",
-            clientMessageId,
-            userInput: {
-              items: [{ text }],
-            },
-          },
-          {
-            type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-            plannerResponse: {
-              modifiedResponse: `Mock response for: ${text}`,
-              thinking: "Inspecting mock conversation state.",
-              thinkingDuration: "0.2s",
-            },
+            kind: "agent_message",
+            text: `Mock response for: ${text}`,
+            reasoning: "Inspecting mock conversation state.",
+            reasoningDuration: "0.2s",
+            plan: "Inspecting mock conversation state.",
           },
         ];
 
@@ -316,7 +350,31 @@ export class MockApiServer {
         return;
       }
 
-      const mutationMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/(stop|revert|file-permission|command-action)$/);
+      const approvalsMatch = pathname.match(
+        /^\/api\/conversations\/([^/]+)\/approvals$/,
+      );
+      const asking = this.conversations.get(approvalsMatch?.[1] ?? "");
+      if (method === "POST" && asking) {
+        const answer = await readJson<RespondToConversationApproval>(req);
+        const request = asking.items.find(
+          (item) =>
+            item.kind === "command" && item.approval?.id === answer.approvalId,
+        );
+        if (!request) {
+          sendJson(res, 400, { error: "This request is not open any more." });
+          return;
+        }
+        this.answers.push(answer);
+        asking.items = asking.items.map((item) =>
+          item === request
+            ? { ...request, status: "done", exitCode: 0, approval: undefined }
+            : item,
+        );
+        sendJson(res, 200, {});
+        return;
+      }
+
+      const mutationMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/(stop|revert)$/);
       if (method === "POST" && mutationMatch) {
         sendJson(res, 200, {});
         return;

@@ -14,7 +14,8 @@ function safeDecodeUriComponent(value: string): string {
   }
 }
 
-function lastPathSegment(uri: string): string {
+/** What a folder is called, by its path or its URI. */
+export function lastPathSegment(uri: string): string {
   const path = uri.replace(/^file:\/\//, "").replace(/\\/g, "/");
   const segments = path.split("/").filter(Boolean);
   return segments.at(-1) ?? uri;
@@ -31,11 +32,12 @@ export function isAntigravityPlaygroundUri(uri: string): boolean {
   return normalized.includes("/.gemini/antigravity/playground/");
 }
 
+/** Returns nothing for a chat that belongs to no project. */
 export function workspaceNameFromMetadata(
   workspace?: Workspace,
   options: WorkspaceNameOptions = {},
-): string {
-  if (!workspace) return "Others";
+): string | undefined {
+  if (!workspace) return undefined;
 
   const uri = workspace.workspaceFolderAbsoluteUri;
   if (
@@ -49,5 +51,5 @@ export function workspaceNameFromMetadata(
   const repoName = workspace.repository?.computedName?.split("/").pop();
   if (repoName) return safeDecodeUriComponent(repoName);
 
-  return uri ? workspaceNameFromUri(uri) : "Others";
+  return uri ? workspaceNameFromUri(uri) : undefined;
 }

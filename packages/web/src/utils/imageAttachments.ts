@@ -1,16 +1,33 @@
-import type { MediaAttachment } from "../types";
+import type { Attachment } from "../contract";
 
+const SVG = "image/svg+xml";
+export const IMAGE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  SVG,
+  "image/webp",
+];
 const RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const PASSTHROUGH_TYPES = new Set(["image/gif", "image/svg+xml"]);
+const PASSTHROUGH_TYPES = new Set(["image/gif", SVG]);
 const MAX_ATTACHMENT_BYTES = 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2621440;
 const MAX_RASTER_DIMENSION = 2048;
+/** A drawing can have any size. Its smallest letters should be readable. */
+const DRAWING_DIMENSION = 1024;
 const SCALE_STEPS = [1, 0.85, 0.7, 0.55];
 const QUALITY_STEPS = [0.86, 0.76, 0.66, 0.56];
 
-export interface PreparedAttachment extends MediaAttachment {
+export interface PreparedAttachment extends Attachment {
   bytes: number;
 }
+
+export interface PrepareOptions {
+  /** Turns drawings (SVG) into pixels, for agents that only take those. */
+  asPixels?: boolean;
+}
+
+export const isImageType = (type: string) => IMAGE_TYPES.includes(type);
 
 export function formatAttachmentBytes(bytes: number): string {
   const mb = bytes / (1024 * 1024);
@@ -76,12 +93,21 @@ function canvasToBlob(
   });
 }
 
+function sizeOf(file: File, img: HTMLImageElement) {
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
+  if (file.type !== SVG) return clampDimensions(width, height);
+  // Some browsers draw nothing when the file does not say how big it is.
+  if (!width || !height) {
+    throw new Error(`${file.name} has no size. Attach it as a PNG instead.`);
+  }
+  const ratio = DRAWING_DIMENSION / Math.max(width, height);
+  return { width: width * ratio, height: height * ratio };
+}
+
 async function transcodeRaster(file: File): Promise<PreparedAttachment> {
   const img = await loadImage(file);
-  const baseSize = clampDimensions(
-    img.naturalWidth || img.width,
-    img.naturalHeight || img.height,
-  );
+  const baseSize = sizeOf(file, img);
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
 
@@ -95,6 +121,11 @@ async function transcodeRaster(file: File): Promise<PreparedAttachment> {
     canvas.width = width;
     canvas.height = height;
     ctx.clearRect(0, 0, width, height);
+    if (file.type === SVG) {
+      // Black lines on nothing can arrive as black on black.
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, width, height);
+    }
     ctx.drawImage(img, 0, 0, width, height);
 
     for (const mimeType of ["image/webp", "image/jpeg"]) {
@@ -102,8 +133,9 @@ async function transcodeRaster(file: File): Promise<PreparedAttachment> {
         const blob = await canvasToBlob(canvas, mimeType, quality);
         if (blob.size <= MAX_ATTACHMENT_BYTES) {
           return {
-            mimeType,
-            inlineData: await blobToBase64(blob),
+            // A browser that cannot write WebP makes a PNG of it.
+            mimeType: blob.type || mimeType,
+            data: await blobToBase64(blob),
             bytes: blob.size,
           };
         }
@@ -116,12 +148,16 @@ async function transcodeRaster(file: File): Promise<PreparedAttachment> {
   );
 }
 
-export async function prepareAttachment(file: File): Promise<PreparedAttachment> {
+export async function prepareAttachment(
+  file: File,
+  { asPixels = false }: PrepareOptions = {},
+): Promise<PreparedAttachment> {
+  if (asPixels && file.type === SVG) return transcodeRaster(file);
   if (RASTER_TYPES.has(file.type)) {
     if (file.size <= MAX_ATTACHMENT_BYTES) {
       return {
         mimeType: file.type,
-        inlineData: await blobToBase64(file),
+        data: await blobToBase64(file),
         bytes: file.size,
       };
     }
@@ -136,7 +172,7 @@ export async function prepareAttachment(file: File): Promise<PreparedAttachment>
     }
     return {
       mimeType: file.type,
-      inlineData: await blobToBase64(file),
+      data: await blobToBase64(file),
       bytes: file.size,
     };
   }
@@ -146,12 +182,13 @@ export async function prepareAttachment(file: File): Promise<PreparedAttachment>
 
 export async function prepareAttachments(
   files: File[],
+  options?: PrepareOptions,
 ): Promise<PreparedAttachment[]> {
   const prepared: PreparedAttachment[] = [];
   let totalBytes = 0;
 
   for (const file of files) {
-    const attachment = await prepareAttachment(file);
+    const attachment = await prepareAttachment(file, options);
     totalBytes += attachment.bytes;
     if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       throw new Error(
@@ -162,6 +199,15 @@ export async function prepareAttachments(
   }
 
   return prepared;
+}
+
+export const dataUrl = ({ mimeType, data }: Attachment): string =>
+  `data:${mimeType};base64,${data}`;
+
+/** A picture that was sent, as if it had just been picked. */
+export function toFile({ mimeType, data }: Attachment): File {
+  const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+  return new File([bytes], "The picture", { type: mimeType });
 }
 
 export const attachmentLimits = {

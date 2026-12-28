@@ -15,6 +15,12 @@ import type { LSInstance } from "./discovery.js";
 
 const OVERSIZED_RE = /step at offset (\d+) larger than \d+ byte limit/;
 
+/** Why a step is missing, as the reader sees it. */
+export const OVERSIZED_REASON =
+  "Language Server: step exceeds 4MB protobuf limit";
+export const INVALID_UTF8_REASON =
+  "Language Server: invalid UTF-8 in step data";
+
 /** Return the oversized step offset from an LS error, or -1. */
 export function oversizedStepOffset(err: unknown): number {
   if (!(err instanceof RPCError)) return -1;
@@ -29,9 +35,6 @@ export function isRecoverableStepError(err: unknown): boolean {
   if (err.message.includes("invalid UTF-8")) return true;
   return false;
 }
-
-/** Max total steps to skip in one fetch loop. */
-export const MAX_SKIP = 1000;
 
 /** Placeholder injected for steps the LS cannot serialize. */
 export function placeholderStep(reason: string) {

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MockApiServer } from "./mockApiServer";
 
-const API_PORT = 4170;
+export const API_PORT = 4170;
 const WEB_PORT = 4173;
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
 const WEB_ROOT = resolve(import.meta.dirname, "../..");
@@ -17,7 +17,13 @@ interface CdpResponse<T> {
   exceptionDetails?: unknown;
 }
 
-async function waitForHttp(url: string, timeoutMs: number) {
+/** What the web app talks to. */
+interface ApiServer {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export async function waitForHttp(url: string, timeoutMs: number) {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
 
@@ -41,7 +47,7 @@ async function waitForHttp(url: string, timeoutMs: number) {
   );
 }
 
-async function stopProcess(process: ChildProcess | null) {
+export async function stopProcess(process: ChildProcess | null) {
   if (!process || process.killed) {
     return;
   }
@@ -99,6 +105,7 @@ class CdpConnection {
       reject: (reason?: unknown) => void;
     }
   >();
+  private readonly awaited = new Map<string, (params: unknown) => void>();
 
   constructor(socket: WebSocket) {
     this.socket = socket;
@@ -108,9 +115,12 @@ class CdpConnection {
         id?: number;
         result?: unknown;
         error?: { message?: string };
+        method?: string;
+        params?: unknown;
       };
 
       if (!message.id) {
+        this.awaited.get(message.method ?? "")?.(message.params);
         return;
       }
 
@@ -165,6 +175,17 @@ class CdpConnection {
       });
       this.socket.send(payload);
     });
+  }
+
+  /** Waits for something that Chrome tells by itself. */
+  async next<T>(event: string, isMeant: (params: T) => boolean = () => true) {
+    const params = await new Promise<T>((resolve) => {
+      this.awaited.set(event, (params) => {
+        if (isMeant(params as T)) resolve(params as T);
+      });
+    });
+    this.awaited.delete(event);
+    return params;
   }
 
   close() {
@@ -281,6 +302,69 @@ class CdpPage {
     }
   }
 
+  /** Clicks the first match that shows exactly this text. */
+  async clickText(selector: string, text: string) {
+    const find = `[...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find((element) => element.innerText.trim() === ${JSON.stringify(text)})`;
+    await this.waitFor(`Boolean(${find})`, {
+      description: `${selector} with the text ${text}`,
+    });
+    await this.evaluate(`${find}.click()`);
+  }
+
+  /** From now on, the page is on a phone. */
+  async becomePhone() {
+    await this.connection.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+      this.sessionId,
+    );
+    await this.connection.send(
+      "Emulation.setTouchEmulationEnabled",
+      { enabled: true },
+      this.sessionId,
+    );
+  }
+
+  /** Touches the screen where the first match is, as soon as one can see it. */
+  async tap(selector: string, againAfterMs?: number) {
+    const find = `document.querySelector(${JSON.stringify(selector)})`;
+    await this.waitFor(
+      `${find}?.checkVisibility({ checkOpacity: true }) &&
+        !document.getAnimations().some((one) => one instanceof CSSTransition)`,
+      { description: `${selector} to be visible` },
+    );
+    const middle = await this.evaluate<{ x: number; y: number }>(
+      `(() => {
+        const { x, y, width, height } = ${find}.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`,
+    );
+    const touch = async () => {
+      for (const [type, touchPoints] of [
+        ["touchStart", [middle]],
+        ["touchEnd", []],
+      ]) {
+        await this.connection.send(
+          "Input.dispatchTouchEvent",
+          { type, touchPoints },
+          this.sessionId,
+        );
+      }
+    };
+    await touch();
+    if (againAfterMs !== undefined) {
+      await delay(againAfterMs);
+      await touch();
+    }
+  }
+
+  /** Opens a drop-down list, and takes one of its options. */
+  async select(name: string, option: string, within = "body") {
+    await this.click(`${within} [role="combobox"][aria-label="${name}"]`);
+    await this.clickText(".model-option-label", option);
+  }
+
   async exists(selector: string) {
     return this.evaluate<boolean>(
       `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
@@ -292,6 +376,72 @@ class CdpPage {
       permissions,
       origin,
     });
+  }
+
+  /** Runs this before the scripts of every page that opens from now on. */
+  async prepare(script: string) {
+    await this.connection.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: script },
+      this.sessionId,
+    );
+  }
+
+  /**
+   * Takes the place of the push service, and waits until the service worker of
+   * the app is done with the message. Whoever asks for the notifications before
+   * that can make Chrome forget the new one.
+   */
+  async deliverPush(message: object) {
+    const send = (method: string, params = {}) =>
+      this.connection.send(method, params, this.sessionId);
+
+    await this.evaluate("navigator.serviceWorker.ready.then(() => {})");
+    const news = this.connection.next<{
+      registrations: { registrationId: string; scopeURL: string }[];
+    }>("ServiceWorker.workerRegistrationUpdated");
+    await send("ServiceWorker.enable");
+    const { registrationId } = (await news).registrations.find(({ scopeURL }) =>
+      scopeURL.startsWith(WEB_ORIGIN),
+    )!;
+
+    const service = "pushMessaging";
+    await send("BackgroundService.setRecording", {
+      service,
+      shouldRecord: true,
+    });
+    await send("BackgroundService.startObserving", { service });
+    const done = this.connection.next<{
+      backgroundServiceEvent: { eventName: string };
+    }>(
+      "BackgroundService.backgroundServiceEventReceived",
+      ({ backgroundServiceEvent }) =>
+        backgroundServiceEvent.eventName === "Push event completed",
+    );
+    await send("ServiceWorker.deliverPushMessage", {
+      origin: WEB_ORIGIN,
+      registrationId,
+      data: JSON.stringify(message),
+    });
+    await done;
+    await send("ServiceWorker.disable");
+  }
+
+  /** The running service worker of the app. Only `evaluate` works there. */
+  async serviceWorker() {
+    const { targetInfos } = await this.connection.send<{
+      targetInfos: { targetId: string; type: string; url: string }[];
+    }>("Target.getTargets", {});
+    const { targetId } = targetInfos.find(
+      // Chrome has some of its own.
+      ({ type, url }) =>
+        type === "service_worker" && url.startsWith(WEB_ORIGIN),
+    )!;
+    const { sessionId } = await this.connection.send<{ sessionId: string }>(
+      "Target.attachToTarget",
+      { targetId, flatten: true },
+    );
+    return new CdpPage(this.connection, sessionId, targetId);
   }
 
   async count(selector: string) {
@@ -446,13 +596,13 @@ class ViteHarness {
   }
 }
 
-export class AppHarness {
-  readonly api: MockApiServer;
+export class AppHarness<Api extends ApiServer = MockApiServer> {
+  readonly api: Api;
   private readonly chrome: ChromeHarness;
   private readonly vite: ViteHarness;
 
   private constructor(
-    api: MockApiServer,
+    api: Api,
     chrome: ChromeHarness,
     vite: ViteHarness,
   ) {
@@ -461,8 +611,12 @@ export class AppHarness {
     this.vite = vite;
   }
 
-  static async start() {
-    const api = new MockApiServer(API_PORT);
+  static start() {
+    return AppHarness.startWith(new MockApiServer(API_PORT));
+  }
+
+  /** `api` has to listen on `API_PORT`. */
+  static async startWith<Api extends ApiServer>(api: Api) {
     await api.start();
 
     let vite: ViteHarness | null = null;
