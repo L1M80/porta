@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/L1M80/porta/actions/workflows/ci.yml/badge.svg)](https://github.com/L1M80/porta/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.17.0-green)
+![Version](https://img.shields.io/badge/version-1.0.0-green)
 
 Porta is a self-hosted chat interface for [Antigravity](https://antigravity.google/),
 Codex and Claude Code. Continue a session on your phone or bring several agents
@@ -18,6 +18,11 @@ The **web app** runs in a browser and can be [installed as a PWA](docs/pwa.md).
 <p align="center">
   <img src="docs/demo.gif" alt="Porta mobile demo" width="360">
 </p>
+
+**Upgrading from 0.x?** Update the web app and proxy together. The new web app
+expects the versioned chat API. The target selector is gone: Porta shows both
+Antigravity apps together. Antigravity is still the default. See
+[agent setup](docs/threads.md#what-you-need) to enable Codex or Claude Code.
 
 ## Quick start
 
@@ -45,10 +50,11 @@ Removing the shortcut does not delete the folder or chats.
 
 ### LAN access
 
-By default Porta listens on the local machine. On a trusted LAN, set the
-server's private IP and enable a shared access token in `.env` **before**
-starting or restarting `pnpm dev`. Replace the example IP and generate a
-fresh token using the command in [`.env.example`](.env.example).
+By default Porta listens on the local machine and does not require a token.
+Anyone who can reach an unprotected server can use your agents. On a trusted
+LAN, set **all three** values in `.env` before starting or restarting Porta.
+Use this machine's private IP and generate a fresh token using the command in
+[`.env.example`](.env.example).
 
 ```dotenv
 PORTA_HOST=192.168.1.23
@@ -56,20 +62,18 @@ PORTA_REQUIRE_AUTH=1
 PORTA_ACCESS_TOKEN=<your-generated-token>
 ```
 
-Open the web app at `http://192.168.1.23:3070` on the other device. The proxy
-listens on port `3170`. Both services use `PORTA_HOST`; no separate Vite
-command is needed. The proxy rejects public IP addresses. Wildcard binds
-require `PORTA_ALLOW_WILDCARD=1`; prefer a specific address.
+Run `pnpm dev`, then open `http://192.168.1.23:3070` from another device on
+the same network. The proxy's default address is `http://192.168.1.23:3170`.
+Both use `PORTA_HOST`; no separate Vite command is needed.
 
-For the first visit, append `?access_token=<token>` to the web app address.
-The dev server sets an HttpOnly cookie and redirects to a clean URL. Treat the
-original URL like a password. HTTP does not encrypt it; use HTTPS over an
-untrusted network. For a local name such as `desktop.local`, also set
-`PORTA_ALLOWED_HOSTS` to that name.
+On the first visit, append `?access_token=<token>` to the web UI address.
+Porta sets an HttpOnly cookie and redirects to a clean URL. Treat the original
+URL like a password: it may be logged. HTTP does not encrypt the token or
+your conversations. Use HTTPS on an untrusted network.
 
-Porta's shared token is **off by default**. Anyone who can reach an unprotected
-server can use the agents. Setting the token alone does not enable the check:
-set `PORTA_REQUIRE_AUTH=1` as well.
+For a local name such as `desktop.local`, also set `PORTA_ALLOWED_HOSTS` to that
+name. The proxy rejects public IPs and requires `PORTA_ALLOW_WILDCARD=1` for
+wildcard binds (`0.0.0.0`, `::`). Prefer a specific address.
 
 ## Why Porta?
 

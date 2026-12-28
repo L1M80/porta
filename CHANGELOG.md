@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-28
+
+**Upgrade:** Deploy the web app and proxy together. Antigravity stays enabled
+by default. [Configure additional agents](docs/threads.md#what-you-need) only on
+machines you trust. The target selector has been removed.
+
 ### Added
 
 - Shared threads: one conversation can have several agents in it. Invite an
@@ -21,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Both are off until you set `PORTA_AGENTS=antigravity,codex,claude-code`.
   (#156)
 - A new chat can begin with several agents. (#156)
+- **Add project** saves a folder on the server even without an open workspace.
+  Start threads there from any device. Removing a shortcut keeps the folder and
+  chats intact. (#180)
 - The search covers threads and the sessions of all agents, by title, project
   and text. It says when it could not look everywhere. (#156)
 - Agents can answer each other when you allow it, up to a limit of turns and
@@ -55,10 +64,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   web app asks for it when it meets an older proxy. An older web app keeps
   working with the new proxy. (#156)
 - Porta stores shared threads in `~/.porta`, or in `PORTA_DATA_DIR`. (#156)
-- Requests that change something need the content type `application/json`. This
-  matters only if you use the API with your own scripts.
-- Warnings and errors of the proxy also appear in the terminal, not only in
-  `logs/proxy.log`.
 - A permission request shows the whole path. (#156)
 - Pictures from other websites appear as links. Files on your machine still
   appear as pictures. (#156)
@@ -70,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Moving a draft remembers its exact destination even before the next keystroke.
+  Open workspaces refresh while the app is visible and when it resumes. (#181)
+- Before reporting that a queued prompt disappeared, Porta checks earlier pages
+  for replies completed in another Codex window. (#181)
 - Codex keeps the reviewer you chose for MCP calls until the turn ends. (#156)
 - A double tap cannot answer another agent's request. Permissions chosen for
   a new chat do not carry over to the next one. (#156)
@@ -79,10 +88,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   has to meet the minimum before joining in. (#156)
 - Porta reads the earlier permission lists from a server or a saved machine,
   and retires old phone-style notification subscriptions on computers. (#156)
-- Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
-  its conversations of every project.
-- On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
-  the name of its program (`agy`).
 - When Antigravity stops with an error, its chat says why. (#156)
 - A chat with Antigravity says when a search or an edit failed or was canceled, and
   names the right lines of a file that was read. (#156)
@@ -129,12 +134,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   could not be answered again. (#156)
 - Pictures that you attach stay with their chat when you open another one, and
   Porta says so when there are more than five. (#156)
-- A malformed WebSocket request, or a client that disconnects while its request
-  is refused, no longer stops the proxy.
-- Live updates work at every address where you open the web app. You need
-  `PORTA_CORS_ORIGINS` only if a server in front of Porta hides that address, or
-  for a name of your own over plain HTTP, such as `http://porta.lan`.
-- When the conversations cannot be loaded, the empty sidebar says why.
 - When the app opens while Porta cannot be reached, it keeps trying and then goes
   to your project. It used to stay on a page without a project. (#156)
 - A link to a file in an answer is plain text. It used to open an empty page.
@@ -153,12 +152,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On a phone, wide tables scroll sideways instead of breaking up words, and two
   fingers no longer close a picture. (#156)
 - The close icon shows both of its strokes. (#156)
-- The top of the installed app is no longer dark and blurred on iOS 26 and later.
-  iOS reads this only when you add the app, so remove Porta from the home screen
-  once and add it again. (#156)
+
+## [0.17.0] - 2026-12-28
+
+### Changed
+
+- The LAN guide now distinguishes the web UI (3070) from the proxy (3170)
+  and enables the shared access token before starting either. Thanks to
+  @johnjheejin for clarifying the ports and startup command. (#155)
+- The remote access guide describes where data goes, the separate login and
+  API policies and how to check them.
+- Requests that change something need the content type `application/json`. This
+  matters only if you use the API with your own scripts.
+- Warnings and errors of the proxy also appear in the terminal, not only in
+  `logs/proxy.log`.
+
+### Fixed
+
+- The installed app keeps the top of the screen clear on iOS 26 and later.
+  Remove and re-add an older home-screen installation to get the change. (#166)
+- Porta finds Antigravity 2.43 again, which has no HTTPS port any more, and lists
+  its conversations of every project.
+- On macOS and Windows, Porta no longer skips the hub of Antigravity 2.x because of
+  the name of its program (`agy`).
+- A malformed WebSocket request, or a client that disconnects while its request
+  is refused, no longer stops the proxy.
+- Live updates work at every address where you open the web app. You need
+  `PORTA_CORS_ORIGINS` only if a server in front of Porta hides that address, or
+  for a name of your own over plain HTTP, such as `http://porta.lan`.
+- When the conversations cannot be loaded, the empty sidebar says why.
 
 ### Security
 
+- Updated Hono, its Node adapter, ws, React Router and affected build and
+  test dependencies. (#181)
 - With `PORTA_REQUIRE_AUTH`, Porta asks for the access token on `PORTA_PORT` as
   well, not only in front of the web app. If you use it, add
   `PORTA_ACCESS_TOKEN` to your Cloudflare Pages project, and send it in your own
@@ -571,7 +598,9 @@ Initial public release.
 - Remote access via Cloudflare Named Tunnel + Pages + Zero Trust
 - Cross-platform support: Linux (Tier 1), Windows (Tier 2), macOS (Tier 3)
 
-[Unreleased]: https://github.com/L1M80/porta/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/L1M80/porta/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/L1M80/porta/compare/v0.17.0...v1.0.0
+[0.17.0]: https://github.com/L1M80/porta/compare/v0.16.4...v0.17.0
 [0.16.4]: https://github.com/L1M80/porta/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/L1M80/porta/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/L1M80/porta/compare/v0.16.1...v0.16.2
