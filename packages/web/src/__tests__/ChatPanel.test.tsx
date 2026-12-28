@@ -1,203 +1,400 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "../components/ChatPanel";
-import { useStepsStream } from "../hooks/useStepsStream";
-import type { TrajectoryStep } from "../types";
+import type { TranscriptStream } from "../hooks/useTranscriptStream";
+import type { ApprovalItem, ApprovalOption, TranscriptItem } from "../contract";
 
-vi.mock("../hooks/useStepsStream", () => ({
-  useStepsStream: vi.fn(),
-}));
+type Outgoing = ComponentProps<typeof ChatPanel>["outgoing"];
 
-vi.mock("../hooks/useChatNotifications", () => ({
-  useChatNotifications: vi.fn(),
-}));
-
-const mockUseStepsStream = vi.mocked(useStepsStream);
-
-function mockSteps(steps: TrajectoryStep[], wsRunning = false) {
-  mockUseStepsStream.mockReturnValue({
-    steps,
-    loading: false,
-    error: null,
-    hasMore: false,
-    loadingOlder: false,
-    wsRunning,
-    loadOlder: vi.fn().mockResolvedValue(0),
-    refresh: vi.fn(),
-    hardRefresh: vi.fn(),
-  });
+/** Renders the panel. `update` shows it with another state of the chat. */
+function renderPanel(first: Partial<TranscriptStream>, outgoing: Outgoing = []) {
+  const onRevert = vi.fn();
+  const onRespond = vi.fn().mockResolvedValue(undefined);
+  const panel = (transcript: Partial<TranscriptStream>) => (
+    <ChatPanel
+      transcript={{
+        items: [],
+        offset: 0,
+        loading: false,
+        loadFailed: false,
+        versionProblem: null,
+        hasMore: false,
+        wsRunning: false,
+        loadOlder: async () => 0,
+        refresh: () => {},
+        hardRefresh: () => {},
+        ...transcript,
+      }}
+      outgoing={outgoing}
+      onSendAgain={() => {}}
+      onDiscard={() => {}}
+      onRevert={onRevert}
+      onRespond={onRespond}
+    />
+  );
+  const { rerender } = render(panel(first));
+  return {
+    onRevert,
+    onRespond,
+    update: (next: Partial<TranscriptStream>) => rerender(panel(next)),
+  };
 }
 
+const options: ApprovalOption[] = [
+  { id: "deny", intent: "deny", label: "Deny" },
+  { id: "allow", intent: "allow", label: "Allow" },
+];
+
+function webApproval(id: string, subject: string): ApprovalItem {
+  return {
+    kind: "approval",
+    status: "waiting",
+    request: { id, kind: "tool", title: "Allow web access to:", subject, options },
+  };
+}
+
+const textQuestion: ApprovalItem = {
+  kind: "approval",
+  status: "waiting",
+  request: {
+    id: "question-1",
+    kind: "question",
+    title: "Input requested",
+    options,
+    questions: [
+      { id: "0", text: "Name it", options: [], multiSelect: false, allowsText: true },
+    ],
+  },
+};
+
+const user = (text: string): TranscriptItem => ({ kind: "user_message", text });
+const agent = (text: string): TranscriptItem => ({ kind: "agent_message", text });
+const thinking = (plan: string, reasoningDuration: string): TranscriptItem => ({
+  kind: "agent_message",
+  text: "",
+  reasoning: plan,
+  reasoningDuration,
+  plan,
+});
+
 describe("ChatPanel", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
+  describe("requests of the agent", () => {
+    it("sends an answer with the ID of its request", async () => {
+      const { onRespond } = renderPanel({
+        items: [webApproval("web-1", "example.com")],
+        wsRunning: true,
+      });
 
-  it("renders a web permission and forwards the response from the chat", async () => {
-    const onCommandAction = vi.fn().mockResolvedValue(undefined);
-    mockSteps([{
-      type: "CORTEX_STEP_TYPE_READ_URL",
-      status: "CORTEX_STEP_STATUS_WAITING",
-      metadata: { sourceTrajectoryStepInfo: { trajectoryId: "traj-web", stepIndex: 41 } },
-      requestedInteraction: {
-        permission: { resource: { action: "read_url", target: "example.com" } },
-      },
-    }], true);
+      expect(screen.getByText("example.com")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Deny" }));
 
-    render(<ChatPanel cascadeId="cascade-1" onRevert={vi.fn()} onFilePermission={vi.fn()} onCommandAction={onCommandAction} />);
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith("web-1", {
+        optionId: "deny",
+      });
+    });
 
-    expect(screen.getByText("example.com")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(onCommandAction).toHaveBeenCalledWith("traj-web", 41, false);
-  });
-
-  it("allows a second permission requested by the same tool step", async () => {
-    const onCommandAction = vi.fn().mockResolvedValue(undefined);
-    const step: TrajectoryStep = {
-      type: "CORTEX_STEP_TYPE_GENERIC",
-      status: "CORTEX_STEP_STATUS_WAITING",
-      metadata: { sourceTrajectoryStepInfo: { trajectoryId: "traj-web", stepIndex: 41 } },
-      requestedInteraction: {
-        permission: { resource: { action: "read_url", target: "example.com" } },
-      },
-    };
-    const props = {
-      cascadeId: "cascade-1", onRevert: vi.fn(),
-      onFilePermission: vi.fn(), onCommandAction,
-    };
-    mockSteps([step], true);
-    const { rerender } = render(<ChatPanel {...props} />);
-    await userEvent.click(screen.getByRole("button", { name: "Allow" }));
-
-    mockSteps([{
-      ...step,
-      requestedInteraction: {
-        permission: { resource: { action: "read_url", target: "example.org" } },
-      },
-    }], true);
-    rerender(<ChatPanel {...props} />);
-
-    expect(screen.getByText("example.org")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(onCommandAction).toHaveBeenNthCalledWith(2, "traj-web", 41, false);
-  });
-
-  it("renders planner thinking as an implementation plan panel", () => {
-    mockSteps([
-      {
-        type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-        plannerResponse: {
-          modifiedResponse: "I will make the change.",
-          thinking: "Inspect the current chat UI, then expose the plan.",
-          thinkingDuration: "3.4s",
-        },
-      },
-    ]);
-
-    render(
-      <ChatPanel
-        cascadeId="cascade-1"
-        onRevert={vi.fn()}
-        onFilePermission={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Implementation plan")).toBeInTheDocument();
-    expect(screen.getByText("View")).toBeInTheDocument();
-    expect(screen.getByText("3.4s")).toBeInTheDocument();
-    expect(
-      screen.getByText("Inspect the current chat UI, then expose the plan."),
-    ).toBeInTheDocument();
-  });
-
-  it("shows the latest plan as a live panel while the run is active", () => {
-    mockSteps(
-      [
-        {
-          type: "CORTEX_STEP_TYPE_USER_INPUT",
-          userInput: { items: [{ text: "Please implement this" }] },
-        },
-        {
-          type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-          plannerResponse: {
-            thinking: "Inspect first, then patch the UI.",
-            thinkingDuration: "1.2s",
+    it("sends the answer to a command with the ID of its request", async () => {
+      const { onRespond } = renderPanel({
+        items: [
+          {
+            kind: "command",
+            status: "waiting",
+            command: "npm test",
+            approval: {
+              id: "command-1",
+              kind: "command",
+              title: "Run this command?",
+              options,
+            },
           },
+        ],
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: "Allow" }));
+
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith("command-1", {
+        optionId: "allow",
+      });
+    });
+
+    it("allows a second request at the same position", async () => {
+      const { onRespond, update } = renderPanel({
+        items: [webApproval("web-1", "example.com")],
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Allow" }));
+
+      update({ items: [webApproval("web-2", "example.org")] });
+      expect(screen.getByText("example.org")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Deny" }));
+
+      expect(onRespond).toHaveBeenLastCalledWith("web-2", { optionId: "deny" });
+    });
+
+    it("shows a question that Porta cannot answer, but takes no answer", () => {
+      renderPanel({
+        items: [
+          { ...textQuestion, request: { ...textQuestion.request, options: [] } },
+        ],
+      });
+
+      expect(screen.getByText("Name it")).toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toBeDisabled();
+      expect(screen.queryByText("Submit")).not.toBeInTheDocument();
+    });
+
+    it("says that a command waits, also when Porta cannot approve it", () => {
+      const { request } = webApproval("command-1", "npm test");
+      renderPanel({
+        items: [
+          {
+            kind: "command",
+            status: "waiting",
+            command: "npm test",
+            approval: { ...request, options: [] },
+          },
+        ],
+      });
+
+      expect(screen.getByText("npm test")).toBeInTheDocument();
+      expect(screen.getByText("Answer this in the agent's own app.")).toBeInTheDocument();
+      expect(screen.queryByText("Allow")).not.toBeInTheDocument();
+    });
+
+    it("keeps a half-written answer when older items load above it", async () => {
+      const { update } = renderPanel({ items: [textQuestion], offset: 100 });
+      await userEvent.type(screen.getByRole("textbox"), "Port");
+
+      update({ items: [user("Hello"), agent("Hi"), textQuestion], offset: 98 });
+
+      expect(screen.getByText("Hi")).toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toHaveValue("Port");
+    });
+  });
+
+  it("shows below everything else that Antigravity is at work", () => {
+    const request = {
+      clientMessageId: "o1",
+      text: "And then?",
+      model: "m",
+      plannerType: "conversational" as const,
+    };
+    const dots = () => document.querySelector<HTMLElement>(".typing-indicator");
+    const { update } = renderPanel({ items: [user("Go")], wsRunning: true });
+    expect(dots()).not.toBeNull();
+    update({ items: [user("Go")] });
+    expect(dots()).toBeNull();
+
+    // The message has not arrived there yet.
+    renderPanel({ items: [user("Go")] }, [{ request }]);
+    const message = screen.getByText("And then?").closest(".message")!;
+    expect(message.nextElementSibling).toContainElement(dots());
+  });
+
+  it("says what has ended a turn", () => {
+    renderPanel({
+      items: [user("Go"), { kind: "error", message: "Overloaded" }],
+    });
+
+    expect(screen.getByText("Overloaded")).toBeInTheDocument();
+  });
+
+  it("keeps a card open when the turn ends, and when older items load", async () => {
+    const command = {
+      kind: "command",
+      command: "ls",
+      output: "a.ts",
+      status: "running",
+    } satisfies TranscriptItem;
+    const { update } = renderPanel({
+      items: [command],
+      offset: 10,
+      wsRunning: true,
+    });
+    await userEvent.click(screen.getByTitle("Toggle output"));
+    const output = screen.getByText("a.ts");
+
+    update({ items: [{ ...command, status: "done" }], offset: 10 });
+    expect(screen.getByText("a.ts")).toBe(output);
+    update({
+      items: [
+        user("Look around"),
+        agent("I will."),
+        { ...command, status: "done" },
+        agent("Done."),
+      ],
+      offset: 8,
+    });
+    expect(screen.getByText("a.ts")).toBe(output);
+  });
+
+  describe("implementation plan", () => {
+    const steps = [
+      user("Please implement this"),
+      thinking("Look around.", "0.5s"),
+      thinking("Inspect first, then patch the UI.", "1.2s"),
+      { kind: "command", command: "ls" },
+    ] satisfies TranscriptItem[];
+    const plans = () => [
+      ...document.querySelectorAll<HTMLDetailsElement>(
+        ".implementation-plan-block",
+      ),
+    ];
+
+    it("stands in the message of the agent", () => {
+      renderPanel({
+        items: [
+          {
+            ...thinking("Inspect the current chat UI.", "3.4s"),
+            text: "I will make the change.",
+          } as TranscriptItem,
+        ],
+      });
+
+      const [plan] = plans();
+      expect(plan.querySelector("summary")).toHaveTextContent(
+        "Implementation plan3.4sView",
+      );
+      expect(plan).toHaveTextContent("Inspect the current chat UI.");
+      expect(plan.closest(".message")).toHaveTextContent(
+        "I will make the change.",
+      );
+    });
+
+    it("is open and stands at the end while the agent works", () => {
+      renderPanel({ items: steps, wsRunning: true });
+
+      const [older, live] = plans();
+      expect(older).not.toHaveTextContent("Live");
+      expect(older.open).toBe(false);
+      expect(live).toHaveTextContent("Live implementation plan");
+      expect(live).toHaveTextContent("Hide");
+      expect(live.open).toBe(true);
+      expect(screen.getByText("ls").compareDocumentPosition(live)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+
+    it("opens also when the page hears later that the agent works", () => {
+      const { update } = renderPanel({ items: steps });
+      expect(plans()[1].open).toBe(false);
+
+      update({ items: steps, wsRunning: true });
+      expect(plans()[1].open).toBe(true);
+    });
+
+    it("stays shut when the reader has shut it", async () => {
+      const { update } = renderPanel({ items: steps, wsRunning: true });
+      await userEvent.click(plans()[1].querySelector("summary")!);
+
+      update({
+        items: [...steps, { kind: "command", command: "pwd" }],
+        wsRunning: true,
+      });
+      expect(plans()[1].open).toBe(false);
+    });
+
+    it("keeps the plan pinned above the answer after the run ends", () => {
+      const items = [
+        user("Please implement this"),
+        thinking("Inspect first, then patch the UI.", "1.2s"),
+        { kind: "command", command: "ls" },
+      ] satisfies TranscriptItem[];
+      const { update } = renderPanel({ items, offset: 100, wsRunning: true });
+
+      const finished = [...items, agent("Final answer.")];
+      update({ items: finished, offset: 100 });
+      expect(plans()[0]).toHaveTextContent("1.2s");
+      expect(plans()[0]).not.toHaveTextContent("Live");
+      expectPlanAboveAnswer();
+
+      update({ items: [user("Earlier"), ...finished], offset: 99 });
+      expect(screen.getByText("Earlier")).toBeInTheDocument();
+      expectPlanAboveAnswer();
+    });
+
+    function expectPlanAboveAnswer() {
+      const [plan, ...others] = plans();
+      expect(others).toEqual([]);
+      expect(plan.open).toBe(true);
+      const message = plan.closest(".message")!;
+      expect(message).toHaveClass("pinned-implementation-plan-message");
+      expect(message.nextElementSibling).toHaveTextContent("Final answer.");
+    }
+  });
+
+  it("reverts to a message by its place in the whole transcript", async () => {
+    const { onRevert } = renderPanel({
+      items: [user("First"), { kind: "hidden" }, agent("Second")],
+      offset: 150,
+    });
+
+    const [first, second] = screen.getAllByTitle("Revert");
+    await userEvent.click(first);
+    expect(onRevert.mock.lastCall![0]).toMatchObject({
+      role: "user",
+      stepIndex: 150,
+      content: "First",
+    });
+    await userEvent.click(second);
+    expect(onRevert.mock.lastCall![0]).toMatchObject({
+      role: "assistant",
+      stepIndex: 152,
+    });
+  });
+
+  it("opens an attachment in full size", async () => {
+    renderPanel({
+      items: [
+        {
+          kind: "user_message",
+          text: "",
+          attachments: [{ mimeType: "image/png", data: "aW1n" }],
         },
       ],
-      true,
-    );
+    });
 
-    render(
-      <ChatPanel
-        cascadeId="cascade-1"
-        onRevert={vi.fn()}
-        onFilePermission={vi.fn()}
-      />,
-    );
+    await userEvent.click(screen.getByAltText("attachment"));
 
-    expect(screen.getByText("Live implementation plan")).toBeInTheDocument();
-    expect(screen.getByText("Live")).toBeInTheDocument();
-    expect(screen.getByText("Hide")).toBeInTheDocument();
-    expect(
-      document.querySelector(".pinned-implementation-plan-message"),
-    ).toBeInTheDocument();
+    expect(screen.getByAltText("Expanded")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,aW1n",
+    );
   });
 
-  it("keeps the live plan pinned above the answer after the run ends", () => {
-    const steps: TrajectoryStep[] = [
-      {
-        type: "CORTEX_STEP_TYPE_USER_INPUT",
-        userInput: { items: [{ text: "Please implement this" }] },
-      },
-      {
-        type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-        plannerResponse: {
-          thinking: "Inspect first, then patch the UI.",
-          thinkingDuration: "1.2s",
-        },
-      },
-    ];
-    const completedSteps: TrajectoryStep[] = [
-      ...steps,
-      {
-        type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-        plannerResponse: {
-          modifiedResponse: "Final answer.",
-        },
-      },
-    ];
-    const props = {
-      cascadeId: "cascade-1",
-      onRevert: vi.fn(),
-      onFilePermission: vi.fn(),
-    };
+  it("says that a chat could not be loaded, but only in place of nothing", () => {
+    const problem = "Porta cannot be reached. Trying again…";
+    const { update } = renderPanel({ loadFailed: true, problem });
+    expect(screen.getByRole("alert")).toHaveTextContent(problem);
 
-    mockSteps(steps, true);
-    const { rerender } = render(<ChatPanel {...props} />);
-    expect(screen.getByText("Live implementation plan")).toBeInTheDocument();
+    update({ loadFailed: true, items: [user("Cached")] });
+    expect(screen.getByText("Cached")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
-    mockSteps(completedSteps, false);
-    rerender(<ChatPanel {...props} />);
+  it("does not call a chat empty before it has looked at older items", () => {
+    const { update } = renderPanel({
+      items: [{ kind: "hidden" }],
+      offset: 100,
+      hasMore: true,
+    });
+    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
 
-    expect(
-      screen.queryByText("Live implementation plan"),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Live")).not.toBeInTheDocument();
-    expect(screen.getByText("Implementation plan")).toBeInTheDocument();
-    const messageElements = Array.from(document.querySelectorAll(".message"));
-    const planElement = document.querySelector(
-      ".pinned-implementation-plan-message",
-    );
-    const answerElement = screen.getByText("Final answer.");
-    const planIndex = messageElements.indexOf(planElement as Element);
-    const answerIndex = messageElements.findIndex((element) =>
-      element.contains(answerElement),
-    );
+    update({ items: [{ kind: "hidden" }] });
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
 
-    expect(planElement).toBeInTheDocument();
-    expect(planIndex).toBeGreaterThanOrEqual(0);
-    expect(answerIndex).toBeGreaterThan(planIndex);
+  it("shows a version problem in place of the conversation", () => {
+    const problem = "Your Porta server is older than this app.";
+    renderPanel({
+      items: [user("Cached")],
+      loading: true,
+      versionProblem: problem,
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(problem);
+    expect(screen.queryByText("Cached")).not.toBeInTheDocument();
+    expect(document.querySelector(".loading-spinner")).toBeNull();
   });
 });

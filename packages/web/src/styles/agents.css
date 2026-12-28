@@ -1,0 +1,654 @@
+/*
+ * What came with other agents: their names, shared threads, and the forms for
+ * them. The page itself, its lists, buttons and cards keep the styles above.
+ */
+
+/*
+ * iOS 26 and later blurs the top of an installed app, unless something opaque is
+ * fixed there. The status bar gets the colour of that element. iOS does not mind
+ * that nothing of it is painted, but it ignores one that is not above 10px high.
+ */
+.top-edge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2147483647;
+  height: 11px;
+  background-color: var(--bg-primary);
+  background-clip: text;
+  pointer-events: none;
+}
+
+/* A text that is cut off where the room ends */
+.one-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Says more about what is above it */
+.hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+/* ── Agents: one color each ── */
+
+[data-agent] {
+  --c-agent: 167 139 250;
+}
+
+[data-agent="antigravity"] {
+  --c-agent: var(--c-accent);
+}
+
+[data-agent="codex"] {
+  --c-agent: 45 188 168;
+}
+
+[data-agent="claude-code"] {
+  --c-agent: 217 119 87;
+}
+
+.agent-dot {
+  flex-shrink: 0;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--c-agent, 107 114 128));
+}
+
+.agent-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.agent-name > strong {
+  color: rgb(var(--c-agent, 107 114 128));
+  font-weight: 600;
+}
+
+.agent-state {
+  color: var(--text-secondary);
+}
+
+/* ── Header: who takes part, below what is open ── */
+
+.main-header-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* It fades out where it is longer than the room. The rest can be pulled in. */
+.main-header-agents {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to left, transparent, #000000 20px);
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.main-header-agents > .agent-name {
+  flex-shrink: 0;
+}
+
+/* ── New chat ── */
+
+.new-chat-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0 20px;
+}
+
+/* What the folder needs to say stands below the lists. */
+.new-chat-choices > .folder-path,
+.new-chat-choices > .text-field {
+  flex-basis: 100%;
+}
+
+.new-chat-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0 20px;
+  font-size: 12px;
+}
+
+/* ── Message field: what the message answers ── */
+
+.chat-input-reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chat-input-reply > svg {
+  flex-shrink: 0;
+}
+
+.chat-input-reply > .one-line {
+  flex: 1;
+}
+
+/* ── Threads: who said what, and when ── */
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  scroll-margin: 16px;
+}
+
+.turn-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.turn-header.own {
+  justify-content: flex-end;
+}
+
+.turn-header > .main-header-btn {
+  margin-left: auto;
+}
+
+.turn.found > .message > .message-body {
+  animation: message-found 1.6s ease-out;
+}
+
+@keyframes message-found {
+  from {
+    box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.7);
+  }
+}
+
+/* On a phone, these can need a second line. The icons stay beside the last one. */
+.msg-actions:has(.share-actions) {
+  align-items: flex-end;
+}
+
+.share-actions {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+/* Not Markdown, so its lines have to stay lines. */
+.as-typed {
+  white-space: pre-wrap;
+}
+
+/* What a message answers */
+.quote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border: none;
+  border-left: 3px solid var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+}
+
+button.quote {
+  cursor: pointer;
+}
+
+.quote > svg,
+.quote > strong {
+  flex-shrink: 0;
+}
+
+/* A button in a line of quiet text */
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* ── Steps and requests ── */
+
+/* A command that waits has to be read the way it will run. */
+.cmd-wait .step-card-command {
+  white-space: pre-wrap;
+}
+
+/* So has everything else that somebody asks for. */
+.permission-card .step-card-file {
+  white-space: normal;
+}
+
+.step-card-cwd.whole {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.ask-question-option .hint {
+  display: block;
+}
+
+/* Some agents offer more buttons, or say more than that they wait. */
+.command-action-bar,
+.command-action-buttons {
+  flex-wrap: wrap;
+}
+
+.command-action-buttons {
+  flex-shrink: 1;
+  margin-left: auto;
+}
+
+.info-card.failed .info-card-text {
+  color: rgb(var(--c-error));
+}
+
+.info-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+
+/* ── In place of a chat that is not here ── */
+
+.page-state {
+  max-width: 340px;
+  padding: 0 20px;
+  font-size: 14px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* ── Forms ── */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.field-row > .text-field {
+  flex: 1;
+}
+
+.text-field {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  transition: all var(--transition-fast);
+}
+
+.text-field:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px rgb(var(--c-accent) / 0.15);
+}
+
+.text-field::placeholder {
+  color: var(--text-tertiary);
+}
+
+.field > .text-field {
+  width: 100%;
+}
+
+.folder-path {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.choice > input {
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  color-scheme: dark;
+}
+
+.choice > span {
+  min-width: 0;
+}
+
+/* ── Windows above the page ── */
+
+/* A dialog, so that the browser keeps the focus inside. It covers the page. */
+.overlay {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: none;
+  outline: none;
+  color: inherit;
+}
+
+.overlay::backdrop {
+  background: none;
+}
+
+/* A high card scrolls with the page, so that no list in it is cut off. */
+.overlay.modal-overlay {
+  padding: 24px 0;
+  overflow-y: auto;
+}
+
+.modal-card {
+  margin: auto;
+}
+
+.modal-card .modal-actions {
+  margin-top: 24px;
+}
+
+.modal-card .file-error-toast {
+  margin: 8px 0 0;
+  text-align: left;
+}
+
+/* A form is read line by line. */
+.modal-card.form {
+  max-width: 520px;
+  text-align: left;
+}
+
+.modal-card.form,
+.modal-card.form > form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-card.form > .modal-title,
+.modal-card.form .file-error-toast {
+  margin: 0;
+}
+
+.modal-card.form .modal-actions {
+  margin-top: 8px;
+}
+
+.modal-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-height: 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow-y: auto;
+}
+
+.agent-settings {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.agent-settings > .field-row > .main-header-btn {
+  margin-left: auto;
+}
+
+/* ── Discussion, above the field ── */
+
+.discussion-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto 6px;
+  padding: 0 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.discussion-bar > .file-error-toast {
+  margin: 0;
+}
+
+.discussion-text {
+  flex: 1;
+  min-width: 180px;
+}
+
+.discussion-form {
+  display: flex;
+  max-height: 52dvh;
+  overflow-y: auto;
+  scroll-padding-bottom: 56px;
+  width: 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.discussion-goal {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 16px;
+}
+
+.discussion-goal-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.discussion-form > fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  width: 100%;
+  min-width: 0; /* It is otherwise as wide as its longest line. */
+  border: none;
+}
+
+.discussion-form legend {
+  float: left; /* It stands on the same line as the choices. */
+}
+
+.discussion-form .choice {
+  font-size: 12px;
+}
+
+.discussion-form > .modal-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-primary);
+  padding: 6px 0;
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.discussion-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.discussion-limit > .text-field {
+  width: 100px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+/* ── Sidebar ── */
+
+/* Which sessions are missing, below those that are there */
+.list-note {
+  padding: 8px 12px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* ── Settings: machines ── */
+
+.settings-row-desc > span {
+  display: block;
+}
+
+.settings-row > .field-row {
+  flex-shrink: 0;
+  width: 230px;
+}
+
+.settings-section > .file-error-toast {
+  margin: 8px 0;
+}
+
+.machine-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px solid rgb(var(--c-accent) / 0.4);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.machine-setup code,
+.machine-setup pre {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.machine-setup pre {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+
+/* ── A pointer that can hover ── */
+
+@media (hover: hover) {
+  .text-btn:hover,
+  button.quote:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+/* ── Phones ── */
+
+@media (max-width: 480px) {
+  .turn {
+    gap: 4px;
+  }
+
+  .info-card-actions {
+    padding: 0 10px 8px;
+  }
+
+  .discussion-form legend {
+    width: 100%;
+  }
+
+  /* Three names do not fit. Whoever works keeps the name, and says at what. */
+  .main-header-agents:has(.agent-name:nth-child(3))
+    > .agent-name:not(:has(.agent-state)) {
+    gap: 0;
+    font-size: 0;
+  }
+
+  /* The names say more, and the list of chats has the project. */
+  .main-header:has(.agent-name + .agent-name) .main-header-project {
+    display: none;
+  }
+
+  /* A form gets a line of its own. */
+  .settings-row:has(> .field-row) {
+    flex-wrap: wrap;
+  }
+
+  .settings-row > .field-row {
+    width: 100%;
+  }
+}

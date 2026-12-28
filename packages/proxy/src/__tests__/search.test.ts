@@ -1,5 +1,12 @@
-import { describe, it, expect } from "vitest";
-import { extractStepText, pMap } from "../routes/search.js";
+import { Hono } from "hono";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import type { LSInstance } from "../discovery.js";
+import {
+  extractStepText,
+  pMap,
+  registerSearchRoutes,
+} from "../routes/search.js";
+import { discovery, rpc } from "../routing.js";
 
 // ── extractStepText ──
 
@@ -115,5 +122,112 @@ describe("pMap", () => {
       3,
     );
     expect(result).toEqual([30, 10, 20]);
+  });
+});
+
+// ── GET /api/search ──
+
+describe("GET /api/search", () => {
+  const instance = { pid: 1, httpsPort: 2, source: "process" } as LSInstance;
+  const search = async () => {
+    const app = new Hono();
+    registerSearchRoutes(app);
+    return (await app.request("/api/search?q=needle")).json();
+  };
+  const run = (instances: LSInstance[]) =>
+    vi.spyOn(discovery, "getInstances").mockResolvedValue(instances);
+  const said = (text: string) => ({ userInput: { items: [{ text }] } });
+  /** Every conversation has these steps. Returns where each page started. */
+  const answer = (
+    trajectorySummaries: Record<string, object>,
+    steps: object[],
+    pageSize = Infinity,
+  ) => {
+    const starts: number[] = [];
+    vi.spyOn(rpc, "call").mockImplementation(async (method, body) => {
+      if (method === "GetAllCascadeTrajectories")
+        return { trajectorySummaries };
+      const { stepOffset = 0 } = body as { stepOffset?: number };
+      starts.push(stepOffset);
+      return { steps: steps.slice(stepOffset, stepOffset + pageSize) };
+    });
+    return starts;
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("fails when there is no list of conversations", async () => {
+    const failure = { error: "Failed to list conversations" };
+    run([]);
+    expect(await search()).toEqual(failure);
+    run([instance]);
+    vi.spyOn(rpc, "call").mockRejectedValue(new Error("refused"));
+    expect(await search()).toEqual(failure);
+  });
+
+  it("finds Antigravity again after a restart", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    run([instance]);
+    vi.spyOn(rpc, "call")
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValue({
+        trajectorySummaries: { c1: { summary: "A needle" } },
+      });
+    expect(await search()).toMatchObject({
+      results: [{ id: "c1", title: "A needle" }],
+    });
+  });
+
+  it("looks into the conversations of every Antigravity app", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    run([instance, { ...instance, pid: 2 }]);
+    vi.spyOn(rpc, "call").mockImplementation(async (method, body, one) => {
+      const id = `in-app-${one!.pid}`;
+      if (method === "GetAllCascadeTrajectories")
+        return { trajectorySummaries: { [id]: { summary: id } } };
+      const { cascadeId, stepOffset } = body as Record<string, unknown>;
+      // Each one only knows its own.
+      if (cascadeId !== id) throw new Error("not found");
+      return { steps: stepOffset ? [] : [said("A needle")] };
+    });
+    const { results } = await search();
+    expect(results.map(({ id }: { id: string }) => id)).toEqual([
+      "in-app-1",
+      "in-app-2",
+    ]);
+  });
+
+  it("reads a long conversation to its end, and every step once", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    run([instance]);
+    const steps = Array.from({ length: 1_200 }, (_, index) =>
+      said(index === 1_100 ? "A needle" : "Hay"),
+    );
+    const requests = answer({ "long-one": { summary: "Hay" } }, steps, 500);
+    expect(await search()).toMatchObject({
+      results: [{ id: "long-one", snippets: ["A needle"], matchCount: 1 }],
+    });
+    expect(requests).toEqual([0, 500, 1_000, 1_200]);
+  });
+
+  it("names what it finds like the list of conversations", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    run([instance]);
+    answer(
+      {
+        "4f0c9a1e-shared": { summary: "[porta 3eaee9] You are Codex" },
+        "8d2b7c6f-untitled": { summary: "" },
+        "a93e5d10-other": { summary: "Something else" },
+      },
+      [said("Look for the needle")],
+    );
+    const { results } = await search();
+    expect(results.map(({ title }: { title: string }) => title)).toEqual([
+      "Shared thread",
+      "8d2b7c6f",
+      "Something else",
+    ]);
   });
 });

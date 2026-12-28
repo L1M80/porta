@@ -2,6 +2,8 @@
 
 /** The servers of the web app, with Porta behind them. */
 
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import {
   createServer as createHttpServer,
   request,
@@ -9,8 +11,10 @@ import {
   type Server,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer, preview, type InlineConfig } from "vite";
+import { build, createServer, preview, type InlineConfig } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const listen = (server: Server) =>
@@ -185,5 +189,24 @@ describe.each(["vite", "vite preview"] as const)("%s", (command) => {
     const [cookie] = signIn.headers["set-cookie"]![0].split(";");
     expect((await ask("/api/health", { cookie })).status).toBe(200);
     expect((await openSocket({ cookie })).status).toBe(101);
+  });
+});
+
+describe("vite build", () => {
+  let outDir: string;
+
+  beforeEach(() => {
+    outDir = mkdtempSync(join(tmpdir(), "porta-build-"));
+  });
+
+  afterEach(() => rmSync(outDir, { recursive: true }));
+
+  it("makes a service worker that shows notifications, always in their newest version", async () => {
+    await build({ ...COMMON, build: { outDir } });
+    const file = readFileSync(join(outDir, "push-worker.js"));
+    const version = createHash("sha256").update(file).digest("hex").slice(0, 8);
+    expect(readFileSync(join(outDir, "sw.js"), "utf8")).toContain(
+      `importScripts("push-worker.js?v=${version}")`,
+    );
   });
 });

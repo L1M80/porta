@@ -1,210 +1,128 @@
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TranscriptItem } from "../contract";
 import { useChatNotifications } from "../hooks/useChatNotifications";
+import { newsOfChat, type ChatNews } from "../transforms/chatNews";
 import { showBrowserNotification } from "../utils/browserNotifications";
-import type { TrajectoryStep } from "../types";
 
-vi.mock("../utils/browserNotifications", () => ({
-  showBrowserNotification: vi.fn(),
-}));
+vi.mock("../utils/browserNotifications");
 
-const showBrowserNotificationMock = vi.mocked(showBrowserNotification);
+const show = vi.mocked(showBrowserNotification);
 
-function waitingCommandStep(command = "npm install"): TrajectoryStep {
-  return {
-    type: "CORTEX_STEP_TYPE_RUN_COMMAND",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-1",
-        stepIndex: 7,
-      },
-    },
-    runCommand: {
-      proposedCommandLine: command,
-    },
-  };
+const waitingCommand = (command = "npm install"): TranscriptItem => ({
+  kind: "command",
+  command,
+  status: "waiting",
+  approval: {
+    id: `command:7:${command}`,
+    kind: "command",
+    title: "Run this command?",
+    subject: command,
+    options: [
+      { id: "deny", label: "Reject", intent: "deny" },
+      { id: "allow", label: "Approve", intent: "allow" },
+    ],
+  },
+});
+const answer = (text: string): TranscriptItem => ({
+  kind: "agent_message",
+  text,
+});
+const newsOf = (...items: TranscriptItem[]) => newsOfChat(items, "Build");
+
+interface Props {
+  news?: ChatNews;
+  isRunning?: boolean;
+  isListedAsRunning?: boolean;
+  enabled?: boolean;
 }
+const open = (first: Props) => {
+  const { rerender } = renderHook(
+    ({ isRunning = false, enabled = true, ...props }: Props) =>
+      useChatNotifications({ id: "c1", isRunning, enabled, ...props }),
+    { initialProps: first },
+  );
+  return rerender;
+};
 
-function waitingFilePermissionStep(path = "file:///app/src/App.tsx"): TrajectoryStep {
-  return {
-    type: "CORTEX_STEP_TYPE_VIEW_FILE",
-    status: "CORTEX_STEP_STATUS_WAITING",
-    metadata: {
-      sourceTrajectoryStepInfo: {
-        trajectoryId: "traj-1",
-        stepIndex: 8,
-      },
-    },
-    viewFile: {
-      absolutePathUri: path,
-      filePermissionRequest: {
-        absolutePathUri: path,
-      },
-    },
-  };
-}
-
-function assistantResponseStep(text: string): TrajectoryStep {
-  return {
-    type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-    plannerResponse: {
-      modifiedResponse: text,
-    },
-  };
-}
+beforeEach(() => void show.mockClear());
 
 describe("useChatNotifications", () => {
-  beforeEach(() => {
-    showBrowserNotificationMock.mockClear();
+  it("does not tell of a request that is there from the start", () => {
+    const next = open({});
+    next({ news: newsOf(waitingCommand()) });
+    next({ news: newsOf(waitingCommand()) });
+    expect(show).not.toHaveBeenCalled();
   });
 
-  it("does not notify for approval requests present on initial load", () => {
-    renderHook(() =>
-      useChatNotifications({
-        cascadeId: "cascade-1",
-        steps: [waitingCommandStep()],
-        loading: false,
-        wsRunning: false,
-        isConversationRunning: false,
-        enabled: true,
-        conversationTitle: "Session",
-      }),
-    );
-
-    expect(showBrowserNotificationMock).not.toHaveBeenCalled();
+  it("tells of a new request once", () => {
+    const next = open({ news: newsOf() });
+    next({ news: newsOf(waitingCommand("pnpm test")) });
+    next({ news: newsOf(waitingCommand("pnpm test")) });
+    expect(show).toHaveBeenCalledExactlyOnceWith({
+      title: "Porta needs approval",
+      body: "pnpm test",
+      tag: "porta:c1:command:7:pnpm test",
+    });
   });
 
-  it("notifies once for new command approval requests", () => {
-    const { rerender } = renderHook(
-      ({ steps }) =>
-        useChatNotifications({
-          cascadeId: "cascade-1",
-          steps,
-          loading: false,
-          wsRunning: false,
-          isConversationRunning: false,
-          enabled: true,
-          conversationTitle: "Session",
-        }),
-      { initialProps: { steps: [] as TrajectoryStep[] } },
-    );
-
-    rerender({ steps: [waitingCommandStep("pnpm test")] });
-    rerender({ steps: [waitingCommandStep("pnpm test")] });
-
-    expect(showBrowserNotificationMock).toHaveBeenCalledTimes(1);
-    expect(showBrowserNotificationMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Porta needs approval",
-        body: "pnpm test",
-        tag: expect.stringContaining("command:traj-1:7:pnpm test"),
-      }),
-    );
+  it.each<[string, Props, Props]>([
+    ["the page", { isRunning: true }, { isRunning: false }],
+    [
+      "only the list",
+      { isListedAsRunning: true },
+      { isListedAsRunning: false },
+    ],
+  ])("tells once that the agent is done, as %s knows it", (_, during, after) => {
+    const news = newsOf(answer("Build completed.\n\nAll tests pass."));
+    const next = open({ news, ...during });
+    next({ news, ...after });
+    next({ news, ...after });
+    expect(show).toHaveBeenCalledExactlyOnceWith({
+      title: "Porta job finished",
+      body: "Build completed. All tests pass.",
+      tag: "porta:c1:run-finished",
+    });
   });
 
-  it("notifies once for new web and tool permissions", () => {
-    const { rerender } = renderHook(
-      ({ steps }) => useChatNotifications({
-        cascadeId: "cascade-1", steps, loading: false, wsRunning: true,
-        isConversationRunning: true, enabled: true,
-      }),
-      { initialProps: { steps: [] as TrajectoryStep[] } },
-    );
-    const step: TrajectoryStep = {
-      type: "CORTEX_STEP_TYPE_READ_URL",
-      status: "CORTEX_STEP_STATUS_WAITING",
-      metadata: { sourceTrajectoryStepInfo: { trajectoryId: "traj-1", stepIndex: 9 } },
-      requestedInteraction: {
-        permission: { resource: { action: "read_url", target: "example.com" } },
-      },
-    };
-    rerender({ steps: [step] });
-    rerender({ steps: [step] });
-    expect(showBrowserNotificationMock).toHaveBeenCalledTimes(1);
-    expect(showBrowserNotificationMock).toHaveBeenCalledWith(expect.objectContaining({
-      title: "Porta needs approval", body: "example.com",
-      tag: expect.stringContaining("permission:traj-1:9:read_url:example.com"),
-    }));
+  it("tells it only once, although the list hears of it later", () => {
+    const news = newsOf(answer("Done."));
+    const next = open({ news, isRunning: true, isListedAsRunning: true });
+    next({ news, isRunning: false, isListedAsRunning: true });
+    next({ news, isRunning: false, isListedAsRunning: false });
+    expect(show).toHaveBeenCalledTimes(1);
+
+    // The next turn counts again.
+    next({ news, isRunning: true, isListedAsRunning: false });
+    next({ news, isRunning: false, isListedAsRunning: false });
+    expect(show).toHaveBeenCalledTimes(2);
   });
 
-  it("notifies for new file permission requests", () => {
-    const { rerender } = renderHook(
-      ({ steps }) =>
-        useChatNotifications({
-          cascadeId: "cascade-1",
-          steps,
-          loading: false,
-          wsRunning: false,
-          isConversationRunning: false,
-          enabled: true,
-        }),
-      { initialProps: { steps: [] as TrajectoryStep[] } },
-    );
+  it("says nothing when a turn has ended that nobody has to know of", () => {
+    const finished = { title: "Codex job finished", body: "Done." };
+    const about = (finishedId: string): ChatNews => ({
+      requests: [],
+      finished,
+      finishedId,
+    });
+    const next = open({ news: about("run_1") });
+    // An agent has read along, and had nothing to add.
+    next({ news: about("run_1"), isRunning: true });
+    next({ news: about("run_1") });
+    // The human has stopped the next one.
+    next({ news: { requests: [] }, isRunning: true });
+    next({ news: { requests: [] } });
+    expect(show).not.toHaveBeenCalled();
 
-    rerender({ steps: [waitingFilePermissionStep()] });
-
-    expect(showBrowserNotificationMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Porta needs file access",
-        body: "/app/src/App.tsx",
-      }),
-    );
+    next({ news: about("run_1"), isRunning: true });
+    next({ news: about("run_3") });
+    expect(show).toHaveBeenCalledTimes(1);
   });
 
-  it("notifies once when websocket running transitions to idle", () => {
-    const { rerender } = renderHook(
-      ({ wsRunning }) =>
-        useChatNotifications({
-          cascadeId: "cascade-1",
-          steps: [
-            assistantResponseStep(
-              "Build completed successfully. I updated the notification tests.",
-            ),
-          ],
-          loading: false,
-          wsRunning,
-          isConversationRunning: false,
-          enabled: true,
-          conversationTitle: "Build",
-        }),
-      { initialProps: { wsRunning: true } },
-    );
-
-    rerender({ wsRunning: false });
-    rerender({ wsRunning: false });
-
-    expect(showBrowserNotificationMock).toHaveBeenCalledTimes(1);
-    expect(showBrowserNotificationMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Porta job finished",
-        body: "Build completed successfully. I updated the notification tests.",
-      }),
-    );
-  });
-
-  it("tracks events while disabled without replaying them after enabling", () => {
-    const { rerender } = renderHook(
-      ({ enabled, steps }) =>
-        useChatNotifications({
-          cascadeId: "cascade-1",
-          steps,
-          loading: false,
-          wsRunning: false,
-          isConversationRunning: false,
-          enabled,
-        }),
-      {
-        initialProps: {
-          enabled: false,
-          steps: [] as TrajectoryStep[],
-        },
-      },
-    );
-
-    rerender({ enabled: false, steps: [waitingCommandStep()] });
-    rerender({ enabled: true, steps: [waitingCommandStep()] });
-
-    expect(showBrowserNotificationMock).not.toHaveBeenCalled();
+  it("does not make up for what happened while it was off", () => {
+    const next = open({ news: newsOf(), enabled: false });
+    next({ news: newsOf(waitingCommand()), enabled: false });
+    next({ news: newsOf(waitingCommand()) });
+    expect(show).not.toHaveBeenCalled();
   });
 });

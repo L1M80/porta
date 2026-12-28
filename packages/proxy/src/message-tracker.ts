@@ -1,10 +1,15 @@
-const PENDING_TTL_MS = 10 * 60 * 1000;
-const CONFIRMED_TTL_MS = 2 * 60 * 1000;
+/** A device that was away learns this long what became of its message. */
+const TTL_MS = 24 * 60 * 60 * 1000;
+/** After this long, a message has become a step, or it never will. */
+const ARRIVAL_MS = 60 * 1000;
 
+/** A message whose step nobody has seen yet. */
 interface PendingMessage {
   clientMessageId: string;
+  sentAt: number;
   minStepOffset: number;
-  expiresAt: number;
+  /** Its step comes before this one. */
+  endOffset: number;
 }
 
 interface ConfirmedMessage {
@@ -38,6 +43,41 @@ function annotateStep(
 export class ConversationMessageTracker {
   private readonly conversations = new Map<string, ConversationMessageState>();
 
+  /** Call it before a message goes out, with the number of steps so far. */
+  expectMessage(
+    cascadeId: string,
+    stepCount: number,
+    now = Date.now(),
+  ): void {
+    const state = this.getState(cascadeId, false);
+    if (!state) return;
+    // The new step does not belong to an earlier message, even if nobody has
+    // looked at the step of that one, or if it was taken back.
+    for (const entry of state.pending) {
+      if (now - entry.sentAt >= ARRIVAL_MS)
+        entry.endOffset = Math.min(entry.endOffset, stepCount);
+    }
+    // After an undo, the new step can take the place of an earlier one.
+    for (const stepOffset of state.confirmedByStepOffset.keys()) {
+      if (stepOffset >= stepCount) state.confirmedByStepOffset.delete(stepOffset);
+    }
+  }
+
+  /** Tells whether this message has gone out already. */
+  hasMessage(
+    cascadeId: string,
+    clientMessageId: string,
+    now = Date.now(),
+  ): boolean {
+    const state = this.getState(cascadeId, false);
+    if (!state) return false;
+    this.pruneState(state, now);
+    return [...state.pending, ...state.confirmedByStepOffset.values()].some(
+      (entry) => entry.clientMessageId === clientMessageId,
+    );
+  }
+
+  /** Call it once for a message, after it has gone out. */
   trackPendingMessage(
     cascadeId: string,
     clientMessageId: string,
@@ -46,20 +86,11 @@ export class ConversationMessageTracker {
   ): void {
     const state = this.getState(cascadeId, true);
     this.pruneState(state, now);
-
-    state.pending = state.pending.filter(
-      (entry) => entry.clientMessageId !== clientMessageId,
-    );
-    for (const [stepOffset, confirmed] of state.confirmedByStepOffset) {
-      if (confirmed.clientMessageId === clientMessageId) {
-        state.confirmedByStepOffset.delete(stepOffset);
-      }
-    }
-
     state.pending.push({
       clientMessageId,
+      sentAt: now,
       minStepOffset,
-      expiresAt: now + PENDING_TTL_MS,
+      endOffset: Infinity,
     });
   }
 
@@ -103,15 +134,17 @@ export class ConversationMessageTracker {
       if (!isTrackableUserStep(step)) continue;
       if ((step as Record<string, unknown>).clientMessageId) continue;
 
-      const pending = state.pending[0];
-      if (!pending) break;
-      if (stepOffset < pending.minStepOffset) continue;
+      const position = state.pending.findIndex(
+        ({ minStepOffset, endOffset }) =>
+          stepOffset >= minStepOffset && stepOffset < endOffset,
+      );
+      if (position < 0) continue;
 
+      const [pending] = state.pending.splice(position, 1);
       setAnnotatedStep(index, pending.clientMessageId);
-      state.pending.shift();
       state.confirmedByStepOffset.set(stepOffset, {
         clientMessageId: pending.clientMessageId,
-        expiresAt: now + CONFIRMED_TTL_MS,
+        expiresAt: now + TTL_MS,
       });
     }
 
@@ -150,7 +183,7 @@ export class ConversationMessageTracker {
   }
 
   private pruneState(state: ConversationMessageState, now: number): void {
-    state.pending = state.pending.filter((entry) => entry.expiresAt > now);
+    state.pending = state.pending.filter(({ sentAt }) => now - sentAt < TTL_MS);
     for (const [stepOffset, confirmed] of state.confirmedByStepOffset) {
       if (confirmed.expiresAt <= now) {
         state.confirmedByStepOffset.delete(stepOffset);

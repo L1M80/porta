@@ -22,18 +22,6 @@ import { dirname, join } from "node:path";
 export const discovery = new LSDiscovery();
 export const rpc = new RPCClient(discovery);
 
-export function extractTargetAppDataDir(c: {
-  req: { header: (name: string) => string | undefined; query: (name: string) => string | undefined };
-}): string | undefined {
-  const val =
-    c.req.header("x-porta-target-app") ||
-    c.req.query("targetApp") ||
-    c.req.query("appDataDir");
-  if (!val || val === "all") return undefined;
-  if (val === "antigravity" || val === "antigravity-ide") return val;
-  return undefined;
-}
-
 const AFFINITY_FILE = join(
   homedir(),
   ".gemini",
@@ -172,7 +160,6 @@ export async function rpcForConversation<T>(
   /** Allow try-all fallback for disk-only .pb reads. Must be false for
    *  mutation RPCs to prevent writes to the wrong LS. */
   readOnly = false,
-  targetAppDataDir?: string,
 ): Promise<T> {
   const result = await resolveAndCall<T>(
     method,
@@ -180,7 +167,6 @@ export async function rpcForConversation<T>(
     body,
     pinnedInstance,
     readOnly,
-    targetAppDataDir,
   );
   return result.data;
 }
@@ -302,19 +288,10 @@ export async function discoverOwnerInstance(
       conversationInstanceAffinity.set(cascadeId, unscopedOwners[0].inst);
       return unscopedOwners[0].inst;
     }
-    if (candidates.length === 1) {
-      conversationInstanceAffinity.set(cascadeId, candidates[0].inst);
-      return candidates[0].inst;
-    }
     return null;
   }
 
   // No workspace metadata.
-  if (candidates.length === 1) {
-    conversationInstanceAffinity.set(cascadeId, candidates[0].inst);
-    return candidates[0].inst;
-  }
-
   if (!readOnly) return null;
 
   candidates.sort((a, b) => {
@@ -346,7 +323,6 @@ export async function resolveAndCall<T>(
    *  Must be false for mutation RPCs and when the returned instance
    *  will be pinned for subsequent writes. */
   readOnly = false,
-  targetAppDataDir?: string,
 ): Promise<{ data: T; instance: LSInstance }> {
   // If caller pinned a specific instance, use it directly
   if (pinnedInstance) {
@@ -354,7 +330,7 @@ export async function resolveAndCall<T>(
     return { data, instance: pinnedInstance };
   }
 
-  const instances = await discovery.getInstances(false, targetAppDataDir);
+  const instances = await discovery.getInstances();
   if (instances.length === 0) {
     throw new RPCError("No LS instances available", "unavailable");
   }
@@ -424,10 +400,10 @@ export async function resolveAndCall<T>(
     return { data, instance: owner };
   }
 
-  // Fallback for read-only operations or targetAppDataDir with single instance:
+  // Fallback for read-only operations:
   // conversation not in any LS's memory (disk-only .pb file).
   // Try available instances — the LS will auto-load from disk if the .pb exists.
-  if (readOnly || (targetAppDataDir && instances.length === 1)) {
+  if (readOnly) {
     const results: { data: T; instance: LSInstance; isRunning: boolean; stepCount: number }[] = [];
     const errors: unknown[] = [];
     await Promise.allSettled(
@@ -469,9 +445,8 @@ export async function resolveAndCall<T>(
 export async function rpcAny<T>(
   method: string,
   body: Record<string, unknown> = {},
-  targetAppDataDir?: string,
 ): Promise<T> {
-  const instances = await discovery.getInstances(false, targetAppDataDir);
+  const instances = await discovery.getInstances();
   let lastError: unknown;
   for (const inst of instances) {
     try {
@@ -496,7 +471,6 @@ export async function getStepCount(
    *  Use false (default) when the instance may be reused for mutations
    *  (e.g. SendUserCascadeMessage) to prevent writes to the wrong LS. */
   readOnly = false,
-  targetAppDataDir?: string,
 ): Promise<{ count: number; instance: LSInstance | undefined }> {
   try {
     const result = await resolveAndCall<{ numTotalSteps?: number }>(
@@ -505,7 +479,6 @@ export async function getStepCount(
       { cascadeId },
       pinnedInstance,
       readOnly,
-      targetAppDataDir,
     );
     return { count: result.data.numTotalSteps ?? 0, instance: result.instance };
   } catch {

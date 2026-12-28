@@ -1,0 +1,1131 @@
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { agentsApi, threadsApi } from "../api/threads";
+import { ThreadView } from "../components/thread/ThreadView";
+import type {
+  PostMessageResponse,
+  Run,
+  RunActivity,
+  ThreadSnapshot,
+} from "../contract";
+import { useImagePicker } from "../hooks/useImagePicker";
+import { useThread } from "../hooks/useThread";
+import { image, pick, previews, uploaded } from "../test/images";
+import { choose, list, offered } from "../test/select";
+import {
+  agent,
+  at,
+  environment,
+  human,
+  message,
+  MODELS,
+  run,
+  snapshot,
+} from "../test/threads";
+import { fromSnapshot } from "../transforms/threadState";
+
+vi.mock("../hooks/useThread", () => ({ useThread: vi.fn() }));
+vi.mock("../api/threads");
+
+const post = vi.mocked(threadsApi.post);
+/** Porta has stored the message, and the thread is up to date. */
+const stored: PostMessageResponse = { message: message("m9", 10) };
+
+const directory = {
+  threads: [],
+  environments: [environment()],
+  sessions: [],
+  missing: [],
+  workspaces: [{ uri: "file:///work/porta", name: "porta" }],
+  refresh: () => {},
+};
+
+const ANSWERED = [
+  message("m1", 5, { text: "Speed it up", to: ["codex"], audience: ["codex"] }),
+  message("m2", 6, { authorId: "codex", text: "Use a cache", audience: [] }),
+];
+
+const participants = (...ids: string[]): ThreadSnapshot["thread"] => ({
+  ...snapshot().thread,
+  participants: [human, ...ids.map((id) => agent(id))],
+});
+
+/** An agent that somebody has invited since. */
+const reviewer = agent("reviewer", { joinedAt: at(9) });
+
+const question: ThreadSnapshot["approvals"][number] = {
+  id: "a1",
+  runId: "r1",
+  participantId: "codex",
+  status: "pending",
+  requestedAt: at(7),
+  request: {
+    id: "native-1",
+    kind: "question",
+    title: "Input requested",
+    options: [{ id: "skip", intent: "deny", label: "Skip" }],
+    questions: [
+      {
+        id: "0",
+        text: "Which store?",
+        options: [],
+        multiSelect: false,
+        allowsText: true,
+      },
+    ],
+  },
+};
+
+/** Agents may join in by themselves, and Claude has just been offered a turn. */
+const joining: ThreadSnapshot["thread"] = {
+  ...snapshot().thread,
+  discussion: {
+    id: "d1",
+    open: true,
+    status: "active",
+    startedAt: at(1),
+    maxTurns: 6,
+    turnsUsed: 0,
+    tokensUsed: 0,
+    waiting: [],
+  },
+};
+/** Codex answered the human, and Claude may read it. */
+const ANSWER: Partial<ThreadSnapshot> = {
+  thread: joining,
+  messages: [ANSWERED[0], { ...ANSWERED[1], audience: ["claude"] }],
+};
+const answered = run("r1", {
+  status: "completed",
+  finishedAt: at(6),
+  messageIds: ["m1"],
+  replyId: "m2",
+});
+const offer = run("r2", {
+  participantId: "claude",
+  automatic: true,
+  optional: true,
+  triggerId: "m2",
+  messageIds: ["m2"],
+  createdAt: at(7),
+});
+
+/** Shows a thread. The returned function changes what the server says. */
+function openThread(
+  first: Partial<ThreadSnapshot> = {},
+  environments = directory.environments,
+) {
+  const state = (
+    more: Partial<ThreadSnapshot>,
+    problem: string | null = null,
+  ) => {
+    vi.mocked(useThread).mockReturnValue({
+      state: fromSnapshot(snapshot({ messages: ANSWERED, ...more })),
+      problem,
+      ended: false,
+      loadOlder: vi.fn().mockResolvedValue(0),
+    });
+  };
+  const Page = () => (
+    <ThreadView
+      threadId="th_1"
+      directory={{ ...directory, environments }}
+      browserNotificationsEnabled={false}
+      picker={useImagePicker("th_1")}
+      onMenuToggle={() => {}}
+      onChanged={() => {}}
+      onDelete={() => {}}
+    />
+  );
+  state(first);
+  const { rerender } = render(<Page />, { wrapper: MemoryRouter });
+  return (more: Partial<ThreadSnapshot>, problem?: string) => {
+    state(more, problem);
+    rerender(<Page />);
+  };
+}
+
+const composer = () => screen.getByRole("textbox", { name: "Message" });
+const write = (text: string) => userEvent.type(composer(), text);
+const discussion = () => screen.getByRole("region", { name: "Discussion" });
+const click = (name: string | RegExp) =>
+  userEvent.click(screen.getByRole("button", { name }));
+/** Who answers the next message, as the page says it. */
+const receiver = () =>
+  list("Who answers")
+    .querySelector(".model-selector-label")
+    ?.textContent?.trim();
+const ask = (name: string) => choose("Who answers", name);
+
+const buttonIn = (messageId: string, name: string) =>
+  within(document.getElementById(messageId)!).queryByRole("button", { name });
+const replyTo = (messageId: string) =>
+  userEvent.click(buttonIn(messageId, "Reply")!);
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.clearAllMocks();
+  vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
+  post.mockResolvedValue(stored);
+});
+
+describe("ThreadView", () => {
+  it("begins without a message", async () => {
+    const change = openThread({ messages: [] });
+    await write("Hello");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Hello",
+      to: ["codex"],
+    });
+    const { clientMessageId } = post.mock.lastCall![1];
+    const first = message("m1", 1, { text: "Hello", clientMessageId });
+    act(() => change({ messages: [first] }));
+    expect(screen.getByText("Hello")).toBeVisible();
+  });
+
+  it("asks the agent that spoke last, or whoever the human chooses", async () => {
+    openThread();
+    await write("Why?");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith(
+      "th_1",
+      expect.objectContaining({ text: "Why?", to: ["codex"] }),
+    );
+
+    await write("And you?");
+    await ask("claude");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith(
+      "th_1",
+      expect.objectContaining({ text: "And you?", to: ["claude"] }),
+    );
+  });
+
+  it("shares what was selected with a new agent, and asks it next", async () => {
+    vi.mocked(threadsApi.invite).mockResolvedValue({ participant: reviewer });
+    openThread();
+
+    await click("Invite");
+    const dialog = within(screen.getByRole("dialog"));
+    await choose("Agent", "claude");
+    await userEvent.click(dialog.getByRole("radio", { name: "Selected" }));
+    await userEvent.click(
+      dialog.getByRole("checkbox", { name: /Use a cache/ }),
+    );
+    await userEvent.click(dialog.getByRole("button", { name: "Invite" }));
+    expect(threadsApi.invite).toHaveBeenCalledWith(
+      "th_1",
+      expect.objectContaining({
+        environmentId: "local",
+        adapterId: "claude",
+        cwd: "/work/porta",
+        share: { mode: "selected", messageIds: ["m2"] },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The stream has not told this client about the new agent yet.
+    await write("What do you think?");
+    await click("Send");
+    expect(post).toHaveBeenCalledWith(
+      "th_1",
+      expect.objectContaining({ to: ["reviewer"] }),
+    );
+  });
+
+  /** Invites a third agent. The stream brings it a moment later. */
+  const inviteReviewer = async (change: ReturnType<typeof openThread>) => {
+    vi.mocked(threadsApi.invite).mockResolvedValue({ participant: reviewer });
+    await click("Invite");
+    const dialog = within(screen.getByRole("dialog"));
+    await choose("Agent", "claude");
+    await userEvent.click(dialog.getByRole("button", { name: "Invite" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const { participants: others, ...rest } = participants("codex", "claude");
+    const thread = { ...rest, participants: [...others, reviewer] };
+    act(() => change({ thread }));
+    return thread;
+  };
+
+  it("asks whoever a message names, also right after an invitation", async () => {
+    const change = openThread();
+    const thread = await inviteReviewer(change);
+    await write("@claude is that right?");
+    await click("Send");
+    expect(post.mock.lastCall![1].to).toEqual(["claude"]);
+    const asked = message("m3", 10, { to: ["claude"] });
+    act(() => change({ thread, messages: [...ANSWERED, asked] }));
+
+    // The human takes somebody else instead, and then names it.
+    await ask("reviewer");
+    expect(receiver()).toBe("reviewer");
+    await write("@claude and you?");
+    expect(receiver()).toBe("claude and reviewer");
+    await click("Send");
+    expect(post.mock.lastCall![1].to).toEqual(["reviewer", "claude"]);
+  });
+
+  it("leaves it open who answers when agents may join in since the invitation", async () => {
+    const change = openThread();
+    await ask("claude");
+    const thread = await inviteReviewer(change);
+    expect(receiver()).toBe("reviewer");
+    const talk = { ...joining.discussion!, startedAt: at(10) };
+    act(() => change({ thread: { ...thread, discussion: talk } }));
+    expect(receiver()).toBe("Whoever wants to");
+  });
+
+  it("goes back to its suggestion when everybody who was chosen has left", async () => {
+    const change = openThread({ thread: participants("codex", "claude") });
+    const thread = await inviteReviewer(change);
+    expect(receiver()).toBe("reviewer");
+    act(() =>
+      change({
+        thread: {
+          ...thread,
+          participants: [
+            ...thread.participants.slice(0, -1),
+            { ...reviewer, leftAt: at(20) },
+          ],
+        },
+      }),
+    );
+    await write("Go on");
+    await click("Send");
+    expect(post).toHaveBeenCalledWith(
+      "th_1",
+      expect.objectContaining({ to: ["codex"] }),
+    );
+  });
+
+  it("asks nobody only while it can say so", async () => {
+    const change = openThread();
+    await ask("Nobody");
+    await write("A note");
+    await click("Send");
+    expect(post.mock.calls[0][1].to).toEqual([]);
+
+    await ask("Nobody");
+    act(() => change({ thread: participants("codex") }));
+    await write("Go on");
+    await click("Send");
+    expect(post.mock.calls[1][1].to).toEqual(["codex"]);
+  });
+
+  it("mentions an agent that reads along only next to the discussion", () => {
+    const runs = [answered, offer];
+    const change = openThread({ ...ANSWER, runs });
+    expect(discussion()).toHaveTextContent("claude is reading along.");
+    expect(screen.queryByRole("region", { name: /^claude: / })).toBeNull();
+
+    const drafts = [{ runId: "r2", text: "It can be stale." }];
+    act(() => change({ ...ANSWER, runs, drafts }));
+    expect(discussion()).toHaveTextContent("The agents talk to each other.");
+    expect(screen.getByText("It can be stale.")).toBeVisible();
+  });
+
+  it("shows who had nothing to add only if something happened", () => {
+    const passed: Run = {
+      ...offer,
+      status: "completed",
+      finishedAt: at(8),
+    };
+    const change = openThread({ ...ANSWER, runs: [answered, passed] });
+    expect(discussion()).toHaveTextContent("No agent has anything to add.");
+    expect(document.querySelectorAll(".message")).toHaveLength(2);
+
+    act(() => change({ ...ANSWER, runs: [answered, { ...passed, steps: 2 }] }));
+    expect(screen.getByText("claude had nothing to add.")).toBeVisible();
+    expect(screen.getByRole("button", { name: /2 steps/ })).toBeVisible();
+  });
+
+  it("shows how much each agent wants to speak below the message", () => {
+    const messages = [
+      message("m1", 5, { text: "Any ideas?", toAnybody: true }),
+    ];
+    const bid = (
+      participantId: string,
+      confidence?: number,
+      more = {},
+    ): Run => ({
+      ...offer,
+      id: `bid-${participantId}`,
+      participantId,
+      triggerId: "m1",
+      messageIds: ["m1"],
+      bid: {},
+      ...(confidence !== undefined
+        ? { status: "completed", finishedAt: at(8), bid: { confidence } }
+        : {}),
+      ...more,
+    });
+    const change = openThread({
+      thread: joining,
+      messages,
+      runs: [bid("codex"), bid("claude")],
+    });
+    const become = (...runs: Run[]) =>
+      act(() => change({ thread: joining, messages, runs }));
+    const question = within(document.getElementById("m1")!);
+    expect(discussion()).toHaveTextContent(
+      "codex and claude are reading along.",
+    );
+    expect(question.getByText("To any agent")).toBeVisible();
+    expect(question.queryByRole("note")).toBeNull();
+
+    become(bid("codex", 0.3), bid("claude"));
+    expect(discussion()).toHaveTextContent("claude is reading along.");
+    expect(question.getByRole("note")).toHaveTextContent(/^codex 0.3$/);
+
+    become(bid("codex", 0.3), bid("claude", 0.85));
+    expect(discussion()).toHaveTextContent("The agents talk to each other.");
+    expect(
+      question.getByRole("note", { name: /wants to speak/ }),
+    ).toHaveTextContent("claude 0.85 · codex 0.3");
+
+    // Nobody answers, and the numbers say why.
+    become(bid("codex", 0.1), bid("claude", 0));
+    expect(discussion()).toHaveTextContent(
+      "Nobody speaks, because all numbers are below 0.3.",
+    );
+    expect(question.getByRole("note")).toHaveTextContent(
+      "codex 0.1 · claude 0.0",
+    );
+    expect(document.querySelectorAll(".message")).toHaveLength(1);
+
+    become(bid("codex", 0.1, { steps: 1 }), bid("claude", 0));
+    expect(
+      screen.getByText("codex said how much it wants to speak."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: /1 step/ })).toBeVisible();
+  });
+
+  it("does not say that the agents rest while one is about to be offered a turn", () => {
+    openThread({ ...ANSWER, runs: [answered] });
+    expect(discussion()).toHaveTextContent("The agents talk to each other.");
+  });
+
+  it("says on whose tokens a budget cannot rely", async () => {
+    const change = openThread({ thread: participants("codex", "claude") });
+    await click("Let them discuss");
+    const guess = "Antigravity does not report its tokens.";
+    expect(discussion()).not.toHaveTextContent(guess);
+    act(() => change({ thread: participants("codex", "antigravity") }));
+    expect(discussion()).toHaveTextContent(guess);
+  });
+
+  it("suggests a discussion when an agent has spoken to another one", () => {
+    const [asked, said] = ANSWER.messages!;
+    const messages = [asked, { ...said, to: ["claude"] }];
+    const change = openThread({ messages, runs: [answered] });
+    expect(discussion()).toHaveTextContent("codex spoke to claude.");
+    const reading = { ...offer, optional: undefined };
+    act(() => change({ messages, runs: [answered, reading] }));
+    expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
+    // It had nothing to say to that.
+    const passed = {
+      ...reading,
+      status: "completed",
+      finishedAt: at(8),
+    } as const;
+    act(() => change({ messages, runs: [answered, passed] }));
+    expect(discussion()).not.toHaveTextContent("codex spoke to claude.");
+  });
+
+  it("previews /goal instead of sending it as a chat, and only clears on Start", async () => {
+    openThread({ thread: participants("codex", "claude") });
+    await write("/goal Test the cache");
+    await click("Send");
+    expect(screen.getByLabelText("Goal")).toHaveValue("Test the cache");
+    await click("Cancel");
+    expect(composer()).toHaveValue("/goal Test the cache");
+    await click("Send");
+    await userEvent.type(screen.getByLabelText("Hours (optional)"), "8");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      goal: "Test the cache",
+      durationMinutes: 480,
+    });
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("");
+  });
+
+  describe("while agents join in by themselves", () => {
+    const paused: ThreadSnapshot["thread"] = {
+      ...joining,
+      discussion: { ...joining.discussion!, status: "paused" },
+    };
+
+    it("asks nobody in particular, or whoever the human chooses", async () => {
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Whoever wants to");
+      await write("Any ideas?");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+
+      await write("And you?");
+      await ask("claude");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["claude"]);
+
+      await write("And both of you?");
+      await ask("Everyone");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      expect(receiver()).toBe("Everyone");
+
+      await write("@codex is wrong");
+      expect(receiver()).toBe("codex");
+      await ask("Whoever wants to");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+      expect(receiver()).toBe("Whoever wants to");
+    });
+
+    it("remembers Everyone without a draft until a different choice is made", async () => {
+      openThread({ thread: joining });
+      await ask("Everyone");
+      await write("First");
+      await click("Send");
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Everyone");
+      await write("Again");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      await ask("Whoever wants to");
+      expect(receiver()).toBe("Whoever wants to");
+      await write("Next");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Whoever wants to");
+    });
+
+    it("suggests an agent again when they pause", async () => {
+      const change = openThread({ thread: joining });
+      await write("Any ideas?");
+      // The human has thought better of it.
+      await ask("claude");
+      await ask("Whoever wants to");
+      act(() => change({ thread: paused }));
+      expect(receiver()).toBe("codex");
+      act(() => change({ thread: joining }));
+      expect(receiver()).toBe("Whoever wants to");
+    });
+
+    it("only calls a message a note when nobody can answer it", () => {
+      const messages = [
+        message("m1", 5, { toAnybody: true }),
+        message("m2", 6),
+      ];
+      openThread({ thread: paused, messages });
+      const labelled = (id: string, label: string) =>
+        within(document.getElementById(id)!).getByText(label);
+      expect(labelled("m1", "To any agent")).toBeVisible();
+      expect(labelled("m2", "Note")).toBeVisible();
+    });
+
+    it("does not make a note of a message that comes back", async () => {
+      post.mockRejectedValueOnce(new Error("The connection was lost."));
+      const change = openThread({ thread: joining });
+      await write("Any ideas?");
+      await click("Send");
+      await screen.findByText("Failed to send: The connection was lost.");
+      await click("Edit");
+      expect(receiver()).toBe("Whoever wants to");
+      act(() => change({ thread: paused }));
+      expect(receiver()).toBe("codex");
+    });
+  });
+
+  it("has the settings of a single agent in the message field, like a chat with Antigravity", async () => {
+    const controls = () =>
+      within(document.querySelector<HTMLElement>(".chat-input-bottom-right")!)
+        .getAllByRole("combobox")
+        .map((element) => element.getAttribute("aria-label"));
+    const change = openThread({ thread: participants("codex") });
+    expect(controls()).toEqual(["Model", "Access"]);
+    await choose("Model", "Large 2");
+    await choose("Access", "Edit files");
+    expect(vi.mocked(threadsApi.updateParticipant).mock.calls).toEqual([
+      ["th_1", "codex", { model: "large" }],
+      ["th_1", "codex", { access: "edit" }],
+    ]);
+    act(() => change({ thread: participants("codex", "claude") }));
+    expect(controls()).toEqual(["Who answers"]);
+  });
+
+  it("does not say which model an agent has that goes on with its own session", async () => {
+    const goingOn = agent("codex", {
+      agent: { ...agent("codex").agent!, joinedAfterTurn: "t1" },
+    });
+    openThread({
+      thread: { ...snapshot().thread, participants: [human, goingOn] },
+    });
+    await userEvent.click(list("Model"));
+    expect(offered()).toEqual(["Large 2For complex work", "Small 2"]);
+    expect(list("Model")).toHaveTextContent(/^Model/);
+  });
+
+  it("warns of an agent that Porta cannot tell to ask", async () => {
+    const machine = environment();
+    const [codex, claude] = machine.agents;
+    const capabilities = { ...claude.capabilities, accessLevels: [] };
+    openThread({}, [
+      { ...machine, agents: [codex, { ...claude, capabilities }] },
+    ]);
+    await click("Let them discuss");
+    expect(discussion()).toHaveTextContent(
+      "claude only goes by its own settings",
+    );
+  });
+
+  it("moves the focus for a reply, but not again while an agent works", async () => {
+    const working = {
+      runs: [run("r1", { status: "waiting" })],
+      approvals: [question],
+    };
+    const change = openThread(working);
+    await replyTo("m2");
+    expect(composer()).toHaveFocus();
+
+    const answer = screen.getByRole("textbox", { name: "Custom answer" });
+    await userEvent.type(answer, "SQ");
+    act(() => change({ ...working, drafts: [{ runId: "r1", text: "I" }] }));
+    expect(answer).toHaveFocus();
+    await userEvent.keyboard("Lite");
+    expect(answer).toHaveValue("SQLite");
+    expect(composer()).toHaveValue("");
+  });
+
+  /** Replies to a passage of the second message. */
+  const quote = async () => {
+    const selection = vi.spyOn(window, "getSelection").mockReturnValue({
+      anchorNode: document.querySelector("#m2 p"),
+      toString: () => "a cache",
+    } as unknown as Selection);
+    await replyTo("m2");
+    selection.mockRestore();
+  };
+
+  it("quotes the selected text in a reply to its author", async () => {
+    openThread();
+    await quote();
+    await write("Why?");
+    await click("Send");
+    expect(post).toHaveBeenCalledWith(
+      "th_1",
+      expect.objectContaining({
+        to: ["codex"],
+        replyTo: { messageId: "m2", quote: "a cache" },
+      }),
+    );
+  });
+
+  it("shows a quote although its message is not on the page", async () => {
+    post.mockRejectedValueOnce(new Error("The connection was lost."));
+    const change = openThread();
+    await quote();
+    await write("Why?");
+    await click("Send");
+    await screen.findByText("Failed to send: The connection was lost.");
+    // Somebody opens the thread again, and it has become long.
+    act(() => change({ messages: [message("m3", 11)], hasMoreMessages: true }));
+    expect(screen.getByText("a cache")).toBeVisible();
+
+    await click("Edit");
+    expect(screen.getByText("a cache")).toBeVisible();
+    await click("Do not reply to this message");
+    expect(screen.queryByText("a cache")).toBeNull();
+    await click("Send");
+    expect(post.mock.lastCall![1].replyTo).toBeUndefined();
+
+    const replyToOld = { messageId: "m2", quote: "a cache" };
+    act(() =>
+      change({ messages: [message("m4", 12, { replyTo: replyToOld })] }),
+    );
+    expect(
+      within(document.getElementById("m4")!).getByText("a cache"),
+    ).toBeVisible();
+  });
+
+  it("shows whom a message went to, and what it quotes right below", () => {
+    const replyTo = { messageId: "m2", quote: "a cache" };
+    const native = { participantId: "claude", turnId: "t1" };
+    openThread({
+      messages: [
+        ...ANSWERED,
+        message("m3", 7, { to: ["codex", "claude"], replyTo }),
+        message("m4", 8),
+        message("m5", 9, { native }),
+      ],
+    });
+    const shown = (id: string, text: string) =>
+      expect(
+        within(document.getElementById(id)!).getByText(text),
+      ).toBeVisible();
+    shown("m3", "To codex, claude");
+    shown("m3", "a cache");
+    shown("m4", "Note");
+    // Written in the agent's own client.
+    shown("m5", "To claude");
+  });
+
+  it("answers a request apart from the chat", async () => {
+    openThread({
+      runs: [run("r1", { status: "waiting" })],
+      approvals: [
+        {
+          id: "a1",
+          runId: "r1",
+          participantId: "codex",
+          status: "pending",
+          requestedAt: at(7),
+          request: {
+            id: "native-1",
+            kind: "command",
+            title: "Run this command?",
+            subject: "pnpm test",
+            options: [
+              { id: "allow", intent: "allow", label: "Allow" },
+              { id: "deny", intent: "deny", label: "Deny" },
+            ],
+          },
+        },
+      ],
+    });
+    await click("Deny");
+    expect(threadsApi.respond).toHaveBeenCalledWith("th_1", "a1", {
+      optionId: "deny",
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("keeps a message that could not be sent and sends the same one again", async () => {
+    post.mockRejectedValueOnce(new Error("The connection was lost."));
+    const change = openThread();
+    await write("Why?");
+    await click("Send");
+    expect(
+      await screen.findByText("Failed to send: The connection was lost."),
+    ).toBeVisible();
+    post.mockResolvedValue({ message: message("m3", 11) });
+    await click("Send again");
+
+    const [first, second] = post.mock.calls.map(([, body]) => body);
+    expect(second).toEqual(first);
+    // The stream has not brought it yet.
+    expect(screen.getAllByText("Why?")).toHaveLength(1);
+    const { clientMessageId } = first;
+    act(() =>
+      change({
+        messages: [
+          ...ANSWERED,
+          message("m3", 11, { text: "Why?", clientMessageId }),
+        ],
+      }),
+    );
+    expect(screen.getAllByText("Why?")).toHaveLength(1);
+  });
+
+  it("takes a message back into the composer, in front of what is there", async () => {
+    post.mockRejectedValueOnce(new Error("It is too long."));
+    openThread();
+    await replyTo("m2");
+    await write("Why?");
+    await ask("Everyone");
+    await click("Send");
+    await screen.findByText("Failed to send: It is too long.");
+    await write("And how?");
+    await click("Edit");
+
+    expect(screen.queryByText("Failed to send: It is too long.")).toBeNull();
+    expect(composer()).toHaveValue("Why?\n\nAnd how?");
+    expect(composer()).toHaveFocus();
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      ...post.mock.calls[0][1],
+      clientMessageId: expect.any(String),
+      text: "Why?\n\nAnd how?",
+    });
+  });
+
+  it("keeps the reply that was chosen since, unless the message has its own", async () => {
+    openThread();
+    const failAndEdit = async () => {
+      post.mockRejectedValueOnce(new Error("It is too long."));
+      await write("Why?");
+      await click("Send");
+      await screen.findByText("Failed to send: It is too long.");
+      await replyTo("m2");
+      await click("Edit");
+      await click("Send");
+      return post.mock.lastCall![1].replyTo;
+    };
+    expect(await failAndEdit()).toEqual({ messageId: "m2" });
+    await replyTo("m1");
+    expect(await failAndEdit()).toEqual({ messageId: "m1" });
+  });
+
+  it("still knows whom a message is for after a look at another chat", async () => {
+    const lookElsewhere = () => {
+      cleanup();
+      openThread();
+    };
+    openThread();
+    await write("Then drop the old column");
+    await replyTo("m1");
+    await ask("claude");
+    lookElsewhere();
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Then drop the old column",
+      to: ["claude"],
+      replyTo: { messageId: "m1" },
+    });
+
+    lookElsewhere();
+    await write("Why?");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Why?",
+      to: ["codex"],
+    });
+  });
+
+  it("knows only who is new when nothing was written before a look at another chat", async () => {
+    const thread = await inviteReviewer(openThread());
+    await replyTo("m1");
+    cleanup();
+    openThread({ thread });
+    await write("Why?");
+    await click("Send");
+    expect(post).toHaveBeenLastCalledWith("th_1", {
+      clientMessageId: expect.any(String),
+      text: "Why?",
+      to: ["reviewer"],
+    });
+  });
+
+  it("puts nothing back while pictures are on their way out", async () => {
+    post.mockRejectedValueOnce(new Error("It is too long."));
+    openThread();
+    await write("First");
+    await click("Send");
+    await screen.findByText("Failed to send: It is too long.");
+
+    let prepare!: () => void;
+    const { readAsDataURL } = FileReader.prototype;
+    vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(
+      function (this: FileReader, blob) {
+        prepare = () => readAsDataURL.call(this, blob);
+      },
+    );
+    await write("Second");
+    pick(image("a"));
+    await click("Send");
+    const edit = screen.getByRole("button", { name: "Edit" });
+    expect(edit).toBeDisabled();
+    prepare();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    await userEvent.click(edit);
+    expect(composer()).toHaveValue("First");
+  });
+
+  it("sends pictures, with words or without", async () => {
+    openThread();
+    pick(image("a"), image("b", "image/jpeg"));
+    await write("What is wrong here?");
+    await click("Send");
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenLastCalledWith(
+      "th_1",
+      expect.objectContaining({
+        text: "What is wrong here?",
+        images: [uploaded("a"), uploaded("b", "image/jpeg")],
+      }),
+    );
+    expect(composer()).toHaveValue("");
+    expect(previews()).toHaveLength(0);
+
+    pick(image("c"));
+    await click("Send");
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post).toHaveBeenLastCalledWith(
+      "th_1",
+      expect.objectContaining({ text: "", images: [uploaded("c")] }),
+    );
+  });
+
+  it("keeps everything when a picture is no good", async () => {
+    openThread();
+    pick(
+      new File([new Uint8Array(1024 * 1024 + 1)], "x.gif", {
+        type: "image/gif",
+      }),
+    );
+    await write("Look");
+    await click("Send");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "GIF and SVG attachments must stay under",
+    );
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).toHaveValue("Look");
+    expect(previews()).toHaveLength(1);
+  });
+
+  it("puts the pictures of a message back, next to the new ones", async () => {
+    post.mockRejectedValueOnce(new Error("The connection was lost."));
+    openThread();
+    pick(image("a", "image/webp"));
+    await click("Send");
+    await screen.findByText("Failed to send: The connection was lost.");
+    expect(
+      [...document.querySelectorAll(".message.user img")].at(-1),
+    ).toHaveAttribute("src", `data:image/webp;base64,${btoa("a")}`);
+
+    pick(image("b"));
+    await click("Edit");
+    expect(previews()).toHaveLength(2);
+    await click("Send");
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.lastCall![1].images).toEqual([
+      uploaded("a", "image/webp"),
+      uploaded("b"),
+    ]);
+  });
+
+  it("does not lose a picture when that makes too many", async () => {
+    post.mockRejectedValueOnce(new Error("The connection was lost."));
+    openThread();
+    pick(...["a", "b", "c", "d"].map((name) => image(name)));
+    await click("Send");
+    await screen.findByText("Failed to send: The connection was lost.");
+    pick(...["x", "y", "z"].map((name) => image(name)));
+    await click("Edit");
+    expect(previews()).toHaveLength(7);
+
+    const tooMany = "A message can have at most 5 pictures.";
+    await click("Send");
+    expect(screen.getByRole("alert")).toHaveTextContent(tooMany);
+    expect(post).toHaveBeenCalledTimes(1);
+    pick(image("one more"));
+    expect(previews()).toHaveLength(7);
+
+    for (let i = 0; i < 2; i++)
+      await userEvent.click(
+        screen.getAllByRole("button", { name: "Remove picture" })[0],
+      );
+    await click("Send");
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.lastCall![1].images).toEqual(
+      ["c", "d", "x", "y", "z"].map((name) => uploaded(name)),
+    );
+  });
+
+  it("shows the pictures of a message, and names them in a reply", async () => {
+    vi.mocked(threadsApi.imageUrl).mockImplementation(
+      (threadId, imageId) => `/${threadId}/${imageId}`,
+    );
+    const picture = (id: string) => ({ id, mimeType: "image/png", bytes: 1 });
+    openThread({
+      messages: [
+        message("m1", 5, {
+          text: "",
+          images: [picture("a.png"), picture("b.png")],
+        }),
+        message("m2", 6, { authorId: "codex", text: "A crab." }),
+        message("m3", 7, { replyTo: { messageId: "m1" } }),
+      ],
+    });
+    const first = document.getElementById("m1")!;
+    const sources = [...first.querySelectorAll("img")].map((img) =>
+      img.getAttribute("src"),
+    );
+    expect(sources).toEqual(["/th_1/a.png", "/th_1/b.png"]);
+    expect(within(first).queryByRole("button", { name: "Copy" })).toBeNull();
+    expect(
+      within(document.getElementById("m3")!).getByText("2 pictures"),
+    ).toBeVisible();
+
+    await replyTo("m1");
+    expect(screen.getAllByText("2 pictures")).toHaveLength(2);
+    await click("Invite");
+    await choose("Agent", "claude");
+    await userEvent.click(screen.getByRole("radio", { name: "Selected" }));
+    expect(
+      screen.getByRole("checkbox", { name: "You 2 pictures" }),
+    ).toBeVisible();
+  });
+
+  it("says when pictures of a session could not be copied", () => {
+    openThread({
+      messages: [
+        message("m1", 5, { text: "", missingImages: 1 }),
+        message("m2", 6, { authorId: "codex", text: "A crab." }),
+        message("m3", 7, { missingImages: 2, replyTo: { messageId: "m1" } }),
+      ],
+    });
+    const bubble = (id: string) => within(document.getElementById(id)!);
+    expect(
+      bubble("m1").getByText("Porta could not copy a picture of this message."),
+    ).toBeVisible();
+    expect(
+      bubble("m3").getByText(
+        "Porta could not copy 2 pictures of this message.",
+      ),
+    ).toBeVisible();
+    expect(bubble("m3").getByText("Picture")).toBeVisible();
+    expect(bubble("m2").queryByText(/could not copy/)).toBeNull();
+  });
+
+  it.each([
+    ["laptop", [environment({ id: "env_1", name: "laptop", kind: "remote" })]],
+    ["another machine", []], // The list of machines is not here yet.
+  ])("only names the pictures on %s", async (machine, environments) => {
+    const picture = (name: string) => `![${name}](file:///home/me/${name}.png)`;
+    const steps = (runId: string, name: string): RunActivity[] => [
+      {
+        id: "1",
+        runId,
+        item: { kind: "agent_message", text: picture(`${name} note`) },
+      },
+      {
+        id: "2",
+        runId,
+        item: {
+          kind: "tool",
+          category: "read",
+          summary: picture(`${name} step`),
+        },
+      },
+    ];
+    vi.mocked(threadsApi.runActivity).mockResolvedValue({
+      activity: steps("r1", "earlier"),
+    });
+    const codex = agent("codex", {
+      agent: { environmentId: "env_1", adapterId: "codex", access: "ask" },
+    });
+    openThread(
+      {
+        thread: {
+          ...snapshot().thread,
+          participants: [human, codex, agent("claude")],
+        },
+        messages: [
+          message("m1", 5, {
+            text: picture("question"),
+            native: { participantId: "codex", turnId: "t1" },
+          }),
+          message("m2", 6, { authorId: "codex", text: picture("answer") }),
+          message("m3", 7, { authorId: "claude", text: picture("server") }),
+          message("m4", 8, { text: picture("human") }),
+        ],
+        runs: [
+          run("r1", {
+            status: "completed",
+            finishedAt: at(6),
+            replyId: "m2",
+            steps: 2,
+          }),
+          run("r2", { createdAt: at(9) }),
+        ],
+        activity: steps("r2", "live"),
+        drafts: [{ runId: "r2", text: picture("draft") }],
+      },
+      environments,
+    );
+    await click(/2 steps/);
+
+    for (const name of [
+      "question",
+      "answer",
+      "earlier note",
+      "earlier step",
+      "live note",
+      "live step",
+      "draft",
+    ]) {
+      const text = `${name} (/home/me/${name}.png on ${machine})`;
+      expect(await screen.findByText(text)).toBeVisible();
+    }
+    const loaded = screen.getAllByRole<HTMLImageElement>("img");
+    expect(loaded.map(({ alt }) => alt)).toEqual(["server", "human"]);
+  });
+
+  it("shows which agent has not seen a message, and shares it", async () => {
+    openThread();
+    const question = within(document.getElementById("m1")!);
+    await userEvent.click(
+      question.getByRole("button", { name: "Share with claude" }),
+    );
+    expect(threadsApi.share).toHaveBeenCalledWith("th_1", "claude", ["m1"]);
+    expect(question.queryByText("Share with codex")).toBeNull();
+  });
+
+  it("says when Porta cannot be reached", async () => {
+    const lost = new TypeError("Failed to fetch");
+    vi.mocked(threadsApi.share).mockRejectedValueOnce(lost);
+    openThread();
+    await userEvent.click(buttonIn("m1", "Share with claude")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Porta cannot be reached.",
+    );
+  });
+
+  it("leads to Antigravity's own chat when it is busy there", () => {
+    const antigravity = agent("agy", {
+      agent: {
+        environmentId: "local",
+        adapterId: "antigravity",
+        nativeSessionId: "c1",
+        access: "ask",
+      },
+    });
+    openThread({
+      thread: { ...snapshot().thread, participants: [human, antigravity] },
+      messages: [message("m1", 5, { to: ["agy"], audience: ["agy"] })],
+      runs: [
+        run("r1", {
+          participantId: "agy",
+          status: "queued",
+          hint: "It is still working.",
+        }),
+      ],
+    });
+    expect(
+      screen.getByRole("link", { name: "Open its own chat" }),
+    ).toHaveAttribute("href", "/porta/c1");
+  });
+
+  it("stops every agent that is at work", async () => {
+    openThread({
+      runs: [
+        run("r1"),
+        run("r2", { participantId: "claude", status: "queued" }),
+        run("r3", { status: "completed" }),
+      ],
+    });
+    await userEvent.click(screen.getByTitle("Stop generation"));
+    expect(vi.mocked(threadsApi.cancelRun).mock.calls).toEqual([
+      ["th_1", "r1"],
+      ["th_1", "r2"],
+    ]);
+  });
+});
