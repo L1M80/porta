@@ -264,7 +264,7 @@ export function buildPrompt(input: PromptInput): Prompt {
     else if (input.continuing) request.push(RESUME);
     if (input.role === "driver") {
       request.push(
-        "You are the Driver, the only agent responsible for making changes. When the user requests work, start now within their scope and permissions; do not wait for another agent. Check review findings and correct real gaps. A question alone is not permission to edit.",
+        "You are the Driver, the only agent responsible for making changes. When the user requests work, start now within their scope and permissions; do not wait for another agent. Check review findings and correct real gaps.",
       );
     } else if (input.role === "reviewer") {
       request.push(

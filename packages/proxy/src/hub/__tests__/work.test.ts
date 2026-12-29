@@ -60,8 +60,10 @@ describe("one Driver and independent Reviewers", () => {
     expect(codex.prompts[0]).toContain("You are the Driver");
     expect(claude.started[0].access).toBe("ask");
     expect(claude.prompts[0]).toContain("You are a Reviewer");
-    await work.ask("Continue.");
+    await work.ask("Is it in place?");
     expect(codex.started).toHaveLength(2);
+    expect(codex.prompts[1]).toContain("Is it in place?");
+    expect(codex.prompts[1]).not.toMatch(/question alone/i);
     expect(claude.started).toHaveLength(1);
     await work.ask("@claude Check it.");
     expect(claude.started[1].access).toBe("ask");
