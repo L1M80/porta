@@ -80,7 +80,7 @@ describe("DiscussionBar", () => {
     show();
     await click("Let them discuss");
     await userEvent.click(
-      screen.getByRole("radio", { name: "Work toward a goal" }),
+      screen.getByRole("checkbox", { name: "Work toward a goal" }),
     );
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     await fill("Goal", "Fix the test");
@@ -88,6 +88,67 @@ describe("DiscussionBar", () => {
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
       action: "start",
       goal: "Fix the test",
+    });
+  });
+
+  it("combines open discussion and a goal with independent limits", async () => {
+    show();
+    await click("Let them discuss");
+    await userEvent.click(
+      screen.getByRole("radio", { name: "also join in by themselves" }),
+    );
+    await userEvent.click(screen.getByRole("radio", { name: "By time" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Work toward a goal" }),
+    );
+    expect(screen.getByLabelText("Hours (optional)")).toHaveValue(8);
+    await fill("Goal", "Ship the fix");
+    await fill("Turns (optional)", "32");
+    await fill("Least number to speak", "0.1");
+    await fill("Token budget", "10000");
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      open: true,
+      goal: "Ship the fix",
+      maxTurns: 32,
+      durationMinutes: 480,
+      tokenBudget: 10000,
+      minConfidence: 0.1,
+    });
+  });
+
+  it("can change how the agents take turns without dropping the goal or resetting limits", async () => {
+    show({ ...active, open: true, goal: "Ship the fix", durationMinutes: 480 });
+    await click("Change the settings");
+    expect(
+      screen.getByRole("checkbox", { name: "Work toward a goal" }),
+    ).toBeChecked();
+    await userEvent.click(
+      screen.getByRole("radio", { name: "take turns in order" }),
+    );
+    expect(screen.queryByLabelText("Least number to speak")).toBeNull();
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      roundRobin: true,
+      goal: "Ship the fix",
+      maxTurns: 6,
+      durationMinutes: 480,
+    });
+  });
+
+  it("can rotate with no goal", async () => {
+    show();
+    await click("Let them discuss");
+    await userEvent.click(
+      screen.getByRole("radio", { name: "take turns in order" }),
+    );
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "start",
+      roundRobin: true,
+      maxTurns: 6,
     });
   });
 

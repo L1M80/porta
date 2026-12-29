@@ -36,59 +36,76 @@ export function DiscussionForm({
   onSubmit,
   onCancel,
 }: Props) {
-  const {
-    open: isOpen = false,
-    maxTurns = DEFAULT_TURNS,
-    durationMinutes,
-    tokenBudget = "",
-    minConfidence = MIN_CONFIDENCE,
-  } = settings ?? {};
   const editing = action === "Save";
-  const [goalMode, setGoalMode] = useState(
+  const newGoal = initialGoal !== undefined && !editing;
+  // /goal in a fresh thread defaults to an open discussion. Attaching it
+  // to a running one preserves the speakers and the limits already chosen.
+  const [style, setStyle] = useState<"direct" | "open" | "roundRobin">(
+    newGoal || settings?.open
+      ? "open"
+      : settings?.roundRobin
+        ? "roundRobin"
+        : "direct",
+  );
+  const open = style === "open";
+  const [withGoal, setWithGoal] = useState(
     initialGoal !== undefined || (editing && !!settings?.goal),
   );
   const [goal, setGoal] = useState(initialGoal ?? settings?.goal ?? "");
-  const [open, setOpen] = useState(isOpen);
-  const [turns, setTurns] = useState(String(maxTurns));
-  const [timed, setTimed] = useState(durationMinutes !== undefined);
+  const [turns, setTurns] = useState(
+    newGoal
+      ? ""
+      : String(
+          settings?.maxTurns ??
+            (withGoal || settings?.durationMinutes ? "" : DEFAULT_TURNS),
+        ),
+  );
   const [hours, setHours] = useState(
-    String(durationMinutes ? durationMinutes / 60 : 8),
+    !newGoal && settings?.durationMinutes
+      ? String(settings.durationMinutes / 60)
+      : "",
   );
-  const [goalHours, setGoalHours] = useState(
-    settings?.goal && durationMinutes ? String(durationMinutes / 60) : "",
+  const [timed, setTimed] = useState(!!settings?.durationMinutes);
+  const [budget, setBudget] = useState(String(settings?.tokenBudget ?? ""));
+  const [least, setLeast] = useState(
+    String(settings?.minConfidence ?? MIN_CONFIDENCE),
   );
-  const [budget, setBudget] = useState(String(tokenBudget));
-  const [least, setLeast] = useState(String(minConfidence));
+  const [limitEdited, setLimitEdited] = useState(false);
+  const toggleGoal = () => {
+    if (withGoal) {
+      if (!hours && !turns) setTurns(String(DEFAULT_TURNS));
+      setTimed(!!hours);
+    } else {
+      if (timed || (!editing && !limitEdited && !settings?.maxTurns))
+        setTurns("");
+      if (!timed) setHours("");
+    }
+    setWithGoal(!withGoal);
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (goalMode) {
-      if (!goal.trim()) return;
-      onSubmit({
-        goal: goal.trim(),
-        ...(goalHours ? { durationMinutes: Number(goalHours) * 60 } : {}),
-        ...(budget ? { tokenBudget: Number(budget) } : {}),
-      });
-      return;
-    }
+    if (withGoal && !goal.trim()) return;
     onSubmit({
       ...(open ? { open, minConfidence: Number(least) } : {}),
-      ...(timed
-        ? { durationMinutes: Number(hours) * 60 }
-        : { maxTurns: Number(turns) }),
+      ...(style === "roundRobin" ? { roundRobin: true } : {}),
+      ...(withGoal ? { goal: goal.trim() } : {}),
+      ...((withGoal ? !!turns : !timed)
+        ? { maxTurns: Number(turns || DEFAULT_TURNS) }
+        : {}),
+      ...((withGoal ? !!hours : timed)
+        ? { durationMinutes: Number(hours || 8) * 60 }
+        : {}),
       ...(budget ? { tokenBudget: Number(budget) } : {}),
     });
   };
 
-  const way = (isThisWay: boolean, label: string) => (
+  const way = (kind: typeof style, label: string) => (
     <Choice
       type="radio"
       name="discussion"
-      checked={!goalMode && open === isThisWay}
-      onChange={() => {
-        setGoalMode(false);
-        setOpen(isThisWay);
-      }}
+      checked={style === kind}
+      onChange={() => setStyle(kind)}
     >
       {label}
     </Choice>
@@ -114,59 +131,43 @@ export function DiscussionForm({
 
   return (
     <form className="discussion-form" onSubmit={submit}>
-      <fieldset>
-        <legend>The agents</legend>
-        {(!editing || !goalMode) && (
-          <>
-            {way(false, "answer when another agent speaks to them")}
-            {way(true, "also join in by themselves")}
-          </>
-        )}
-        {(!editing || goalMode) && (
-          <Choice
-            type="radio"
-            name="discussion"
-            checked={goalMode}
-            onChange={() => setGoalMode(true)}
-          >
+      <div className="discussion-fields">
+        <fieldset>
+          <legend>The agents</legend>
+          {way("direct", "answer when another agent speaks to them")}
+          {way("open", "also join in by themselves")}
+          {way("roundRobin", "take turns in order")}
+        </fieldset>
+        <fieldset>
+          <legend>Goal</legend>
+          <Choice type="checkbox" checked={withGoal} onChange={toggleGoal}>
             Work toward a goal
           </Choice>
-        )}
-      </fieldset>
-      {goalMode ? (
-        <>
+        </fieldset>
+        {withGoal && (
           <textarea
             className="text-field discussion-goal"
             aria-label="Goal"
             placeholder="What should be true when the work is done?"
             required
             maxLength={4096}
-            rows={3}
-            readOnly={editing}
+            rows={2}
             value={goal}
             onChange={(event) => setGoal(event.target.value)}
           />
-          <span className="hint">
-            Agents take turns working and checking the result. A different agent
-            must verify it. With no limits they can keep using your quota until
-            verified, blocked or stopped.
-          </span>
-          {limit("Hours (optional)", goalHours, setGoalHours, {
-            min: 0.25,
-            max: 24,
-            step: 0.25,
-            placeholder: "No limit",
-          })}
-        </>
-      ) : (
-        <>
+        )}
+        {!withGoal && (
           <fieldset>
             <legend>Limit</legend>
             <Choice
               type="radio"
               name="limit"
               checked={!timed}
-              onChange={() => setTimed(false)}
+              onChange={() => {
+                setTimed(false);
+                setTurns(turns || String(DEFAULT_TURNS));
+                setLimitEdited(true);
+              }}
             >
               By turns
             </Choice>
@@ -174,65 +175,98 @@ export function DiscussionForm({
               type="radio"
               name="limit"
               checked={timed}
-              onChange={() => setTimed(true)}
+              onChange={() => {
+                setTimed(true);
+                setHours(hours || "8");
+                setLimitEdited(true);
+              }}
             >
               By time
             </Choice>
           </fieldset>
-          {timed
-            ? limit("Hours", hours, setHours, {
-                min: 0.25,
-                max: 24,
-                step: 0.25,
-                required: true,
-              })
-            : limit(open ? "Turns per message" : "Turns", turns, setTurns, {
-                max: 50,
-                required: true,
-              })}
-        </>
-      )}
-      {limit("Token budget", budget, setBudget, {
-        placeholder: "No limit",
-      })}
-      {!goalMode &&
-        open &&
-        limit("Least number to speak", least, setLeast, {
-          min: 0,
-          max: 1,
-          step: 0.05,
-          required: true,
-        })}
-      {(goalMode ? !!goalHours : timed) && (
-        <span className="hint">
-          Up to 24 hours, with no turn cap. Pauses count. Messages do not reset
-          the clock or budget. Agents can finish early or wait for approval. A
-          reply in progress can finish after the deadline.
-        </span>
-      )}
-      {hasAntigravity && (
-        <span className="hint">
-          Antigravity does not report its tokens. Porta can only estimate them.
-        </span>
-      )}
-      {!goalMode && open && (
-        <span className="hint">
-          The agents say how much they want to speak, from 0 to 1, and the
-          highest number goes first. An agent below the least number stays
-          silent.{" "}
-          {!timed && "Each of your messages resets the turns and budget. "}
-          Reading along also uses the agents' quota.
-        </span>
-      )}
-      <span className="hint">
-        {autoReviewers.length > 0 && (
-          <>Automatic review: {joinNames(autoReviewers)}. </>
         )}
-        In Participants and settings, tap an agent's current access level to
-        choose Auto. It can then act without asking you when it replies to
-        another agent or joins in. Other levels, including Full access, do not
-        carry over. {withoutLevels.length > 0 && warningOf(withoutLevels)}
-      </span>
+        {(withGoal || !timed) &&
+          limit(
+            withGoal
+              ? "Turns (optional)"
+              : open
+                ? "Turns per message"
+                : "Turns",
+            turns,
+            (value) => {
+              setTurns(value);
+              setLimitEdited(true);
+            },
+            {
+              max: 50,
+              required: !withGoal,
+              placeholder: withGoal ? "No limit" : undefined,
+            },
+          )}
+        {(withGoal || timed) &&
+          limit(
+            withGoal ? "Hours (optional)" : "Hours",
+            hours,
+            (value) => {
+              setHours(value);
+              setLimitEdited(true);
+            },
+            {
+              min: 0.25,
+              max: 24,
+              step: 0.25,
+              required: !withGoal,
+              placeholder: withGoal ? "No limit" : undefined,
+            },
+          )}
+        {limit("Token budget", budget, setBudget, { placeholder: "No limit" })}
+        {open &&
+          limit("Least number to speak", least, setLeast, {
+            min: 0,
+            max: 1,
+            step: 0.05,
+            required: true,
+          })}
+        {withGoal && (
+          <span className="hint">
+            When the discussion goes quiet, an agent checks progress and
+            continues the work. A different agent verifies the result. The first
+            limit reached stops new turns. With no limits, the team can keep
+            using your quota.
+          </span>
+        )}
+        {(withGoal ? !!hours : timed) && (
+          <span className="hint">
+            Up to 24 hours, including pauses. Messages do not reset the clock. A
+            reply in progress can finish after the deadline.
+          </span>
+        )}
+        {hasAntigravity && (
+          <span className="hint">
+            Antigravity does not report its tokens. Porta can only estimate
+            them.
+          </span>
+        )}
+        {open && (
+          <span className="hint">
+            The agents say how much they want to speak, from 0 to 1. The highest
+            number at or above the minimum goes first.{" "}
+            {withGoal
+              ? "Direct questions and goal checks do not need a bid. "
+              : !timed && "Each of your messages resets the turns and budget. "}
+            Reading along also uses the agents' quota.
+          </span>
+        )}
+        <span className="hint">
+          {autoReviewers.length > 0 && (
+            <>Automatic review: {joinNames(autoReviewers)}. </>
+          )}
+          In Participants and settings, tap an agent's current access level to
+          choose Auto. It can then act without asking you when it replies to
+          another agent or joins in. Other levels, including Full access, do not
+          carry over. {withoutLevels.length > 0 && warningOf(withoutLevels)}
+        </span>
+      </div>
       <div className="modal-actions">
         <button
           type="button"
@@ -244,7 +278,7 @@ export function DiscussionForm({
         <button
           type="submit"
           className="modal-btn modal-btn-primary"
-          disabled={busy || (goalMode && !goal.trim())}
+          disabled={busy || (withGoal && !goal.trim())}
         >
           {action}
         </button>

@@ -106,6 +106,161 @@ const discussion = (): Discussion => thread.snapshot.thread.discussion!;
 const handleOf = (id: string) =>
   thread.snapshot.thread.participants.find((person) => person.id === id)!
     .handle;
+
+describe("a goal with different speaking policies", () => {
+  const goal = "Finish the cache";
+  it("opens the floor again after a progress check finds work to do", async () => {
+    wants(
+      codex,
+      [0.1],
+      "The eviction policy needs testing.\nGoal: continue",
+      "Verified using two keys.\nGoal: verified",
+    );
+    wants(claude, [0.2, 0.4]);
+    wants(agy, [0.1, 0.9], "I added eviction coverage.\nGoal: ready");
+    hub.discuss(thread.id, {
+      action: "start",
+      open: true,
+      goal,
+      minConfidence: 0.5,
+    });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "agy", "codex"]);
+    expect(thread.runs.filter((r) => !r.bid).map((r) => r.goalStep)).toEqual([
+      "progress",
+      undefined,
+      "verify",
+    ]);
+    expect(codex.started[1].prompt).toContain(
+      "Check progress against the goal",
+    );
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+
+  it("does not send a stopped checkpoint straight back to the same agent", async () => {
+    codex.script = (tools) =>
+      isBid(tools.prompt) ? "0" : untilStopped(tools).then(() => "");
+    wants(claude, [], "The folder is unavailable.\nGoal: blocked");
+    hub.discuss(thread.id, {
+      action: "start",
+      goal,
+      open: true,
+      minConfidence: 1,
+    });
+    await thread.waitFor(() =>
+      expect(thread.runs.at(-1)).toMatchObject({
+        goalStep: "progress",
+        status: "running",
+      }),
+    );
+    await hub.cancelRun(thread.id, thread.runs.at(-1)!.id);
+    await thread.settled();
+    expect(turns).toEqual(["claude"]);
+    expect(discussion()).toMatchObject({
+      status: "paused",
+      note: expect.stringMatching(/needs your help/),
+    });
+  });
+
+  it("keeps late invitees out of bids and checks, even when they are mentioned", async () => {
+    wants(codex, [], "Please check, @claude.\nGoal: ready");
+    wants(claude, [], "Verified locally.\nGoal: verified");
+    const release = hold(agy);
+    hub.discuss(thread.id, {
+      action: "start",
+      goal,
+      open: true,
+      minConfidence: 1,
+    });
+    await thread.waitFor(() => expect(agy.started).toHaveLength(1));
+    const late = await hub.invite(thread.id, {
+      ...invite("claude"),
+      share: { mode: "none" },
+    });
+    release();
+    await thread.settled();
+    expect(thread.runs.some((r) => r.participantId === late.id)).toBe(false);
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+
+  it("lets the highest bidder lead, discusses normally and checks progress only on silence", async () => {
+    wants(codex, [0.2, 0.1, 0.1], "Fixed the race.\nGoal: ready");
+    wants(
+      claude,
+      [0.9, 0.1],
+      "How about a map?",
+      "Checked the implementation.\nGoal: verified",
+    );
+    wants(agy, [0.4, 0.8], "That leaves a race.");
+    hub.discuss(thread.id, {
+      action: "start",
+      open: true,
+      goal,
+      minConfidence: 0.5,
+    });
+    await thread.settled();
+    const spoken = thread.runs.filter((r) => !r.bid);
+    expect(turns).toEqual(["claude", "agy", "codex", "claude"]);
+    expect(spoken.map((r) => r.goalStep)).toEqual([
+      undefined,
+      undefined,
+      "progress",
+      "verify",
+    ]);
+    expect(
+      thread.runs.filter((r) => r.bid).every((r) => r.access === "ask"),
+    ).toBe(true);
+    expect(claude.started[0].prompt).toContain("How much do you want to speak");
+    expect(claude.started[0].prompt).not.toContain(
+      "Work toward the user's goal now",
+    );
+    expect(claude.started[1].prompt).toContain("Discuss trade-offs");
+    expect(claude.started[1].context).toContain(goal);
+    expect(discussion()).toMatchObject({
+      status: "ended",
+      endReason: "goal_verified",
+    });
+  });
+  it.each([false, true])(
+    "routes real questions before fallback work (open=%s)",
+    async (isOpen) => {
+      wants(
+        codex,
+        [],
+        "@agy can you reproduce it?",
+        "Confirmed with tests.\nGoal: verified",
+      );
+      wants(agy, [], "Reproduced and fixed.\nGoal: ready");
+      hub.discuss(thread.id, {
+        action: "start",
+        open: isOpen,
+        goal,
+        minConfidence: 1,
+      });
+      await thread.settled();
+      expect(turns).toEqual(["codex", "agy", "codex"]);
+      expect(discussion().endReason).toBe("goal_verified");
+    },
+  );
+  it("takes turns in order with a goal even when someone mentions the third agent", async () => {
+    wants(codex, [], "@agy there's a bug.\nGoal: continue");
+    wants(claude, [], "Repaired it.\nGoal: ready");
+    wants(agy, [], "Checked the change.\nGoal: verified");
+    hub.discuss(thread.id, { action: "start", roundRobin: true, goal });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "claude", "agy"]);
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+  it("can rotate without a goal and rest after everyone passes", async () => {
+    wants(codex, [], "@agy A proposal.");
+    wants(claude, [], "One change.");
+    hub.discuss(thread.id, { action: "start", roundRobin: true, maxTurns: 8 });
+    await thread.ask("@codex begin.");
+    expect(turns).toEqual(["codex", "claude", "agy", "codex"]);
+    expect(thread.runs.some((r) => r.bid)).toBe(false);
+    expect(discussion().status).toBe("active");
+  });
+});
 const bidsOf = (handle?: string) =>
   thread.runs.filter(
     ({ bid, participantId }) =>

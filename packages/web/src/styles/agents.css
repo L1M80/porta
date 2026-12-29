@@ -492,9 +492,15 @@ button.quote {
 
 .discussion-form {
   display: flex;
-  max-height: 52dvh;
+  flex-direction: column;
+  max-height: 56dvh;
+  width: 100%;
+}
+
+.discussion-fields {
+  display: flex;
   overflow-y: auto;
-  scroll-padding-bottom: 56px;
+  overscroll-behavior: contain;
   width: 100%;
   align-items: center;
   flex-wrap: wrap;
@@ -516,7 +522,7 @@ button.quote {
   color: var(--text-primary);
 }
 
-.discussion-form > fieldset {
+.discussion-fields > fieldset {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -534,9 +540,9 @@ button.quote {
 }
 
 .discussion-form > .modal-actions {
-  position: sticky;
-  bottom: 0;
-  background: var(--bg-primary);
+  flex-shrink: 0;
+  flex-direction: row;
+  margin: 0;
   padding: 6px 0;
   width: 100%;
   justify-content: flex-end;

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Goals now work with any speaking policy: direct questions, open discussion
+  or turns in order. Add or edit a goal without stopping the discussion.
+  Agents follow the chosen policy, check progress if the conversation goes
+  quiet, and seek independent verification before marking a goal complete.
+  Turn, time and token limits can be combined for a goal.
+
 ## [1.0.0] - 2026-12-29
 
 **Upgrade:** Deploy the web app and proxy together. Antigravity stays enabled
