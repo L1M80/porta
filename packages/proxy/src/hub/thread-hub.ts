@@ -909,14 +909,13 @@ export class ThreadHub {
         }
         if (followUp?.mode === "interrupt") {
           interrupt.push(active);
-          runs.push({
-            ...this.runForQuestion(thread, participantId, message),
-            continueAfter: active.id,
-          });
+          runs.push(
+            ...this.runsForQuestion(thread, participantId, message, active.id),
+          );
           continue;
         }
       }
-      runs.push(this.runForQuestion(thread, participantId, message));
+      runs.push(...this.runsForQuestion(thread, participantId, message));
     }
     const discussion = discussionAfterQuestion(
       state.discussion,
@@ -1030,9 +1029,13 @@ export class ThreadHub {
           { type: "run.saved", run: settleSteer(latest, update, received) },
         ];
         if (received === false) {
-          const queued = this.runForQuestion(thread, participantId, message);
-          if (continuing) queued.continueAfter = runId;
-          changes.push({ type: "run.saved", run: queued });
+          const queued = this.runsForQuestion(
+            thread,
+            participantId,
+            message,
+            continuing ? runId : undefined,
+          );
+          for (const run of queued) changes.push({ type: "run.saved", run });
         }
         this.commit(thread, ...changes);
       })
@@ -1377,45 +1380,61 @@ export class ThreadHub {
     this.tell({ type: "finished", thread: state.thread(), run, reply });
   }
 
-  /** The agent's run that is not sent yet, or a new one. */
-  private runForQuestion(
+  /** Queue changes to commit together with a new question or a live refusal. */
+  private runsForQuestion(
     thread: LiveThread,
     participantId: string,
     message: Message,
-  ): Run {
-    const triggerId = message.id;
-    // An older one can wait again, after its agent has refused it.
-    const waiting = thread.state
+    continueAfter?: string,
+  ): Run[] {
+    const { state } = thread;
+    const queue = state
       .runsOf(participantId)
       .filter(
         (run) =>
           run.status === "queued" &&
-          !(
-            run.automatic &&
-            (run.goalMessageId || thread.state.discussion?.goal)
-          ) &&
+          !(run.automatic && (run.goalMessageId || state.discussion?.goal)) &&
           !run.retryOf &&
           !thread.live.get(run.id)?.cancelRequested,
-      )
-      .at(-1);
-    if (!waiting) return newRun(participantId, triggerId);
-    const earlier = waiting.messageIds.map((id) => thread.state.message(id)!);
-    if (!canBatch(earlier, message)) return newRun(participantId, triggerId);
-    const {
-      optional: _optional,
-      bid: _bid,
-      discussionId: _discussionId,
-      ...run
-    } = waiting;
-    const messageIds = [...earlier, message]
-      .sort((a, b) => (a.seq || Infinity) - (b.seq || Infinity))
-      .map((m) => m.id);
-    return {
-      ...run,
-      triggerId: messageIds.at(-1)!,
-      messageIds,
-      automatic: false,
+      );
+    const questions = (messageIds: string[], slot?: Run): Run => {
+      const triggerId = messageIds.at(-1)!;
+      const {
+        optional: _optional,
+        bid: _bid,
+        discussionId: _discussionId,
+        ...run
+      } = slot ?? newRun(participantId, triggerId);
+      return {
+        ...run,
+        triggerId,
+        messageIds,
+        automatic: false,
+        ...(continueAfter ? { continueAfter } : {}),
+      };
     };
+
+    // A new post (seq 0) belongs at the tail. A refused update already has
+    // a sequence and must precede requests queued while we waited for it.
+    const index = message.seq
+      ? queue.findIndex((r) => state.message(r.triggerId)!.seq > message.seq)
+      : -1;
+    const slot = queue.at(index); // -1 selects the last batch.
+    if (!slot) return [questions([message.id])];
+    const batch = slot.messageIds.map((id) => state.message(id)!);
+    const cut =
+      index < 0 ? batch.length : batch.findIndex((m) => m.seq > message.seq);
+    const before = slot.messageIds.slice(0, cut);
+    const after = slot.messageIds.slice(cut);
+    if (canBatch(batch, message))
+      return [questions([...before, message.id, ...after], slot)];
+    if (index < 0) return [questions([message.id])];
+
+    // Runs start in creation order. Split at the insertion point and move
+    // later batches forward, reusing existing slots in the same transaction.
+    const batches = [before, [message.id], after].filter((ids) => ids.length);
+    batches.push(...queue.slice(index + 1).map((r) => r.messageIds));
+    return batches.map((ids, i) => questions(ids, queue[index + i]));
   }
 
   private tryToBegin(thread: LiveThread, runId: string, live: LiveRun): void {

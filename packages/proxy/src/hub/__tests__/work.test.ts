@@ -336,6 +336,40 @@ describe("delivery during work", () => {
     expect(codex.prompts[2]).toContain(c.text);
   });
 
+  it.each([
+    { pending: [100_000], queued: [100_000, 100_000] },
+    { pending: [100_000], queued: [100_000, 100_000, 20] },
+    { pending: [20, 100_000], queued: [90_000, 90_000] },
+  ])(
+    "delivers refused updates in order across split batches: %j",
+    async ({ pending, queued }) => {
+      const receipt = gate();
+      const steer = vi.fn(async () => {
+        await receipt.opened;
+        return false;
+      });
+      const { send, release } = await startWork(steer);
+      const sizes = [...pending, ...queued];
+      const requests = sizes.map((size, i) =>
+        `Request ${i}:`.padEnd(size, "x"),
+      );
+      for (const [i, text] of requests.entries()) {
+        if (i < pending.length) send(text, String(i));
+        else thread.post(text, { to: [writer] });
+      }
+      await thread.waitFor(() => expect(steer).toHaveBeenCalledTimes(1));
+      receipt.open();
+      release();
+      await thread.settled();
+
+      const delivered = codex.prompts.flatMap(
+        (prompt) => prompt.match(/Request \d+:/g) ?? [],
+      );
+      expect(delivered).toEqual(requests.map((_, i) => `Request ${i}:`));
+      expect(steer).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("does not drop a preceding correction when an interrupt overtakes it", async () => {
     const { send, release } = await startWork(async () => true);
     const a = send("Use the cache.");
