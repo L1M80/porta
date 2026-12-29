@@ -1,6 +1,7 @@
 /** Works out which agents the next message is for. */
 
 import { findMentions } from "../../../proxy/src/hub/addressing.js";
+import { driverOf } from "../../../proxy/src/access-options.js";
 import { HUMAN_ID } from "../../../proxy/src/hub/thread-state.js";
 import type { Message, Participant } from "../contract";
 
@@ -37,6 +38,8 @@ export function suggestRecipients(
   if (agents.some(({ id }) => id === repliedTo?.authorId)) {
     return [repliedTo!.authorId];
   }
+  const driver = driverOf(agents);
+  if (driver) return [driver.id];
 
   const own = messages
     .filter(({ authorId, native }) => authorId === HUMAN_ID && !native)

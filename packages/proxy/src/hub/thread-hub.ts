@@ -10,7 +10,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { discussionAccess, usualAccess } from "../access-options.js";
+import {
+  driverOf,
+  roleOf,
+  turnAccess,
+  usualAccess,
+} from "../access-options.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -63,6 +68,13 @@ import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
 import {
+  followUpTargets,
+  missedQuestions,
+  settleSteer,
+  withoutLiveInput,
+  type Steer,
+} from "./follow-up.js";
+import {
   changeDiscussion,
   discussionAfterQuestion,
   discussionAfterRestart,
@@ -98,6 +110,7 @@ import {
 } from "./native-turns.js";
 import {
   buildPrompt,
+  canBatch,
   confidenceIn,
   isPass,
   questionIn,
@@ -190,6 +203,8 @@ const LOOK_UP_MS = 10_000;
 /** A run in progress, with the parts that are not worth an event each. */
 interface LiveRun {
   handle?: AdapterRun;
+  /** Ordered delivery. Even a very fast finish waits for pending receipts. */
+  steering?: Promise<void>;
   /** The reader knows that it goes out as soon as the session is free. */
   hasWaited?: boolean;
   /** The last look has found another client at work in the session. */
@@ -413,6 +428,8 @@ export class ThreadHub {
     if (discussion)
       this.commit(thread, { type: "discussion.saved", discussion });
     for (const run of state.unfinishedRuns()) {
+      if (run.canSteer || run.steers?.some((s) => s.status === "sending"))
+        this.commit(thread, { type: "run.saved", run: withoutLiveInput(run) });
       if (run.status !== "queued") continue;
       this.closeRun(thread, run, {
         status: "interrupted",
@@ -560,6 +577,8 @@ export class ThreadHub {
     if (request.agents.length === 0)
       throw invalid("Choose at least one agent.");
     assertDistinct(request.agents);
+    if (request.agents.filter((agent) => agent.driver).length > 1)
+      throw invalid("Choose only one Driver.");
     if (request.message) checkMessage(request.message);
     const existing = this.existingThread(request);
     if (existing) return existing;
@@ -676,6 +695,8 @@ export class ThreadHub {
     // With its old session, an agent is the one that has left. It still knows
     // what it has read there.
     const former = formerOwner(state, request);
+    if (request.driver && driverOf(state.agents()))
+      throw invalid("This thread already has a Driver.");
     const participant = newParticipant(
       prepared,
       [...state.participants.values()],
@@ -693,6 +714,7 @@ export class ThreadHub {
     this.commit(
       thread,
       { type: "participant.saved", participant },
+      ...(request.driver ? assignDriver(state, participant.id) : []),
       ...unshared.map((message): ThreadEventBody => ({
         type: "message.saved",
         message: {
@@ -715,19 +737,56 @@ export class ThreadHub {
   ): Participant {
     const thread = this.require(threadId);
     const participant = requireAgent(thread, participantId);
-    const { model, ...agent } = participant.agent!;
+    const { model, fullAccessInDiscussion, driver, ...agent } =
+      participant.agent!;
     const adapter = this.agents.find(agent);
     if (adapter) checkAccess(adapter, request.access);
+    const { state } = thread;
+    const previous = driverOf(state.agents());
+    const isDriver = request.driver ?? !!driver;
+    const changing = isDriver !== !!driver;
+    const changes = changing
+      ? assignDriver(state, isDriver ? participantId : undefined)
+      : [];
+    const access = request.access ?? agent.access;
+    const reviewer = !isDriver && previous && previous.id !== participantId;
+    const canDelegate = access === "full" && !reviewer;
+    if (
+      request.fullAccessInDiscussion &&
+      (!canDelegate ||
+        !adapter?.capabilities.accessLevels.some(
+          ({ level }) => level === "full",
+        ))
+    )
+      throw invalid(
+        "Only an agent with Full access that is not a Reviewer can use it in discussions.",
+      );
+    const delegate =
+      canDelegate && (request.fullAccessInDiscussion ?? fullAccessInDiscussion);
     const nextModel = request.model === undefined ? model : request.model;
     const updated: Participant = {
       ...participant,
       agent: {
         ...agent,
-        access: request.access ?? agent.access,
+        access,
+        ...(isDriver ? { driver: true } : {}),
+        ...(delegate ? { fullAccessInDiscussion: true } : {}),
         ...(nextModel ? { model: nextModel } : {}),
       },
     };
-    this.commit(thread, { type: "participant.saved", participant: updated });
+    // A correction cannot change the policy of an existing native turn.
+    // Once permissions change, new requests must start under the new policy.
+    if (agent.access !== access || !!fullAccessInDiscussion !== !!delegate) {
+      for (const run of state.runsOf(participantId)) {
+        if (!run.startedAt || !isUnfinished(run)) continue;
+        changes.push({ type: "run.saved", run: { ...run, canSteer: false } });
+      }
+    }
+    this.commit(thread, ...changes, {
+      type: "participant.saved",
+      participant: updated,
+    });
+    if (changing) this.advance(thread);
     return updated;
   }
 
@@ -818,12 +877,52 @@ export class ThreadHub {
       for (const [runId, live] of thread.live)
         this.saveUsage(thread, runId, live);
     }
-    const runs = message.to.map((participantId) =>
-      this.runForQuestion(thread, participantId, message.id),
-    );
+    const { followUp } = request;
+    const targets = followUp
+      ? followUpTargets(state.unfinishedRuns(), message.to)
+      : [];
+    const pending: { runId: string; update: Steer }[] = [];
+    const interrupt: Run[] = [];
+    const runs: Run[] = [];
+    for (const participantId of message.to) {
+      const target = targets.find(
+        ({ run }) =>
+          run.participantId === participantId &&
+          followUp?.runIds.includes(run.id),
+      );
+      const active = target?.run;
+      const live = active && thread.live.get(active.id);
+      if (active && live && !live.result && !live.cancelRequested) {
+        if (
+          followUp?.mode === "steer" &&
+          target.canSteer &&
+          live.handle?.steer
+        ) {
+          const update: Steer = {
+            messageId: message.id,
+            promptId: randomUUID(),
+            status: "sending",
+          };
+          pending.push({ runId: active.id, update });
+          runs.push({ ...active, steers: [...(active.steers ?? []), update] });
+          continue;
+        }
+        if (followUp?.mode === "interrupt") {
+          interrupt.push(active);
+          runs.push({
+            ...this.runForQuestion(thread, participantId, message),
+            continueAfter: active.id,
+          });
+          continue;
+        }
+      }
+      runs.push(this.runForQuestion(thread, participantId, message));
+    }
     const discussion = discussionAfterQuestion(
       state.discussion,
-      runs.some(({ id }) => state.runs.get(id)?.automatic),
+      runs.some(
+        ({ id, automatic }) => !automatic && state.runs.get(id)?.automatic,
+      ),
     );
     this.commit(
       thread,
@@ -833,8 +932,117 @@ export class ThreadHub {
         ? [{ type: "discussion.saved" as const, discussion }]
         : []),
     );
+    for (const { runId, update } of pending) this.steer(thread, runId, update);
+    for (const run of interrupt)
+      void this.stopRun(thread, run.id).catch((err) =>
+        console.warn(`[threads] could not interrupt: ${messageOf(err)}`),
+      );
     this.advance(thread);
     return state.message(message.id)!;
+  }
+
+  /**
+   * The adapter only handles native input. Never try another delivery path
+   * after losing a receipt: it may already be doing the work.
+   */
+  private async sendUpdate(
+    thread: LiveThread,
+    live: LiveRun,
+    run: Run,
+    message: Message,
+    promptId: string,
+  ): Promise<boolean | undefined> {
+    if (
+      live.cancelRequested ||
+      live.result ||
+      !run.canSteer ||
+      !live.handle?.steer ||
+      !run.nativeTurnId
+    )
+      return false;
+    const { state } = thread;
+    const participant = state.participants.get(run.participantId)!;
+    if (participant.leftAt) return false;
+    const { context, text, images } = buildPrompt({
+      state,
+      participant,
+      messages: [message],
+      triggerId: message.id,
+      steering: true,
+      role: run.role,
+      access: run.access,
+    });
+    const attachments = this.loadImages(thread, images);
+    if (attachments.length !== images.length) return false;
+    try {
+      const received = await withTimeout(
+        live.handle.steer({
+          nativeTurnId: run.nativeTurnId,
+          promptId,
+          context,
+          prompt: text,
+          images: attachments,
+        }),
+        this.timing.readMs,
+        participant.name,
+      );
+      if (received)
+        live.promptChars +=
+          text.length +
+          (context?.length ?? 0) +
+          images.length * CHARS_PER_IMAGE;
+      return received;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private steer(thread: LiveThread, runId: string, update: Steer): void {
+    const live = thread.live.get(runId)!;
+    const work = (live.steering ?? Promise.resolve())
+      .then(async () => {
+        if (thread.live.get(runId) !== live) return;
+        const { state } = thread;
+        const current = state.runs.get(runId)!;
+        const message = state.message(update.messageId)!;
+        const { participantId } = current;
+        const received = await this.sendUpdate(
+          thread,
+          live,
+          current,
+          message,
+          update.promptId,
+        );
+        if (thread.live.get(runId) !== live) return;
+        const latest = state.runs.get(runId)!;
+        // A plain Stop must not start work. A Stop and continue, however,
+        // must include even a preceding correction that never left Porta.
+        const continuing = state
+          .runsOf(participantId)
+          .some((r) => r.status === "queued" && r.continueAfter === runId);
+        if (
+          received === false &&
+          (state.participants.get(participantId)?.leftAt ||
+            (live.cancelRequested && !continuing))
+        )
+          return;
+        const changes: ThreadEventBody[] = [
+          { type: "run.saved", run: settleSteer(latest, update, received) },
+        ];
+        if (received === false) {
+          const queued = this.runForQuestion(thread, participantId, message);
+          if (continuing) queued.continueAfter = runId;
+          changes.push({ type: "run.saved", run: queued });
+        }
+        this.commit(thread, ...changes);
+      })
+      .catch((err) => {
+        console.warn(`[threads] could not save a follow-up: ${messageOf(err)}`);
+      });
+    live.steering = work;
+    void work.then(() => {
+      if (live.steering === work) live.steering = undefined;
+    });
   }
 
   private saveImages(
@@ -1096,6 +1304,25 @@ export class ThreadHub {
     for (const run of state.unfinishedRuns()) {
       if (run.status !== "queued" || thread.live.has(run.id)) continue;
       if (this.isBehind(thread, run)) continue;
+      if (run.continueAfter) {
+        const previous = state.runs.get(run.continueAfter);
+        if (previous && isUnfinished(previous)) continue;
+        if (
+          previous?.status !== "canceled" &&
+          previous?.status !== "completed"
+        ) {
+          this.closeRun(thread, run, {
+            status: "failed",
+            text: "",
+            error: {
+              code: "unfinished",
+              message:
+                "The previous turn may still be working. Check it before asking again. The correction was not sent.",
+            },
+          });
+          continue;
+        }
+      }
       const live = newLiveRun();
       thread.live.set(run.id, live);
       this.tryToBegin(thread, run.id, live);
@@ -1154,8 +1381,9 @@ export class ThreadHub {
   private runForQuestion(
     thread: LiveThread,
     participantId: string,
-    triggerId: string,
+    message: Message,
   ): Run {
+    const triggerId = message.id;
     // An older one can wait again, after its agent has refused it.
     const waiting = thread.state
       .runsOf(participantId)
@@ -1171,14 +1399,23 @@ export class ThreadHub {
       )
       .at(-1);
     if (!waiting) return newRun(participantId, triggerId);
+    const earlier = waiting.messageIds.map((id) => thread.state.message(id)!);
+    if (!canBatch(earlier, message)) return newRun(participantId, triggerId);
     const {
       optional: _optional,
       bid: _bid,
       discussionId: _discussionId,
       ...run
     } = waiting;
-    const messageIds = [...waiting.messageIds, triggerId];
-    return { ...run, triggerId, messageIds, automatic: false };
+    const messageIds = [...earlier, message]
+      .sort((a, b) => (a.seq || Infinity) - (b.seq || Infinity))
+      .map((m) => m.id);
+    return {
+      ...run,
+      triggerId: messageIds.at(-1)!,
+      messageIds,
+      automatic: false,
+    };
   }
 
   private tryToBegin(thread: LiveThread, runId: string, live: LiveRun): void {
@@ -1364,13 +1601,18 @@ export class ThreadHub {
           : trigger.authorId === HUMAN_ID;
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
-    const access = run.bid
-      ? "ask"
-      : asksHuman
-        ? agent.access
-        : discussionAccess(agent.access, adapter.capabilities.accessLevels);
+    const driver = driverOf(state.agents());
+    const role = roleOf(participant.id, driver);
+    const access = turnAccess(agent, adapter.capabilities.accessLevels, {
+      role,
+      bid: !!run.bid,
+      direct: asksHuman,
+    });
     const { context, text, messageIds, ...prompt } = buildPrompt({
       access,
+      role,
+      questions: asked,
+      continuing: !!run.continueAfter,
       goal,
       goalStep: run.goalStep,
       state,
@@ -1413,6 +1655,7 @@ export class ThreadHub {
           startedAt: now(),
           startedSeq: state.seq + 1,
           access,
+          ...(role ? { role } : {}),
           messageIds,
           ...(nativeSessionId ? { nativeSessionId } : {}),
           ...(notice ? { notice } : {}),
@@ -1435,7 +1678,7 @@ export class ThreadHub {
         ...(images.length > 0 ? { images } : {}),
         promptId: promptIdOf(run),
         access,
-        ...(asksHuman ? {} : { unasked: true }),
+        ...(asksHuman && role !== "reviewer" ? {} : { unasked: true }),
         ...(run.optional ? { optional: true } : {}),
         model: agent.model,
       },
@@ -1591,7 +1834,17 @@ export class ThreadHub {
         if (run.nativeTurnId === event.nativeTurnId) return;
         this.commit(thread, ...sessionChange(state, run, live), {
           type: "run.saved",
-          run: { ...run, nativeTurnId: event.nativeTurnId },
+          run: {
+            ...run,
+            nativeTurnId: event.nativeTurnId,
+            ...(event.canSteer &&
+            run.canSteer !== false &&
+            live.handle?.steer &&
+            !live.lookedUp &&
+            !run.bid
+              ? { canSteer: true }
+              : {}),
+          },
         });
         this.updateBindings(thread);
         return;
@@ -1606,6 +1859,19 @@ export class ThreadHub {
         const { id, item } = event;
         const activity = { id, runId: run.id, item };
         live.activity.set(id, activity);
+        if (
+          !run.bid &&
+          !run.acknowledgement &&
+          item.kind === "agent_message" &&
+          item.status !== "running" &&
+          item.text.trim() &&
+          !isPass(item.text, !!run.optional)
+        ) {
+          this.commit(thread, {
+            type: "run.saved",
+            run: { ...run, acknowledgement: item.text.trim().slice(0, 800) },
+          });
+        }
         this.broadcast(thread, { type: "activity", activity });
         return;
       }
@@ -1763,6 +2029,11 @@ export class ThreadHub {
   ): void {
     const live = thread.live.get(runId);
     if (!live) return;
+    if (live.steering && !gaveUp) {
+      live.result = latest;
+      void live.steering.then(() => this.finish(thread, runId, latest));
+      return;
+    }
     clearTimers(live);
     if (!live.result || live.gaveUp) {
       live.result = latest;
@@ -1822,8 +2093,15 @@ export class ThreadHub {
     // What an agent only thought before it passed is of no use to anybody.
     const isWorthReading =
       !passed || (live && [...live.activity.values()].some(isAction));
-    const { error: _error, hint: _hint, ...rest } = run;
-    const notice = joined(run.notice, result.notice);
+    const { error: _error, hint: _hint, ...rest } = withoutLiveInput(run);
+    const missed = missedQuestions(state, run);
+    const notice = joined(
+      run.notice,
+      result.notice,
+      result.status === "completed" && missed.length
+        ? `Delivery of ${counted(missed.length, "follow-up")} was not confirmed before this reply.`
+        : undefined,
+    );
     // An agent that Porta has lost can go on, and nobody counts that.
     const usage =
       facts.usage && isLost(result)
@@ -1832,6 +2110,7 @@ export class ThreadHub {
     const ended: Run = {
       ...rest,
       status: result.status,
+      ...(missed.length ? { missedMessageIds: missed } : {}),
       finishedAt: now(),
       ...(usage ? { usage } : {}),
       ...(facts.steps && isWorthReading ? { steps: facts.steps } : {}),
@@ -2364,8 +2643,54 @@ function newParticipant(
       ...(invite.model ? { model: invite.model } : {}),
       ...(joinedAfterTurn ? { joinedAfterTurn } : {}),
       access: invite.access ?? "ask",
+      ...(invite.driver ? { driver: true } : {}),
     },
   };
+}
+
+/** Save alongside the new assignment, so two people never own the work. */
+function assignDriver(
+  state: ThreadState,
+  driverId?: string,
+): ThreadEventBody[] {
+  if (state.unfinishedRuns().some((r) => r.startedAt && !r.bid))
+    throw conflict(
+      "agent_busy",
+      "Stop current work or wait for it to finish before changing the Driver.",
+    );
+  const changes: ThreadEventBody[] = [];
+  if (!driverId) return changes;
+  const discussion = state.discussion;
+  const goal = discussion?.goalState;
+  if (discussion && goal && discussion.status !== "ended") {
+    if (!goal.team.includes(driverId))
+      throw invalid("Choose a Driver from the goal team.");
+    if (goal.checking && goal.checkpoint?.participantId === driverId)
+      changes.push({
+        type: "discussion.saved",
+        discussion: {
+          ...discussion,
+          goalState: { ...goal, checking: false },
+        },
+      });
+  }
+  for (const other of state.agents()) {
+    if (
+      other.id === driverId ||
+      !(other.agent?.driver || other.agent?.fullAccessInDiscussion)
+    )
+      continue;
+    const {
+      driver: _driver,
+      fullAccessInDiscussion: _full,
+      ...settings
+    } = other.agent;
+    changes.push({
+      type: "participant.saved",
+      participant: { ...other, agent: settings },
+    });
+  }
+  return changes;
 }
 
 /** An agent without levels goes by its own settings, whatever Porta says. */
@@ -2425,6 +2750,8 @@ function recipientsOf(
   if (agents.some((agent) => agent.id === repliedTo)) return [repliedTo!];
   // Whoever brings several agents into a new thread wants to hear all of them.
   const isFirst = state.messages.length === 0;
+  const driver = driverOf(agents);
+  if (!isFirst && driver) return [driver.id];
   return agents.length === 1 || isFirst ? agents.map(({ id }) => id) : [];
 }
 
@@ -2454,9 +2781,12 @@ function pageOf(
   const ids = new Set(messages.map((message) => message.id));
   const runs = [...state.runs.values()].filter(
     (run) =>
-      [run.triggerId, run.replyId, ...run.messageIds].some(
-        (id) => id && ids.has(id),
-      ) || extraRuns.includes(run),
+      [
+        run.triggerId,
+        run.replyId,
+        ...run.messageIds,
+        ...(run.steers ?? []).map((s) => s.messageId),
+      ].some((id) => id && ids.has(id)) || extraRuns.includes(run),
   );
   const runIds = new Set(runs.map((run) => run.id));
   return {
@@ -2529,8 +2859,8 @@ function newRun(participantId: string, triggerId: string): Run {
 }
 
 /** Only the human always gets an answer. */
-const canPass = ({ automatic, optional }: Run): boolean =>
-  automatic || !!optional;
+const canPass = ({ automatic, optional, steers }: Run): boolean =>
+  (automatic || !!optional) && !steers?.some((s) => s.status === "accepted");
 
 /** The human has paused the discussion that a turn belongs to. */
 const isHeldBack = (

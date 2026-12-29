@@ -24,6 +24,9 @@ interface Props {
   hiddenFrom: Participant[];
   /** Porta started the turn in a discussion, not a question of the human. */
   automatic: boolean;
+  delivery?: string[];
+  role?: "driver" | "reviewer";
+  acknowledgement?: string;
   /** `quote` is the text the reader has selected in the message. */
   onReply: (message: Message, quote?: string) => void;
   onShare: (participant: Participant, message: Message) => void;
@@ -61,6 +64,9 @@ export function ThreadMessage({
   isShared,
   hiddenFrom,
   automatic,
+  delivery,
+  role,
+  acknowledgement,
   onReply,
   onShare,
   children,
@@ -80,10 +86,15 @@ export function ThreadMessage({
           to={askedAgents}
           time={createdAt}
           notes={[
+            role === "driver" && "Driver",
+            role === "reviewer" && "Reviewer",
             automatic && "automatic turn",
             isUnfinished && "not finished",
           ]}
         />
+      )}
+      {acknowledgement && acknowledgement !== text && (
+        <p className="work-note">{acknowledgement}</p>
       )}
       <Bubble
         isOwn={isHuman}
@@ -138,6 +149,11 @@ export function ThreadMessage({
           </>
         }
       />
+      {delivery && (
+        <p className="delivery-note" role="status">
+          {delivery.join(" · ")}
+        </p>
+      )}
       {children}
     </Turn>
   );

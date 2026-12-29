@@ -178,6 +178,85 @@ beforeEach(() => {
   post.mockResolvedValue(stored);
 });
 
+describe("follow-ups", () => {
+  const active = run("r1", {
+    canSteer: true,
+    nativeTurnId: "turn",
+    messageIds: ["m1"],
+  });
+  const start = { messages: [ANSWERED[0]], runs: [active] };
+
+  it("pins a live correction to the visible turn, including in Open mode", async () => {
+    openThread({ ...start, thread: joining });
+    expect(receiver()).toBe("codex");
+    expect(list("Follow-up delivery")).toHaveTextContent("Add to current work");
+    await write("Include tests");
+    await click("Send");
+    expect(post.mock.lastCall![1]).toMatchObject({
+      to: ["codex"],
+      followUp: { mode: "steer", runIds: ["r1"] },
+    });
+  });
+
+  it("lets the human queue instead and does not leapfrog a waiting question", async () => {
+    const change = openThread(start);
+    await choose("Follow-up delivery", "Queue for next turn");
+    await write("Later");
+    await click("Send");
+    expect(post.mock.lastCall![1].followUp).toBeUndefined();
+    change({ ...start, runs: [active, run("r2", { status: "queued" })] });
+    expect(list("Follow-up delivery")).toHaveTextContent("Queue for next turn");
+    await userEvent.click(list("Follow-up delivery"));
+    expect(offered()).not.toContain("Add to current work");
+  });
+
+  it("steers only capable recipients of Everyone, and shows an uncertain receipt", async () => {
+    const other = run("r2", { participantId: "claude" });
+    const change = openThread({ ...start, runs: [active, other] });
+    await ask("Everyone");
+    expect(screen.getByText("codex: live · claude: next turn")).toBeVisible();
+    await write("Include tests");
+    await click("Send");
+    expect(post.mock.lastCall![1]).toMatchObject({
+      to: ["codex", "claude"],
+      followUp: { mode: "steer", runIds: ["r1"] },
+    });
+    change({
+      messages: [ANSWERED[0], message("m2", 7, { to: ["codex", "claude"] })],
+      runs: [
+        {
+          ...active,
+          steers: [{ messageId: "m2", promptId: "p", status: "unknown" }],
+        },
+        run("r3", {
+          participantId: "claude",
+          status: "queued",
+          messageIds: ["m2"],
+        }),
+      ],
+    });
+    expect(screen.getByText(/codex: delivery uncertain/)).toHaveTextContent(
+      "claude: queued",
+    );
+  });
+
+  it("requires an explicit choice to interrupt and never stops a replacement turn", async () => {
+    const change = openThread({ ...start, runs: [run("r1")] });
+    expect(list("Follow-up delivery")).toHaveTextContent("Queue for next turn");
+    await choose("Follow-up delivery", "Stop and continue");
+    expect(screen.getByText(/Changes are not undone/)).toBeVisible();
+    change({ ...start, runs: [run("r2")] });
+    expect(list("Follow-up delivery")).toHaveTextContent("Queue for next turn");
+    await choose("Follow-up delivery", "Stop and continue");
+    await write("Correct it");
+    await click("Send");
+    expect(post.mock.lastCall![1].followUp).toEqual({
+      mode: "interrupt",
+      runIds: ["r2"],
+    });
+  });
+});
+
 describe("ThreadView", () => {
   it("begins without a message", async () => {
     const change = openThread({ messages: [] });

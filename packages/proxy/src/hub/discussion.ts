@@ -17,6 +17,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { driverOf } from "../access-options.js";
 import type {
   Discussion,
   DiscussionEndReason,
@@ -295,6 +296,7 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   const agents = state
     .agents()
     .filter(({ id }) => !goal || goal.team.includes(id));
+  const driver = driverOf(agents);
   const start = (
     turn: Discussion["waiting"][number],
     remaining: Discussion["waiting"],
@@ -306,19 +308,22 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
       turnsUsed: discussion.turnsUsed + (discussion.open ? 0 : 1),
     },
   });
-  // Goal checks do not compete with speakers. A progress check only gets
-  // the floor when the selected discussion policy has nothing left to do.
+  // Goal checks never compete with speakers. With an assignment, only the
+  // Driver works on the goal, even when another agent joined first.
   const checkpoint = (): NextTurn | undefined => {
     if (!goal) return undefined;
     const turn = goal.checkpoint;
     if (!turn) return undefined;
+    const owner = !goal.checking && driver;
+    const assigned = owner ? { ...turn, participantId: owner.id } : turn;
     return {
-      ...start(turn, discussion.waiting),
+      ...start(assigned, discussion.waiting),
       goalStep: goal.checking ? "verify" : "progress",
     };
   };
   if (goal && (goal.checking || discussion.roundRobin)) return checkpoint();
   if (asked && !discussion.roundRobin) return start(asked, waiting);
+  if (driver && goal) return checkpoint();
   if (!discussion.open && !discussion.roundRobin) return checkpoint();
   const { messages } = state;
   const runs = [...state.runs.values()];
@@ -331,6 +336,14 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   if (limit && !speaker) return undefined;
   const turns = speaker ? [speaker] : listeners(agents, messages, runs);
   if (turns.length === 0) return checkpoint();
+  // The Driver owns the next step. With just one Reviewer there is also
+  // nobody to choose between. They can still pass without posting.
+  if (driver && !speaker) {
+    const assigned =
+      turns.find((t) => t.participantId === driver.id) ??
+      (turns.length === 1 ? turns[0] : undefined);
+    if (assigned) return { turns: [assigned], optional: true, discussion };
+  }
   // Only an explicit zero lets a lone listener skip the minimum. A winner
   // has already given its number and a direct question needs no bid.
   const minimum = discussion.minConfidence ?? MIN_CONFIDENCE;
@@ -522,8 +535,14 @@ export function discussionAfterRun(
   // Changing a goal while an agent works must not let its old handoff
   // control the new goal. Still account for what the turn used.
   const stale = after.automatic && after.goalMessageId !== goal?.messageId;
+  const superseded = after.missedMessageIds?.some((id) =>
+    state.message(id)?.to.includes(after.participantId),
+  );
   const asked =
-    !stale && !discussion.roundRobin && reply?.status === "complete"
+    !stale &&
+    !superseded &&
+    !discussion.roundRobin &&
+    reply?.status === "complete"
       ? reply.to.filter((id) => !goal || goal.team.includes(id))
       : [];
   const stillOpen = discussion.waiting.filter(
@@ -559,6 +578,19 @@ export function discussionAfterRun(
   };
   // Bids cost tokens, but cannot make progress, certify, or block the goal.
   if (stale) return endedAtLimit(next);
+  // There is no other writer to rotate to after stopping assigned goal work.
+  if (
+    goal &&
+    after.role &&
+    !after.bid &&
+    after.status === "canceled" &&
+    next.status === "active"
+  )
+    return endedAtLimit({
+      ...next,
+      status: "paused",
+      note: "You stopped a goal turn.",
+    });
   if (
     goal &&
     next.open &&

@@ -48,6 +48,9 @@ function recipients(choice: NewChatChoice): NewChatChoice {
   return {
     agent,
     folder,
+    ...(choice.driverIndex !== undefined
+      ? { driverIndex: choice.driverIndex }
+      : {}),
     model,
     access: safe(access),
     others: others?.map((other) => ({ ...other, access: safe(other.access) })),

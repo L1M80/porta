@@ -47,10 +47,12 @@ import { AgentName } from "./ui/AgentName";
 import { Typing } from "./ui/Busy";
 import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
+import { Select } from "./ui/Select";
 
 /** What the human has chosen for the next chat. Else it is what is usual. */
 export interface NewChatChoice {
   agent?: AgentRef;
+  driverIndex?: number;
   /** Counts on one machine, and as long as its project is open. */
   folder?: { path: string; on: string; project?: string };
   access?: AccessLevel;
@@ -225,6 +227,9 @@ export function NewChatPage({
           agent,
           folder,
           access: accessFor(infoOf(agent), choice.access),
+          ...(others.length && choice.driverIndex !== undefined
+            ? { driverIndex: choice.driverIndex }
+            : {}),
           others,
           project,
           model: !isAntigravity
@@ -246,7 +251,14 @@ export function NewChatPage({
     const { agent, access, model, others } = forRetry(request);
     const { path = "" } = request.folder ?? {};
     const folder = { path, on: agent.environmentId, project };
-    onChoose({ agent, folder, access, model, others });
+    onChoose({
+      agent,
+      folder,
+      access,
+      model,
+      others,
+      driverIndex: request.driverIndex,
+    });
     draft.putBack(request);
   };
 
@@ -372,6 +384,32 @@ export function NewChatPage({
                 </div>
               )}
               {others.length > 0 && controls}
+              {others.length > 0 && (
+                <Select
+                  label="Driver"
+                  options={[
+                    {
+                      value: "",
+                      label: "No Driver",
+                      note: "Independent agents",
+                    },
+                    ...[agent, ...others].map((ref, index) => ({
+                      value: String(index),
+                      label: `Driver: ${nameOf(ref)}`,
+                      note:
+                        (index === 0 ? folder?.path : others[index - 1].cwd) ||
+                        `Agent ${index + 1}`,
+                    })),
+                  ]}
+                  value={String(choice.driverIndex ?? "")}
+                  onChange={(index) =>
+                    onChoose({
+                      ...choice,
+                      driverIndex: index === "" ? undefined : Number(index),
+                    })
+                  }
+                />
+              )}
             </div>
             {others.map((other, index) => (
               <div key={index} className="new-chat-agent">
@@ -383,6 +421,12 @@ export function NewChatPage({
                   onClick={() =>
                     onChoose({
                       ...choice,
+                      driverIndex:
+                        others.length === 1 || choice.driverIndex === index + 1
+                          ? undefined
+                          : choice.driverIndex && choice.driverIndex > index + 1
+                            ? choice.driverIndex - 1
+                            : choice.driverIndex,
                       others: others.filter((one) => one !== other),
                     })
                   }

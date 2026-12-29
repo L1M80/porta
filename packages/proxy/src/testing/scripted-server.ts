@@ -18,7 +18,9 @@ import {
 const isOffer = (prompt: string) => prompt.includes("reply only with [pass]");
 const PASS = "[pass]";
 
+const waiting = new Map<string, (text: string) => void>();
 const codexScript: AgentScript = async ({
+  nativeTurnId,
   request: { images = [] },
   prompt,
   write,
@@ -37,6 +39,20 @@ const codexScript: AgentScript = async ({
   }
   if (says("Who invalidates it?")) {
     return "> Who invalidates it?\n\nEach entry stores a version, so a stale one is never used.";
+  }
+  if (says("Start the cache patch")) {
+    activity("intro", {
+      kind: "agent_message",
+      status: "done",
+      text: "Checking the cache without the GUI.",
+    });
+    return new Promise<string>((resolve) => {
+      waiting.set(nativeTurnId, resolve);
+      signal.addEventListener("abort", () => {
+        waiting.delete(nativeTurnId);
+        resolve("");
+      });
+    });
   }
   if (says("Run the tests")) {
     const command = "pnpm test";
@@ -102,6 +118,17 @@ const codex = new ScriptedAdapter({
   name: "Codex",
   script: codexScript,
 });
+codex.steer = async ({ nativeTurnId, context, prompt }) => {
+  const finish = waiting.get(nativeTurnId);
+  if (!finish) return false;
+  waiting.delete(nativeTurnId);
+  finish(
+    [context, prompt].some((text) => text?.includes("Test eviction too"))
+      ? "Added the patch and an eviction test."
+      : "No eviction test.",
+  );
+  return true;
+};
 const claude = new ScriptedAdapter({
   id: "claude-code",
   name: "Claude Code",

@@ -314,6 +314,46 @@ describe("a shared thread", () => {
     ]);
   });
 
+  it("steers the assigned Driver from a second client without another turn", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["claude-code", "codex"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        access: "edit",
+      })),
+    });
+    const url = harness.url(threadUrl(thread));
+    await desktop.navigate(url);
+    await desktop.waitForText("Let them discuss");
+    await desktop.click('[aria-label="Participants and settings"]');
+    await desktop.select("Driver", "Codex", "dialog");
+    await desktop.waitForText("Reviewer");
+    await desktop.clickText("dialog button", "Close");
+    await phone.navigate(url);
+    await send(desktop, "Start the cache patch");
+    await phone.waitForText("Checking the cache without the GUI.");
+    await phone.waitForText("Add to current work");
+    await send(phone, "Test eviction too");
+    for (const page of [phone, desktop]) {
+      await page.waitForText("Added the patch and an eviction test.");
+      await page.waitForText("Codex: received during work");
+    }
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const { runs } = (await response.json()) as ThreadSnapshot;
+    expect(runs).toMatchObject([
+      {
+        role: "driver",
+        access: "edit",
+        status: "completed",
+        steers: [{ status: "accepted" }],
+      },
+    ]);
+  });
+
   it("uses Auto for discussion replies but not for bids", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {

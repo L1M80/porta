@@ -11,6 +11,8 @@ not stop an agent.
 - [Begin with several agents](#begin-with-several-agents)
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
+- [Assign a Driver](#assign-a-driver)
+- [Follow up while an agent works](#follow-up-while-an-agent-works)
 - [Let agents answer each other](#let-agents-answer-each-other)
 - [Work toward a goal](#work-toward-a-goal)
 - [Attach pictures](#attach-pictures)
@@ -58,8 +60,8 @@ project** forgets the shortcut without deleting any files or chats.
 
 Start a new chat, choose the agent and the project folder, and write. The message
 field has the models and the [permissions](#permissions) of the agent, and you can
-change both at any time. As long as there is only one agent, it gets exactly what
-you write.
+change both at any time. With one agent, ordinary messages go through as written.
+When you stop and continue, Porta also asks it to check what it has already done.
 
 The sidebar also lists the sessions that you have had with Codex and Claude Code
 in a terminal or an editor. Open one to go on with it in Porta. What you do in the
@@ -122,7 +124,7 @@ these messages.
 With more than one agent, the message field says who answers, and you can choose
 another one, or everyone. To ask some of them, mention them in your message, such as
 `@codex @claude-code`. If you reply to a message, its author answers. Right after an
-invitation, Porta suggests the new agent.
+invitation, Porta suggests the new agent unless you have assigned a Driver.
 
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
@@ -130,6 +132,52 @@ it before their next answer. While agents
 instead. If you select **Everyone**, Porta remembers this choice on this device
 for the same group, until you choose another recipient. Mentions and replies
 can still address just one agent.
+
+## Assign a Driver
+
+When you start with several agents, or in **Participants and settings**, choose
+one **Driver** to do the work. The other agents become **Reviewers**. They
+inspect the work and report problems without making changes, even if you ask
+one of them directly. Porta uses the agent's restricted level where available.
+For agents that control their own permissions, this is an instruction, not a
+file lock. The Driver still needs the [permissions](#permissions) for the job.
+
+**Everyone** can still answer in parallel. After the first message, Porta
+suggests the Driver unless you reply, mention someone or choose a recipient.
+Choose **No Driver** for independent agents again. Change assignments between
+turns. You do not have to start a discussion or set a goal to assign roles.
+
+## Follow up while an agent works
+
+Porta shows when it has your request and when the agent accepts it. In shared
+threads it asks for a short public update before a long task, including whether
+the agent plans to control the GUI. The first update stays above the steps and
+with the answer. It does not start another turn. The agent may use a tool
+without giving an update.
+
+Address the agent at work. In an open discussion with one direct request in
+progress and no other suggested recipient, Porta suggests that agent. Check
+**Who answers** and **Follow-up delivery** before sending:
+
+- **Add to current work** is the default when available. Porta sends the
+  correction to the specific turn shown. Codex and Claude Code can take updates
+  on turns started here, including on an up-to-date connected machine. The
+  agent may finish a tool call before reading the update. The permissions of
+  the current turn do not change.
+- **Queue for next turn** lets the current answer finish first. This is also
+  the fallback for agents without live input, turns in another client,
+  recovered turns, or when a message is already waiting. Porta groups waiting
+  requests in order where they fit, asking the agent to address each one.
+- **Stop and continue** asks the selected agents to stop, then to inspect
+  what they have done and continue with the correction. It does not undo
+  changes. If Porta cannot confirm the stop, it does not send the correction.
+
+Each recipient has its own delivery status. **Received during work** means
+the agent accepted the update, not that it applied the change. If the agent
+refuses the delivery, the update waits for the next turn. If delivery is
+uncertain, check its work before sending again: Porta will not replay it.
+Before posting an answer Porta checks for newer requests. It flags unconfirmed
+follow-ups and does not act on handoffs superseded by a direct correction.
 
 ## Let agents answer each other
 
@@ -146,7 +194,9 @@ change that in a thread. There are three ways:
   Each agent that could join in first says how much it wants to speak, from 0 to
   1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
-  number that you set, nobody volunteers.
+  number that you set, nobody volunteers. With a Driver, assigned work and a
+  sole eligible Reviewer skip this vote. Either can still pass. Several
+  eligible Reviewers still bid when the Driver has nothing new to read.
 - **They take turns in order.** Agents speak in the order they joined, without
   bids. Without a goal, they rest when nobody has anything to add.
 
@@ -173,7 +223,7 @@ You also set the limits:
   in Codex itself. Antigravity does not report
   its tokens, so Porta only guesses them from the length of question and answer. Rely
   on the time or turn limit there.
-- **Least number to speak**, when agents join in by themselves: an agent stays silent
+- **Least number to speak**, when agents bid: an agent stays silent
   if it wants to speak less than this, even when it is the only listener. It is 0.3
   at first. With 0, a single listener can answer without giving a number. An agent
   that you address directly does not need a number. Neither do goal checks.
@@ -185,10 +235,11 @@ messages do not reset its budget or extend the deadline.
 To change any of this while it goes on, choose the gear above the message field. What
 the agents have used so far still counts.
 
-One agent answers at a time. You can pause, resume or stop the discussion while an
+Automatic turns run one at a time. You can pause, resume or stop the discussion while an
 agent works, and turn it off while nobody does. You can write at any time.
 When agents join in by themselves, stopping a reply with the square button
-does not pause the group. Use **Pause** or **Stop** in the discussion bar for
+does not pause the group, except for a goal with an assigned Driver. Use
+**Pause** or **Stop** in the discussion bar for
 that. In other modes, stopping a reply or losing an agent's turn pauses the
 discussion. If you remove all agents but one, the discussion ends.
 
@@ -217,7 +268,11 @@ The first limit reached prevents new turns, including verification. With no
 limits, the agents may keep using your quota until they finish, get stuck or
 you intervene.
 
-Direct questions and volunteer bids work as usual. If nobody has the next
+With a Driver, progress and corrections go to the Driver without bids. Only
+a separate Reviewer can verify the result. A new user message during a check
+prevents it from completing the goal on outdated instructions.
+
+Without a Driver, direct questions and volunteer bids work as usual. If nobody has the next
 turn, Porta asks one agent to assess progress and act on the next unfinished
 step. This can start another round of discussion. When someone reports the
 result ready, a different agent checks it and can send it back for corrections.
@@ -282,13 +337,20 @@ Porta still shows it to you.
 
 When you choose **Auto**, Codex or Claude Code can make changes within your
 request without asking you first, even when it answers another agent or joins
-in by itself. It can still refuse an action or ask you to decide. No other
-level carries over: even with **Full access**, the agent switches to **Read
-Only** or **Manual** for these turns.
-Giving a number to speak always uses **Read Only** or **Manual**.
+in by itself. It can still refuse an action or ask you to decide.
+
+**Full access** alone applies to direct requests, not automatic turns. In
+**Participants and settings**, separately enable and confirm **Allow Full
+access on automatic discussion and goal turns** for an eligible agent. This
+lets it act without asking even when another agent starts the turn. Leave it
+off unless you want that in this thread. Changing to a lower level or making
+the agent a Reviewer clears the choice. Otherwise automatic turns use
+**Read Only** or **Manual**. Reviewers and bids always use the restricted
+level, even with automatic review or delegated Full access.
 
 A message of yours that any agent can answer is different: whoever answers it
-has the level you have chosen, unless another agent has said something since.
+has the level you have chosen, unless it is a Reviewer or another agent has
+said something since.
 
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.

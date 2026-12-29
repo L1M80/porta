@@ -58,9 +58,57 @@ export class LiveTurn {
   private readonly requests = new Map<string, Json>();
   private readonly usage = new UsageCount();
   private messageId = "";
+  private readonly pending = new Map<
+    string,
+    {
+      resolve: () => void;
+      reject: (reason: Error) => void;
+    }
+  >();
 
   constructor(private readonly options: LiveTurnOptions) {
     this.sessionId = options.launch.sessionId;
+  }
+
+  get awaitingUpdate(): boolean {
+    return this.pending.size > 0;
+  }
+
+  /** Keep the same process and permissions. Do not detach a running tool. */
+  async steer(uuid: string, content: Json[]): Promise<boolean> {
+    if (
+      !this.options.emitter.promptAccepted ||
+      this.options.emitter.finished ||
+      this.isInterrupted ||
+      this.result
+    )
+      return false;
+    await new Promise<void>((resolve, reject) => {
+      this.pending.set(uuid, { resolve, reject });
+      this.options.send({
+        type: "user",
+        priority: "next",
+        uuid,
+        session_id: "",
+        parent_tool_use_id: null,
+        message: { role: "user", content },
+      });
+    });
+    return true;
+  }
+
+  private confirm(uuid: string): void {
+    if (!this.pending.has(uuid)) return;
+    this.pending.get(uuid)!.resolve();
+    this.pending.delete(uuid);
+    clearTimeout(this.doneTimer);
+    // If the preceding answer won the race, Claude starts a second response
+    // in this process. Do not post the superseded text or its handoffs.
+    if (this.result) {
+      this.result = undefined;
+      this.texts.length = this.answered = 0;
+      this.options.emitter.setDraft("");
+    }
   }
 
   receive(line: Json): void {
@@ -68,6 +116,12 @@ export class LiveTurn {
     switch (line.type) {
       case "command_lifecycle":
         if (line.command_uuid === this.options.promptId) this.onAccepted();
+        // "queued" is the CLI's receipt. "started" can come much later,
+        // after a long tool call, so keep the process open until then.
+        else if (line.state === "queued")
+          this.pending.get(asText(line.command_uuid))?.resolve();
+        else if (line.state === "started" || line.state === "completed")
+          this.confirm(asText(line.command_uuid));
         return;
       case "system":
         return this.onSystem(line);
@@ -77,6 +131,7 @@ export class LiveTurn {
       case "assistant":
         return this.onMessage(asRecord(line.message), isFromSubagent);
       case "user":
+        if (!isFromSubagent) this.confirm(asText(line.uuid));
         if (!isFromSubagent) this.onToolResult(line);
         return;
       case "control_request":
@@ -84,6 +139,8 @@ export class LiveTurn {
       case "control_cancel_request":
         return this.onRequestWithdrawn(asText(line.request_id));
       case "result":
+        if (Array.isArray(line.user_message_uuids))
+          for (const id of line.user_message_uuids) this.confirm(asText(id));
         this.result = line;
         this.usage.settle(asRecord(line.model_usage_since_last_result));
         this.reportUsage();
@@ -124,6 +181,9 @@ export class LiveTurn {
   /** The process is gone. Whatever is still open stays unfinished. */
   close(status: ItemStatus): void {
     clearTimeout(this.doneTimer);
+    for (const pending of this.pending.values())
+      pending.reject(new Error("Claude Code did not confirm the follow-up."));
+    this.pending.clear();
     this.requests.clear();
     for (const [id, item] of this.items) {
       if (item.status === "running" || item.status === "waiting")
@@ -138,7 +198,7 @@ export class LiveTurn {
       nativeSessionId: this.sessionId,
       cwd: launch.cwd,
     });
-    emitter.emit({ type: "accepted", nativeTurnId: promptId });
+    emitter.emit({ type: "accepted", nativeTurnId: promptId, canSteer: true });
   }
 
   private onSystem(line: Json): void {
@@ -173,7 +233,11 @@ export class LiveTurn {
   private endWhenIdle(delayMs = 0): void {
     clearTimeout(this.doneTimer);
     if (!this.result || !this.isIdle || this.backgroundTasks > 0) return;
-    this.doneTimer = setTimeout(this.options.onDone, delayMs);
+    // An earlier result can arrive just before Claude starts the correction.
+    this.doneTimer = setTimeout(
+      this.options.onDone,
+      this.pending.size ? this.options.followUpMs : delayMs,
+    );
   }
 
   // ── Text ──

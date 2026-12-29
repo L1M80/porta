@@ -1,4 +1,5 @@
 import type { Participant } from "../../contract";
+import { driverOf, roleOf } from "../../../../proxy/src/access-options.js";
 import { joinNames } from "../../utils/agents";
 import { IconUsers } from "../Icons";
 import { AgentDot } from "../ui/AgentName";
@@ -21,11 +22,12 @@ export function Recipients({ agents, value, onChange, isOpen }: Props) {
   if (agents.length < 2) return null;
   const chosen = agents.filter(({ id }) => value.includes(id));
   const only = chosen.length === 1 ? chosen[0] : undefined;
+  const driver = driverOf(agents);
   const nobody = isOpen
     ? {
         value: NOBODY,
         label: "Whoever wants to",
-        note: "The highest number speaks",
+        note: driver ? "Let the team choose" : "The highest number speaks",
       }
     : { value: NOBODY, label: "Nobody", note: "Only a note" };
   return (
@@ -41,7 +43,12 @@ export function Recipients({ agents, value, onChange, isOpen }: Props) {
       }
       options={[
         ...(isOpen ? [nobody] : []),
-        ...agents.map(({ id, name }) => ({ value: id, label: name })),
+        ...agents.map(({ id, name }) => ({
+          value: id,
+          label: name,
+          note:
+            driver && (roleOf(id, driver) === "driver" ? "Driver" : "Reviewer"),
+        })),
         { value: EVERYONE, label: "Everyone" },
         ...(isOpen ? [] : [nobody]),
       ]}

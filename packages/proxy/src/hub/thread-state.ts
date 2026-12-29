@@ -198,6 +198,15 @@ export class ThreadState {
     beside: ReadonlySet<string> = NONE,
   ): Message[] {
     const missed = this.messagesIn(participantId, beside);
+    // An unconfirmed live update may already be in the native session.
+    const uncertain = new Set(
+      this.runsOf(participantId).flatMap(
+        (r) =>
+          r.steers
+            ?.filter((s) => s.status !== "accepted")
+            .map((s) => s.messageId) ?? [],
+      ),
+    );
     const settled = new Set(
       this.runsOf(participantId)
         .filter(({ nativeTurnId = "" }) => !beside.has(nativeTurnId))
@@ -212,6 +221,7 @@ export class ThreadState {
     return this.messages.filter(
       (message) =>
         !settled.has(message.id) &&
+        !uncertain.has(message.id) &&
         (isOwnMessage(message, participantId)
           ? beside.has(this.turnOf(message))
           : message.audience.includes(participantId)),

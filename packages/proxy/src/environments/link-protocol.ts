@@ -19,6 +19,7 @@ import type {
   SessionPage,
   SessionQuery,
   SessionTurn,
+  SteerRequest,
 } from "../adapters/types.js";
 import type {
   AccessOption,
@@ -186,6 +187,13 @@ const sessionHistory: Parser<SessionHistory> = object({
 
 // ── Calls ──
 
+const runInput = {
+  context: optional(text),
+  prompt: text,
+  images: optional(list(attachment)),
+  promptId: text,
+};
+
 const noResult: Parser<void> = () => undefined;
 
 /** What the server can ask a machine, and what it expects in return. */
@@ -212,6 +220,14 @@ export const linkCalls = {
   cancelRun: {
     params: object<{ runId: string }>({ runId: text }),
     result: noResult,
+  },
+  steer: {
+    params: object<SteerRequest & { runId: string }>({
+      runId: text,
+      nativeTurnId: text,
+      ...runInput,
+    }),
+    result: flag,
   },
   respond: {
     params: object<{
@@ -256,7 +272,7 @@ const runEvent = variant<"type", RunEvent>("type", {
     provisional: optional(flag),
   }),
   hint: object({ text }),
-  accepted: object({ nativeTurnId: text }),
+  accepted: object({ nativeTurnId: text, canSteer: optional(flag) }),
   draft: object({ offset: count, text }),
   activity: object({ id: text, item: activityItem }),
   approval: object({ request: approvalRequest }),
@@ -275,10 +291,7 @@ const runRequest: Parser<RunRequest> = object({
   runId: text,
   nativeSessionId: optional(text),
   cwd: optional(text),
-  context: optional(text),
-  prompt: text,
-  images: optional(list(attachment)),
-  promptId: text,
+  ...runInput,
   access: accessLevel,
   unasked: optional(flag),
   optional: optional(flag),
@@ -357,6 +370,7 @@ const serverMessage = variant<"type", ServerMessage>("type", {
       listSessions: true,
       readSession: true,
       cancelRun: true,
+      steer: true,
       respond: true,
     }),
     params: anything,

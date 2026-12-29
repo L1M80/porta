@@ -812,7 +812,33 @@ function settings() {
 }
 
 function receive(line) {
-  if (line.type === "user") {
+  if (line.type === "user" && line.priority === "next" && turn) {
+    tell({
+      type: "command_lifecycle",
+      command_uuid: line.uuid,
+      state: "queued",
+    });
+    if (process.env.FAKE_CLAUDE_UPDATE === "later") {
+      turn = turn.then(() => answer(line));
+      return;
+    }
+    if (process.env.FAKE_CLAUDE_UPDATE === "never") return;
+    const text = line.message.content.map((block) => block.text).join("\n\n");
+    log({ kind: "prompt", text });
+    tell({
+      type: "command_lifecycle",
+      command_uuid: line.uuid,
+      state: "started",
+    });
+    record({
+      type: "attachment",
+      attachment: {
+        type: "queued_command",
+        commandMode: "prompt",
+        prompt: line.message.content,
+      },
+    });
+  } else if (line.type === "user") {
     turn = answer(line);
   } else if (
     line.type === "control_request" &&

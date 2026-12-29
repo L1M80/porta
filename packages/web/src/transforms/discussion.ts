@@ -38,6 +38,7 @@ export function isReadingAlong(
     !isAnswering &&
     run.status !== "waiting" &&
     !run.hint &&
+    !run.acknowledgement &&
     !drafts[run.id] &&
     steps.every(({ item }) => item.kind === "agent_message")
   );

@@ -243,8 +243,8 @@ describe("DiscussionBar", () => {
   it("names the agents that ask only when their own settings say so", async () => {
     const { unmount } = show();
     await click("Let them discuss");
-    expect(bar()).toHaveTextContent(/Participants and settings.*choose Auto/);
-    expect(bar()).toHaveTextContent("including Full access, do not carry over");
+    expect(bar()).toHaveTextContent(/Choose Auto in Participants and settings/);
+    expect(bar()).toHaveTextContent("Full access requires separate permission");
     expect(bar()).not.toHaveTextContent("Automatic review:");
     expect(bar()).not.toHaveTextContent("only goes by its own settings");
     unmount();

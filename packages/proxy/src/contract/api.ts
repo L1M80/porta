@@ -117,6 +117,7 @@ export interface ThreadsResponse {
 }
 
 export interface AgentInvite extends AgentRef {
+  driver?: boolean;
   /** Continue this session. Leave it out to start a new one. */
   nativeSessionId?: string;
   /** Project directory for a new session. */
@@ -176,10 +177,12 @@ export interface PostMessageRequest {
   /**
    * Agents that should answer. An empty list posts a note nobody answers.
    * Left out, Porta uses the mentions, then the agent being replied to, then
-   * the only agent in the thread. The first message of a thread is for all.
+   * the Driver or the only agent. The first unaddressed message is for all.
    */
   to?: string[];
   replyTo?: MessageReply;
+  /** Only affect runs the user actually saw. Otherwise enqueue as usual. */
+  followUp?: { mode: "steer" | "interrupt"; runIds: string[] };
 }
 
 export interface PostMessageResponse {
@@ -205,6 +208,8 @@ export interface ParticipantResponse {
 /** PATCH /api/threads/:id/participants/:participantId */
 export interface UpdateParticipantRequest {
   access?: AccessLevel;
+  driver?: boolean;
+  fullAccessInDiscussion?: boolean;
   /** Null returns to the agent's own default. */
   model?: string | null;
 }

@@ -1,0 +1,49 @@
+import type { Message, Participant, Run } from "../contract";
+import { isUnfinished } from "./threadState";
+
+/** An agent taking input is not proof that the requested change was made. */
+export function deliveryNotes(
+  runs: Run[],
+  people: Map<string, Participant>,
+  messages: Map<string, Message>,
+) {
+  const notes = new Map<string, string[]>();
+  for (const run of runs) {
+    const name = people.get(run.participantId)?.name;
+    if (!name || run.bid) continue;
+    const note = (id: string, text: string) =>
+      notes.set(id, [...(notes.get(id) ?? []), `${name}: ${text}`]);
+    for (const steer of run.steers ?? []) {
+      note(
+        steer.messageId,
+        steer.status === "sending"
+          ? "sending update…"
+          : steer.status === "accepted"
+            ? "received during work"
+            : "delivery uncertain — check before resending",
+      );
+    }
+    if (run.automatic || !isUnfinished(run)) continue;
+    const status =
+      run.status === "queued"
+        ? run.continueAfter
+          ? "waiting for stop"
+          : "queued"
+        : run.nativeTurnId
+          ? "received"
+          : "starting…";
+    for (const id of run.messageIds) {
+      const message = messages.get(id);
+      // Never label a remark read for context as a new request.
+      if (
+        message &&
+        !message.native &&
+        message.to.includes(run.participantId) &&
+        people.get(message.authorId)?.kind === "human" &&
+        !run.steers?.some((s) => s.messageId === id)
+      )
+        note(id, status);
+    }
+  }
+  return notes;
+}

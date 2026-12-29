@@ -1,5 +1,20 @@
 /** Shared by the hub and the browser, including while only one has updated. */
-import type { AccessLevel, AccessOption } from "./contract/index.js";
+import type {
+  AccessLevel,
+  AccessOption,
+  Participant,
+  ParticipantAgent,
+  Run,
+} from "./contract/index.js";
+
+export const driverOf = (participants: Participant[]) =>
+  participants.find((p) => !p.leftAt && p.agent?.driver);
+
+export const roleOf = (
+  participantId: string,
+  driver?: Participant,
+): Run["role"] =>
+  driver && (driver.id === participantId ? "driver" : "reviewer");
 
 /** Older machines only advertised whether these two choices were available. */
 export function accessOptions(
@@ -30,13 +45,26 @@ export function usualAccess(levels: AccessOption[]): AccessLevel {
 }
 
 /**
- * Only a deliberate choice of automatic review carries over to agent replies.
+ * Automatic review carries over. Full access needs a second, explicit choice.
  * A reconnected machine may no longer offer it.
  */
-export function discussionAccess(
-  chosen: AccessLevel,
+export function turnAccess(
+  { access: chosen, fullAccessInDiscussion }: ParticipantAgent,
   levels: AccessOption[] | undefined,
-): "auto" | "ask" {
+  {
+    role,
+    bid,
+    direct,
+  }: { role?: Run["role"]; bid?: boolean; direct?: boolean },
+): AccessLevel {
+  if (bid || role === "reviewer") return "ask";
+  if (direct) return chosen;
+  if (
+    chosen === "full" &&
+    fullAccessInDiscussion &&
+    levels?.some(({ level }) => level === "full")
+  )
+    return "full";
   return chosen === "auto" && levels?.some(({ level }) => level === "auto")
     ? "auto"
     : "ask";

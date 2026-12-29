@@ -35,6 +35,37 @@ beforeEach(() => {
 });
 
 describe("LiveRun", () => {
+  it("keeps the first public update above tool activity without duplicating it", async () => {
+    const acknowledgement = "Checking without the GUI.";
+    const steps = ["one", "two", "three", "four"].map((id) => ({
+      id,
+      runId: "r1",
+      item: { kind: "command", command: id, status: "done" } as const,
+    }));
+    renderRun(
+      { role: "driver", acknowledgement },
+      {
+        activity: [
+          {
+            id: "status",
+            runId: "r1",
+            item: {
+              kind: "agent_message",
+              text: acknowledgement,
+              status: "done",
+            },
+          },
+          ...steps,
+        ],
+      },
+    );
+    expect(screen.getByText(acknowledgement)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show 1 earlier step" }),
+    );
+    expect(screen.getAllByText(acknowledgement)).toHaveLength(1);
+  });
+
   it("shows what the agent does, and that it is stopping", async () => {
     renderRun();
     expect(

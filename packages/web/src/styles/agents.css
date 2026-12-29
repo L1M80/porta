@@ -468,6 +468,24 @@ button.quote {
 
 /* ── Discussion, above the field ── */
 
+.work-note,
+.delivery-note {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.work-note {
+  padding-left: 10px;
+  border-left: 2px solid var(--border-subtle);
+}
+
+.delivery-note {
+  text-align: right;
+  align-self: flex-end;
+}
+
 .discussion-bar {
   display: flex;
   align-items: center;

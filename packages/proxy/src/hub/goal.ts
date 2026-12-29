@@ -21,11 +21,14 @@ export function newGoal(team: string[]): NonNullable<Discussion["goalState"]> {
 export function goalInstructions(
   step: Run["goalStep"],
   discussion: Discussion,
+  role?: Run["role"],
 ): string[] {
   return [
     step === "verify"
       ? "Independently check the previous agent's result against the user's goal. Inspect the actual work and run appropriate checks. Do not rely on their claim. Report the evidence and finish with Goal: verified only if every requirement is met. Otherwise describe concrete gaps and finish with Goal: continue."
-      : "Work toward the user's goal now, not just a plan. Inspect existing work first; do not repeat completed actions. Report concrete progress and what remains. Finish with Goal: ready when the entire result is ready for independent verification, otherwise Goal: continue.",
+      : role === "reviewer"
+        ? "Review the work against the goal without changing anything. Report specific gaps or evidence to the Driver and finish with Goal: continue."
+        : "Work toward the user's goal now, not just a plan. Inspect existing work first; do not repeat completed actions. Report concrete progress and what remains. Finish with Goal: ready when the entire result is ready for independent verification, otherwise Goal: continue.",
     ...(step === "progress" && !discussion.roundRobin
       ? [
           "No discussion turn is pending. Check progress against the goal. If work remains, take the next concrete step and bring unresolved questions back to the team.",
@@ -121,7 +124,7 @@ export function afterGoalTurn(
       `${agent.name} repeated the same report. Check progress before resuming.`,
     );
 
-  const ready = status === "ready" && !goal.checking;
+  const ready = status === "ready" && !goal.checking && run.role !== "reviewer";
   // Conversation itself needs no status marker. Only a designated goal
   // checkpoint must give an actionable report.
   const unclear = !!run.goalStep && !changed && !ready && status !== "continue";
@@ -130,7 +133,11 @@ export function afterGoalTurn(
       "Two turns produced no clear handoff. Check progress before resuming.",
     );
   const { team } = goal;
-  const next = team[(team.indexOf(agent.id) + 1) % team.length];
+  const driver = team.find((id) => state.participants.get(id)?.agent?.driver);
+  const next =
+    driver && !(ready && !changed)
+      ? driver
+      : team[(team.indexOf(agent.id) + 1) % team.length];
   return {
     ...discussion,
     goalState: {

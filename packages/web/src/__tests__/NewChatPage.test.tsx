@@ -285,6 +285,25 @@ describe("NewChatPage", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   };
 
+  it("assigns one Driver, retaining that agent when another is removed", async () => {
+    create.mockResolvedValue(created);
+    render(<Page />);
+    await bringIn("Antigravity");
+    await bringIn("claude");
+    await choose("Driver", "Driver: claude");
+    await click("Remove Antigravity");
+    await say("Implement the fix");
+    expect(
+      create.mock.calls[0][0].agents.map(({ adapterId, driver }) => [
+        adapterId,
+        driver,
+      ]),
+    ).toEqual([
+      ["codex", undefined],
+      ["claude", true],
+    ]);
+  });
+
   it("begins with several agents, and asks all of them", async () => {
     create.mockResolvedValue(created);
     render(<Page />);

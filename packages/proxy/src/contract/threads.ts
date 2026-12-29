@@ -21,6 +21,10 @@ export interface ParticipantAgent {
   cwd?: string;
   model?: string;
   access: AccessLevel;
+  /** At most one active participant. The other agents then review. */
+  driver?: boolean;
+  /** A separate choice by the human, never implied by Full access. */
+  fullAccessInDiscussion?: boolean;
   /**
    * Last turn the session had when it was invited. That turn and earlier ones
    * stay in the agent's session and are not part of the thread.
@@ -129,6 +133,22 @@ export interface Run {
   bid?: { confidence?: number };
   /** What the agent may do. Decided when the run starts. */
   access: AccessLevel;
+  /** The assignment in force when this turn began. */
+  role?: "driver" | "reviewer";
+  /** The native client confirmed a live turn it can accept input on. */
+  canSteer?: boolean;
+  /** Reserved before sending. An uncertain receipt must never be replayed. */
+  steers?: {
+    messageId: string;
+    promptId: string;
+    status: "sending" | "accepted" | "unknown";
+  }[];
+  /** A queued correction waits for this specific turn to stop. */
+  continueAfter?: string;
+  /** User requests that came too late to be included in this answer. */
+  missedMessageIds?: string[];
+  /** First public progress report, not a message or a handoff. */
+  acknowledgement?: string;
   /**
    * Messages handed to the agent in this run. While it is queued, only the
    * questions that wait for it.

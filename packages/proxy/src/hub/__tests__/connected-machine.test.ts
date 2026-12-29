@@ -80,6 +80,48 @@ async function restartPorta(beforeThreads = async () => {}): Promise<void> {
 }
 
 const run = () => thread.runs[0];
+
+it("sends a correction across a real link without opening another turn", async () => {
+  const seen: string[] = [];
+  agent.steer = async (request) => {
+    seen.push(request.prompt);
+    return request.nativeTurnId === run().nativeTurnId;
+  };
+  thread.post("Start.");
+  const turn = await agent.turn();
+  await thread.waitFor(() => expect(run().canSteer).toBe(true));
+  const correction = thread.post("Include tests.", {
+    followUp: { mode: "steer", runIds: [run().id] },
+  });
+  await thread.waitFor(() => expect(run().messageIds).toContain(correction.id));
+  turn.finish("Done.");
+  await thread.settled();
+  expect(seen).toEqual(["Include tests."]);
+  expect(agent.started).toHaveLength(1);
+  expect(run().steers?.[0].status).toBe("accepted");
+});
+
+it("does not resend a live update after losing its receipt across the link", async () => {
+  const steer = vi.fn(async () => {
+    laptop.network.cut();
+    return true;
+  });
+  agent.steer = steer;
+  thread.post("Start.");
+  const turn = await agent.turn();
+  await thread.waitFor(() => expect(run().canSteer).toBe(true));
+  thread.post("Apply just once.", {
+    followUp: { mode: "steer", runIds: [run().id] },
+  });
+  await thread.waitFor(() => expect(run().steers?.[0].status).toBe("unknown"));
+  await comeBack();
+  turn.finish("Done.");
+  await thread.settled();
+  expect(steer).toHaveBeenCalledTimes(1);
+  expect(agent.started).toHaveLength(1);
+  expect(run().steers?.[0].status).toBe("unknown");
+});
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The agent has the question, and then its machine is gone. */

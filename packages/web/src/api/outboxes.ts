@@ -71,6 +71,7 @@ export const NEW_CHAT = "new";
 
 export interface NewChatRequest extends ChatRequest {
   agent: AgentRef;
+  driverIndex?: number;
   /** Where the agent works. Without a name, Porta makes one from the path. */
   folder?: Partial<ProjectFolder>;
   access: AccessLevel;
@@ -105,7 +106,9 @@ export const newChatOutbox = new Outbox<NewChatRequest, StartedChat>(
         agents: [
           { ...agent, access, cwd: path, ...(model ? { model } : {}) },
           ...others,
-        ],
+        ].map((entry, index) =>
+          request.driverIndex === index ? { ...entry, driver: true } : entry,
+        ),
         message: { clientMessageId, text, ...(images ? { images } : {}) },
       });
       return { id: thread.id, url: threadUrl(thread) };

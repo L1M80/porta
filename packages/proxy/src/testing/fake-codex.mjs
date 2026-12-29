@@ -524,6 +524,13 @@ const methods = {
   "turn/start": (_, { threadId, ...prompt }) =>
     startPrompt(writable(threadId), prompt),
 
+  "turn/steer": (_, { threadId, expectedTurnId, ...prompt }) => {
+    const session = writable(threadId);
+    if (session.turn?.id !== expectedTurnId) throw new Refusal("turn ended");
+    startPrompt(session, prompt);
+    return { turnId: expectedTurnId };
+  },
+
   "turn/interrupt": (_, { threadId, turnId }) => {
     const session = writable(threadId);
     if (session.turn?.id !== turnId || !session.hasBegun)

@@ -330,6 +330,36 @@ describe("access", () => {
 });
 
 describe("a turn", () => {
+  it("pins a live correction to the accepted turn and keeps the same access", async () => {
+    codex.next(script({ hang: true }));
+    const { recorder, run } = start(codex.adapter(), codex);
+    const { nativeTurnId, canSteer } = await recorder.until(
+      () => recorder.of("accepted")[0],
+    );
+    expect(canSteer).toBe(true);
+    const update = {
+      nativeTurnId,
+      promptId: "update",
+      context: "Context",
+      prompt: "Also test it.",
+    };
+    expect(await run.steer!({ ...update, nativeTurnId: "stale" })).toBe(false);
+    expect(await run.steer!(update)).toBe(true);
+    expect(codex.sent("turn/steer").map((c) => c.params)).toEqual([
+      {
+        threadId: recorder.of("session")[0].nativeSessionId,
+        expectedTurnId: nativeTurnId,
+        input: [
+          { type: "text", text: "Context\n\nAlso test it.", text_elements: [] },
+        ],
+        clientUserMessageId: "update",
+      },
+    ]);
+    await run.cancel();
+    await recorder.result();
+    expect(await run.steer!(update)).toBe(false);
+  });
+
   it("tells comments on the work from the answer", async () => {
     const { result, recorder } = await codex.complete(
       codex.adapter(),

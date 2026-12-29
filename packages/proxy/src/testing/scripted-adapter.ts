@@ -36,6 +36,7 @@ import type {
 } from "../contract/index.js";
 
 export interface ScriptTools {
+  nativeTurnId: string;
   request: RunRequest;
   /** Everything the agent gets to read. */
   prompt: string;
@@ -106,6 +107,8 @@ export class ScriptedAdapter implements AgentAdapter {
   readonly sessions = new Map<string, StoredSession>();
 
   script: AgentScript;
+  /** A test may opt into live input and control when it is acknowledged. */
+  steer?: AdapterRun["steer"];
   /** Ends when the agent confirms that it has the prompt. Can also refuse it. */
   confirm: () => Promise<void> = async () => {};
   /** Throws when the agent does not even start. */
@@ -306,7 +309,11 @@ export class ScriptedAdapter implements AgentAdapter {
         return;
       }
       broadcast("accepted", (e) =>
-        e.emit({ type: "accepted", nativeTurnId: turn.id }),
+        e.emit({
+          type: "accepted",
+          nativeTurnId: turn.id,
+          ...(this.steer ? { canSteer: true } : {}),
+        }),
       );
 
       const end = (
@@ -322,6 +329,7 @@ export class ScriptedAdapter implements AgentAdapter {
       try {
         abort.signal.throwIfAborted();
         const text = await this.script({
+          nativeTurnId: turn.id,
           request,
           prompt: wholePrompt(request),
           signal: abort.signal,
@@ -376,7 +384,7 @@ export class ScriptedAdapter implements AgentAdapter {
     // A real agent never answers within the call that started it.
     queueMicrotask(() => void run());
 
-    return { cancel: async () => abort.abort(), respond };
+    return { cancel: async () => abort.abort(), respond, steer: this.steer };
   }
 
   recoverRun(request: RecoverRequest, listener: RunListener): AdapterRun {

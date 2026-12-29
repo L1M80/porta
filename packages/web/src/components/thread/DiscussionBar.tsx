@@ -27,6 +27,8 @@ interface Props {
   withoutLevels: string[];
   /** Agents that review their own actions in this discussion. */
   autoReviewers: string[];
+  delegated?: string[];
+  driver?: string;
   /** Antigravity is there. It does not report its tokens. */
   hasAntigravity: boolean;
 }
@@ -43,6 +45,8 @@ export function DiscussionBar({
   listeners,
   withoutLevels,
   autoReviewers,
+  delegated,
+  driver,
   hasAntigravity,
 }: Props) {
   const [choosing, setChoosing] = useState(false);
@@ -82,6 +86,8 @@ export function DiscussionBar({
           busy={busy}
           withoutLevels={withoutLevels}
           autoReviewers={autoReviewers}
+          delegated={delegated}
+          driver={driver}
           hasAntigravity={hasAntigravity}
           onSubmit={(settings) =>
             void act({ action: isRunning ? "change" : "start", ...settings })
@@ -94,6 +100,7 @@ export function DiscussionBar({
       ) : isRunning ? (
         <>
           <span className="discussion-text">
+            {driver && <strong>Driver: {driver} · </strong>}
             {discussion.goal && (
               <strong className="discussion-goal-title" title={discussion.goal}>
                 Goal: {discussion.goal}
@@ -130,6 +137,7 @@ export function DiscussionBar({
       ) : (
         <>
           <span className="discussion-text">
+            {driver && <strong>Driver: {driver} · </strong>}
             {[
               discussion && endOf(discussion),
               openQuestion &&

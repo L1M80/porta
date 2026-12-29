@@ -5,9 +5,11 @@ import {
   AdapterError,
   toRunError,
   type AdapterRun,
+  type RunInput,
   type RunListener,
   type RunRequest,
   type RunResult,
+  type SteerRequest,
 } from "../types.js";
 import { asText, asTexts, type Json } from "./json.js";
 import { LiveTurn } from "./live-turn.js";
@@ -57,6 +59,16 @@ export class ClaudeRun implements AdapterRun {
   /** Missing until the process was started. */
   get sessionId(): string | undefined {
     return this.live?.turn.sessionId;
+  }
+
+  async steer(request: SteerRequest): Promise<boolean> {
+    if (
+      !this.live ||
+      this.halted ||
+      request.nativeTurnId !== this.request.promptId
+    )
+      return false;
+    return this.live.turn.steer(request.promptId, contentOf(request));
   }
 
   async cancel(): Promise<void> {
@@ -120,10 +132,24 @@ export class ClaudeRun implements AdapterRun {
   }
 
   private conclude(launch: Launch, exitReason: string): RunResult {
+    const pending = this.live?.turn.awaitingUpdate;
     this.live?.turn.close(this.halted?.status ?? "interrupted");
     const text = this.emitter.draft.trimEnd();
     const notice = this.noticeFor(launch);
     const result = this.live?.turn.result;
+    if (pending && result) {
+      if (this.halted) return { ...this.halted, text, notice };
+      return {
+        status: "interrupted",
+        text,
+        notice,
+        error: {
+          code: "unfinished",
+          message:
+            "Claude Code stopped before confirming it began the update. Check its work before asking again.",
+        },
+      };
+    }
     const answer = asText(result?.result).trimEnd();
     // It then also marks a good answer as an error.
     const unchecked = answer && uncheckedActions(result?.errors);
@@ -165,7 +191,7 @@ export class ClaudeRun implements AdapterRun {
 }
 
 /** Claude Code only attaches the files that the last block mentions. */
-function contentOf({ context, images = [], prompt }: RunRequest): Json[] {
+function contentOf({ context, images = [], prompt }: RunInput): Json[] {
   const inBlock = (text?: string) => (text ? [{ type: "text", text }] : []);
   return [
     ...inBlock(context),
