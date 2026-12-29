@@ -6,11 +6,13 @@ wrote them. You can open the thread on every device, and closing the browser doe
 not stop an agent.
 
 - [What you need](#what-you-need)
+- [Add a project folder](#add-a-project-folder)
 - [Talk to one agent](#talk-to-one-agent)
 - [Begin with several agents](#begin-with-several-agents)
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
 - [Let agents answer each other](#let-agents-answer-each-other)
+- [Work toward a goal](#work-toward-a-goal)
 - [Attach pictures](#attach-pictures)
 - [Permissions](#permissions)
 - [When something stops](#when-something-stops)

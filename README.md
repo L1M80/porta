@@ -1,52 +1,107 @@
-# Porta
+# Porta — shared threads for coding agents
 
 [![CI](https://github.com/L1M80/porta/actions/workflows/ci.yml/badge.svg)](https://github.com/L1M80/porta/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/L1M80/porta)](https://github.com/L1M80/porta/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-1.0.0-green)
 
-Porta is a self-hosted chat interface for [Antigravity](https://antigravity.google/),
-Codex and Claude Code. Continue a session on your phone or bring several agents
-into [one shared thread](docs/threads.md).
+Porta is a self-hosted web app for **Codex**, **Claude Code**, and
+[**Antigravity**](https://antigravity.google/). Pick up a session on your
+phone or invite another agent to work on the same task without copying
+messages between tools. The agents run on your own machines.
 
-The **server** talks to agents on your computer or on machines you connect.
-The **web app** runs in a browser and can be [installed as a PWA](docs/pwa.md).
+[Quick start](#quick-start) · [Shared threads](#shared-threads) ·
+[Phone setup](#use-porta-on-your-phone) ·
+[Connect another machine](docs/threads.md#agents-on-other-machines)
 
-<p align="center">
-  <img src="docs/screenshot.png" alt="Porta — desktop and mobile" width="720">
-</p>
+<picture>
+  <source media="(max-width: 640px) and (prefers-reduced-motion: no-preference)" srcset="docs/demo.gif">
+  <img src="docs/screenshot.png" alt="Codex shows a change to search.ts and Claude Code asks to run the tests in the same Porta thread." width="800">
+</picture>
 
-<p align="center">
-  <img src="docs/demo.gif" alt="Porta mobile demo" width="360">
-</p>
-
-**Upgrading from 0.x?** Update the web app and proxy together. The new web app
-expects the versioned chat API. The target selector is gone: Porta shows both
-Antigravity apps together. Antigravity is still the default. See
-[agent setup](docs/threads.md#what-you-need) to enable Codex or Claude Code.
+*[Mobile demo](docs/demo.gif) (scripted): Codex fixes a search bug and Claude
+Code asks to run the tests.*
 
 ## Quick start
 
 Use a current patch release of **[Node.js](https://nodejs.org/) 22 or 24**
-and **[pnpm](https://pnpm.io/) 10**.
-Choose at least one agent:
-
-- **Antigravity** (the default): start Antigravity on the machine running Porta.
-- **Codex or Claude Code**: install the CLI and sign in. Before starting Porta,
-  set `PORTA_AGENTS=codex,claude-code` in `.env` (or name just one). Neither
-  requires Antigravity. To use all three, include `antigravity` in the list.
+and **[pnpm](https://pnpm.io/) 10** on the computer that runs your agents.
 
 ```bash
 git clone https://github.com/L1M80/porta.git
 cd porta
 pnpm install
-cp .env.example .env   # edit if needed — see comments inside
-pnpm dev               # proxy (:3170) + web (:3070)
+cp .env.example .env
 ```
 
-Open [the web app](http://localhost:3070). To start in an existing folder,
-choose **Add project** in the sidebar. You browse the server's folders, not
-your phone's. Use **+** beside a saved project to start another thread there.
-Removing the shortcut does not delete the folder or chats.
+Choose which agents to enable in `.env`. **Only Antigravity is enabled by
+default.** Codex and Claude Code work without it, together or on their own.
+
+| Agent | Name in `PORTA_AGENTS` | Before starting Porta |
+| --- | --- | --- |
+| Codex | `codex` | Install the Codex CLI and run `codex` to sign in. |
+| Claude Code | `claude-code` | Install Claude Code and run `claude` to sign in. |
+| Antigravity | `antigravity` | Start Antigravity on the same machine as Porta. |
+
+For the two agents in the demo, add this line to `.env`:
+
+```dotenv
+PORTA_AGENTS=codex,claude-code
+```
+
+To use all three, set `PORTA_AGENTS=antigravity,codex,claude-code` instead.
+Start the web app and proxy together. Restart them after changing
+[agent settings](docs/threads.md#what-you-need) in `.env`.
+
+```bash
+pnpm dev   # web app :3070 + proxy :3170
+```
+
+Open [http://localhost:3070](http://localhost:3070). In the sidebar:
+
+- **Resume a session.** Open a chat or search by title, project, or text.
+  You can [continue Codex and Claude Code sessions](docs/threads.md#talk-to-one-agent)
+  that started in a terminal or editor.
+- **Start in a folder.** Choose [**Add project**](docs/threads.md#add-a-project-folder)
+  to browse folders on the server. Use **+** beside a saved folder to start
+  another thread. Removing the shortcut keeps your files and chats.
+
+**Upgrading from 0.x?** Update the web app and proxy together. The web app
+needs the versioned chat API. The target selector is gone: Porta now lists
+Antigravity and Antigravity IDE chats together.
+
+## Shared threads
+
+Start with one agent and choose [**Invite**](docs/threads.md#invite-another-agent)
+when you want a second opinion. You decide which earlier messages the new
+agent can read. You can also [start with several agents](docs/threads.md#begin-with-several-agents),
+each with its own folder, model, and [permissions](docs/threads.md#permissions).
+
+By default, agents wait for you. Pick a recipient, mention `@codex`, or ask
+**Everyone**. Choose [**Let them discuss**](docs/threads.md#let-agents-answer-each-other)
+to let agents answer each other, join in on their own, or take turns in order.
+
+To give two or more agents a [shared goal](docs/threads.md#work-toward-a-goal),
+type an outcome in the message field:
+
+```text
+/goal Fix stale results after clearing the search box. Add a regression test.
+```
+
+**Send** opens a preview. You can limit the number of turns, time, and tokens.
+Choose **Start**, or **Save** to add the goal to an ongoing discussion.
+
+If the discussion goes quiet, Porta asks an agent to check progress. When
+one agent reports the fix is ready, a different agent checks it and can send
+it back for corrections. Reaching a limit stops new turns without marking the
+goal verified.
+
+## Use Porta on your phone
+
+Open the same thread over a [trusted LAN](#lan-access) or
+[through Cloudflare](#remote-access-with-cloudflare). Closing the browser
+does not stop the agents. With HTTPS, you can [install Porta as a PWA](docs/pwa.md)
+and [get notified](docs/pwa.md#notifications) when an agent needs an answer
+or finishes.
 
 ### LAN access
 
@@ -75,7 +130,11 @@ For a local name such as `desktop.local`, also set `PORTA_ALLOWED_HOSTS` to that
 name. The proxy rejects public IPs and requires `PORTA_ALLOW_WILDCARD=1` for
 wildcard binds (`0.0.0.0`, `::`). Prefer a specific address.
 
-## Why Porta?
+## How Porta works
+
+One Porta server connects your browser to the agents on your computer.
+To use agents on another machine, [connect it to the server](docs/threads.md#agents-on-other-machines)
+with `pnpm connect`. Its agents and sessions appear alongside the local ones.
 
 Porta sends messages, agent activity and attachments instead of streaming a
 desktop. Open chats use WebSockets for live updates. The sidebar and workspace
@@ -83,31 +142,15 @@ list refresh periodically. Large histories and images still use bandwidth.
 
 ### Where your data goes
 
-- Shared threads and their pictures are stored on the server (by default in
-  `~/.porta`). Agents also keep their own sessions. The browser can store drafts
-  and unsent messages on each device.
+- The server [stores threads and pictures](docs/threads.md#where-porta-keeps-threads)
+  in `~/.porta` by default. They survive a restart. Agents keep their own
+  sessions. The browser can store drafts and unsent messages on each device.
 - Devices viewing a thread receive its contents. In the Cloudflare setup below,
   traffic passes through Cloudflare. Connected machines, agent providers and
   tools such as MCP servers may receive prompts, code, files or tool inputs.
 - [Phone notifications](docs/pwa.md#notifications) are optional. Their encrypted
   payloads travel through the browser's push service. A device may display a
   message preview on its lock screen.
-
-## Shared threads
-
-One topic can stay in one thread, even when the participants change. Discuss a
-design with Codex, invite Claude Code to challenge it, choose which earlier
-messages it gets to read, and let the two answer each other within a limit that
-you set. You see the same thread on all your devices, also after a restart.
-
-For a concrete task, type `/goal` followed by the outcome in a thread with at
-least two agents. The [goal and optional limits](docs/threads.md#work-toward-a-goal)
-work with direct questions, open discussion or turns in order. Choose **Start**,
-or **Save** to add a goal to the current discussion. If everyone goes quiet,
-an agent checks progress. A different agent verifies the result.
-
-[Shared threads](docs/threads.md) explains how this works, what the agents are
-allowed to do, and how to use the agents on your other machines.
 
 ## Limitations
 
