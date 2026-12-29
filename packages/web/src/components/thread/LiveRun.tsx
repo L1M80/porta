@@ -59,11 +59,19 @@ export function LiveRun({
   const [stopping, setStopping] = useState(false);
   const { problem, run: act } = useAction();
   const pending = approvals.filter(({ status }) => status === "pending");
+  const acknowledgement = run.acknowledgement;
+  const first =
+    acknowledgement &&
+    activity.find(
+      ({ item }) =>
+        item.kind === "agent_message" &&
+        item.text.trim().startsWith(acknowledgement),
+    );
   // A request says all that there is to say about the step that asks.
-  const steps =
-    pending.length > 0
-      ? activity.filter(({ item }) => item.status !== "waiting")
-      : activity;
+  const steps = activity.filter(
+    (step) =>
+      step !== first && !(pending.length && step.item.status === "waiting"),
+  );
   const hidden = Math.min(
     firstShown,
     Math.max(0, steps.length - PREVIEW_STEPS),
@@ -84,7 +92,12 @@ export function LiveRun({
           name={participant.name}
           adapterId={participant.agent?.adapterId}
           state={stateNow}
-          notes={[run.automatic && "automatic turn"]}
+          notes={[
+            run.role === "driver" && "Driver",
+            run.role === "reviewer" && "Reviewer",
+            run.automatic && "automatic turn",
+            run.automatic && run.access === "full" && "Full access",
+          ]}
         >
           {isOneOfMany && !isStopping && (
             <button
@@ -98,6 +111,24 @@ export function LiveRun({
         </TurnHeader>
       )}
       {problem && <Problem>{problem}</Problem>}
+      {!run.bid && acknowledgement && (
+        <Bubble text={acknowledgement} machine={machine} />
+      )}
+      {!run.bid &&
+        !acknowledgement &&
+        !draft &&
+        !run.hint &&
+        !isStopping &&
+        !steps.length &&
+        !pending.length && (
+          <span className="hint" role="status">
+            {run.continueAfter && run.status === "queued"
+              ? "Waiting for the previous turn to stop…"
+              : run.nativeTurnId
+                ? "Request received by the agent."
+                : "Received by Porta. Waiting for the agent…"}
+          </span>
+        )}
       {run.hint && (
         <InfoCard
           actions={

@@ -18,9 +18,11 @@ import {
   toRunError,
   type AdapterRun,
   type RecoverRequest,
+  type RunInput,
   type RunListener,
   type RunRequest,
   type RunResult,
+  type SteerRequest,
   wholePrompt,
 } from "../types.js";
 import { requireFolder } from "../folder.js";
@@ -118,6 +120,35 @@ export class CodexRun implements AdapterRun {
     this.next(() =>
       "send" in task ? this.send(task.send) : this.lookUp(task.lookUp),
     );
+  }
+
+  async steer(request: SteerRequest): Promise<boolean> {
+    const codex = this.connection;
+    const { nativeTurnId, promptId } = request;
+    if (
+      !codex ||
+      !this.emitter.promptAccepted ||
+      this.stopReason ||
+      this.emitter.finished ||
+      !this.turnId ||
+      this.turnId !== nativeTurnId ||
+      !("send" in this.task)
+    )
+      return false;
+    try {
+      const { turnId } = await codex.request<{ turnId: string }>("turn/steer", {
+        threadId: this.threadId,
+        expectedTurnId: nativeTurnId,
+        clientUserMessageId: promptId,
+        input: inputOf(request),
+      });
+      if (turnId === nativeTurnId) return true;
+    } catch (err) {
+      // Only a negative RPC response is a definite refusal.
+      if (err instanceof AdapterError && !codex.isOver) return false;
+      throw err;
+    }
+    throw new Error("Codex acknowledged a different turn.");
   }
 
   async cancel(): Promise<void> {
@@ -263,7 +294,11 @@ export class CodexRun implements AdapterRun {
   }
 
   private accept(): void {
-    this.emitter.emit({ type: "accepted", nativeTurnId: this.turnId });
+    this.emitter.emit({
+      type: "accepted",
+      nativeTurnId: this.turnId,
+      ...("send" in this.task ? { canSteer: true } : {}),
+    });
     if (this.stopReason === "canceled") void this.interrupt();
   }
 
@@ -997,7 +1032,7 @@ function failureMessage(error: Turn["error"]): string {
 }
 
 /** Pictures first, as Codex's own clients do it. */
-function inputOf(request: RunRequest): object[] {
+function inputOf(request: RunInput): object[] {
   const text = wholePrompt(request);
   return [
     ...(request.images ?? []).map(({ mimeType, data }) => ({

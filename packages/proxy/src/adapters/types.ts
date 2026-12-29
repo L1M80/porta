@@ -103,12 +103,8 @@ export interface ReadSessionOptions {
 
 // ── Runs ──
 
-export interface RunRequest {
-  runId: string;
-  /** Session to continue. Missing means start a new one. */
-  nativeSessionId?: string;
-  /** Project directory for a new session. */
-  cwd?: string;
+/** The same input shape at turn start and for a live correction. */
+export interface RunInput {
   /**
    * What the agent has to know for the prompt, such as messages of others. It
    * comes before the prompt. The human did not write all of it, so the agent's
@@ -121,6 +117,14 @@ export interface RunRequest {
   images?: Attachment[];
   /** A UUID to store with the prompt, where the agent allows it. */
   promptId: string;
+}
+
+export interface RunRequest extends RunInput {
+  runId: string;
+  /** Session to continue. Missing means start a new one. */
+  nativeSessionId?: string;
+  /** Project directory for a new session. */
+  cwd?: string;
   access: AccessLevel;
   /**
    * The human did not ask for this turn. Even with automatic review, ask
@@ -135,8 +139,16 @@ export interface RunRequest {
   model?: string;
 }
 
+/** A user correction for one exact turn, without any access overrides. */
+export interface SteerRequest extends RunInput {
+  nativeTurnId: string;
+}
+
 /** Everything the agent gets to read, for agents that take it in one piece. */
-export const wholePrompt = ({ context, prompt }: RunRequest): string =>
+export const wholePrompt = ({
+  context,
+  prompt,
+}: Pick<RunInput, "context" | "prompt">): string =>
   context ? `${context}\n\n${prompt}` : prompt;
 
 /** Looks up a run whose events were lost, for example across a restart. */
@@ -178,7 +190,7 @@ export type RunEvent =
    */
   | { type: "hint"; text: string }
   /** The agent has the prompt. From here on it must not be sent again. */
-  | { type: "accepted"; nativeTurnId: string }
+  | { type: "accepted"; nativeTurnId: string; canSteer?: boolean }
   /** Keep `offset` characters of the current draft, then append `text`. */
   | { type: "draft"; offset: number; text: string }
   /** Same `id` again means the item changed. */
@@ -204,6 +216,13 @@ export type RunEvent =
 export type RunListener = (event: RunEvent) => void;
 
 export interface AdapterRun {
+  /**
+   * Advertise canSteer on "accepted" only for turns this adapter can address
+   * by ID. Use the same input encoding and access as the original request.
+   * True means acknowledged, not completed. False means definitely refused;
+   * reject on a lost receipt. The hub handles ordering, fallback and replay.
+   */
+  steer?(request: SteerRequest): Promise<boolean>;
   /** Ends in "finished", normally with status "canceled". */
   cancel(): Promise<void>;
   /** Rejects when the request is unknown or no longer open. */

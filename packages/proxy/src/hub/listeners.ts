@@ -130,7 +130,8 @@ export function listeners(
         (turn) =>
           turn.participantId === participantId &&
           newest !== undefined &&
-          hasRead(turn, newest),
+          (hasRead(turn, newest) ||
+            turn.steers?.some((s) => s.messageId === newest.id)),
       );
       return newest && !hadItsTurn
         ? [{ participantId, messageId: newest.id }]

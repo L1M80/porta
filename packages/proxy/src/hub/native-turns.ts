@@ -23,6 +23,9 @@ function runBehind(runs: Run[], turn: SessionTurn): Run | undefined {
   return runs.find(
     (run) =>
       run.nativeTurnId === turn.id ||
+      run.steers?.some(
+        ({ promptId }) => promptId === turn.id || promptId === turn.promptId,
+      ) ||
       (turn.promptId !== undefined && turn.promptId === promptIdOf(run)),
   );
 }

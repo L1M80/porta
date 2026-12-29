@@ -34,6 +34,7 @@ import {
   nullable,
   number,
   object,
+  oneOf,
   optional,
   text,
   variant,
@@ -54,6 +55,7 @@ const name = limitedText(500);
 const path = limitedText(4_096);
 
 const agentInvite = {
+  driver: optional(flag),
   environmentId: identifier,
   adapterId: identifier,
   nativeSessionId: optional(identifier),
@@ -67,6 +69,12 @@ const postMessage = object<PostMessageRequest>({
   images: optional(list(attachment)),
   clientMessageId: identifier,
   to: optional(list(identifier)),
+  followUp: optional(
+    object<NonNullable<PostMessageRequest["followUp"]>>({
+      mode: oneOf({ steer: true, interrupt: true }),
+      runIds: list(identifier, 20),
+    }),
+  ),
   replyTo: optional(
     object<MessageReply>({ messageId: identifier, quote: optional(text) }),
   ),
@@ -193,6 +201,8 @@ export function threadRoutes(hub: ThreadHub, projects?: ProjectStore): Hono {
       c,
       object<UpdateParticipantRequest>({
         access: optional(accessLevel),
+        driver: optional(flag),
+        fullAccessInDiscussion: optional(flag),
         model: optional(nullable(modelName)),
       }),
     );

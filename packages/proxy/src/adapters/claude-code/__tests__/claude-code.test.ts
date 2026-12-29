@@ -44,6 +44,55 @@ function start(overrides: Partial<RunRequest> = {}): {
   return { run, recorder };
 }
 
+it("adds a live correction to the same process, confirmed by its command UUID", async () => {
+  claude.next({ kind: "steps", steps: [{ wait: 300 }, { say: "Updated." }] });
+  const { recorder, run } = start();
+  const { nativeTurnId, canSteer } = await recorder.until(
+    () => recorder.of("accepted")[0],
+  );
+  expect(canSteer).toBe(true);
+  const update = { nativeTurnId, promptId: randomUUID(), prompt: "Add tests." };
+  expect(await run.steer!({ ...update, nativeTurnId: "stale" })).toBe(false);
+  expect(await run.steer!(update)).toBe(true);
+  expect(await recorder.result()).toMatchObject({
+    status: "completed",
+    text: "Updated.",
+  });
+  expect(claude.prompts()).toEqual(["Review the design", "Add tests."]);
+  expect(await run.steer!(update)).toBe(false);
+});
+
+it.each(["later", "never"])(
+  "does not publish a stale success when a queued update begins %s",
+  async (when) => {
+    await setUp({
+      env: { FAKE_CLAUDE_UPDATE: when },
+      timing: { followUpMs: 100 },
+    });
+    claude.next({
+      kind: "steps",
+      steps: [{ wait: 200 }, { say: "Old. @codex please check." }],
+    });
+    claude.next({ kind: "steps", steps: [{ say: "Corrected." }] });
+    const { recorder, run } = start();
+    const { nativeTurnId } = await recorder.until(
+      () => recorder.of("accepted")[0],
+    );
+    expect(
+      await run.steer!({
+        nativeTurnId,
+        promptId: randomUUID(),
+        prompt: "Add tests.",
+      }),
+    ).toBe(true);
+    expect(await recorder.result()).toMatchObject(
+      when === "later"
+        ? { status: "completed", text: "Corrected." }
+        : { status: "interrupted", error: { code: "unfinished" } },
+    );
+  },
+);
+
 /** Plays the steps for one prompt and waits for the end. */
 async function play(
   steps: Record<string, unknown>[],

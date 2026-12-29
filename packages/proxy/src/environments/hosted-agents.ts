@@ -106,6 +106,11 @@ export class HostedAgents {
         const { runId } = linkCalls.cancelRun.params(params, method);
         return this.run(runId).handle?.cancel();
       }
+      case "steer": {
+        const { runId, ...input } = linkCalls.steer.params(params, method);
+        const run = this.runs.get(runId);
+        return run?.handle?.steer?.(input) ?? false;
+      }
       case "respond": {
         const { runId, approvalId, response } = linkCalls.respond.params(
           params,

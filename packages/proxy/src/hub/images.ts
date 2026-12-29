@@ -58,13 +58,15 @@ export function checkImages(attachments: Attachment[]): CheckedImage[] {
 
 /**
  * The pictures that an agent gets, each of them once, in the order of the
- * messages. Those of the trigger always fit. After them, the newest count most.
+ * messages. Direct requests come first, then the newest context.
  */
 export function pickImages(
   messages: Message[],
   triggerId: string,
+  questions: string[] = [],
 ): MessageImage[] {
-  const isTrigger = ({ id }: Message) => id === triggerId;
+  const isTrigger = ({ id }: Message) =>
+    id === triggerId || questions.includes(id);
   const byImportance = [
     ...messages.filter(isTrigger),
     ...messages.filter((message) => !isTrigger(message)).reverse(),

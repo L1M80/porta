@@ -9,6 +9,7 @@ import type {
 } from "../../contract";
 import { bidsOn, cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
+import { deliveryNotes } from "../../transforms/deliveryNotes";
 import { otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
 import { Turn, TurnHeader } from "../Message";
@@ -51,6 +52,7 @@ export const History = memo(function History({
   const messagesById = new Map(
     messages.map((message) => [message.id, message]),
   );
+  const delivery = deliveryNotes(Object.values(runs), people, messagesById);
   const askedAgain = new Set(Object.values(runs).map(({ retryOf }) => retryOf));
   const allBids = Object.values(runs).filter(({ bid }) => bid);
   const machineOf = ({ agent }: Participant) =>
@@ -125,6 +127,9 @@ export const History = memo(function History({
         isShared={isShared}
         hiddenFrom={hiddenFrom}
         automatic={run?.automatic ?? false}
+        delivery={delivery.get(message.id)}
+        role={run?.role}
+        acknowledgement={run?.acknowledgement}
         onReply={onReply}
         onShare={onShare}
       >

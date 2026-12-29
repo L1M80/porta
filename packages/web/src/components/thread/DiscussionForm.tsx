@@ -18,6 +18,8 @@ interface Props {
   withoutLevels: string[];
   /** Agents that review their own actions in this discussion. */
   autoReviewers: string[];
+  delegated?: string[];
+  driver?: string;
   /** Antigravity is there. It does not report its tokens. */
   hasAntigravity: boolean;
   onSubmit: (settings: DiscussionSettings) => void;
@@ -32,6 +34,8 @@ export function DiscussionForm({
   busy,
   withoutLevels,
   autoReviewers,
+  delegated = [],
+  driver,
   hasAntigravity,
   onSubmit,
   onCancel,
@@ -261,10 +265,14 @@ export function DiscussionForm({
           {autoReviewers.length > 0 && (
             <>Automatic review: {joinNames(autoReviewers)}. </>
           )}
-          In Participants and settings, tap an agent's current access level to
-          choose Auto. It can then act without asking you when it replies to
-          another agent or joins in. Other levels, including Full access, do not
-          carry over. {withoutLevels.length > 0 && warningOf(withoutLevels)}
+          {delegated.length > 0 && <>Full access: {joinNames(delegated)}. </>}
+          {driver && (
+            <>Driver: {driver}. Assigned work and a sole Reviewer skip bids. </>
+          )}
+          Choose Auto in Participants and settings for automatic review. Full
+          access requires separate permission for automatic turns. Reviewers and
+          bids stay restricted.{" "}
+          {withoutLevels.length > 0 && warningOf(withoutLevels)}
         </span>
       </div>
       <div className="modal-actions">

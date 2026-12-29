@@ -4,6 +4,7 @@ import type {
   RunEvent,
   RunListener,
   RunResult,
+  SteerRequest,
 } from "../adapters/types.js";
 import type { ApprovalResponse, RunError } from "../contract/index.js";
 import type { EnvironmentLink } from "./environment-link.js";
@@ -51,6 +52,18 @@ export class RemoteRun implements AdapterRun {
   /** The human stopped the run. Its machine will hear of it, however late. */
   get stopped(): boolean {
     return this.isStopped;
+  }
+
+  async steer(request: SteerRequest): Promise<boolean> {
+    if (
+      this.isStopped ||
+      this.lostTrack ||
+      !this.link.connected ||
+      this.emitter.finished ||
+      request.nativeTurnId !== this.nativeTurnId
+    )
+      return false;
+    return this.link.call(this.agent, "steer", { runId: this.id, ...request });
   }
 
   async cancel(): Promise<void> {

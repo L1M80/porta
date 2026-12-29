@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { driverOf, roleOf } from "../../../../proxy/src/access-options.js";
 import { threadsApi } from "../../api/threads";
 import type {
   EnvironmentInfo,
@@ -16,7 +17,8 @@ import { IconPlus } from "../Icons";
 import { AgentModelSelect } from "../ModelSelect";
 import { AgentName } from "../ui/AgentName";
 import { ConfirmDialog, Dialog } from "../ui/Dialog";
-import { Field, TextField } from "../ui/Field";
+import { Choice, Field, TextField } from "../ui/Field";
+import { Select } from "../ui/Select";
 import { Problem } from "../ui/Problem";
 
 interface Props {
@@ -38,6 +40,8 @@ export function ThreadDetails({
 }: Props) {
   const [title, setTitle] = useState(thread.title);
   const { problem, busy, run } = useAction();
+  const agents = activeAgents(thread.participants);
+  const driver = driverOf(agents);
 
   const rename = (event: FormEvent) => {
     event.preventDefault();
@@ -65,8 +69,38 @@ export function ThreadDetails({
           </div>
         </Field>
       </form>
+      {(agents.length > 1 || driver) && (
+        <Field label="Work assignment">
+          <Select
+            label="Driver"
+            value={driver?.id ?? ""}
+            disabled={busy}
+            options={[
+              { value: "", label: "No Driver", note: "Independent agents" },
+              ...agents.map(({ id, name, handle }) => ({
+                value: id,
+                label: name,
+                note: `@${handle}`,
+              })),
+            ]}
+            onChange={(value) => {
+              const id = value || driver?.id;
+              if (id)
+                void run(() =>
+                  threadsApi.updateParticipant(thread.id, id, {
+                    driver: !!value,
+                  }),
+                );
+            }}
+          />
+          <span className="hint">
+            Only the Driver should make changes. Others review, even when you
+            ask Everyone. Change assignments between turns.
+          </span>
+        </Field>
+      )}
       <Field label="Agents">
-        {activeAgents(thread.participants).map((participant) => (
+        {agents.map((participant) => (
           <AgentSettings
             key={participant.id}
             thread={thread}
@@ -113,8 +147,14 @@ function AgentSettings({
   const { id: threadId } = thread;
   const { access, cwd, joinedAfterTurn, model } = participant.agent!;
   const [removing, setRemoving] = useState(false);
-  const { problem, run } = useAction();
+  const [delegating, setDelegating] = useState(false);
+  const { problem, run, busy } = useAction();
+  const driver = driverOf(thread.participants);
+  const reviewer = roleOf(participant.id, driver) === "reviewer";
+  const delegated = !!participant.agent?.fullAccessInDiscussion;
   const found = findAgent(environments, participant.agent!);
+  const levels = found?.agent.capabilities.accessLevels;
+  const reviewLevel = levels?.find(({ level }) => level === "ask");
   const unavailable = whyUnavailable(environments, participant.agent!);
   const ownChat = ownChatUrl(thread, participant.agent!);
 
@@ -131,6 +171,7 @@ function AgentSettings({
           adapterId={participant.agent!.adapterId}
         />
         <code className="hint">@{participant.handle}</code>
+        {driver && <strong>{reviewer ? "Reviewer" : "Driver"}</strong>}
         <button
           type="button"
           className="main-header-btn"
@@ -161,6 +202,45 @@ function AgentSettings({
           onChange={(access) => update({ access })}
         />
       </div>
+      {reviewer ? (
+        <span className="hint">
+          {reviewLevel
+            ? `Review only. Uses ${reviewLevel.name} while assigned.`
+            : "Review only by instruction. This agent controls its own permissions."}
+        </span>
+      ) : (
+        access === "full" &&
+        (delegated || levels?.some(({ level }) => level === "full")) && (
+          <Choice
+            type="checkbox"
+            checked={delegated}
+            disabled={busy}
+            onChange={() =>
+              delegated
+                ? update({ fullAccessInDiscussion: false })
+                : setDelegating(true)
+            }
+          >
+            Allow Full access on automatic discussion and goal turns
+          </Choice>
+        )
+      )}
+      {delegating && (
+        <ConfirmDialog
+          question="Delegate Full access?"
+          action="Allow Full access"
+          onConfirm={() =>
+            threadsApi.updateParticipant(threadId, participant.id, {
+              fullAccessInDiscussion: true,
+            })
+          }
+          onClose={() => setDelegating(false)}
+        >
+          {participant.name} can change any file and use the network without
+          asking, even when another agent starts the turn. This applies only in
+          this thread. Bids stay restricted.
+        </ConfirmDialog>
+      )}
       {problem && <Problem>{problem}</Problem>}
       {removing && (
         <ConfirmDialog

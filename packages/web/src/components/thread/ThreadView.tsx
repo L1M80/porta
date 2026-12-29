@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { discussionAccess } from "../../../../proxy/src/access-options.js";
+import {
+  driverOf,
+  roleOf,
+  turnAccess,
+} from "../../../../proxy/src/access-options.js";
+import { followUpTargets } from "../../../../proxy/src/hub/follow-up.js";
 import { isInThread, threadOutbox } from "../../api/outboxes";
 import { threadsApi } from "../../api/threads";
 import type {
@@ -39,6 +44,7 @@ import { PageHeader } from "../PageHeader";
 import { IconButton } from "../ui/IconButton";
 import { PageState } from "../ui/PageState";
 import { Problem } from "../ui/Problem";
+import { Select } from "../ui/Select";
 import { DiscussionBar } from "./DiscussionBar";
 import { InviteDialog } from "./InviteDialog";
 import { Recipients } from "./Recipients";
@@ -62,6 +68,7 @@ interface Props {
 }
 
 const NO_MESSAGES: Message[] = [];
+type Delivery = "queue" | NonNullable<PostMessageRequest["followUp"]>["mode"];
 
 /** One shared thread: what was said, who takes part, and a place to write. */
 export function ThreadView({
@@ -97,6 +104,7 @@ export function ThreadView({
   );
   const { problem: actionProblem, run: act } = useAction();
   const [goalCommand, setGoalCommand] = useState<string>();
+  const [delivery, setDelivery] = useState<{ group: string; mode: Delivery }>();
 
   /** The thread can hear of a new agent a moment after the dialog. */
   const [invited, setInvited] = useState<Participant>();
@@ -176,28 +184,48 @@ export function ThreadView({
     isOpen &&
     everyone?.length === agents.length &&
     agents.every(({ id }) => everyone.includes(id));
+  const driver = driverOf(agents);
+  const directWork = working.filter(
+    (r) => !r.automatic && !r.stopRequestedAt && r.status !== "queued",
+  );
   const recipients =
     choice.length > 0 || asksNobody
       ? choice
-      : sameGroup && suggested.length === 0
+      : sameGroup && !repliedTo && !mentionedIn(draftText, agents).length
         ? everyone
-        : suggested;
+        : isOpen && !suggested.length && directWork.length === 1
+          ? [directWork[0].participantId]
+          : suggested;
+  const targets = followUpTargets(working, recipients);
+  const runIds = targets.map(({ run }) => run.id);
+  const group = runIds.join(",");
+  const liveIds = targets.filter((t) => t.canSteer).map(({ run }) => run.id);
+  const mode =
+    delivery?.group === group && (delivery.mode !== "steer" || liveIds.length)
+      ? delivery.mode
+      : liveIds.length
+        ? "steer"
+        : "queue";
   /**
    * Where any agent can answer, to choose nobody is no choice. Else nobody would
    * answer once the discussion pauses or ends.
    */
   const asChoice = (ids: string[]) =>
-    ids.length === 0 && suggested.length === 0 ? undefined : ids;
+    ids.length === 0 && suggested.length === 0 && !directWork.length
+      ? undefined
+      : ids;
   const isReading =
     working.length > 0 && working.every((run) => isReadingAlong(state, run));
   const withoutLevels: string[] = [];
   const autoReviewers: string[] = [];
-  for (const { agent, name } of agents) {
+  const delegated: string[] = [];
+  for (const { agent, name, id } of agents) {
     const found = findAgent(directory.environments, agent!);
     const levels = found?.agent.capabilities.accessLevels;
     if (levels?.length === 0) withoutLevels.push(name);
-    if (discussionAccess(agent!.access, levels) === "auto")
-      autoReviewers.push(name);
+    const access = turnAccess(agent!, levels, { role: roleOf(id, driver) });
+    if (access === "auto") autoReviewers.push(name);
+    if (access === "full") delegated.push(name);
   }
   const question = working.length === 0 ? openQuestion(state) : undefined;
 
@@ -229,9 +257,15 @@ export function ThreadView({
         void threadOutbox.send(threadId, {
           ...message,
           to: recipients,
+          ...(runIds.length > 0 && mode !== "queue"
+            ? {
+                followUp: { mode, runIds: mode === "steer" ? liveIds : runIds },
+              }
+            : {}),
           ...(reply ? { replyTo: reply } : {}),
         });
         changeAddress({ reply: undefined, chosen: undefined });
+        setDelivery(undefined);
       },
       { asPixels: true },
     );
@@ -335,11 +369,47 @@ export function ThreadView({
                 }
                 withoutLevels={withoutLevels}
                 autoReviewers={autoReviewers}
+                delegated={delegated}
+                driver={driver?.name}
                 hasAntigravity={agents.some(
                   ({ agent }) =>
                     agent!.adapterId === LOCAL_ANTIGRAVITY.adapterId,
                 )}
               />
+            )}
+            {!!targets.length && !goalDraft && (
+              <div
+                className="discussion-bar"
+                role="region"
+                aria-label="Follow-up"
+              >
+                <Select
+                  label="Follow-up delivery"
+                  value={mode}
+                  onChange={(value) =>
+                    setDelivery({ group, mode: value as Delivery })
+                  }
+                  options={[
+                    ...(liveIds.length
+                      ? [{ value: "steer", label: "Add to current work" }]
+                      : []),
+                    { value: "queue", label: "Queue for next turn" },
+                    { value: "interrupt", label: "Stop and continue" },
+                  ]}
+                />
+                <span className="discussion-text">
+                  {mode === "interrupt"
+                    ? `Stop ${targets.map(({ run }) => nameOf(run.participantId)).join(", ")} on send. Changes are not undone.`
+                    : mode === "queue"
+                      ? "Current work will finish first."
+                      : targets
+                          .map(
+                            ({ run, canSteer }) =>
+                              `${nameOf(run.participantId)}: ${canSteer ? "live" : "next turn"}`,
+                          )
+                          .join(" · ")}
+                </span>
+              </div>
             )}
           </>
         }
@@ -355,7 +425,7 @@ export function ThreadView({
         }
         onCancelReply={() => changeAddress({ reply: undefined })}
         stopLabel={
-          isOpen
+          isOpen && !(driver && discussion.goal)
             ? "Stop current replies without pausing the discussion"
             : discussion?.status === "active"
               ? "Stop current replies and pause the discussion"

@@ -24,6 +24,39 @@ const continuing = (id: string, environmentId = "local") =>
     },
   });
 
+it("requires a second choice to delegate Full access and never offers it to a Reviewer", async () => {
+  vi.resetAllMocks();
+  vi.mocked(agentsApi.models).mockResolvedValue(MODELS);
+  const { thread } = snapshot();
+  for (const p of thread.participants) {
+    if (p.agent)
+      p.agent = { ...p.agent, access: "full", driver: p.id === "codex" };
+  }
+  render(
+    <ThreadDetails
+      thread={thread}
+      environments={[environment()]}
+      onInvite={() => {}}
+      onDelete={onDelete}
+      onClose={() => {}}
+    />,
+    { wrapper: MemoryRouter },
+  );
+  expect(
+    screen.getByText("Review only. Uses Ask first while assigned."),
+  ).toBeVisible();
+  const option = screen.getByRole("checkbox", { name: /Allow Full access/ });
+  expect(option).not.toBeChecked();
+  await userEvent.click(option);
+  expect(update).not.toHaveBeenCalled();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Allow Full access" }),
+  );
+  expect(update).toHaveBeenCalledExactlyOnceWith("th_1", "codex", {
+    fullAccessInDiscussion: true,
+  });
+});
+
 describe("ThreadDetails", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -68,6 +101,13 @@ describe("ThreadDetails", () => {
       "Its machine is not connected to Porta any more.",
     );
     expect(settingsOf("codex")).not.toHaveTextContent("PORTA_AGENTS");
+  });
+
+  it("assigns a single Driver in one request", async () => {
+    await choose("Driver", "claude");
+    expect(update).toHaveBeenCalledExactlyOnceWith("th_1", "claude", {
+      driver: true,
+    });
   });
 
   it("changes the model and the access of each agent", async () => {
