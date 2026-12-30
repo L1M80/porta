@@ -754,6 +754,79 @@ describe("a shared thread", () => {
     }
   });
 
+  it("keeps commands off the transcript and carries a child's result to a task and editable handoff", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      title: "Cache eviction",
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+      })),
+    });
+    const path = "/api/threads/" + thread.id;
+    const driverId = thread.participants[1].id;
+    const reviewerId = thread.participants[2].id;
+    const { task } = await post<{ task: { id: string; revision: number } }>(
+      path + "/tasks",
+      {
+        action: "create",
+        fields: {
+          title: "Cache policy",
+          driverId,
+          reviewerId,
+          dependsOn: [],
+          paths: ["src/cache.ts"],
+        },
+      },
+    );
+    await desktop.navigate(harness.url(threadUrl(thread)));
+    await desktop.waitFor(`!!document.querySelector(".chat-input")`);
+    await post(path + "/tasks/start", {
+      id: task.id,
+      revision: task.revision,
+      participantId: driverId,
+      role: "driver",
+      text: "Review cache eviction",
+      clientMessageId: "review",
+    });
+    await desktop.waitForText(
+      "The cache now evicts the least recently used entry.",
+    );
+    expect(
+      await desktop.evaluate(
+        'document.querySelector(".chat-area")?.innerText ?? ""',
+      ),
+    ).not.toMatch(/git diff|Eviction check passed/);
+    await desktop.clickText("button", "3 steps");
+    await desktop.clickText("button", "Use child result");
+    await desktop.clickText("dialog button", "Pin");
+    await desktop.waitForText("Eviction check passed.");
+    await desktop.clickText("button", "Eviction check passed.");
+    await desktop.waitFor(
+      `!!document.querySelector('dialog [aria-label="Quote to"]')`,
+    );
+    await desktop.select("Quote to", "Claude Code", "dialog");
+    await desktop.clickText("dialog button", "Quote");
+    await desktop.waitFor(
+      `document.querySelector(".chat-input")?.value.includes("> Eviction check passed.")`,
+    );
+    await desktop.waitFor(
+      `document.querySelector('[aria-label="Who answers"]')?.innerText.includes("Claude Code")`,
+    );
+    const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`);
+    const snapshot = (await response.json()) as ThreadSnapshot;
+    expect(snapshot.runs).toHaveLength(1);
+    expect(snapshot.artifacts).toMatchObject([
+      {
+        runId: snapshot.runs[0].id,
+        itemId: "checker",
+        taskId: task.id,
+        kind: "child",
+      },
+    ]);
+    expect(snapshot.tasks![0].done).toBe(false);
+  });
+
   it("does not approve two requests by double tapping the same spot", async () => {
     const agent = {
       environmentId: "local",

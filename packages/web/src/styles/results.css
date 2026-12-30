@@ -78,5 +78,20 @@
 }
 .result-options .modal-btn {
   flex: 0 0 auto;
+  width: auto;
   min-width: 78px;
+  min-height: 36px;
+}
+.result-options .model-selector,
+.result-options .model-selector-btn {
+  width: 100%;
+  max-width: 100%;
+}
+.result-options .model-selector-btn {
+  min-height: 36px;
+  border-radius: var(--radius-md);
+}
+.result-options .model-selector-label {
+  display: block;
+  line-height: 1.35;
 }

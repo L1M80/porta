@@ -5,6 +5,7 @@ import type { ThreadState } from "../../transforms/threadState";
 import { activeAgents } from "../../transforms/threadTimeline";
 import { threadsApi } from "../../api/threads";
 import { useAction } from "../../hooks/useAction";
+import { useIsMounted } from "../../hooks/useIsMounted";
 import { IconFileText } from "../Icons";
 import { Dialog } from "../ui/Dialog";
 import { Field, TextField } from "../ui/Field";
@@ -12,7 +13,6 @@ import { IconButton } from "../ui/IconButton";
 import { Problem } from "../ui/Problem";
 import { Select } from "../ui/Select";
 import { CopyButton } from "../ui/CopyButton";
-import "../../styles/results.css";
 
 interface Result {
   source: ArtifactSource;
@@ -119,6 +119,7 @@ function ResultDialog({
     pin?.taskId ?? tasks.find((t) => t.id === run?.taskId)?.id ?? "",
   );
   const [title, setTitle] = useState("");
+  const isMounted = useIsMounted();
   const { run: act, busy, problem } = useAction();
   const isNew = target === "new";
   const pinned = state.artifacts?.find(
@@ -134,6 +135,7 @@ function ResultDialog({
           ? { newTask: title.trim() }
           : { taskId: target || undefined }),
       });
+      if (!isMounted()) return;
       onClose();
       onPinned(artifact);
     });
@@ -236,6 +238,7 @@ interface ArtifactListProps {
 
 export function ArtifactList({ state, onRun, onTask }: ArtifactListProps) {
   const pins = state.artifacts ?? [];
+  const isMounted = useIsMounted();
   const open = useContext(openResult);
   const { run: act, busy, problem } = useAction();
   return (
@@ -268,7 +271,7 @@ export function ArtifactList({ state, onRun, onTask }: ArtifactListProps) {
                       state.thread.id,
                       id,
                     );
-                    open?.({ source: pin, kind, text, pin });
+                    if (isMounted()) open?.({ source: pin, kind, text, pin });
                   })
                 }
               >
