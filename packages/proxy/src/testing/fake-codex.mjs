@@ -65,6 +65,7 @@ const USER_SETTINGS = {
   sandbox: { type: "dangerFullAccess" },
   activePermissionProfile: null,
   model: "the-users-model",
+  reasoningEffort: "medium",
 };
 /** Most of what a session holds comes from the cache. */
 const ONE_REQUEST = {
@@ -84,6 +85,14 @@ const MODELS = [
   description,
   hidden: false,
   isDefault: index === 0,
+  ...(index === 0
+    ? {
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low" },
+          { reasoningEffort: "ultra" },
+        ],
+      }
+    : {}),
 }));
 /** How long a turn takes to begin after its prompt was accepted. */
 const STARTING_MS = 20;
@@ -301,6 +310,7 @@ function changeSettings(settings, params) {
     approvalPolicy && { approvalPolicy },
     approvalsReviewer && { approvalsReviewer },
     model && { model },
+    params.effort !== undefined && { reasoningEffort: params.effort },
     // The plain policy cannot say which profile it came from.
     sandboxPolicy && { sandbox: sandboxPolicy, activePermissionProfile: null },
     permissions && {

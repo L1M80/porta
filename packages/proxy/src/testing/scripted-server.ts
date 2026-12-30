@@ -140,6 +140,10 @@ const claude = new ScriptedAdapter({
   name: "Claude Code",
   script: claudeScript,
 });
+for (const adapter of [codex, claude]) {
+  for (const model of adapter.currentModels.models)
+    model.efforts = [{ level: "low" }, { level: "high" }];
+}
 codex.capabilities.accessLevels.push({
   level: "auto",
   name: "Approve for me",

@@ -98,12 +98,17 @@ const RUN_ARGS = [
   `--disallowedTools=${SWITCHED_OFF.join(",")}`,
 ];
 
-export const settingsFor = (promptId: string): string =>
+export const settingsFor = (promptId: string, effort?: string): string =>
   `--settings=${JSON.stringify({
     // Nor may another session of the user write to this one.
     crossSessionInbound: "refuse",
     // A Porta that has lost the process knows it again by its arguments.
-    env: { PORTA_PROMPT_ID: promptId },
+    env: {
+      PORTA_PROMPT_ID: promptId,
+      // A local settings.json can set this above --effort and the parent
+      // environment. Override it only in the selected run's CLI settings.
+      ...(effort ? { CLAUDE_CODE_EFFORT_LEVEL: effort } : {}),
+    },
   })}`;
 const MODEL_NAME = /^[A-Za-z0-9][\w.:/@[\]-]{0,199}$/;
 /**
@@ -403,10 +408,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const args = [
       ...this.args,
       ...RUN_ARGS,
-      settingsFor(promptId),
+      settingsFor(promptId, request.effort),
       "--permission-mode",
       PERMISSION_MODES[access] ?? "manual",
     ];
+    if (request.effort) args.push("--effort", request.effort);
     if (model) {
       if (!MODEL_NAME.test(model)) {
         throw new AdapterError(

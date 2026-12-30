@@ -51,6 +51,8 @@ interface AgentModelSelectProps {
   /** Missing while the human leaves the choice to the agent. */
   value?: string;
   onChange: (model: string) => void;
+  effort?: string;
+  onEffortChange: (effort: string | undefined) => void;
   /** It goes on with a session, and Porta does not know the model of that. */
   isGoingOn?: boolean;
 }
@@ -60,24 +62,75 @@ export function AgentModelSelect({
   agent,
   value,
   onChange,
+  effort,
+  onEffortChange,
   isGoingOn = false,
 }: AgentModelSelectProps) {
   const { models, usual, failed, load } = useAgentModels(agent);
   const current = value ?? (isGoingOn ? undefined : usual);
+  const selected =
+    current === undefined
+      ? undefined
+      : models.find(
+          ({ id, efforts }) =>
+            id === current ||
+            efforts?.some((option) => option.model === current),
+        );
+  const levels = selected?.efforts ?? [];
+  const variant = levels.find((option) => option.model === current);
+  const needsModel = !selected && models.some(({ efforts }) => efforts?.length);
+  const chooseFirst = needsModel && !effort;
   return (
-    <Select
-      label="Model"
-      options={models.map(({ id, name, description }) => ({
-        value: id,
-        label: name,
-        note: description,
-      }))}
-      value={current ?? ""}
-      // It can be one that is not in the list.
-      placeholder={current ?? "Model"}
-      onChange={onChange}
-      onRetry={failed ? load : undefined}
-    />
+    <>
+      <Select
+        label="Model"
+        options={models.map(({ id, name, description }) => ({
+          value: id,
+          label: name,
+          note: description,
+        }))}
+        value={selected ? selected.id : ""}
+        // It can be one that is not in the list.
+        placeholder={current ?? "Model"}
+        onChange={(id) => {
+          if (!value || id !== selected?.id) onChange(id);
+        }}
+        onRetry={failed ? load : undefined}
+      />
+      {(!!levels.length || effort || needsModel) && (
+        <Select
+          label="Effort"
+          icon="Effort:"
+          disabled={chooseFirst}
+          title={
+            chooseFirst
+              ? "Choose a model first"
+              : "Reasoning effort for the next turn"
+          }
+          value={effort ?? ""}
+          placeholder={effort ?? "Choose model"}
+          options={[
+            {
+              value: "",
+              label: chooseFirst
+                ? "Choose model"
+                : variant
+                  ? `Default (${variant.name ?? variant.level})`
+                  : "Default",
+            },
+            ...levels.map(({ level, name }) => ({
+              value: level,
+              label:
+                name ??
+                (level === "xhigh"
+                  ? "Extra High"
+                  : level.charAt(0).toUpperCase() + level.slice(1)),
+            })),
+          ]}
+          onChange={(level) => onEffortChange(level || undefined)}
+        />
+      )}
+    </>
   );
 }
 

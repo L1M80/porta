@@ -139,6 +139,7 @@ export interface RunRequest extends RunInput {
    */
   optional?: boolean;
   model?: string;
+  effort?: string;
 }
 
 /** A user correction for one exact turn, without any access overrides. */

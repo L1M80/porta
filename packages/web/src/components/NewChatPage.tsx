@@ -39,7 +39,7 @@ import { AgentSelect } from "./AgentSelect";
 import { Composer } from "./Composer";
 import { FolderSelect } from "./FolderSelect";
 import { IconFolder, IconNewChat, IconPlus, IconX } from "./Icons";
-import { AgentModelSelect, ModelControls, ModelSelect } from "./ModelSelect";
+import { AgentModelSelect, ModelControls } from "./ModelSelect";
 import { OutgoingMessages } from "./OutgoingMessages";
 import { PageHeader } from "./PageHeader";
 import { InviteDialog } from "./thread/InviteDialog";
@@ -59,6 +59,7 @@ export interface NewChatChoice {
   folder?: { path: string; on: string; project?: string };
   access?: AccessLevel;
   model?: string;
+  effort?: string;
   /** More agents that take part from the start. */
   others?: AgentInvite[];
 }
@@ -127,6 +128,8 @@ export function NewChatPage({
   const hasChoice = !isAntigravity || hasOtherAgents(environments);
   /** Antigravity has a page of its own only for a chat without anybody else. */
   const isShared = !isAntigravity || others.length > 0;
+  const sharedModel =
+    choice.model ?? (isAntigravity ? modelChoice.modelName : undefined);
   const nameOf = (ref: AgentRef) =>
     isSameAgent(ref, LOCAL_ANTIGRAVITY)
       ? ANTIGRAVITY
@@ -235,11 +238,8 @@ export function NewChatPage({
             : {}),
           others,
           project,
-          model: !isAntigravity
-            ? choice.model
-            : isShared
-              ? modelChoice.modelName
-              : modelChoice.model,
+          model: isShared ? sharedModel : modelChoice.model,
+          ...(isShared && choice.effort ? { effort: choice.effort } : {}),
           plannerType: modelChoice.mode,
         }),
       { asPixels: isShared },
@@ -251,7 +251,7 @@ export function NewChatPage({
       ? { ...request, model: undefined }
       : request;
   const edit = (request: NewChatRequest) => {
-    const { agent, access, model, others } = forRetry(request);
+    const { agent, access, model, effort, others } = forRetry(request);
     const { path = "" } = request.folder ?? {};
     const folder = { path, on: agent.environmentId, project };
     onChoose({
@@ -259,6 +259,7 @@ export function NewChatPage({
       folder,
       access,
       model,
+      effort,
       others,
       driverIndex: request.driverIndex,
       parallel: request.parallel,
@@ -280,33 +281,42 @@ export function NewChatPage({
   const canChooseFolder =
     !isAntigravity ||
     (folders.length > 0 && (isShared || mustChoose || !!folder));
-  const controls = !isAntigravity ? (
+  const controls = isShared ? (
     <>
       <AgentModelSelect
         agent={agent}
-        value={choice.model}
-        onChange={(model) => onChoose({ ...choice, model })}
+        value={sharedModel}
+        onChange={(model) => onChoose({ ...choice, model, effort: undefined })}
+        effort={choice.effort}
+        onEffortChange={(effort) => onChoose({ ...choice, effort })}
       />
-      <AccessSelect
-        agent={infoOf(agent)}
-        value={choice.access}
-        onChange={(access) => onChoose({ ...choice, access })}
-      />
+      {!isAntigravity && (
+        <AccessSelect
+          agent={infoOf(agent)}
+          value={choice.access}
+          onChange={(access) => onChoose({ ...choice, access })}
+        />
+      )}
     </>
-  ) : isShared ? (
-    <ModelSelect choice={modelChoice} />
   ) : (
     <ModelControls choice={modelChoice} />
   );
   /** What the human chose for an agent when they invited it. */
-  const settingsOf = ({ access, cwd, model, ...ref }: AgentInvite) =>
+  const settingsOf = ({ access, cwd, ...ref }: AgentInvite) =>
     [
       cwd && lastPathSegment(cwd),
-      model,
       accessChoices(infoOf(ref)).find(({ level }) => level === access)?.name,
     ]
       .filter(Boolean)
       .join(" · ");
+
+  const updateGuest = (index: number, change: Partial<AgentInvite>) =>
+    onChoose({
+      ...choice,
+      others: others.map((entry, i) =>
+        i === index ? { ...entry, ...change } : entry,
+      ),
+    });
 
   const [inviting, setInviting] = useState(false);
   const missing = folderId && projects && !saved && !directory.refreshing;
@@ -429,6 +439,16 @@ export function NewChatPage({
               <div key={index} className="new-chat-agent">
                 <AgentName name={nameOf(other)} adapterId={other.adapterId} />
                 <span className="hint one-line">{settingsOf(other)}</span>
+                <AgentModelSelect
+                  agent={other}
+                  value={other.model}
+                  effort={other.effort}
+                  onChange={(model) =>
+                    updateGuest(index, { model, effort: undefined })
+                  }
+                  onEffortChange={(effort) => updateGuest(index, { effort })}
+                  isGoingOn={!!other.nativeSessionId}
+                />
                 <IconButton
                   icon={<IconX size={12} />}
                   label={`Remove ${nameOf(other)}`}

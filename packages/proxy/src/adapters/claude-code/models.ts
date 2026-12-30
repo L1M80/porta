@@ -5,7 +5,7 @@ import type { AgentModels } from "../../contract/index.js";
 import { withTimeout } from "../../with-timeout.js";
 import { AgentProcess, type AgentCommand } from "../agent-process.js";
 import { AdapterError } from "../types.js";
-import { asRecord, asRecords, asText, type Json } from "./json.js";
+import { asRecord, asRecords, asText, asTexts, type Json } from "./json.js";
 
 const ARGS = [
   "-p",
@@ -67,11 +67,19 @@ export async function readModels(
       found.find(({ value }) => value === isSet) ??
       found.find(({ resolvedModel }) => resolvedModel === isUsed);
     return {
-      models: found.map(({ value, displayName, description }) => ({
-        id: asText(value),
-        name: asText(displayName),
-        description: asText(description),
-      })),
+      models: found.map(
+        ({ value, displayName, description, supportedEffortLevels }) => {
+          const efforts = asTexts(supportedEffortLevels).map((level) => ({
+            level,
+          }));
+          return {
+            id: asText(value),
+            name: asText(displayName),
+            description: asText(description),
+            ...(efforts.length ? { efforts } : {}),
+          };
+        },
+      ),
       usual: usual && asText(usual.value),
     };
   } finally {

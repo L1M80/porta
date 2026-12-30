@@ -322,14 +322,16 @@ describe("a shared thread", () => {
       expect(message.audience).toContain(invited.id);
   });
 
-  it("begins with several agents, each with its own model and access", async () => {
+  it("begins with several agents and updates each agent's effort independently", async () => {
     await phone.navigate(harness.url("/porta"));
     await phone.clickText(".main-header button", "Invite");
     await phone.select("Agent", "Claude Code", "dialog");
     await phone.select("Model", "Large", "dialog");
+    await phone.select("Effort", "High", "dialog");
     await phone.clickText("dialog button", "Invite");
     await phone.waitForText("Claude Code");
     await phone.select("Access", "Writer", ".new-chat-choices");
+    await phone.select("Effort", "Low", ".new-chat-choices");
     await send(phone, "How should we speed up the thread list?");
     await phone.waitFor(`location.pathname.startsWith("/porta/th_")`);
 
@@ -342,14 +344,40 @@ describe("a shared thread", () => {
     );
     const { thread } = (await response.json()) as ThreadSnapshot;
     expect(thread.participants.flatMap(({ agent }) => agent ?? [])).toEqual([
-      expect.objectContaining({ adapterId: "codex", access: "edit" }),
+      expect.objectContaining({
+        adapterId: "codex",
+        access: "edit",
+        effort: "low",
+      }),
       expect.objectContaining({
         adapterId: "claude-code",
         access: "ask",
         model: "large",
+        effort: "high",
         cwd: "/work/porta",
       }),
     ]);
+
+    await phone.click('[aria-label="Participants and settings"]');
+    const first = "dialog .agent-settings";
+    const second = "dialog .agent-settings + .agent-settings";
+    await phone.select("Effort", "Default", second);
+    await phone.waitFor(
+      `document.querySelector('${second} [aria-label="Effort"]')?.textContent.includes("Default")`,
+    );
+    await phone.select("Effort", "High", first);
+    await phone.waitFor(
+      `document.querySelector('${first} [aria-label="Effort"]')?.textContent.includes("High")`,
+    );
+    const latest = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
+    );
+    const saved = (await latest.json()) as ThreadSnapshot;
+    expect(
+      saved.thread.participants
+        .filter((p) => p.agent)
+        .map((p) => p.agent?.effort),
+    ).toEqual(["high", undefined]);
   });
 
   it("steers the assigned Driver from a second client without another turn", async () => {

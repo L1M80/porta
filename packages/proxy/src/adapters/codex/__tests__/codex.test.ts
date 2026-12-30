@@ -169,6 +169,7 @@ it("lists its models as it shows them, and the one that the user has set", async
       {
         id: "gpt-6.3-astra",
         name: "GPT-6.3-Astra",
+        efforts: [{ level: "low" }, { level: "ultra" }],
         description: "Our most capable and intuitive model.",
       },
       {
@@ -181,6 +182,21 @@ it("lists its models as it shows them, and the one that the user has set", async
   });
   codex.configure({ model: "gpt-6.2-sol" });
   expect((await adapter.models()).usual).toBe("gpt-6.2-sol");
+});
+
+it("sets effort only for the requested turn and restores the native setting", async () => {
+  const adapter = codex.adapter();
+  const { sessionId } = await codex.complete(adapter, reply("One."), {
+    effort: "ultra",
+  });
+  await codex.complete(adapter, reply("Two."), { nativeSessionId: sessionId });
+  const [first, second] = codex.sent("turn/start");
+  expect(first.params).toHaveProperty("effort", "ultra");
+  expect(second.params).not.toHaveProperty("effort");
+  expect(codex.sent("thread/settings/update")[0].params).toHaveProperty(
+    "effort",
+    "medium",
+  );
 });
 
 describe("access", () => {

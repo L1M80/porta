@@ -56,6 +56,7 @@ export interface OpenedThread {
   thread: Thread;
   cwd: string;
   model: string;
+  reasoningEffort?: string | null;
   approvalPolicy: unknown;
   approvalsReviewer: string;
   sandbox: SandboxPolicy;
@@ -168,6 +169,7 @@ export interface Model {
   model: string;
   displayName: string;
   description: string;
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
   /** Codex uses it when the user's settings name none. */
   isDefault: boolean;
 }

@@ -748,7 +748,7 @@ export class ThreadHub {
   ): Participant {
     const thread = this.require(threadId);
     const participant = requireAgent(thread, participantId);
-    const { model, fullAccessInDiscussion, driver, ...agent } =
+    const { model, effort, fullAccessInDiscussion, driver, ...agent } =
       participant.agent!;
     const adapter = this.agents.find(agent);
     if (adapter) checkAccess(adapter, request.access);
@@ -775,6 +775,10 @@ export class ThreadHub {
     const delegate =
       canDelegate && (request.fullAccessInDiscussion ?? fullAccessInDiscussion);
     const nextModel = request.model === undefined ? model : request.model;
+    const nextEffort =
+      request.effort === undefined && nextModel === model
+        ? effort
+        : request.effort;
     const updated: Participant = {
       ...participant,
       agent: {
@@ -783,6 +787,7 @@ export class ThreadHub {
         ...(isDriver ? { driver: true } : {}),
         ...(delegate ? { fullAccessInDiscussion: true } : {}),
         ...(nextModel ? { model: nextModel } : {}),
+        ...(nextEffort ? { effort: nextEffort } : {}),
       },
     };
     // A correction cannot change the policy of an existing native turn.
@@ -1801,6 +1806,7 @@ export class ThreadHub {
         ...(asksHuman && role !== "reviewer" ? {} : { unasked: true }),
         ...(run.optional ? { optional: true } : {}),
         model: agent.model,
+        ...(agent.effort ? { effort: agent.effort } : {}),
       },
       this.listenerFor(thread.id, runId),
     );
@@ -2841,6 +2847,7 @@ function newParticipant(
         : {}),
       ...(cwd ? { cwd } : {}),
       ...(invite.model ? { model: invite.model } : {}),
+      ...(invite.effort ? { effort: invite.effort } : {}),
       ...(joinedAfterTurn ? { joinedAfterTurn } : {}),
       access: invite.access ?? "ask",
       ...(invite.driver ? { driver: true } : {}),

@@ -10,14 +10,16 @@ vi.mock("../api/threads");
 
 const ask = vi.mocked(agentsApi.models);
 const onChange = vi.fn();
+const onEffortChange = vi.fn();
 const show = (
   adapterId: string,
-  more: { value?: string; isGoingOn?: boolean } = {},
+  more: { value?: string; effort?: string; isGoingOn?: boolean } = {},
 ) =>
   render(
     <AgentModelSelect
       agent={{ environmentId: "local", adapterId }}
       onChange={onChange}
+      onEffortChange={onEffortChange}
       {...more}
     />,
   );
@@ -25,6 +27,58 @@ const show = (
 beforeEach(() => vi.resetAllMocks());
 
 describe("AgentModelSelect", () => {
+  it("offers only native efforts and resets to the agent's default", async () => {
+    ask.mockResolvedValue({
+      models: [
+        {
+          id: "opus",
+          name: "Opus",
+          efforts: [{ level: "low" }, { level: "xhigh" }, { level: "max" }],
+        },
+      ],
+      usual: "opus",
+    });
+    await act(async () => show("claude-code", { effort: "max" }));
+    expect(list("Effort")).toHaveTextContent("Max");
+    await userEvent.click(list("Effort"));
+    expect(offered()).toEqual(["Default", "Low", "Extra High", "Max"]);
+    await userEvent.keyboard("{Escape}");
+    await choose("Effort", "Extra High");
+    await choose("Effort", "Default");
+    expect(onEffortChange.mock.calls).toEqual([["xhigh"], [undefined]]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("recognizes a saved variant and shows its actual default", async () => {
+    ask.mockResolvedValue({
+      models: [
+        {
+          id: "Neon (High)",
+          name: "Neon",
+          efforts: [
+            { level: "low", model: "Neon (Low)", name: "Low" },
+            { level: "high", model: "Neon (High)", name: "High" },
+          ],
+        },
+      ],
+    });
+    await act(async () => show("antigravity", { value: "Neon (Low)" }));
+    expect(list("Model")).toHaveTextContent("Neon");
+    expect(list("Effort")).toHaveTextContent("Default (Low)");
+    await choose("Effort", "High");
+    expect(onEffortChange).toHaveBeenCalledExactlyOnceWith("high");
+  });
+
+  it("does not invent levels for a fixed model but allows an obsolete override to be cleared", async () => {
+    ask.mockResolvedValue(MODELS);
+    const { unmount } = await act(async () => show("fixed"));
+    expect(screen.queryByRole("combobox", { name: "Effort" })).toBeNull();
+    unmount();
+    await act(async () => show("fixed", { effort: "max" }));
+    await choose("Effort", "Default");
+    expect(onEffortChange).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
   it("offers what the agent offers, and shows the usual one until the human chooses", async () => {
     ask.mockResolvedValue(MODELS);
     await act(async () => show("codex"));
@@ -63,6 +117,7 @@ describe("AgentModelSelect", () => {
         agent={{ environmentId: "local", adapterId: "codex" }}
         value="old-one"
         onChange={onChange}
+        onEffortChange={onEffortChange}
       />,
     );
     expect(list("Model")).toHaveTextContent("old-one");

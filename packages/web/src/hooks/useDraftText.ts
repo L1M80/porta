@@ -42,7 +42,7 @@ const isAgent = (value: AgentRef) =>
 
 /** Keep the recipients, not permission to make changes, across reloads. */
 function recipients(choice: NewChatChoice): NewChatChoice {
-  const { agent, folder, model, access, others } = choice;
+  const { agent, folder, model, effort, access, others } = choice;
   const safe = (level: NewChatChoice["access"]) =>
     level === "plan" || level === "ask" || level === undefined ? level : "ask";
   return {
@@ -53,6 +53,7 @@ function recipients(choice: NewChatChoice): NewChatChoice {
       ? { driverIndex: choice.driverIndex }
       : {}),
     model,
+    effort,
     access: safe(access),
     others: others?.map((other) => ({ ...other, access: safe(other.access) })),
   };
@@ -73,6 +74,8 @@ export const placeStore = {
       )
         return {};
       if (place.model !== undefined && typeof place.model !== "string")
+        return {};
+      if (place.effort !== undefined && typeof place.effort !== "string")
         return {};
       if (folder) {
         if (typeof folder.path !== "string" || typeof folder.on !== "string")

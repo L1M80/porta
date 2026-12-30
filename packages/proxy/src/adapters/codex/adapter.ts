@@ -148,11 +148,20 @@ export class CodexAdapter implements AgentAdapter {
       ]),
     );
     return {
-      models: found.map(({ model, displayName, description }) => ({
-        id: model,
-        name: displayName,
-        description,
-      })),
+      models: found.map(
+        ({ model, displayName, description, supportedReasoningEfforts }) => ({
+          id: model,
+          name: displayName,
+          description,
+          ...(supportedReasoningEfforts?.length
+            ? {
+                efforts: supportedReasoningEfforts.map(
+                  ({ reasoningEffort }) => ({ level: reasoningEffort }),
+                ),
+              }
+            : {}),
+        }),
+      ),
       usual: config.model ?? found.find(({ isDefault }) => isDefault)?.model,
     };
   }

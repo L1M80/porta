@@ -125,6 +125,7 @@ function readArguments() {
         "strict-mcp-config": flag,
         resume: text,
         model: text,
+        effort: text,
         disallowedTools: text,
         settings: text,
       },
@@ -786,6 +787,7 @@ const MODELS = [
   },
   {
     value: "opus",
+    supportedEffortLevels: ["low", "high", "max"],
     resolvedModel: "claude-opus-5-5",
     displayName: "Opus",
     description: "Opus 5.5 · For complex work and everyday tasks",

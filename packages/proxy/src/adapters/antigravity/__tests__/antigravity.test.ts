@@ -299,6 +299,65 @@ describe("starting a conversation", () => {
     });
   });
 
+  it("groups actual thinking variants and maps a saved model to the chosen effort", async () => {
+    porta.server.intercept = (method) =>
+      method === "GetCascadeModelConfigData"
+        ? {
+            clientModelConfigs: [
+              {
+                label: "Neon (High)",
+                modelId: "neon-high",
+                modelOrAlias: { model: "H" },
+                isRecommended: true,
+              },
+              {
+                label: "Neon (Low)",
+                modelId: "neon-low",
+                modelOrAlias: { model: "L" },
+              },
+              { label: "Fast", modelOrAlias: { model: "F" } },
+            ],
+            groupedModels: {
+              neon: {
+                displayName: "Neon",
+                supportedThinkingLevels: [
+                  { thinkingSuffix: "low", thinkingDisplayName: "Low" },
+                  { thinkingSuffix: "high", thinkingDisplayName: "High" },
+                  {
+                    thinkingSuffix: "xhigh",
+                    thinkingDisplayName: "Extra High",
+                  },
+                ],
+              },
+            },
+          }
+        : undefined;
+    expect(await porta.adapter.models()).toEqual({
+      models: [
+        {
+          id: "Neon (High)",
+          name: "Neon",
+          efforts: [
+            { level: "low", name: "Low", model: "Neon (Low)" },
+            { level: "high", name: "High", model: "Neon (High)" },
+          ],
+        },
+        { id: "Fast", name: "Fast" },
+      ],
+      usual: "Neon (High)",
+    });
+    await play(reply("Done."), { model: "Neon (Low)", effort: "high" });
+    expect(
+      bodyOf("SendUserCascadeMessage").cascadeConfig.plannerConfig
+        .requestedModel,
+    ).toEqual({ model: "H" });
+    const { recorder } = start({ effort: "xhigh" });
+    expect((await recorder.result()).error?.message).toContain(
+      'does not offer "xhigh"',
+    );
+    expect(porta.prompts()).toHaveLength(1);
+  });
+
   it("names the models to choose from when it does not have one", async () => {
     const { recorder } = start({ model: "Medium" });
     expect((await recorder.result()).error?.message).toBe(

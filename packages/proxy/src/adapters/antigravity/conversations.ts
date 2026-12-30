@@ -1,6 +1,6 @@
 /** What Porta does with Antigravity conversations, whoever asks for it. */
 
-import type { AgentModels } from "../../contract/index.js";
+import type { AgentModel, AgentModels } from "../../contract/index.js";
 import type { LSInstance } from "../../discovery.js";
 import { messageTracker } from "../../message-tracker.js";
 import { extractConversationWorkspaces, getMetadata } from "../../metadata.js";
@@ -274,6 +274,7 @@ async function knownWorkspaceUris(instances: LSInstance[]): Promise<string[]> {
 interface ModelChoice {
   /** The name that Antigravity shows. */
   label?: string;
+  modelId?: string;
   modelOrAlias?: { model?: string };
   isRecommended?: boolean;
 }
@@ -281,6 +282,16 @@ interface ModelChoice {
 interface ModelConfig {
   defaultOverrideModelConfig?: ModelChoice;
   clientModelConfigs?: ModelChoice[];
+  groupedModels?: Record<
+    string,
+    {
+      displayName?: string;
+      supportedThinkingLevels?: {
+        thinkingSuffix?: string;
+        thinkingDisplayName?: string;
+      }[];
+    }
+  >;
 }
 
 /** The ID of the model that Antigravity's own picker starts with. */
@@ -293,15 +304,50 @@ const usualModel = ({
     clientModelConfigs.find(({ isRecommended }) => isRecommended)
   )?.modelOrAlias?.model;
 
+/** Group only variants the server actually offers. Keep their labels as
+ * identifiers so saved threads and older clients can still select them. */
+function modelGroups(config: ModelConfig): Map<string, AgentModel> {
+  const choices = config.clientModelConfigs ?? [];
+  const usual = usualModel(config);
+  const groups = new Map<string, AgentModel>();
+  for (const [prefix, group] of Object.entries(config.groupedModels ?? {})) {
+    if (!group.displayName) continue;
+    const efforts = (group.supportedThinkingLevels ?? []).flatMap(
+      ({ thinkingSuffix: level, thinkingDisplayName: name }) => {
+        if (!level) return [];
+        const choice = choices.find(
+          (one) => one.modelId === `${prefix}-${level}`,
+        );
+        return choice?.label && choice.modelOrAlias?.model
+          ? [{ level, name, model: choice.label }]
+          : [];
+      },
+    );
+    if (!efforts.length) continue;
+    const members = choices.filter((one) =>
+      efforts.some(({ model }) => model === one.label),
+    );
+    const first =
+      members.find((one) => one.modelOrAlias?.model === usual) ?? members[0];
+    const model = { id: first.label!, name: group.displayName, efforts };
+    for (const option of efforts) groups.set(option.model, model);
+  }
+  return groups;
+}
+
 /** By name, because their IDs mean nothing to the reader of a thread. */
 export async function listModels(): Promise<AgentModels> {
   const config = await rpcAny<ModelConfig>("GetCascadeModelConfigData");
   const { clientModelConfigs = [] } = config;
   const usual = usualModel(config);
+  const groups = modelGroups(config);
   return {
-    models: clientModelConfigs.flatMap(({ label }) =>
-      label ? { id: label, name: label } : [],
-    ),
+    models: clientModelConfigs.flatMap(({ label }) => {
+      if (!label) return [];
+      const group = groups.get(label);
+      if (!group) return [{ id: label, name: label }];
+      return group.id === label ? [group] : [];
+    }),
     usual: clientModelConfigs.find(
       ({ modelOrAlias }) => modelOrAlias?.model === usual,
     )?.label,
@@ -316,26 +362,39 @@ export async function listModels(): Promise<AgentModels> {
 export async function findModel(
   cascadeId: string,
   wanted?: string,
+  effort?: string,
 ): Promise<string | undefined> {
   const config = await rpcForConversation<ModelConfig>(
     "GetCascadeModelConfigData",
     cascadeId,
   );
-  if (!wanted) return usualModel(config);
+  const chosen = wanted ?? usualModel(config);
+  if (!wanted && !effort) return chosen;
   const { clientModelConfigs = [] } = config;
   const choice = clientModelConfigs.find(({ label, modelOrAlias }) =>
     [label, modelOrAlias?.model].some(
-      (name) => name?.toLowerCase() === wanted.toLowerCase(),
+      (name) => name && name.toLowerCase() === chosen?.toLowerCase(),
     ),
   );
   if (!choice) {
     const names = clientModelConfigs.flatMap(({ label }) => label ?? []);
     throw new AdapterError(
       "agent_error",
-      `Antigravity has no model "${wanted}". Choose from: ${names.join(", ")}.`,
+      `Antigravity has no model "${chosen ?? "default"}". Choose from: ${names.join(", ")}.`,
     );
   }
-  return choice.modelOrAlias?.model;
+  if (!effort) return choice.modelOrAlias?.model;
+  const group = modelGroups(config).get(choice.label ?? "");
+  const variant = group?.efforts?.find(({ level }) => level === effort);
+  const id =
+    variant?.model &&
+    clientModelConfigs.find(({ label }) => label === variant.model)
+      ?.modelOrAlias?.model;
+  if (id) return id;
+  throw new AdapterError(
+    "agent_error",
+    `Antigravity does not offer "${effort}" effort for ${choice.label ?? chosen}. Choose another effort or reset it to Default.`,
+  );
 }
 
 interface OutgoingMessage {
