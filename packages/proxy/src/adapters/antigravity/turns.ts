@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import type { UserMessageItem } from "../../contract/index.js";
+import { liveInputKey } from "../live-input.js";
 import type { StoredImage } from "../turn-images.js";
 import { RUN_STATUS } from "./conversations.js";
 import { UNKNOWN_PROBLEM, problemOf, stepsToItems } from "./items.js";
@@ -35,12 +36,28 @@ export function splitTurns(
   offset: number,
   steps: NativeStep[],
   knownId?: string,
+  steerKeys: string[] = [],
 ): NativeTurn[] {
   const turns: NativeTurn[] = [];
+  // An interrupt can also be private input in Antigravity itself. Require
+  // an exact, unused receipt for this turn, not just the interrupt flag.
+  const remaining = [...steerKeys];
   steps.forEach((step, position) => {
     const index = offset + position;
     if (isUserMessage(step)) {
-      turns.push({ id: turnId(index, step), index, steps: [] });
+      const parent = turns.at(-1);
+      const item =
+        parent && remaining.length && step.metadata?.isInterruptingStep
+          ? itemOf(step)
+          : undefined;
+      const match =
+        parent && item
+          ? remaining.indexOf(
+              liveInputKey(parent.id, item.text, item.attachments),
+            )
+          : -1;
+      if (match >= 0) remaining.splice(match, 1);
+      else turns.push({ id: turnId(index, step), index, steps: [] });
     } else if (knownId && step._corrupted && index === positionOf(knownId)) {
       turns.push({ id: knownId, index, steps: [] });
     }
@@ -100,7 +117,9 @@ export function imagesOf({ steps: [message] }: NativeTurn): StoredImage[] {
 
 /** The last text of the agent. In a finished turn, that is its answer. */
 export function answerOf({ steps }: NativeTurn): string {
-  const texts = stepsToItems(steps).flatMap((item) =>
+  const texts = stepsToItems(
+    steps.slice(Math.max(0, steps.map(isUserMessage).lastIndexOf(true))),
+  ).flatMap((item) =>
     item.kind === "agent_message" && item.text ? [item.text] : [],
   );
   return texts.at(-1) ?? "";
@@ -124,7 +143,8 @@ export function outcomeOf(
     return { status: "running" };
 
   const lastResponse = steps.map(isPlannerResponse).lastIndexOf(true);
-  const ending = steps.slice(Math.max(lastResponse, 1));
+  const lastInput = steps.map(isUserMessage).lastIndexOf(true);
+  const ending = steps.slice(Math.max(lastResponse, lastInput + 1, 1));
   const problem = ending.map(problemOf).find(Boolean);
   if (problem || runStatus === RUN_STATUS.ERROR)
     return { status: "failed", message: problem ?? UNKNOWN_PROBLEM };
@@ -134,7 +154,7 @@ export function outcomeOf(
   // The agent answers when it has called its last tool.
   const response = steps.at(lastResponse);
   const isAnswer =
-    lastResponse > 0 &&
+    lastResponse > Math.max(0, lastInput) &&
     response?.status === DONE &&
     !response.plannerResponse?.toolCalls?.length &&
     !ending.some(

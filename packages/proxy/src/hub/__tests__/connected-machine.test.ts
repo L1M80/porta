@@ -101,6 +101,33 @@ it("sends a correction across a real link without opening another turn", async (
   expect(run().steers?.[0].status).toBe("accepted");
 });
 
+it("retains live input identities across a new machine process without replaying the input", async () => {
+  await close();
+  await open(60_000);
+  const steer = vi.fn(async () => true);
+  agent.steer = steer;
+  thread.post("Start.");
+  const turn = await agent.turn();
+  await thread.waitFor(() => expect(run().canSteer).toBe(true));
+  thread.post("Only this once.", {
+    followUp: { mode: "steer", runIds: [run().id] },
+  });
+  await thread.waitFor(() => expect(run().steers?.[0].status).toBe("accepted"));
+  const key = run().steers?.[0].inputKey;
+  expect(key).toBeTruthy();
+  laptop.network.cut();
+  await laptop.offline();
+  await laptop.host.close();
+  laptop.start([agent]);
+  await comeBack();
+  await thread.waitFor(() =>
+    expect(agent.recovered.at(-1)?.steerKeys).toEqual([key]),
+  );
+  turn.finish("Done.");
+  await thread.settled();
+  expect(steer).toHaveBeenCalledTimes(1);
+});
+
 it("does not resend a live update after losing its receipt across the link", async () => {
   const steer = vi.fn(async () => {
     laptop.network.cut();

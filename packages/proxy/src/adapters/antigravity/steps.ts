@@ -80,6 +80,7 @@ export interface NativeStep {
   _corruptedReason?: string;
   metadata?: {
     createdAt?: string;
+    isInterruptingStep?: boolean;
     toolCall?: NativeToolCall;
     toolSummary?: string;
     toolAction?: string;

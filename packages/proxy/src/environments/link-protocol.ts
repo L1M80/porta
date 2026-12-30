@@ -210,6 +210,7 @@ export const linkCalls = {
   },
   readSession: {
     params: object<ReadSessionOptions & { nativeSessionId: string }>({
+      steerKeys: optional(list(text)),
       nativeSessionId: text,
       limit: count,
       unlessRevision: optional(text),
@@ -299,6 +300,7 @@ const runRequest: Parser<RunRequest> = object({
 });
 
 const recoverRequest: Parser<RecoverRequest> = object({
+  steerKeys: optional(list(text)),
   runId: text,
   nativeSessionId: optional(text),
   nativeTurnId: optional(text),

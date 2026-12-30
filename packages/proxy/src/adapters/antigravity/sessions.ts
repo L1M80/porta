@@ -238,7 +238,13 @@ interface ReadOptions extends ReadSessionOptions {
 
 export async function readSession(
   id: string,
-  { limit, unlessRevision, withImages, toContinue = false }: ReadOptions,
+  {
+    limit,
+    unlessRevision,
+    withImages,
+    steerKeys,
+    toContinue = false,
+  }: ReadOptions,
 ): Promise<SessionHistory | null> {
   const { session, newestTurn } = await findSession(id, toContinue);
   const { status = RUN_STATUS.IDLE, numTotalSteps = 0 } =
@@ -249,15 +255,34 @@ export async function readSession(
   // Text is written in place, but only near the end. Older steps stay the same.
   const revision = createHash("sha256")
     .update(
-      JSON.stringify([session.title, status, numTotalSteps, newestTurn, steps]),
+      JSON.stringify([
+        session.title,
+        status,
+        numTotalSteps,
+        newestTurn,
+        steps,
+        steerKeys,
+      ]),
     )
     .digest("hex");
   if (revision === unlessRevision) return null;
 
   // One turn more than wanted, because that tells whether there are older ones.
   let pageSize = 2 * FIRST_PAGE;
-  const split = () => splitTurns(offset, steps, newestTurn);
-  while (offset > 0 && split().length <= limit) {
+  const split = () => splitTurns(offset, steps, newestTurn, steerKeys);
+  // A page may start inside a long turn. Its orphaned updates cannot be
+  // grouped until we have read their original input as well.
+  const enough = () => {
+    const page = split();
+    return (
+      page.length > limit &&
+      (!steerKeys?.length ||
+        page
+          .slice(0, page.length - limit)
+          .some((t) => !t.steps[0].metadata?.isInterruptingStep))
+    );
+  };
+  while (offset > 0 && !enough()) {
     const start = Math.max(0, offset - pageSize);
     steps = [...(await readSteps(id, start, offset)), ...steps];
     offset = start;

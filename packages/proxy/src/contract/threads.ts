@@ -80,6 +80,8 @@ export interface Message {
   to: string[];
   /** The human asked whichever agent has something to say. Then `to` is empty. */
   toAnybody?: boolean;
+  /** Runs this open message was meant to update, without assigning a reply. */
+  liveFor?: string[];
   /**
    * Agents that may see this message, apart from its author. A message is
    * never passed to an agent that is not listed here.
@@ -147,6 +149,8 @@ export interface Run {
   steers?: {
     messageId: string;
     promptId: string;
+    /** For matching inputs in a session without native prompt IDs. */
+    inputKey?: string;
     status: "sending" | "accepted" | "unknown";
   }[];
   /** A queued correction waits for this specific turn to stop. */

@@ -339,6 +339,8 @@ export async function findModel(
 }
 
 interface OutgoingMessage {
+  /** Add input at the next model step without stopping the current one. */
+  live?: boolean;
   /** Native message parts, such as `{ text }`. */
   items: unknown;
   media?: unknown[];
@@ -381,6 +383,9 @@ export async function prepareMessage(
     metadata: await getMetadata(message.fileAccessGranted),
     cascadeId,
     items,
+    ...(message.live
+      ? { deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION" }
+      : {}),
     ...(media?.length ? { media } : {}),
   };
   if (model || plannerType) {

@@ -1,3 +1,4 @@
+import { keyOfUpdate } from "../adapters/live-input.js";
 import { RunEmitter } from "../adapters/run-emitter.js";
 import type {
   AdapterRun,
@@ -25,6 +26,7 @@ export class RemoteRun implements AdapterRun {
   private isStopped = false;
   private nativeSessionId: string | undefined;
   private nativeTurnId: string | undefined;
+  private readonly steerKeys: string[] = [];
 
   constructor(
     link: EnvironmentLink,
@@ -36,8 +38,10 @@ export class RemoteRun implements AdapterRun {
     this.order = order;
     this.emitter = new RunEmitter(listener);
     this.onEnd = onEnd;
-    if (order.type === "recover")
+    if (order.type === "recover") {
       this.nativeTurnId = order.request.nativeTurnId;
+      this.steerKeys.push(...(order.request.steerKeys ?? []));
+    }
     this.nativeSessionId = order.request.nativeSessionId;
   }
 
@@ -63,7 +67,15 @@ export class RemoteRun implements AdapterRun {
       request.nativeTurnId !== this.nativeTurnId
     )
       return false;
-    return this.link.call(this.agent, "steer", { runId: this.id, ...request });
+    // If the other program restarts, recover with the same inputs even if
+    // the link broke before its acknowledgement.
+    this.steerKeys.push(keyOfUpdate(request));
+    const received = await this.link.call(this.agent, "steer", {
+      runId: this.id,
+      ...request,
+    });
+    if (!received) this.steerKeys.pop();
+    return received;
   }
 
   async cancel(): Promise<void> {
@@ -126,6 +138,7 @@ export class RemoteRun implements AdapterRun {
         nativeSessionId: this.nativeSessionId,
         nativeTurnId: this.nativeTurnId,
         promptId: this.order.request.promptId,
+        ...(this.steerKeys.length ? { steerKeys: this.steerKeys } : {}),
       },
     };
   }

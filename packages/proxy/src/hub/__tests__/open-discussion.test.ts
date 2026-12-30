@@ -9,7 +9,7 @@ import {
   onTestFinished,
   vi,
 } from "vitest";
-import type { AgentAdapter } from "../../adapters/types.js";
+import type { AgentAdapter, SteerRequest } from "../../adapters/types.js";
 import type { Discussion } from "../../contract/index.js";
 import {
   CuttableLink,
@@ -109,6 +109,141 @@ const works: AgentScript = ({ signal }) =>
   new Promise((_, reject) => signal.addEventListener("abort", () => reject()));
 
 describe("an open discussion", () => {
+  it("feeds repeated Whoever updates to a voluntary speaker without forcing a reply", async () => {
+    const release = gate();
+    const steer = vi.fn(async (_request: SteerRequest) => true);
+    claude.steer = steer;
+    claude.script = async () => {
+      await release.opened;
+      return "[pass]";
+    };
+    says(codex, "A first idea.");
+    open();
+    thread.post("@codex start");
+    await thread.waitFor(() => expect(thread.runs.at(-1)?.canSteer).toBe(true));
+    const live = thread.runs.at(-1)!;
+    expect(live).toMatchObject({ automatic: true, optional: true });
+    const update = (text: string) =>
+      thread.post(text, {
+        to: [],
+        followUp: { mode: "steer", runIds: [live.id] },
+      });
+    const a = update("I meant rows.");
+    const b = update("Only new ones.");
+    expect(b).toMatchObject({ toAnybody: true, to: [] });
+    await thread.waitFor(() => expect(steer).toHaveBeenCalledTimes(2));
+    expect(
+      steer.mock.calls.map(([r]) => r.context?.split("\n").at(-1)),
+    ).toEqual([a.text, b.text]);
+    for (const [request] of steer.mock.calls) {
+      expect(request.nativeTurnId).toBe(live.nativeTurnId);
+      expect(request.context).toContain("from the user to any of you");
+      expect(request.prompt).toBe("");
+    }
+    release.open();
+    await rest();
+    expect(thread.runs.find((r) => r.id === live.id)).toMatchObject({
+      status: "completed",
+      steers: [
+        { messageId: a.id, status: "accepted" },
+        { messageId: b.id, status: "accepted" },
+      ],
+    });
+    expect(claude.started).toHaveLength(1);
+    expect(thread.transcript.at(-1)).toBe("You: Only new ones.");
+    expect(thread.runs.filter((r) => !r.automatic)).toHaveLength(1);
+  });
+
+  it("informs each visible worker independently and never assigns a refused update", async () => {
+    const release = gate();
+    const take = vi.fn(async () => true);
+    const decline = vi.fn(async () => false);
+    codex.steer = take;
+    claude.steer = decline;
+    for (const agent of [codex, claude]) {
+      agent.script = async () => {
+        await release.opened;
+        return agent.started.length === 1 ? "Original." : "[pass]";
+      };
+    }
+    open();
+    thread.post("Both check.", {
+      to: [thread.participant("codex"), thread.participant("claude")],
+      parallel: true,
+    });
+    await thread.waitFor(() =>
+      expect(thread.runs.filter((r) => r.canSteer)).toHaveLength(2),
+    );
+    const runIds = thread.runs.map((r) => r.id);
+    thread.post("Stale.", {
+      to: [],
+      followUp: { mode: "steer", runIds: ["stale"] },
+    });
+    thread.post("No interruption.", {
+      to: [],
+      followUp: { mode: "interrupt", runIds },
+    });
+    const note = thread.post("New input.", {
+      to: [],
+      followUp: { mode: "steer", runIds },
+    });
+    await thread.waitFor(() => expect(decline).toHaveBeenCalledTimes(1));
+    expect(take).toHaveBeenCalledTimes(1);
+    expect(thread.runs).toHaveLength(2);
+    release.open();
+    await rest();
+    const original = (agent: string) =>
+      thread.runs.find((r) => r.participantId === thread.participant(agent))!;
+    expect(original("codex").messageIds).toContain(note.id);
+    expect(original("claude").missedMessageIds).toContain(note.id);
+    expect(thread.runs.filter((r) => !r.automatic)).toHaveLength(2);
+    expect(claude.prompts[1]).toContain(note.text);
+  });
+
+  it("does not act on a stale handoff after missing an open correction", async () => {
+    const release = gate();
+    codex.steer = async () => false;
+    codex.script = async ({ prompt }) => {
+      if (isBid(prompt)) return "0.0";
+      await release.opened;
+      return "@claude go ahead.";
+    };
+    open({ minConfidence: 0.3 });
+    thread.post("@codex check");
+    await thread.waitFor(() =>
+      expect(thread.runs[0].nativeTurnId).toBeTruthy(),
+    );
+    thread.post("Actually, hold off.", {
+      to: [],
+      followUp: { mode: "steer", runIds: [thread.runs[0].id] },
+    });
+    release.open();
+    await rest();
+    expect(claude.prompts.length).toBeGreaterThan(0);
+    expect(claude.prompts.every(isBid)).toBe(true);
+    expect(discussion().waiting).toEqual([]);
+  });
+
+  it("does not send a silent note to an active worker", async () => {
+    codex.steer = vi.fn(async () => true);
+    const release = gate();
+    codex.script = async () => {
+      await release.opened;
+      return "Done.";
+    };
+    thread.post("@codex start");
+    await thread.waitFor(() => expect(thread.runs[0].canSteer).toBe(true));
+    const note = thread.post("Note.", {
+      to: [],
+      followUp: { mode: "steer", runIds: [thread.runs[0].id] },
+    });
+    expect(note.toAnybody).toBeUndefined();
+    release.open();
+    await rest();
+    expect(codex.steer).not.toHaveBeenCalled();
+    expect(thread.runs).toHaveLength(1);
+  });
+
   it("lets the others join in, until nobody has anything to add", async () => {
     says(codex, "Use a map.", "Good point. I add a limit.");
     says(claude, "It will grow forever.");
