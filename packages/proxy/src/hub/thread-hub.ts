@@ -595,7 +595,7 @@ export class ThreadHub {
     }
     send({ type: "ready", contractVersion: CONTRACT_VERSION, seq: state.seq });
     for (const event of recent)
-      if (event.seq > after) send({ type: "event", event });
+      if (event.seq > after) send(eventFrame(state, event));
     for (const [runId, live] of thread.live) {
       for (const activity of live.activity.values())
         send({ type: "activity", activity });
@@ -2949,7 +2949,7 @@ export class ThreadHub {
       thread.state.apply(event);
       if (event.type === "discussion.saved") this.watchDeadline(thread);
       thread.recent.push(event);
-      this.broadcast(thread, { type: "event", event });
+      this.broadcast(thread, eventFrame(thread.state, event));
     }
     if (thread.recent.length > RECENT_EVENTS * 2) {
       thread.recent = thread.recent.slice(-RECENT_EVENTS);
@@ -3216,6 +3216,17 @@ function sharing(
   return messageIds.length > 0
     ? [{ type: "messages.shared", participantId, messageIds }]
     : [];
+}
+
+/** Keep the source with the pin on the wire, not a second copy in the log. */
+function eventFrame(state: ThreadState, event: ThreadEvent): ThreadFrame {
+  const frame = { type: "event" as const, event };
+  if (event.type !== "artifact.saved") return frame;
+  const run = state.runs.get(event.artifact.runId)!;
+  const approvals = [...state.approvals.values()].filter(
+    (approval) => approval.runId === run.id,
+  );
+  return { ...frame, source: { run, approvals } };
 }
 
 function pageOf(

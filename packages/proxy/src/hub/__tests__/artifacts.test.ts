@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, it, expect } from "vitest";
+import type { ThreadFrame } from "../../contract/index.js";
 import { HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
 import { ScriptedAdapter } from "../../testing/scripted-adapter.js";
 import type { ThreadHub } from "../thread-hub.js";
@@ -93,6 +94,27 @@ beforeEach(async () => {
   runId = thread.runs[0].id;
 });
 afterEach(() => lab.dispose());
+
+it("includes off-page sources in live and replayed pin frames, not in the event log", async () => {
+  const { id } = thread;
+  await thread.ask("A later note.", { to: [] });
+  const { seq, runs } = hub.snapshot(id, 1);
+  expect(runs).toHaveLength(0);
+  const live: ThreadFrame[] = [];
+  const replay: ThreadFrame[] = [];
+  const stop = hub.subscribe(id, seq, (frame) => live.push(frame));
+  const artifact = hub.pinArtifact(id, { runId });
+  stop();
+  hub.subscribe(id, seq, (frame) => replay.push(frame))();
+  const frame = live.at(-1)!;
+  expect(frame).toMatchObject({
+    type: "event",
+    event: { type: "artifact.saved", artifact },
+    source: { run: thread.runs[0], approvals: [] },
+  });
+  expect(frame.type === "event" && frame.event).not.toHaveProperty("source");
+  expect(replay.at(-1)).toEqual(frame);
+});
 
 it("links only completed deliverables and keeps the originals through unpin and task deletion", async () => {
   const { id } = thread;

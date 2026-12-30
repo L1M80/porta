@@ -140,8 +140,9 @@ describe("ThreadFeed", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
-  it("loads an older run only when another client pins a source outside the page", async () => {
+  it("accepts an off-page pin without losing older replies to the 500-message reload limit", async () => {
     const run = fixture.run("older", { status: "completed", replyId: "m2" });
+    const approval = fixture.approval({ runId: run.id, status: "allowed" });
     const artifact = {
       id: "art_1",
       title: "Report",
@@ -149,37 +150,44 @@ describe("ThreadFeed", () => {
       runId: run.id,
       participantId: run.participantId,
     };
+    const history = Array.from({ length: 600 }, (_, i) => message(i + 101));
+    history[49] = fixture.message("m150", 150, { authorId: "claude" });
     const get = vi
       .spyOn(threadsApi, "get")
-      .mockResolvedValueOnce(response(5, message(5)))
-      .mockResolvedValueOnce({
-        ...response(6, message(5)),
-        artifacts: [artifact],
-        runs: [run],
-      });
+      .mockResolvedValueOnce(response(700, ...history.slice(100)))
+      .mockResolvedValueOnce(response(701, ...history.slice(100)));
+    vi.spyOn(threadsApi, "olderMessages").mockResolvedValue({
+      messages: history.slice(0, 100),
+      hasMoreMessages: true,
+      runs: [],
+      approvals: [],
+    });
     feed.start();
     await pass();
-    socket().receive(ready, {
-      type: "event",
-      event: { type: "artifact.saved", artifact, seq: 6, at: "" },
-    });
-    await pass(20);
-    expect(get).toHaveBeenLastCalledWith("th_1", 5);
-    expect(feed.getView().state?.runs[run.id]).toEqual(run);
-    expect(socket().url).toMatch(/after=6$/);
-    socket().receive({
-      type: "event",
-      event: {
-        type: "artifact.saved",
-        artifact: { ...artifact, id: "art_2", taskId: "T1" },
-        seq: 7,
-        at: "",
+    await feed.loadOlder();
+    const loaded = feed.getView().state!.messages;
+    socket().receive(
+      {
+        type: "event",
+        event: { type: "artifact.saved", artifact, seq: 701, at: "" },
+        source: { run, approvals: [approval] },
       },
-    });
+      {
+        type: "draft",
+        runId: "live",
+        offset: 0,
+        text: "Checking",
+      },
+    );
     await pass(20);
-    expect(get).toHaveBeenCalledTimes(2);
-    expect(feed.getView().state?.artifacts).toHaveLength(2);
-    expect(ids()).toEqual(["m5"]);
+    const state = feed.getView().state!;
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(state.messages).toBe(loaded);
+    expect(state.messages[49].authorId).toBe("claude");
+    expect(state.runs[run.id]).toEqual(run);
+    expect(state.approvals[approval.id]).toEqual(approval);
+    expect(state.artifacts).toEqual([artifact]);
+    expect(state.drafts.live).toBe("Checking");
   });
 
   it("asks why when a connection was refused, and keeps the thread on screen", async () => {

@@ -392,7 +392,12 @@ export type ThreadFrame =
       contractVersion: number;
       seq: number;
     }
-  | { type: "event"; event: ThreadEvent }
+  | {
+      type: "event";
+      event: ThreadEvent;
+      /** An artifact may refer to work outside the client's loaded messages. */
+      source?: { run: Run; approvals: ThreadApproval[] };
+    }
   /** Not numbered. Sent again for every unfinished run after "ready". */
   | { type: "activity"; activity: RunActivity }
   | {
