@@ -167,6 +167,7 @@ describe("live input", () => {
       status: "completed",
       text: "Revised.",
     });
+    expect(JSON.stringify(recorder.of("activity"))).not.toContain("Original.");
     expect(await run.steer!(input(nativeTurnId, "Too late"))).toBe(false);
     expect(porta.server.bodiesOf("SendUserCascadeMessage")).toHaveLength(3);
     expect(porta.server.bodiesOf("CancelCascadeInvocation")).toHaveLength(0);
@@ -184,6 +185,9 @@ describe("live input", () => {
       status: "completed",
       text: "Revised.",
     });
+    expect(JSON.stringify(restored.recorder.of("activity"))).not.toContain(
+      "Original.",
+    );
     expect(restored.recorder.of("accepted")[0].canSteer).toBeUndefined();
     expect(await restored.run.steer!(updates[0])).toBe(false);
   });
