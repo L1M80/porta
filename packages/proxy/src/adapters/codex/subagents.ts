@@ -84,8 +84,7 @@ function newsOf(
 /** A subagent has a session of its own, and works there in turns as well. */
 function newsOfTurn(threadId: string, turn: Turn): News {
   const { status, items, error } = turn;
-  const said =
-    status === "completed" ? answerOf(items, true) : error?.message;
+  const said = status === "completed" ? answerOf(items, true) : error?.message;
   return newsOf(threadId, TURN_ENDS[status], said);
 }
 
@@ -120,15 +119,20 @@ export function subagentCall(
     model: item.model || undefined,
     details: item.prompt ? [{ label, text: limitText(item.prompt) }] : [],
   };
-  // Codex only names them once the call is over.
-  const agents = Object.entries(item.agentsStates).map(
-    ([id, { status, message }]) => {
-      const news = newsOf(id, STATES[status], message);
-      // Right after a message, an end is still the one of its work before.
-      const isOld = action === "message" && !isUnderWay(news.status);
-      return isOld ? { id, ...agent } : withNews({ id, ...agent }, news);
-    },
-  );
+  // A receiver may be known before its status, even within a single call.
+  const ids = new Set([
+    ...(item.receiverThreadIds ?? []),
+    ...Object.keys(item.agentsStates),
+  ]);
+  const agents = [...ids].map((id) => {
+    const state = item.agentsStates[id];
+    if (!state) return { id, ...agent };
+    const { status, message } = state;
+    const news = newsOf(id, STATES[status], message);
+    // Right after a message, an end is still the one of its work before.
+    const isOld = action === "message" && !isUnderWay(news.status);
+    return isOld ? { id, ...agent } : withNews({ id, ...agent }, news);
+  });
   return {
     kind: "subagent",
     action,
@@ -140,6 +144,7 @@ export function subagentCall(
 export function subagentEvent({
   kind,
   agentPath,
+  agentThreadId,
   model,
 }: ItemOf<"subAgentActivity">): SubagentItem {
   const { action, title, status } = EVENTS[kind] ?? {
@@ -152,8 +157,7 @@ export function subagentEvent({
     title,
     agents: [
       {
-        // Codex calls it by this path wherever it tells about such an event.
-        id: agentPath || undefined,
+        id: agentThreadId || agentPath || undefined,
         role: agentPath.split("/").at(-1) || SUBAGENT,
         typeName: "subagent",
         model: model ?? undefined,
@@ -183,7 +187,9 @@ interface Work {
  */
 export class Subagents {
   /** Turns of subagents that still go on, by their session. */
-  readonly turns = new Map<string, string>();
+  private readonly turns = new Map<string, string>();
+  // A short turn can end before its spawn call names the receiver.
+  private readonly early = new Map<string, News>();
   /** What was shown, by the ID of the activity. */
   private readonly items = new Map<string, SubagentItem>();
   /** By the ID of the subagent. */
@@ -193,14 +199,38 @@ export class Subagents {
     private readonly show: (id: string, item: SubagentItem) => void,
   ) {}
 
+  /** A shared Codex server can also report older children of this session.
+   * Only stop work this turn actually requested, not everything it observed. */
+  get ownedTurns() {
+    return [...this.turns].filter(([id, turn]) => {
+      const job = this.work.get(id);
+      if (!job) return false;
+      const action = this.items.get(job.callId)?.action;
+      return (
+        (action === "invoke" || action === "message") &&
+        (job.turnId === turn || (!job.turnId && this.isOpen(id)))
+      );
+    });
+  }
+
   /** Returns the item to show. An answer to earlier work goes there instead. */
   add(callId: string, item: SubagentItem): SubagentItem {
     const agents = item.agents.map((agent) => {
       const { id, status, details } = agent;
       if (!id) return agent;
+      const previous = this.items.get(callId)?.agents.find((a) => a.id === id);
+      if (
+        previous &&
+        isOver(previous.status) &&
+        (!isOver(status) || !details.some((d) => d.isResult))
+      )
+        return previous;
       // Work from an earlier turn is not shown in this one.
       if (item.action !== "manage" || !this.work.has(id)) {
         const begun = this.begin(id, callId);
+        const end = this.early.get(id);
+        this.early.delete(id);
+        if (end && item.action === "invoke") return withNews(agent, end);
         return { ...agent, status: status ?? begun };
       }
       this.tell({ id, status, details });
@@ -214,12 +244,17 @@ export class Subagents {
   /** A turn of a subagent has begun, or is over. */
   follow(id: string, turn: Turn): void {
     if (turn.status === "inProgress") {
+      this.early.delete(id);
       this.turns.set(id, turn.id);
       const work = this.work.get(id);
       // Then it is for a call that Codex tells about in a moment.
       if (work?.turnId) return;
       if (work) work.turnId = turn.id;
     } else {
+      const active = this.turns.get(id);
+      if (active && active !== turn.id) return;
+      if (active && !this.work.has(id))
+        this.early.set(id, newsOfTurn(id, turn));
       this.turns.delete(id);
     }
     this.tell(newsOfTurn(id, turn));

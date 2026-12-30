@@ -135,6 +135,50 @@ describe("the state of a subagent", () => {
 });
 
 describe("an answer", () => {
+  it("uses the receiver ID before status arrives and keeps a fast worker's answer", () => {
+    const item: Call = {
+      type: "collabAgentToolCall",
+      tool: "spawnAgent",
+      id: "spawn",
+      prompt: "Test",
+      model: null,
+      status: "inProgress",
+      receiverThreadIds: [CHILD, "other"],
+      agentsStates: { other: { status: "running", message: null } },
+    };
+    shown.set(item.id, subagents.add(item.id, subagentCall(item)));
+    turn("1", "inProgress");
+    turn("1", "completed", "Fast.");
+    shown.set(
+      item.id,
+      subagents.add(item.id, subagentCall({ ...item, status: "completed" })),
+    );
+    expect(endOf(item.id)).toEqual(["done", "Fast."]);
+    expect(endOf(item.id, "other")).toEqual(["running"]);
+  });
+  it("matches an agent event with a thread even when its display name differs", () => {
+    const started = subagentEvent({
+      type: "subAgentActivity",
+      id: "start",
+      kind: "started",
+      agentPath: "/root/review",
+      agentThreadId: CHILD,
+      model: null,
+    });
+    shown.set("s", subagents.add("s", started));
+    turn("1", "inProgress");
+    turn("1", "completed", "Found it.");
+    expect(endOf("s")).toEqual(["done", "Found it."]);
+    expect(shown.get("s")!.agents[0].role).toBe("review");
+  });
+  it("retains the result if both turn events precede the spawn reply", () => {
+    turn("1", "inProgress");
+    turn("1", "completed", "Early.");
+    expect(endOf(call("spawnAgent", { [CHILD]: "pendingInit" }))).toEqual([
+      "done",
+      "Early.",
+    ]);
+  });
   it("is with the call that gave the work, whoever tells it first", () => {
     const spawn = call("spawnAgent", { [CHILD]: "pendingInit" });
     turn("1", "inProgress");
@@ -222,6 +266,23 @@ describe("a call that did not wait long enough", () => {
 });
 
 describe("when nobody follows them any more", () => {
+  it("does not interrupt work only listed on a shared server", () => {
+    turn("1", "inProgress");
+    expect(subagents.ownedTurns).toEqual([]);
+    call("listAgents", { [CHILD]: "running" });
+    expect(subagents.ownedTurns).toEqual([]);
+  });
+  it("does not lose the end of a call when its child has no confirmed end", () => {
+    const spawn = call("spawnAgent", { [CHILD]: "running" });
+    turn("1", "inProgress");
+    expect(subagents.ownedTurns).toEqual([[CHILD, "1"]]);
+    subagents.breakOff(spawn, "canceled");
+    subagents.leave();
+    expect(shown.get(spawn)).toMatchObject({
+      status: "canceled",
+      agents: [{ id: CHILD, status: undefined }],
+    });
+  });
   it("only those at work can get an end, and the rest is unknown", () => {
     const spawn = call("spawnAgent", { [CHILD]: "running", other: "running" });
     const done = call("spawnAgent", { third: ["completed", "All fine."] });

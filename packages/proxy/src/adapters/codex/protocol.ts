@@ -147,11 +147,13 @@ export type ThreadItem = { id: string } & (
       status: CallStatus;
       prompt: string | null;
       model: string | null;
+      receiverThreadIds?: string[];
       agentsStates: Record<string, { status: string; message: string | null }>;
     }
   | {
       type: "subAgentActivity";
       kind: string;
+      agentThreadId?: string;
       /** A name such as "/root/review". */
       agentPath: string;
       model: string | null;

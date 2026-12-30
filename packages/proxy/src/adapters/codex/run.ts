@@ -885,7 +885,7 @@ export class CodexRun implements AdapterRun {
     const status = result.status === "canceled" ? "canceled" : "interrupted";
     const { subagents } = this.report;
     const left = this.report.settle(status).map(firstLine);
-    const { size } = subagents.turns;
+    const size = subagents.ownedTurns.length;
     if (size > 0) left.push(amountOf(size, "subagent"));
     if (result.status === "completed" && left.length > 0) {
       result.notice = `This was still running when Codex answered, and Porta cannot keep it running: ${left.join(", ")}`;
@@ -923,10 +923,9 @@ export class CodexRun implements AdapterRun {
   /** On the shared server, they would go on where nobody sees them. */
   private async stopSubagents(codex: CodexConnection): Promise<void> {
     await Promise.all(
-      [...this.report.subagents.turns].map(([threadId, turnId]) =>
-        codex
-          .request("turn/interrupt", { threadId, turnId })
-          .catch(() => {}), // It can have ended by itself in the meantime.
+      this.report.subagents.ownedTurns.map(
+        ([threadId, turnId]) =>
+          codex.request("turn/interrupt", { threadId, turnId }).catch(() => {}), // It can have ended by itself in the meantime.
       ),
     );
   }
