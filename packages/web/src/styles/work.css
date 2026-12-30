@@ -154,6 +154,25 @@
 
 /* ── The line of a turn in the conversation ── */
 
+.task-turn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  max-width: 100%;
+}
+
+.task-turn > .text-btn:first-child {
+  min-width: 0;
+  max-width: min(100%, 240px);
+}
+
+.task-turn > .text-btn:first-child span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .turn-line {
   max-width: 100%;
 }

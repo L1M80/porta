@@ -17,6 +17,7 @@ import { Turn, TurnHeader } from "../Message";
 import { TurnLine } from "../TurnLine";
 import { RunOutcome } from "./RunOutcome";
 import { ThreadMessage } from "./ThreadMessage";
+import { TaskLink } from "./TaskLink";
 
 interface Props {
   thread: Thread;
@@ -69,13 +70,15 @@ export const History = memo(function History({
     const isActive = activeAgents([participant]).length > 0;
     return (
       <>
-        {hasWork(run, approvals) && (
-          <TurnLine
-            steps={run.steps ?? 0}
-            isShown={run.id === shownRun}
-            onOpen={() => onShowRun(run.id)}
-          />
-        )}
+        <TaskLink id={run.taskId}>
+          {hasWork(run, approvals) && (
+            <TurnLine
+              steps={run.steps ?? 0}
+              isShown={run.id === shownRun}
+              onOpen={() => onShowRun(run.id)}
+            />
+          )}
+        </TaskLink>
         <RunOutcome
           threadId={threadId}
           run={run}

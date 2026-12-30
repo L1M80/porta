@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent, type ReactNode } from "react";
+import { Activity, useId, type KeyboardEvent, type ReactNode } from "react";
 import type { WorkPanel } from "../hooks/useWorkPanel";
 import { IconX } from "./Icons";
 import { Modal } from "./ui/Dialog";
@@ -7,7 +7,9 @@ import { IconButton } from "./ui/IconButton";
 export interface WorkTab {
   id: string;
   label: string;
-  /** Only the open tab is on the page. It fills the panel, and scrolls itself. */
+  /** Preserve unsent edits while inspecting a different tab. */
+  keepMounted?: boolean;
+  /** Fills the panel and scrolls itself. */
   content: ReactNode;
 }
 
@@ -72,7 +74,7 @@ function Panel({ work, tabs }: Omit<Props, "children">) {
                 role="tab"
                 className={`work-tab ${tab === open ? "active" : ""}`}
                 aria-selected={tab === open}
-                aria-controls={id}
+                aria-controls={id + tab.id}
                 tabIndex={tab === open ? undefined : -1}
                 onClick={() => work.showTab(tab.id)}
               >
@@ -88,15 +90,21 @@ function Panel({ work, tabs }: Omit<Props, "children">) {
           onClick={work.close}
         />
       </div>
-      <div
-        key={open.id}
-        id={id}
-        className="work-body"
-        role={tabs.length === 1 ? undefined : "tabpanel"}
-        aria-label={tabs.length === 1 ? undefined : open.label}
-      >
-        {open.content}
-      </div>
+      {tabs.map(
+        (tab) =>
+          (tab === open || tab.keepMounted) && (
+            <Activity key={tab.id} mode={tab === open ? "visible" : "hidden"}>
+              <div
+                id={id + tab.id}
+                className="work-body"
+                role={tabs.length === 1 ? undefined : "tabpanel"}
+                aria-label={tabs.length === 1 ? undefined : tab.label}
+              >
+                {tab.content}
+              </div>
+            </Activity>
+          ),
+      )}
     </>
   );
 }

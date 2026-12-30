@@ -22,7 +22,7 @@ import { useDraftText } from "../../hooks/useDraftText";
 import type { ImagePicker } from "../../hooks/useImagePicker";
 import { useOutbox } from "../../hooks/useOutbox";
 import { useThread } from "../../hooks/useThread";
-import { useWorkPanel } from "../../hooks/useWorkPanel";
+import { ACTIVITY, useWorkPanel } from "../../hooks/useWorkPanel";
 import { stateOfRun } from "../../transforms/agentState";
 import { newsOfThread } from "../../transforms/chatNews";
 import {
@@ -358,7 +358,7 @@ export function ThreadView({
           environments={directory.environments}
           onReply={onReply}
           onShare={onShare}
-          shownRun={work.turn}
+          shownRun={work.tab === ACTIVITY ? work.turn : undefined}
           onShowRun={work.showTurn}
         />
         <OutgoingMessages

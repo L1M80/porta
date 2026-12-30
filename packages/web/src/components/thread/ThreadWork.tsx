@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { EnvironmentInfo } from "../../contract";
 import { useRunActivity } from "../../hooks/useRunActivity";
 import { ACTIVITY, type WorkPanel } from "../../hooks/useWorkPanel";
@@ -6,6 +6,8 @@ import type { ThreadState } from "../../transforms/threadState";
 import { PageState } from "../ui/PageState";
 import { WorkLayout, type WorkTab } from "../WorkLayout";
 import { ThreadActivity } from "./ThreadActivity";
+import { TaskBoard } from "./TaskBoard";
+import { TaskLinks } from "./TaskLink";
 
 interface Props {
   threadId: string;
@@ -25,6 +27,15 @@ export function ThreadWork({
   work,
   children,
 }: Props) {
+  const [selected, select] = useState<string>();
+  const { showTab } = work;
+  const showTask = useCallback(
+    (id: string) => {
+      select(id);
+      showTab("tasks");
+    },
+    [showTab],
+  );
   const run =
     work.turn && work.tab === ACTIVITY ? state?.runs[work.turn] : undefined;
   const { retry, ...steps } = useRunActivity(
@@ -51,9 +62,26 @@ export function ThreadWork({
         <PageState kind="empty" text="No activity yet" />
       )),
   };
+  const tabs: [WorkTab, ...WorkTab[]] = [activity];
+  if (state?.tasks)
+    tabs.unshift({
+      id: "tasks",
+      label: "Tasks",
+      keepMounted: true,
+      content: (
+        <TaskBoard
+          state={state}
+          selectedId={selected}
+          onSelect={select}
+          onRun={work.showTurn}
+        />
+      ),
+    });
   return (
-    <WorkLayout work={work} tabs={[activity]}>
-      {children}
-    </WorkLayout>
+    <TaskLinks tasks={state?.tasks} onShow={showTask}>
+      <WorkLayout work={work} tabs={tabs}>
+        {children}
+      </WorkLayout>
+    </TaskLinks>
   );
 }
