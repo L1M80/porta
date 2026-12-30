@@ -35,7 +35,12 @@ interface Props extends ComponentProps<"button"> {
 /** A task in short. The button opens it. */
 export const TaskButton = ({ task, node, children, ...rest }: Props) => {
   const { id, title, tone, label, driver } = task;
-  const assigned = driver && `Driver: ${driver.name}`;
+  const reviewing =
+    task.reviewer &&
+    (task.isHeld ? task.run?.role === "reviewer" : !!task.reviewOf);
+  const assignee = reviewing ? task.reviewer : driver;
+  const assigned =
+    assignee && (reviewing ? "Reviewer: " : "Driver: ") + assignee.name;
   return (
     <button
       type="button"
@@ -50,10 +55,10 @@ export const TaskButton = ({ task, node, children, ...rest }: Props) => {
       {children}
       <span className="task-label">{label}</span>
       <span className="task-driver">
-        {driver && (
+        {assignee && (
           <span role="img" aria-label={assigned} title={assigned}>
-            <AgentDot adapterId={driver.agent?.adapterId} />
-            {node && <span className="task-owner">{driver.name}</span>}
+            <AgentDot adapterId={assignee.agent?.adapterId} />
+            {node && <span className="task-owner">{assignee.name}</span>}
           </span>
         )}
       </span>

@@ -119,6 +119,41 @@ beforeEach(() => {
 });
 
 describe("the board", () => {
+  it("shows the current reviewer, rework and subtask dependency of an agent plan", async () => {
+    const entry = {
+      goalMessageId: "g",
+      driverId: "codex",
+      reviewerId: "claude",
+    };
+    const first = task("T1", entry);
+    const second = task("T2", { ...entry, parentId: first.id, reviewOf: "m1" });
+    const refresh = show({
+      thread: threadWith("auto"),
+      tasks: [first, second],
+      runs: [run("r1", { taskId: "T2", role: "driver", status: "completed" })],
+    });
+    expect(link("T1")).toHaveTextContent("Blocked");
+    expect(link("T2")).toHaveTextContent("To review");
+    expect(within(link("T2")).getByLabelText("Reviewer: claude")).toBeVisible();
+    refresh({
+      tasks: [first, { ...second, reviewOf: undefined }],
+      runs: [
+        run("r2", {
+          participantId: "claude",
+          taskId: "T2",
+          role: "reviewer",
+          automatic: true,
+          status: "completed",
+        }),
+      ],
+    });
+    expect(link("T2")).toHaveTextContent("Rework");
+    expect(within(link("T2")).getByLabelText("Driver: codex")).toBeVisible();
+    await open("T1");
+    for (const label of ["Start", "Review", "Mark done"])
+      expect(button(label)).toBeDisabled();
+  });
+
   it("shows the goal, how much is done, and what belongs together", () => {
     const discussion = {
       id: "d1",

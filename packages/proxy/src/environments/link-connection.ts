@@ -83,6 +83,11 @@ export class LinkConnection {
     return this.heardAt + this.silenceMs;
   }
 
+  /** False once the connection has ended, whoever ended it. */
+  get isOpen(): boolean {
+    return !this.ended;
+  }
+
   /**
    * Returns false when the message is too large for the other end. Does nothing
    * once the connection has ended.

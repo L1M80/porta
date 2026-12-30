@@ -1,6 +1,7 @@
 /** The small, factual part of a shared workspace that may travel to an agent. */
 import type { Run, RunActivity, WorkTask } from "../contract/index.js";
 import { activityCounts } from "../activity-counts.js";
+import { waitsFor } from "./tasks.js";
 import {
   isLost,
   isUnfinished,
@@ -12,7 +13,7 @@ interface Progress {
   activity: ReadonlyMap<string, RunActivity>;
 }
 
-interface Workspace {
+export interface Workspace {
   state: ThreadState;
   live: ReadonlyMap<string, Progress>;
 }
@@ -21,15 +22,16 @@ interface Workspace {
  * Read at the same boundary as messages, including on an accepted live update.
  * Never use message text, activity details, paths, approvals, drafts or results.
  */
-export function workContext(
-  { state, live }: Workspace,
-  run: Run,
-): string | undefined {
+export function sharedWork({ state, live }: Workspace, run: Run, limit = 6000) {
   if (run.bid || state.agents().length < 2) return;
   const reader = state.participants.get(run.participantId)!;
   const visible = new Map<string, WorkTask>();
   for (const task of state.tasks.values()) {
-    if ((state.taskSharedAt.get(task.id) ?? 0) >= (reader.joinedSeq ?? 0))
+    if (
+      (state.taskSharedAt.get(task.id) ?? 0) >= (reader.joinedSeq ?? 0) &&
+      (!task.goalMessageId ||
+        state.message(task.goalMessageId)?.audience.includes(reader.id))
+    )
       visible.set(task.id, task);
   }
   const handle = (id?: string) =>
@@ -64,25 +66,31 @@ export function workContext(
       ? 0
       : relevant.has(task.id)
         ? 1
-        : task.done
-          ? 4
-          : [task.driverId, task.reviewerId].includes(reader.id)
-            ? 2
-            : 3;
+        : task.goalMessageId && task.goalMessageId === run.goalMessageId
+          ? 2
+          : task.done
+            ? 5
+            : [task.driverId, task.reviewerId].includes(reader.id)
+              ? 3
+              : 4;
   const tasks = [...visible.values()].sort((a, b) => priority(a) - priority(b));
   const board = [];
-  let space = 6000;
+  let space = limit;
   for (const task of tasks) {
     const previous = latest.get(task.id);
     const entry = {
       id: task.id,
       title: task.title,
+      revision: task.revision,
+      goal:
+        (task.goalMessageId && task.goalMessageId === run.goalMessageId) ||
+        undefined,
+      awaitingReview: !!task.reviewOf || undefined,
       parent: taskId(task.parentId),
       driver: handle(task.driverId),
       reviewer: handle(task.reviewerId),
       dependsOn: task.dependsOn.filter((id) => visible.has(id)),
-      blocked:
-        task.dependsOn.some((id) => !state.tasks.get(id)?.done) || undefined,
+      blocked: !!waitsFor(state, task) || undefined,
       done: task.done,
       lastRun: previous && {
         role: previous.role,
@@ -93,11 +101,19 @@ export function workContext(
     if (space < 0) break;
     board.push(entry);
   }
-  return JSON.stringify({
+  return {
     currentTask: taskId(run.taskId),
     active: peers.slice(0, 20),
     tasks: board.length ? board : undefined,
     remainingTasks: tasks.length - board.length || undefined,
     remainingRuns: peers.length > 20 ? peers.length - 20 : undefined,
-  });
+  };
+}
+
+export function workContext(
+  workspace: Workspace,
+  run: Run,
+): string | undefined {
+  const shared = sharedWork(workspace, run);
+  return shared && JSON.stringify(shared);
 }

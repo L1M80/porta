@@ -5,6 +5,7 @@ import type {
   RunEvent,
   RunListener,
   RunResult,
+  RunTools,
   SteerRequest,
 } from "../adapters/types.js";
 import type { ApprovalResponse, RunError } from "../contract/index.js";
@@ -20,6 +21,7 @@ export class RemoteRun implements AdapterRun {
   private readonly onEnd: () => void;
   private readonly state = new RunState();
   private order: RunOrder;
+  private runTools: RunTools | undefined;
   /** The program that got the order. */
   private instanceId: string | undefined;
   private lostTrack = false;
@@ -33,9 +35,11 @@ export class RemoteRun implements AdapterRun {
     order: RunOrder,
     listener: RunListener,
     onEnd: () => void,
+    tools?: RunTools,
   ) {
     this.link = link;
     this.order = order;
+    this.runTools = tools;
     this.emitter = new RunEmitter(listener);
     this.onEnd = onEnd;
     if (order.type === "recover") {
@@ -56,6 +60,11 @@ export class RemoteRun implements AdapterRun {
   /** The human stopped the run. Its machine will hear of it, however late. */
   get stopped(): boolean {
     return this.isStopped;
+  }
+
+  /** What the agent may still use. Nothing brings it back once it is gone. */
+  get tools(): RunTools | undefined {
+    return this.runTools;
   }
 
   async steer(request: SteerRequest): Promise<boolean> {
@@ -82,7 +91,7 @@ export class RemoteRun implements AdapterRun {
     if (this.emitter.finished) return;
     this.isStopped = true;
     // It is never handed over again, so nobody has to keep the prompt.
-    this.order = this.lookUpOrder();
+    this.onlyLookUp();
     try {
       await this.link.call(this.agent, "cancelRun", { runId: this.id });
     } catch (err) {
@@ -121,16 +130,17 @@ export class RemoteRun implements AdapterRun {
       this.instanceId !== undefined && this.instanceId !== instanceId;
     if (isLate || isNewProgram || this.isStopped) {
       this.lostTrack = true;
-      this.order = this.lookUpOrder();
+      this.onlyLookUp();
     }
     this.instanceId = instanceId;
     if (!this.link.send(this.order)) this.refuse(this.link.tooLarge());
     else if (this.isStopped) this.cancel().catch(() => {});
   }
 
-  /** Asks for the run without starting anything. */
-  private lookUpOrder(): RunOrder {
-    return {
+  /** From here on, asks for the run without starting anything. */
+  private onlyLookUp(): void {
+    this.runTools = undefined;
+    this.order = {
       type: "recover",
       agent: this.agent,
       request: {

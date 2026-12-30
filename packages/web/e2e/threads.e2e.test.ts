@@ -869,6 +869,51 @@ describe("a shared thread", () => {
     );
   });
 
+  it("shows a goal planned and reviewed by agents without manual task dispatch", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        environmentId: "local",
+        adapterId,
+        access: "auto",
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    await phone.becomePhone();
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Let them discuss");
+    await send(phone, "/goal Design and test eviction");
+    await phone.tap('.discussion-form button[type="submit"]');
+    await phone.waitForText("Goal verified by a second agent after 6 turns.");
+    await phone.click('button[aria-label="Work"]');
+    await phone.clickText('[role="tab"]', "Tasks");
+    await phone.waitForText("2 of 2 done");
+    await phone.clickText(".task-board button", "Graph");
+    await phone.waitFor(
+      'document.querySelector(\'.task-link[data-from="T1"][data-to="T2"]\')?.dataset.look === "done"',
+    );
+    await phone.clickText(".task-board .task-title", "Exercise eviction");
+    await phone.waitForText("Goal: Design and test eviction");
+    const snapshot = (await (
+      await fetch(`http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`)
+    ).json()) as ThreadSnapshot;
+    expect(snapshot.tasks).toMatchObject([
+      { id: "T1", done: true },
+      { id: "T2", done: true, dependsOn: ["T1"] },
+    ]);
+    expect(
+      snapshot.runs.filter((r) => r.taskId).map((r) => [r.taskId, r.role]),
+    ).toEqual([
+      ["T1", "driver"],
+      ["T1", "reviewer"],
+      ["T2", "driver"],
+      ["T2", "reviewer"],
+    ]);
+    expect(snapshot.runs.every((r) => r.automatic && r.access === "auto")).toBe(
+      true,
+    );
+  });
+
   it("starts and reviews from the same board on two clients without changing the conversation Driver", async () => {
     const { thread } = await post<CreateThreadResponse>("/api/threads", {
       title: "Release checklist",

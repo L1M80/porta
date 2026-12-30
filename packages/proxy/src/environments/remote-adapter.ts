@@ -6,6 +6,7 @@ import type {
   RecoverRequest,
   RunListener,
   RunRequest,
+  RunTools,
   SessionHistory,
   SessionPage,
   SessionQuery,
@@ -67,8 +68,16 @@ export class RemoteAdapter implements AgentAdapter {
     });
   }
 
-  startRun(request: RunRequest, listener: RunListener): AdapterRun {
-    return this.link.open({ type: "start", agent: this.id, request }, listener);
+  startRun(
+    request: RunRequest,
+    listener: RunListener,
+    tools?: RunTools,
+  ): AdapterRun {
+    return this.link.open(
+      { type: "start", agent: this.id, request, tools: tools?.definitions },
+      listener,
+      tools,
+    );
   }
 
   recoverRun(request: RecoverRequest, listener: RunListener): AdapterRun {

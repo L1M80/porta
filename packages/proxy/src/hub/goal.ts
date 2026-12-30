@@ -6,7 +6,8 @@ import type {
   Participant,
   Run,
 } from "../contract/index.js";
-import { HUMAN_ID, type ThreadState } from "./thread-state.js";
+import type { ThreadState } from "./thread-state.js";
+import { goalWorker, goalTasks, newInput, type Status } from "./goal-board.js";
 
 export function newGoal(team: string[]): NonNullable<Discussion["goalState"]> {
   const messageId = `m_${randomUUID()}`;
@@ -22,7 +23,20 @@ export function goalInstructions(
   step: Run["goalStep"],
   discussion: Discussion,
   role?: Run["role"],
+  taskId?: string,
+  hasPlan = false,
 ): string[] {
+  if (taskId)
+    return [
+      role === "reviewer"
+        ? "Independently check " +
+          taskId +
+          " against its scope and dependencies. Report evidence and finish with Goal: verified to accept this task or Goal: continue to request changes."
+        : "Work on " +
+          taskId +
+          " in the shared graph. Report evidence and finish with Goal: ready for review of this task or Goal: continue if more work remains.",
+      "Goal: blocked pauses for human input.",
+    ];
   return [
     step === "verify"
       ? "Independently check the previous agent's result against the user's goal. Inspect the actual work and run appropriate checks. Do not rely on their claim. Report the evidence and finish with Goal: verified only if every requirement is met. Otherwise describe concrete gaps and finish with Goal: continue."
@@ -32,6 +46,11 @@ export function goalInstructions(
     ...(step === "progress" && !discussion.roundRobin
       ? [
           "No discussion turn is pending. Check progress against the goal. If work remains, take the next concrete step and bring unresolved questions back to the team.",
+        ]
+      : []),
+    ...(!hasPlan && step !== "verify" && role !== "reviewer"
+      ? [
+          'For multi-step work, record the graph with tasks_plan; tasks_claim takes one ready task for this turn. If the tools are unavailable, a final line Goal: plan {"tasks":[{"key":"a","title":"…"},{"key":"b","title":"…","dependsOn":["a"]}]} hands the plan to the team. Optional fields: parent, driver and reviewer handles, paths.',
         ]
       : []),
     ...(discussion.roundRobin
@@ -45,13 +64,18 @@ export function goalInstructions(
 }
 
 /** A single, unquoted status line at the end, with a report before it. */
-function report(text: string) {
+export function report(text: string) {
   const lines = text.trim().split(/\r?\n/);
   const match = /^Goal: (ready|verified|continue|blocked)$/i.exec(
     lines.pop() ?? "",
   );
-  const evidence = lines.join("\n").trim();
-  return { evidence, status: evidence ? match?.[1].toLowerCase() : undefined };
+  const evidence = match ? lines.join("\n").trim() : text.trim();
+  return {
+    evidence,
+    status: evidence
+      ? (match?.[1].toLowerCase() as Status | undefined)
+      : undefined,
+  };
 }
 
 export function afterGoalTurn(
@@ -60,6 +84,7 @@ export function afterGoalTurn(
   agent: Participant,
   run: Run,
   reply?: Message,
+  taskStatus?: Status,
 ): Discussion {
   const goal = discussion.goalState!;
   const pause = (note: string): Discussion => ({
@@ -71,7 +96,10 @@ export function afterGoalTurn(
     return pause(
       `${agent.name} did not finish. Check its work before resuming.`,
     );
-  const { status, evidence } = report(reply?.text ?? "");
+  const result = report(reply?.text ?? "");
+  const { evidence } = result;
+  const assigned = goalWorker(run, discussion);
+  const status = assigned ? taskStatus : result.status;
   if (status === "blocked")
     return pause(
       `${agent.name} needs your help. See its last reply, then resume.`,
@@ -79,10 +107,11 @@ export function afterGoalTurn(
 
   // A new request may change what "done" means. A check already in flight
   // cannot cover it, even if the checking agent reports success.
-  const changed = state.messages.some(
-    (m) => m.authorId === HUMAN_ID && m.seq > (run.startedSeq ?? 0),
-  );
+  const changed = newInput(state, run.startedSeq ?? 0);
+  const pending = goalTasks(state, discussion).some((t) => !t.done);
   if (
+    !assigned &&
+    !pending &&
     run.goalStep === "verify" &&
     goal.checking &&
     goal.checkpoint?.participantId === agent.id &&
@@ -109,6 +138,8 @@ export function afterGoalTurn(
       (r) =>
         r.discussionId === discussion.id &&
         r.goalMessageId === run.goalMessageId &&
+        r.taskId === run.taskId &&
+        r.role === run.role &&
         r.replyId &&
         r.id !== run.id,
     )
@@ -118,24 +149,35 @@ export function afterGoalTurn(
     previous &&
     evidence &&
     report(previous.text).evidence === evidence &&
-    !changed
+    !changed &&
+    !newInput(state, earlier?.startedSeq ?? previous.seq)
   )
     return pause(
       `${agent.name} repeated the same report. Check progress before resuming.`,
     );
 
-  const ready = status === "ready" && !goal.checking && run.role !== "reviewer";
+  const ready =
+    !assigned &&
+    !pending &&
+    status === "ready" &&
+    !goal.checking &&
+    run.role !== "reviewer";
   // Conversation itself needs no status marker. Only a designated goal
   // checkpoint must give an actionable report.
-  const unclear = !!run.goalStep && !changed && !ready && status !== "continue";
+  const decided =
+    assigned &&
+    (run.role === "driver" ? status === "ready" : status === "verified");
+  const unclear =
+    !!run.goalStep && !changed && !ready && !decided && status !== "continue";
   if (unclear && goal.unclear)
     return pause(
       "Two turns produced no clear handoff. Check progress before resuming.",
     );
   const { team } = goal;
   const driver = team.find((id) => state.participants.get(id)?.agent?.driver);
-  const next =
-    driver && !(ready && !changed)
+  const next = assigned
+    ? (driver ?? team[0])
+    : driver && !(ready && !changed)
       ? driver
       : team[(team.indexOf(agent.id) + 1) % team.length];
   return {

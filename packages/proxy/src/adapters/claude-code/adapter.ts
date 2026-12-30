@@ -24,6 +24,7 @@ import {
   type RecoverRequest,
   type RunListener,
   type RunRequest,
+  type RunTools,
   type SessionHistory,
   type SessionPage,
   type SessionQuery,
@@ -372,13 +373,18 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return requireFolder(path);
   }
 
-  startRun(request: RunRequest, listener: RunListener): AdapterRun {
+  startRun(
+    request: RunRequest,
+    listener: RunListener,
+    tools?: RunTools,
+  ): AdapterRun {
     return this.track(
       new ClaudeRun(
         request,
         listener,
         (wanted) => this.prepare(wanted),
         this.timing,
+        tools,
       ),
     );
   }

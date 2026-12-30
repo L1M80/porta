@@ -1,0 +1,618 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { RunTools } from "../../adapters/types.js";
+import { gate, HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
+import { ScriptedAdapter } from "../../testing/scripted-adapter.js";
+import type { ThreadHub } from "../thread-hub.js";
+
+let lab: HubLab;
+let hub: ThreadHub;
+let thread: ThreadUnderTest;
+let a: ScriptedAdapter;
+let b: ScriptedAdapter;
+const goal = "Implement the cache and cover edge cases";
+const tasks = () => thread.snapshot.tasks!;
+const discussion = () => thread.snapshot.thread.discussion!;
+const start = (maxTurns = 16) =>
+  hub.discuss(thread.id, { action: "start", goal, maxTurns });
+const plan = {
+  tasks: [
+    { key: "test", title: "Test invalidation", dependsOn: ["cache"] },
+    { key: "cache", title: "Implement LRU" },
+  ],
+};
+const graph = async (tools: RunTools) =>
+  JSON.parse(await tools.call("tasks_read", {}));
+const review = "Independent check passed.\nGoal: verified";
+const done = "Implemented.\nGoal: ready";
+const whole = "Checked all requirements.\nGoal: ready";
+const planned = "Recorded the dependency.\nGoal: continue";
+
+beforeEach(async () => {
+  lab = new HubLab();
+  a = new ScriptedAdapter({ id: "alpha", name: "Alpha" });
+  b = new ScriptedAdapter({ id: "beta", name: "Beta" });
+  for (const agent of [a, b])
+    agent.capabilities.accessLevels.push(
+      { level: "auto", name: "Auto", description: "" },
+      { level: "full", name: "Full", description: "" },
+    );
+  ({ hub } = await lab.start({ local: [a, b] }));
+  const created = await hub.create({
+    agents: [
+      {
+        adapterId: "alpha",
+        environmentId: "local",
+        access: "full",
+        driver: true,
+        cwd: "/repo",
+      },
+      {
+        adapterId: "beta",
+        environmentId: "local",
+        access: "auto",
+        cwd: "/repo",
+      },
+    ],
+  });
+  thread = new ThreadUnderTest(hub, created.thread.id);
+  a.script = async ({ tools }) => {
+    const live = await graph(tools!);
+    if (live.currentTask) return done;
+    if (live.tasks?.length) return whole;
+    await tools!.call("tasks_plan", plan);
+    return planned;
+  };
+  b.script = () => review;
+});
+afterEach(() => lab.dispose());
+
+it("plans, claims, fixes a review, unblocks a successor, then verifies the whole goal independently", async () => {
+  const calls: string[] = [];
+  const evidence: string[] = [];
+  let corrections = 0;
+  let claim: RunTools | undefined;
+  a.script = async ({ tools, prompt }) => {
+    const live = await graph(tools!);
+    if (!live.tasks) {
+      claim = tools!;
+      const result = await tools!.call("tasks_plan", plan);
+      calls.push(
+        (await tools!.call("tasks_plan", plan)) === result
+          ? "same"
+          : "duplicate",
+      );
+      const [test, cache] = JSON.parse(result);
+      await tools!
+        .call("tasks_claim", test)
+        .catch((e) => calls.push(e.message));
+      await tools!.call("tasks_claim", cache);
+      const mine = await graph(tools!);
+      calls.push(mine.currentTask);
+      await tools!.call("tasks_report", { outcome: "submitted" });
+      return "Evicts in insertion order.";
+    }
+    if (live.currentTask === "T2") {
+      if (prompt.includes("Check hits")) corrections++;
+      return "Hits now change recency.\nGoal: ready";
+    }
+    if (live.currentTask === "T1") {
+      evidence.push(
+        live.tasks.find((t: { id: string }) => t.id === "T2").done
+          ? "dependency done"
+          : "too early",
+      );
+      return done;
+    }
+    return whole;
+  };
+  b.script = async ({ tools }) => {
+    const live = await graph(tools!);
+    if (live.currentTask === "T2" && !corrections) {
+      await tools!.call("tasks_report", { outcome: "changes" });
+      return "Check hits before evicting.";
+    }
+    if (live.currentTask) {
+      await tools!.call("tasks_report", { outcome: "accepted" });
+      return "Passed all tests for " + live.currentTask;
+    }
+    return review;
+  };
+  start();
+  await thread.settled();
+  expect(calls).toEqual([
+    "same",
+    expect.stringMatching(/waiting for T2/),
+    "T2",
+  ]);
+  expect(corrections).toBe(1);
+  expect(evidence).toEqual(["dependency done"]);
+  expect(tasks()).toMatchObject([
+    { id: "T1", dependsOn: ["T2"], done: true },
+    { id: "T2", done: true },
+  ]);
+  expect(thread.runs.map((r) => [r.taskId, r.role])).toEqual([
+    ["T2", "driver"],
+    ["T2", "reviewer"],
+    ["T2", "driver"],
+    ["T2", "reviewer"],
+    ["T1", "driver"],
+    ["T1", "reviewer"],
+    [undefined, "driver"],
+    [undefined, "reviewer"],
+  ]);
+  expect(discussion()).toMatchObject({
+    endReason: "goal_verified",
+    turnsUsed: 8,
+  });
+  expect(
+    thread.snapshot.messages
+      .filter((m) => m.authorId === "human")
+      .map((m) => m.text),
+  ).toEqual([goal]);
+  expect(a.started.every((r) => r.access === "ask" && r.unasked)).toBe(true);
+  expect(b.started.every((r) => r.access === "auto" && r.unasked)).toBe(true);
+  await expect(graph(claim!)).rejects.toThrow();
+});
+
+it("keeps manual work separate, rejects cycles atomically and cannot promote a Reviewer", async () => {
+  const faults: string[] = [];
+  a.script = async ({ tools }) => {
+    for (const request of [
+      {
+        tasks: [
+          { key: "a", title: "A", parent: "b", dependsOn: ["b"] },
+          { key: "b", title: "B" },
+        ],
+      },
+      { tasks: [{ key: "a", title: "A", driver: "beta" }] },
+      { tasks: [{ key: "a", title: "A", dependsOn: ["T1"] }] },
+      {
+        tasks: [
+          { key: "a", title: "A" },
+          { key: "a", title: "B" },
+        ],
+      },
+      { tasks: [{ key: "a", title: "A", paths: ["../repo"] }] },
+    ])
+      await tools!
+        .call("tasks_plan", request)
+        .catch((e) => faults.push(e.message));
+    return whole;
+  };
+  const fields = {
+    title: "Handwritten",
+    driverId: thread.participant("alpha"),
+    paths: [],
+    dependsOn: [],
+  };
+  const manual = hub.task(thread.id, { action: "create", fields });
+  start();
+  await thread.settled();
+  expect(faults).toHaveLength(5);
+  expect(tasks()).toEqual([manual]);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("does not start work on an ordinary tool call or interpret plan text outside the goal", async () => {
+  const {
+    tasks: [one],
+  } = plan;
+  a.script = async ({ tools }) => {
+    await tools!.call("tasks_plan", { tasks: [{ ...one, dependsOn: [] }] });
+    return "Not an order.\nGoal: plan " + JSON.stringify(plan);
+  };
+  await thread.ask("@alpha Plan this.");
+  expect(tasks().map((t) => t.title)).toEqual(["Test invalidation"]);
+  expect(tasks()[0].goalMessageId).toBeUndefined();
+  expect(thread.runs).toHaveLength(1);
+  expect(a.prompts[0]).not.toContain("tasks_plan");
+});
+
+it("keeps a goal private from a participant invited without its history, even for tasks created later", async () => {
+  const hold = gate();
+  const normal = a.script;
+  a.script = async (run) => {
+    if (a.started.length === 1) await hold.opened;
+    return normal(run);
+  };
+  start();
+  await thread.waitFor(() => expect(a.started).toHaveLength(1));
+  const invited = await hub.invite(thread.id, {
+    adapterId: "beta",
+    environmentId: "local",
+    share: { mode: "none" },
+  });
+  hold.open();
+  await thread.settled();
+  expect(discussion().endReason).toBe("goal_verified");
+  let available: string[] = [];
+  let board;
+  b.script = async ({ tools }) => {
+    available = tools!.definitions.map((t) => t.name);
+    board = await graph(tools!);
+    return "Reading.";
+  };
+  await thread.ask("What tasks are shared?", { to: [invited.id] });
+  expect(available).toEqual(["tasks_read"]);
+  expect(board).toBeDefined();
+  expect(board).not.toHaveProperty("tasks");
+});
+
+it("lets a winning speaker claim work but never supplies tools on bids", async () => {
+  hub.updateParticipant(thread.id, thread.participant("alpha"), {
+    driver: false,
+  });
+  const normal = a.script;
+  const bids: (RunTools | undefined)[] = [];
+  a.script = async (run) => {
+    if (a.started.length === 1) {
+      bids.push(run.tools);
+      return "Confidence: 0.9";
+    }
+    if (a.started.length === 2) {
+      const assignments = JSON.parse(await run.tools!.call("tasks_plan", plan));
+      await run.tools!.call("tasks_claim", assignments[1]);
+      return done;
+    }
+    return normal(run);
+  };
+  b.script = ({ tools }) => {
+    if (b.started.length === 1) {
+      bids.push(tools);
+      return "Confidence: 0.5";
+    }
+    return review;
+  };
+  hub.discuss(thread.id, { action: "start", goal, open: true, maxTurns: 10 });
+  await thread.settled();
+  expect(bids).toEqual([undefined, undefined]);
+  expect(thread.runs.filter((r) => r.bid)).toHaveLength(2);
+  expect(tasks().every((t) => t.done)).toBe(true);
+  expect(discussion()).toMatchObject({
+    endReason: "goal_verified",
+    turnsUsed: 6,
+  });
+});
+
+it("uses the same graph for a goal planner without MCP and keeps JSON out of the conversation", async () => {
+  a.script = ({ prompt }) =>
+    a.started.length === 1
+      ? "Work split.\nGoal: plan " + JSON.stringify(plan)
+      : prompt.includes("currentTask")
+        ? done
+        : whole;
+  start();
+  await thread.settled();
+  expect(discussion().endReason).toBe("goal_verified");
+  expect(tasks().map((t) => t.done)).toEqual([true, true]);
+  expect(thread.snapshot.messages[1].text).toBe("Work split.\nGoal: continue");
+});
+
+it("scopes plan keys to the goal, even when a different task has the same ID", async () => {
+  const manual = hub.task(thread.id, {
+    action: "create",
+    fields: { title: "Unrelated", paths: [], dependsOn: [] },
+  });
+  a.script = ({ prompt }) =>
+    a.started.length === 1
+      ? 'Together.\nGoal: plan {"tasks":[{"key":"T1","title":"Cache"},{"key":"T2","title":"Test","dependsOn":["T1"]}]}'
+      : prompt.includes("currentTask")
+        ? done
+        : whole;
+  start();
+  await thread.settled();
+  expect(tasks()[0]).toEqual(manual);
+  expect(tasks().slice(1)).toMatchObject([
+    { id: "T2", done: true },
+    { id: "T3", dependsOn: ["T2"], done: true },
+  ]);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("rejects new work from a turn missing a human correction", async () => {
+  const hold = gate();
+  let old: RunTools | undefined;
+  a.script = async ({ tools }) => {
+    old = tools;
+    await hold.opened;
+    return "Awaiting clarification.\nGoal: blocked";
+  };
+  start();
+  await thread.waitFor(() => expect(old).toBeDefined());
+  thread.post("Cancel the cache; just report timings.", { to: [] });
+  await expect(old!.call("tasks_plan", plan)).rejects.toThrow("user");
+  hold.open();
+  await thread.settled();
+  expect(tasks()).toHaveLength(0);
+});
+
+it("waits on children and adds a subtask inside a running assignment", async () => {
+  let added = false;
+  a.script = async ({ tools }) => {
+    const { currentTask, tasks } = await graph(tools!);
+    if (!tasks) {
+      await tools!.call("tasks_plan", {
+        tasks: [{ key: "build", title: "Integrate cache" }],
+      });
+      return planned;
+    }
+    if (currentTask === "T1" && !added) {
+      added = true;
+      await tools!.call("tasks_plan", {
+        tasks: [{ key: "unit", title: "Check keys", parent: "T1" }],
+      });
+      return "Split out key analysis.\nGoal: continue";
+    }
+    return currentTask ? done : whole;
+  };
+  start();
+  await thread.settled();
+  expect(thread.runs.filter((r) => r.taskId).map((r) => r.taskId)).toEqual([
+    "T1",
+    "T2",
+    "T2",
+    "T1",
+    "T1",
+  ]);
+  expect(tasks().every((t) => t.done)).toBe(true);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("does not unlock a successor on a staged, failed review or a stop", async () => {
+  const hold = gate();
+  let reviewer: RunTools | undefined;
+  b.script = async ({ tools }) => {
+    reviewer = tools;
+    await tools!.call("tasks_report", { outcome: "accepted" });
+    await hold.opened;
+    throw new Error("Review failed");
+  };
+  start();
+  await thread.waitFor(() => expect(reviewer).toBeDefined());
+  expect(tasks().map((t) => t.done)).toEqual([false, false]);
+  await expect(reviewer!.call("tasks_plan", plan)).rejects.toThrow();
+  await expect(
+    reviewer!.call("tasks_report", { outcome: "submitted" }),
+  ).rejects.toThrow();
+  hold.open();
+  await thread.settled();
+  expect(discussion().status).toBe("paused");
+  expect(tasks().map((t) => t.done)).toEqual([false, false]);
+  expect(thread.runs).toHaveLength(3);
+  await expect(graph(reviewer!)).rejects.toThrow();
+});
+
+it("drops stale checks and returns to the Driver when the human changes requirements", async () => {
+  const hold = gate();
+  b.script = async () => {
+    if (b.started.length === 1) await hold.opened;
+    return review;
+  };
+  start();
+  await thread.waitFor(() => expect(b.started).toHaveLength(1));
+  thread.post("Support TTL too.", { to: [] });
+  hold.open();
+  await thread.settled();
+  expect(thread.runs[3]).toMatchObject({ taskId: "T2", role: "driver" });
+  expect(a.prompts[2]).toContain("Support TTL too.");
+  expect(
+    thread.runs.filter((r) => r.taskId === "T2" && r.role === "reviewer"),
+  ).toHaveLength(2);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("revokes old tools on a pause and never dispatches an old graph after replacing the goal", async () => {
+  let old: RunTools | undefined;
+  const hold = gate();
+  a.script = async ({ tools }) => {
+    if (a.started.length > 1) return whole;
+    await tools!.call("tasks_plan", plan);
+    old = tools;
+    await hold.opened;
+    return done;
+  };
+  start();
+  await thread.waitFor(() => expect(old).toBeDefined());
+  hub.discuss(thread.id, { action: "pause" });
+  await expect(graph(old!)).rejects.toThrow();
+  hub.discuss(thread.id, { action: "change", goal: "Different" });
+  hub.discuss(thread.id, { action: "resume" });
+  await expect(
+    old!.call("tasks_claim", { id: "T2", revision: 1 }),
+  ).rejects.toThrow();
+  hold.open();
+  await thread.settled();
+  expect(tasks().every((t) => !t.done)).toBe(true);
+  expect(thread.runs.every((r) => !r.taskId)).toBe(true);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("charges plan, work and review to the same limit", async () => {
+  start(3);
+  await thread.settled();
+  expect(discussion()).toMatchObject({ turnsUsed: 3, endReason: "turn_limit" });
+  expect(tasks().map((t) => t.done)).toEqual([false, true]);
+});
+
+it("keeps a submitted task across a pause and restart, without repeating the work", async () => {
+  const hold = gate();
+  let driver: RunTools | undefined;
+  const normal = a.script;
+  a.script = async (run) => {
+    if (a.started.length === 2) {
+      driver = run.tools;
+      await hold.opened;
+      return done;
+    }
+    return normal(run);
+  };
+  start();
+  await thread.waitFor(() => expect(driver).toBeDefined());
+  hub.discuss(thread.id, { action: "pause" });
+  await expect(graph(driver!)).rejects.toThrow();
+  hold.open();
+  await thread.settled();
+  expect(discussion().status).toBe("paused");
+  const submitted = thread.runs[1].replyId;
+  expect(submitted).toBeDefined();
+  expect(tasks()[1].reviewOf).toBe(submitted);
+  hub.stop();
+  ({ hub } = await lab.start({ local: [a, b] }));
+  thread = new ThreadUnderTest(hub, thread.id);
+  expect(thread.runs).toHaveLength(2);
+  hub.discuss(thread.id, { action: "resume" });
+  await thread.settled();
+  expect(thread.runs[2]).toMatchObject({
+    taskId: "T2",
+    role: "reviewer",
+    triggerId: submitted,
+  });
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("does not accept a status alone, even after a staged vote", async () => {
+  b.script = async ({ tools }) => {
+    await tools!.call("tasks_report", { outcome: "accepted" });
+    return "Goal: verified";
+  };
+  start();
+  await thread.settled();
+  expect(tasks().some((task) => task.done)).toBe(false);
+  expect(discussion().status).toBe("paused");
+  expect(thread.runs).toHaveLength(4);
+});
+
+it("pauses on an invalid plan without creating tasks or publishing the JSON", async () => {
+  a.script = () =>
+    'The plan.\nGoal: plan {"tasks":[{"key":"x","title":"A","dependsOn":["x"]}]}';
+  start();
+  await thread.settled();
+  expect(discussion()).toMatchObject({
+    status: "paused",
+    note: expect.stringContaining("cycle"),
+  });
+  expect(tasks()).toHaveLength(0);
+  expect(thread.snapshot.messages.at(-1)?.text).toBe(
+    "The plan.\nGoal: blocked",
+  );
+});
+
+it.each(["stopped", "time_limit"])(
+  "ignores a delayed verdict after %s",
+  async (reason) => {
+    const hold = gate();
+    let reviewer: RunTools | undefined;
+    b.script = async ({ tools }) => {
+      reviewer = tools;
+      await hold.opened;
+      return review;
+    };
+    hub.discuss(thread.id, { action: "start", goal, durationMinutes: 1 });
+    await thread.waitFor(() => expect(reviewer).toBeDefined());
+    const clock = vi.spyOn(Date, "now");
+    try {
+      if (reason === "stopped") hub.discuss(thread.id, { action: "stop" });
+      else clock.mockReturnValue(Date.parse(discussion().endsAt!) + 1);
+      await expect(graph(reviewer!)).rejects.toThrow();
+      hold.open();
+      await thread.settled();
+      expect(discussion().endReason).toBe(reason);
+      expect(tasks().some((task) => task.done)).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("respects a human edit before resuming", async () => {
+  const hold = gate();
+  a.script = async ({ tools }) => {
+    if (a.started.length === 1) {
+      await tools!.call("tasks_plan", plan);
+      await hold.opened;
+      return planned;
+    }
+    return "Need input.\nGoal: blocked";
+  };
+  start();
+  await thread.waitFor(() => expect(tasks()).toHaveLength(2));
+  hub.discuss(thread.id, { action: "pause" });
+  const task = tasks()[1];
+  hub.task(thread.id, {
+    action: "finish",
+    id: task.id,
+    revision: task.revision,
+  });
+  hold.open();
+  await thread.settled();
+  hub.discuss(thread.id, { action: "resume" });
+  await thread.settled();
+  expect(thread.runs[1].taskId).toBe("T1");
+  expect(tasks()[1].done).toBe(true);
+});
+
+it("counts parallel reservations once and records the last worker's result", async () => {
+  hub.updateParticipant(thread.id, thread.participant("alpha"), {
+    driver: false,
+  });
+  const hold = gate();
+  a.script = async ({ tools }) => {
+    if (a.started.length === 1) {
+      await tools!.call("tasks_plan", {
+        tasks: [
+          { key: "基盤", title: "Backend", paths: ["server"] },
+          { key: "画面", title: "Frontend", driver: "beta", paths: ["ui"] },
+        ],
+      });
+      return planned;
+    }
+    await hold.opened;
+    return done;
+  };
+  b.script = () => done;
+  start(3);
+  await thread.waitFor(() => expect(tasks()[1].reviewOf).toBeDefined());
+  hold.open();
+  await thread.settled();
+  expect(discussion()).toMatchObject({ turnsUsed: 3, endReason: "turn_limit" });
+  expect(tasks().every((task) => task.reviewOf)).toBe(true);
+});
+
+it.each([true, false])(
+  "runs only disjoint branches together (overlap %s)",
+  async (overlap) => {
+    hub.updateParticipant(thread.id, thread.participant("alpha"), {
+      driver: false,
+    });
+    const hold = gate();
+    a.script = async ({ tools }) => {
+      if (a.started.length === 1) {
+        const assigned = await tools!.call("tasks_plan", {
+          tasks: [
+            { key: "x", title: "Backend", driver: "alpha", paths: ["src/lib"] },
+            {
+              key: "y",
+              title: "Frontend",
+              driver: "@beta",
+              paths: [overlap ? "src/lib/file" : "src/web"],
+            },
+          ],
+        });
+        await tools!.call("tasks_claim", JSON.parse(assigned)[0]);
+      }
+      await hold.opened;
+      return "Need a choice.\nGoal: blocked";
+    };
+    b.script = async () => {
+      await hold.opened;
+      return "Awaiting input.\nGoal: blocked";
+    };
+    start();
+    await thread.waitFor(() => expect(thread.runs[0].taskId).toBe("T1"));
+    if (!overlap) await thread.waitFor(() => expect(b.started).toHaveLength(1));
+    expect(b.started.length).toBe(overlap ? 0 : 1);
+    hold.open();
+    await thread.settled();
+    expect(discussion().status).toBe("paused");
+  },
+);

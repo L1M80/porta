@@ -1,5 +1,9 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ApprovalResponse, RunError } from "../../contract/index.js";
 import { AgentProcess, type AgentCommand } from "../agent-process.js";
+import { MCP_SERVER, ToolServer, withoutProxy } from "../mcp.js";
 import { RunEmitter } from "../run-emitter.js";
 import {
   AdapterError,
@@ -9,9 +13,10 @@ import {
   type RunListener,
   type RunRequest,
   type RunResult,
+  type RunTools,
   type SteerRequest,
 } from "../types.js";
-import { asText, asTexts, type Json } from "./json.js";
+import { asRecord, asText, asTexts, type Json } from "./json.js";
 import { LiveTurn } from "./live-turn.js";
 
 /** How to start Claude Code for a request. */
@@ -42,6 +47,7 @@ export class ClaudeRun implements AdapterRun {
   readonly ended: Promise<void>;
   private readonly emitter: RunEmitter;
   private live: { agent: AgentProcess; turn: LiveTurn } | undefined;
+  private toolServer: ToolServer | undefined;
   /** How the run ends when someone stops it. */
   private halted: Ending | undefined;
 
@@ -50,6 +56,7 @@ export class ClaudeRun implements AdapterRun {
     listener: RunListener,
     prepare: (request: RunRequest) => Promise<Launch>,
     private readonly timing: RunTiming,
+    private readonly tools?: RunTools,
   ) {
     this.emitter = new RunEmitter(listener);
     this.ended = this.run(prepare).then(
@@ -95,6 +102,7 @@ export class ClaudeRun implements AdapterRun {
     this.halted ??= ending;
     // Work in the background ends only when the input is closed as well.
     this.live?.turn.interrupt();
+    this.toolServer?.close();
     await this.live?.agent.stop(this.timing.haltMs);
     await this.ended;
   }
@@ -102,11 +110,48 @@ export class ClaudeRun implements AdapterRun {
   private async run(
     prepare: (request: RunRequest) => Promise<Launch>,
   ): Promise<RunResult> {
-    const { promptId } = this.request;
     const launch = await prepare(this.request);
-    if (this.halted) return { ...this.halted, text: "" };
+    let exitReason = "";
+    if (this.tools)
+      exitReason = await this.workWith(this.tools, launch).catch(() => "");
+    // The run can do without the tools. Some organizations allow no servers but
+    // their own, and Claude Code does not even start with another one.
+    if (!this.emitter.promptAccepted) exitReason = await this.work(launch);
+    if (this.halted && !this.live) return { ...this.halted, text: "" };
+    return this.conclude(launch, exitReason);
+  }
 
-    const exitReason = await new Promise<string>((onExit) => {
+  /** The same as `work`, but lends the agent these tools meanwhile. */
+  private async workWith(tools: RunTools, launch: Launch): Promise<string> {
+    // Other users can see the arguments of a program, but not this folder.
+    const folder = await mkdtemp(join(tmpdir(), "porta-mcp-"));
+    try {
+      this.toolServer = await ToolServer.start(tools, (meta) => {
+        const callId = asText(asRecord(meta)["claudecode/toolUseId"]);
+        return !!this.live?.turn.hasCalled(callId);
+      });
+      const { url, headers } = this.toolServer;
+      // Without `alwaysLoad`, the agent only gets to see the names of the tools.
+      const server = { type: "http", url, headers, alwaysLoad: true };
+      const config = { mcpServers: { [MCP_SERVER]: server } };
+      const file = join(folder, "config.json");
+      await writeFile(file, JSON.stringify(config), { mode: 0o600 });
+      return await this.work({
+        ...launch,
+        args: [...(launch.args ?? []), `--mcp-config=${file}`],
+        env: withoutProxy(launch.env),
+      });
+    } finally {
+      this.toolServer?.close();
+      await rm(folder, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  /** Returns why the process has ended. */
+  private async work(launch: Launch): Promise<string> {
+    if (this.halted) return "";
+    const { promptId } = this.request;
+    return new Promise<string>((onExit) => {
       const agent = new AgentProcess({
         ...launch,
         onMessage: (line) => turn.receive(line),
@@ -129,8 +174,6 @@ export class ClaudeRun implements AdapterRun {
         message: { role: "user", content: contentOf(this.request) },
       });
     });
-
-    return this.conclude(launch, exitReason);
   }
 
   private conclude(launch: Launch, exitReason: string): RunResult {

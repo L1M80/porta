@@ -20,6 +20,7 @@ const PASS = "[pass]";
 
 const waiting = new Map<string, (text: string) => void>();
 const codexScript: AgentScript = async ({
+  tools,
   nativeTurnId,
   request: { images = [] },
   prompt,
@@ -29,6 +30,26 @@ const codexScript: AgentScript = async ({
   signal,
 }) => {
   const says = (text: string) => prompt.includes(text);
+  if (says("Design and test eviction") && tools) {
+    const { tasks, currentTask } = JSON.parse(
+      await tools.call("tasks_read", {}),
+    );
+    if (!tasks) {
+      const [first] = JSON.parse(
+        await tools.call("tasks_plan", {
+          tasks: [
+            { key: "policy", title: "Choose a policy" },
+            { key: "test", title: "Exercise eviction", dependsOn: ["policy"] },
+          ],
+        }),
+      );
+      await tools.call("tasks_claim", first);
+      return "Selected LRU.\nGoal: ready";
+    }
+    return currentTask
+      ? "Tested removal order.\nGoal: ready"
+      : "LRU tested.\nGoal: ready";
+  }
   if (says("Work toward the user's goal now") && says("Cover a full cache"))
     return "Added a full-cache test.\nGoal: ready";
 
@@ -127,6 +148,11 @@ const codexScript: AgentScript = async ({
 };
 
 const claudeScript: AgentScript = ({ prompt }) => {
+  if (
+    prompt.includes("Design and test eviction") &&
+    prompt.includes("Independently check")
+  )
+    return "Verified eviction order.\nGoal: verified";
   if (
     prompt.includes("Independently check") &&
     prompt.includes("Added a full-cache test.")

@@ -1,6 +1,7 @@
 /** Opens a session of Codex to go on with it. */
 
 import { setTimeout as delay } from "node:timers/promises";
+import { MCP_SERVER, type ToolServer } from "../mcp.js";
 import { toRunError, type RunRequest } from "../types.js";
 import type { CodexConnection } from "./connection.js";
 import type { OpenedThread } from "./protocol.js";
@@ -18,6 +19,9 @@ const RELEASE_MS = 2_000;
  * Leaves the settings to `turn/start`. A new session with a writable sandbox
  * would make Codex trust the folder for good, and an existing one would no
  * longer tell which settings it had.
+ *
+ * `tools` come on top of the user's own servers, and nothing of them is saved.
+ * Codex leaves them out when another client has the session open already.
  */
 export async function openSession(
   codex: CodexConnection,
@@ -25,9 +29,19 @@ export async function openSession(
     nativeSessionId: threadId,
     cwd,
   }: Pick<RunRequest, "nativeSessionId" | "cwd">,
+  tools?: ToolServer,
 ): Promise<OpenedThread> {
+  const config = {
+    ...(codex.shared ? RELEASE_AT_ONCE.config : {}),
+    ...(tools && {
+      [`mcp_servers.${MCP_SERVER}`]: {
+        url: tools.url,
+        http_headers: tools.headers,
+      },
+    }),
+  };
   const params = {
-    ...(codex.shared ? RELEASE_AT_ONCE : {}),
+    ...(codex.shared || tools ? { config } : {}),
     ...(threadId ? { threadId, excludeTurns: true } : { cwd }),
   };
   const method = threadId ? "thread/resume" : "thread/start";

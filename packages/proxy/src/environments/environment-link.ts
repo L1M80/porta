@@ -1,7 +1,9 @@
 import {
   AdapterError,
+  toRunError,
   type AdapterRun,
   type RunListener,
+  type RunTools,
 } from "../adapters/types.js";
 import type { RunError } from "../contract/index.js";
 import type { LinkConnection } from "./link-connection.js";
@@ -28,6 +30,8 @@ export interface LinkTiming {
   /** How long a machine may take to answer a call. */
   callMs: number;
 }
+
+type ToolMessage = Extract<HostMessage, { type: "tool" }>;
 
 interface PendingCall {
   resolve(value: unknown): void;
@@ -133,6 +137,10 @@ export class EnvironmentLink {
       }
       return;
     }
+    if (message.type === "tool") {
+      void this.useTool(message);
+      return;
+    }
     const call = this.calls.get(message.id);
     if (!call) return; // The answer came too late.
     this.calls.delete(message.id);
@@ -148,9 +156,13 @@ export class EnvironmentLink {
   }
 
   /** Hands a run to its agent and follows it until it ends. */
-  open(order: RunOrder, listener: RunListener): AdapterRun {
-    const run = new RemoteRun(this, order, listener, () =>
-      this.runs.delete(run),
+  open(order: RunOrder, listener: RunListener, tools?: RunTools): AdapterRun {
+    const run = new RemoteRun(
+      this,
+      order,
+      listener,
+      () => this.runs.delete(run),
+      tools,
     );
     this.runs.add(run);
     // Porta asks for its runs as soon as it starts, and no machine connects as
@@ -207,6 +219,27 @@ export class EnvironmentLink {
       "agent_error",
       `This request is too large to send to ${this.name}.`,
     );
+  }
+
+  /**
+   * Uses a tool for an agent of this machine. The machine only says which run it
+   * is for. Whether that one is still open and has the tool is decided here.
+   */
+  private async useTool(message: ToolMessage): Promise<void> {
+    const { id, runId, name, input } = message;
+    // On another connection, nobody waits for the answer.
+    const connection = this.connection!;
+    const answer = (text: string, isError?: boolean) =>
+      connection.send({ type: "tool_result", id, text, isError });
+    try {
+      const tools = [...this.runs].find((run) => run.id === runId)?.tools;
+      if (!tools?.definitions.some((tool) => tool.name === name))
+        throw new Error("This turn cannot use this tool.");
+      if (answer(await tools.call(name, input))) return;
+      throw new Error("The answer of this tool is too large to send.");
+    } catch (err) {
+      answer(toRunError(err).message, true);
+    }
   }
 
   private readResult<M extends LinkMethod>(

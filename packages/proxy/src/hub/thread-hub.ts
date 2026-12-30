@@ -77,6 +77,15 @@ import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
 import { claimTask, taskChange } from "./tasks.js";
+import { boardTools, reportedPlan } from "./task-tools.js";
+import {
+  goalWorker,
+  newInput,
+  taskAfterRun,
+  taskStatus,
+  type TaskVerdict,
+} from "./goal-board.js";
+import { report } from "./goal.js";
 import { workContext } from "./work-context.js";
 import {
   followUpTargets,
@@ -221,6 +230,7 @@ const LOOK_UP_MS = 10_000;
 /** A run in progress, with the parts that are not worth an event each. */
 interface LiveRun {
   handle?: AdapterRun;
+  taskVerdict?: TaskVerdict;
   /** Ordered delivery. Even a very fast finish waits for pending receipts. */
   steering?: Promise<void>;
   /** The reader knows that it goes out as soon as the session is free. */
@@ -1619,14 +1629,24 @@ export class ThreadHub {
     // A queued correction follows its own worker, not every other speaker.
     if (state.discussion?.status !== "active") return;
     const open = state.unfinishedRuns();
-    if (open.some((r) => thread.live.get(r.id)?.released === false)) return;
+    if (
+      open.some(
+        (r) =>
+          thread.live.get(r.id)?.released === false &&
+          !goalWorker(r, state.discussion!),
+      )
+    )
+      return;
     const next = nextTurn(state, open);
     if (!next) return;
-    const { turns, optional, bid, goalStep, discussion } = next;
+    const { turns, optional, bid, goalStep, discussion, assignment } = next;
     this.commit(
       thread,
       ...(discussion !== state.discussion
         ? [{ type: "discussion.saved" as const, discussion }]
+        : []),
+      ...(assignment
+        ? [{ type: "task.saved" as const, task: assignment.task }]
         : []),
       ...turns.map(({ participantId, messageId }): ThreadEventBody => ({
         type: "run.saved",
@@ -1638,6 +1658,13 @@ export class ThreadHub {
             ? { goalMessageId: discussion.goalState.messageId }
             : {}),
           ...(goalStep ? { goalStep } : {}),
+          ...(assignment
+            ? {
+                taskId: assignment.task.id,
+                taskRevision: assignment.task.revision,
+                role: assignment.role,
+              }
+            : {}),
           ...(optional ? { optional } : {}),
           ...(bid ? { bid: {} } : {}),
         },
@@ -2018,6 +2045,31 @@ export class ThreadHub {
     );
     live.promptChars =
       (context?.length ?? 0) + text.length + images.length * CHARS_PER_IMAGE;
+    const started = state.runs.get(runId)!;
+    const tools = boardTools(
+      thread,
+      started,
+      () =>
+        !live.result &&
+        (!started.goalMessageId || state.discussion?.status === "active") &&
+        this.currentTurn(thread, live, started),
+      (...events) => {
+        if (!events.length) return;
+        try {
+          this.commit(thread, ...events);
+        } catch {
+          // A storage error can contain paths on the hub, not the agent's machine.
+          throw invalid("Porta could not save the task change.");
+        }
+        // A planner can claim one branch and keep working on it. Other
+        // Drivers need not wait for its final answer to begin theirs.
+        if (started.goalMessageId && state.runs.get(runId)?.taskId)
+          this.advance(thread);
+      },
+      (outcome) => {
+        live.taskVerdict = outcome;
+      },
+    );
     live.handle = adapter.startRun(
       {
         runId,
@@ -2034,6 +2086,30 @@ export class ThreadHub {
         ...(agent.effort ? { effort: agent.effort } : {}),
       },
       this.listenerFor(thread.id, runId),
+      tools,
+    );
+  }
+
+  /** Retried, canceled and late turns must never control the board. */
+  private currentTurn(thread: LiveThread, live: LiveRun, run: Run): boolean {
+    const { state } = thread;
+    const { discussion } = state;
+    return (
+      !this.stopped &&
+      !this.problem &&
+      this.threads.get(thread.id) === thread &&
+      thread.live.get(run.id) === live &&
+      !live.cancelRequested &&
+      !live.gaveUp &&
+      !live.lookedUp &&
+      state.runs.get(run.id)?.startedSeq === run.startedSeq &&
+      !state.participants.get(run.participantId)?.leftAt &&
+      (!run.goalMessageId ||
+        (!!discussion &&
+          discussion.status !== "ended" &&
+          discussion.id === run.discussionId &&
+          discussion.goalState?.messageId === run.goalMessageId &&
+          !expiredDiscussion(discussion)))
     );
   }
 
@@ -2495,6 +2571,18 @@ export class ThreadHub {
   ): void {
     const { state } = thread;
     const live = thread.live.get(run.id);
+    const current =
+      run.goalMessageId &&
+      live &&
+      result.status === "completed" &&
+      this.currentTurn(thread, live, run);
+    const plan =
+      current &&
+      state.discussion?.status === "active" &&
+      !newInput(state, run.startedSeq ?? 0, run.messageIds)
+        ? reportedPlan(state, run, result.text)
+        : undefined;
+    if (plan) result = { ...result, text: plan.text };
     // To say how much it wants to speak is nothing for the thread either.
     const passed =
       !!run.bid ||
@@ -2546,6 +2634,16 @@ export class ThreadHub {
     const isUnchanged = isOldNews && ended.status === "interrupted";
     if (isUnchanged) ended.finishedAt = live.lostAt;
     const wasStopped = live?.cancelRequested && ended.status === "canceled";
+    const evidence =
+      run.taskId && run.goalMessageId && reply && report(reply.text);
+    const status =
+      evidence && evidence.evidence
+        ? taskStatus(live?.taskVerdict, evidence.status)
+        : undefined;
+    const task =
+      current && !isOldNews && !plan
+        ? taskAfterRun(state, run, ended, reply, status)
+        : undefined;
     const discussion = discussionAfterRun(
       state,
       state.participants.get(run.participantId)!,
@@ -2553,6 +2651,7 @@ export class ThreadHub {
       isOldNews || wasStopped ? { ...run, status: "interrupted" } : run,
       ended,
       reply,
+      status,
     );
     this.commit(
       thread,
@@ -2564,8 +2663,18 @@ export class ThreadHub {
       })),
       ...(reply ? [{ type: "message.saved" as const, message: reply }] : []),
       { type: "run.saved", run: ended },
+      ...(plan?.events ?? []),
+      ...(task ? [{ type: "task.saved" as const, task }] : []),
       ...(discussion
-        ? [{ type: "discussion.saved" as const, discussion }]
+        ? [
+            {
+              type: "discussion.saved" as const,
+              discussion:
+                plan?.error && discussion.status === "paused"
+                  ? { ...discussion, note: plan.error }
+                  : discussion,
+            },
+          ]
         : []),
     );
     if (isUnfinished(run) && !isUnchanged) thread.justEnded.add(run.id);

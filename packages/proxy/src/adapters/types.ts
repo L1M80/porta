@@ -220,6 +220,17 @@ export type RunEvent =
 
 export type RunListener = (event: RunEvent) => void;
 
+/** Tools available only to the agent in one running turn. */
+export interface RunTools {
+  definitions: {
+    name: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    readOnly?: boolean;
+  }[];
+  call(name: string, input: unknown): Promise<string>;
+}
+
 export interface AdapterRun {
   /**
    * Advertise canSteer on "accepted" only for turns this adapter can address
@@ -263,7 +274,11 @@ export interface AgentAdapter {
    * another client is using the session, that is `session_busy`, and the prompt
    * must not have gone out. It is then sent again a little later.
    */
-  startRun(request: RunRequest, listener: RunListener): AdapterRun;
+  startRun(
+    request: RunRequest,
+    listener: RunListener,
+    tools?: RunTools,
+  ): AdapterRun;
   /**
    * Reports how an earlier run ended, and follows it when it is still going.
    * A run that cannot be found is "interrupted". Must never send a prompt.

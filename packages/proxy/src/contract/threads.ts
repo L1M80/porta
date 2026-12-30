@@ -146,7 +146,7 @@ export interface Run {
   access: AccessLevel;
   /** The assignment in force when this turn began. */
   role?: "driver" | "reviewer";
-  /** Set only for a turn explicitly dispatched from the task board. */
+  /** A manual assignment or one task claimed for the current goal. */
   taskId?: string;
   taskRevision?: number;
   /** The native client confirmed a live turn it can accept input on. */

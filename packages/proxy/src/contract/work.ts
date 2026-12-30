@@ -2,7 +2,7 @@
 export interface TaskFields {
   title: string;
   description?: string;
-  /** Breakdown only. Only dependsOn edges determine start order. */
+  /** Groups subtasks. Automatic goal work also waits for them before integration. */
   parentId?: string;
   dependsOn: string[];
   driverId?: string;
@@ -13,6 +13,10 @@ export interface TaskFields {
 
 export interface WorkTask extends TaskFields {
   id: string;
+  /** Set only by the team planning this particular human goal. */
+  goalMessageId?: string;
+  /** Driver's report awaiting an independent review of this revision. */
+  reviewOf?: string;
   /** Changes on edit and when a run claims this task. */
   revision: number;
   done: boolean;

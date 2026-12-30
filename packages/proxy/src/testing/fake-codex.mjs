@@ -18,7 +18,8 @@
  * - `account.json`: what `account/read` returns if nobody has signed in with
  *   OpenAI. Empty for a version that does not know this method. A process reads
  *   it only at its start.
- * - `log.jsonl`: every start and end of a process, and all that clients sent.
+ * - `log.jsonl`: every start and end of a process, all that clients sent, and
+ *   what MCP servers answered. Those are real, and come from clients too.
  */
 
 import { randomUUID } from "node:crypto";
@@ -578,9 +579,15 @@ function startPrompt(session, { clientUserMessageId, input, ...params }) {
   return { turn: { ...turn, items: [] } };
 }
 
+/** Clients can add MCP servers with a dotted path, but only when it opens. */
+const SERVER_PATH = "mcp_servers.";
+
 function enter(client, session, params, turns) {
   session.clients.add(client);
   session.releaseAtOnce = params.config?.thread_unload_delay_secs === 0;
+  session.servers = Object.entries(params.config ?? {})
+    .filter(([path]) => path.startsWith(SERVER_PATH))
+    .map(([path, server]) => ({ name: path.slice(SERVER_PATH.length), server }));
   changeSettings(session.data.settings, params);
   return openedView(session, turns);
 }
@@ -806,7 +813,10 @@ async function play(session, turn, steps = []) {
           ...(step.usage && { usage: step.usage }),
         }),
       );
+      child.servers = session.servers;
       await orStopped(playTurn(child, startTurn(child), step.spawn));
+    } else if (step.use) {
+      await orStopped(useTool(session, turn, step));
     } else if (step.tool) {
       await orStopped(callSubagents(session, turn, step));
     } else if (step.fail) {
@@ -821,6 +831,67 @@ async function play(session, turn, steps = []) {
     }
     save(session);
   }
+}
+
+async function askServer({ url, http_headers }, method, params = {}) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/json",
+      ...http_headers,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()).result;
+}
+
+/** Calls the tool of an MCP server, and asks first unless it only reads. */
+async function useTool(session, turn, { use: name, input = {} }) {
+  const report = (method, item) =>
+    tell(session, method, { turnId: turn.id, item: { ...item } });
+  for (const { name: serverName, server } of session.servers ?? []) {
+    await askServer(server, "initialize", { protocolVersion: "2025-06-18" });
+    const { tools } = await askServer(server, "tools/list");
+    const tool = tools.find((known) => known.name === name);
+    if (!tool) continue;
+    const item = {
+      type: "mcpToolCall",
+      id: `call_${randomUUID()}`,
+      server: serverName,
+      tool: name,
+      status: "inProgress",
+    };
+    report("item/started", item);
+    turn.items.push(item);
+    const question = {
+      serverName,
+      mode: "form",
+      message: `Allow the ${serverName} MCP server to run tool "${name}"?`,
+      requestedSchema: { type: "object", properties: {} },
+      _meta: {
+        codex_approval_kind: "mcp_tool_call",
+        persist: ["session", "always"],
+        tool_name: name,
+        tool_params: input,
+      },
+    };
+    const method = "mcpServer/elicitation/request";
+    const isAllowed =
+      tool.annotations?.readOnlyHint ||
+      isYes(await ask(session, turn, { method, params: question }));
+    const _meta = { threadId: session.data.id, callId: item.id };
+    const params = { name, arguments: input, _meta };
+    const result = isAllowed
+      ? await askServer(server, "tools/call", params)
+      : { isError: true };
+    item.status = result.isError ? "failed" : "completed";
+    log({ tool: { name, result } });
+    report("item/completed", item);
+    return;
+  }
+  log({ tool: { name } });
 }
 
 /** Subagents by the name that the steps have for them. */

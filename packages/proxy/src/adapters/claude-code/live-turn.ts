@@ -81,6 +81,11 @@ export class LiveTurn {
     return this.pending.size > 0;
   }
 
+  /** Whether the agent itself has called this tool, and not a subagent. */
+  hasCalled(callId: string): boolean {
+    return this.items.has(callId);
+  }
+
   /** Keep the same process and permissions. Do not detach a running tool. */
   async steer(uuid: string, content: Json[]): Promise<boolean> {
     if (
