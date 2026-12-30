@@ -893,12 +893,20 @@ export class ThreadHub {
     const change = taskChange(thread.state, request);
     const changes: ThreadEventBody[] = [change];
     if (change.type === "task.removed") {
-      for (const artifact of thread.state.artifacts.values()) {
-        if (artifact.taskId === change.id)
-          changes.push({
-            type: "artifact.saved",
-            artifact: { ...artifact, taskId: undefined },
-          });
+      const pins = [...thread.state.artifacts.values()];
+      for (const artifact of pins) {
+        if (artifact.taskId !== change.id) continue;
+        const saved = pins.some(
+          (pin) => !pin.taskId && sameSource(artifact, pin),
+        );
+        changes.push(
+          saved
+            ? { type: "artifact.removed", id: artifact.id }
+            : {
+                type: "artifact.saved",
+                artifact: { ...artifact, taskId: undefined },
+              },
+        );
       }
     }
     this.commit(thread, ...changes);

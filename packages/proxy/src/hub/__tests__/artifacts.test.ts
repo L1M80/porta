@@ -130,6 +130,22 @@ it("links only completed deliverables and keeps the originals through unpin and 
   expect(agent.started).toHaveLength(1);
 });
 
+it("keeps a single copy when a task and thread both pinned the same result", () => {
+  const { id } = thread;
+  const task = hub.task(id, {
+    action: "create",
+    fields: { title: "Cache", paths: [], dependsOn: [] },
+  })!;
+  const answer = hub.pinArtifact(id, { runId });
+  hub.pinArtifact(id, { runId, taskId: task.id });
+  const file = hub.pinArtifact(id, { runId, itemId: "file", taskId: task.id });
+  hub.task(id, { action: "remove", id: task.id, revision: task.revision });
+  expect(thread.snapshot.artifacts).toEqual([
+    answer,
+    { ...file, taskId: undefined },
+  ]);
+});
+
 it("tracks a finished child by its identity while another child is still working", () => {
   const source = { runId, itemId: "parallel" };
   const pin = hub.pinArtifact(thread.id, { ...source, agentIndex: 1 });
