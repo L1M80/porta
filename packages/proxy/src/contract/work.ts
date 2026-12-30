@@ -25,7 +25,7 @@ export interface TaskRef {
 
 /** POST /api/threads/:id/tasks */
 export type TaskRequest =
-  | { action: "create"; fields: TaskFields }
+  | { action: "create"; fields: TaskFields; clientTaskId?: string }
   | ({ action: "edit"; fields: TaskFields } & TaskRef)
   | ({ action: "finish" } & TaskRef)
   | ({ action: "reopen" } & TaskRef)

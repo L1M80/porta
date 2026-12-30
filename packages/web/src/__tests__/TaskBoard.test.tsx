@@ -212,9 +212,9 @@ describe("the board", () => {
     expect(button("Graph")).toHaveAttribute("aria-pressed", "true");
     expect(button("Graph")).toHaveFocus();
     const links = () =>
-      [
-        ...document.querySelectorAll<SVGPathElement>("svg > .task-link"),
-      ].map(({ dataset: { from, to, look } }) => `${from} ${to} ${look}`);
+      [...document.querySelectorAll<SVGPathElement>("svg > .task-link")].map(
+        ({ dataset: { from, to, look } }) => `${from} ${to} ${look}`,
+      );
     expect(links()).toEqual(["T1 T2 done", "T1 T3 done", "T2 T3 open"]);
     await userEvent.hover(link("T2"));
     expect(links()).toEqual(["T1 T3 done", "T1 T2 near", "T2 T3 near"]);
@@ -377,6 +377,7 @@ describe("the form", () => {
     await click("Create");
     expect(save).toHaveBeenCalledExactlyOnceWith("th_1", {
       action: "create",
+      clientTaskId: expect.any(String),
       fields: {
         title: "Cache reads",
         driverId: "codex",
@@ -400,6 +401,7 @@ describe("the form", () => {
     await click("Create");
     expect(save).toHaveBeenCalledExactlyOnceWith("th_1", {
       action: "create",
+      clientTaskId: expect.any(String),
       fields: {
         title: "Measure",
         parentId: "T1",
@@ -512,6 +514,7 @@ describe("the form", () => {
     await userEvent.type(field("Title"), "{Enter}");
     expect(save).toHaveBeenCalledTimes(2);
     await answer({});
+    expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 

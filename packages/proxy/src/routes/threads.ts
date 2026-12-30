@@ -66,7 +66,7 @@ const fields = object<TaskFields>({
   paths: list(limitedText(1_024), 100),
 });
 const taskRequest = variant<"action", TaskRequest>("action", {
-  create: object({ fields }),
+  create: object({ fields, clientTaskId: optional(identifier) }),
   edit: object({ ...taskRef, fields }),
   finish: object(taskRef),
   reopen: object(taskRef),

@@ -150,7 +150,13 @@ export function taskChange(
   }
   tasks.set(next.id, next);
   validate(tasks, active);
-  return { type: "task.saved", task: next };
+  return {
+    type: "task.saved",
+    task: next,
+    ...(request.action === "create" && request.clientTaskId
+      ? { clientTaskId: request.clientTaskId }
+      : {}),
+  };
 }
 
 /** Compare reservations in the agent's filesystem, not the hub's filesystem. */

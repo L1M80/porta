@@ -513,15 +513,19 @@ export class ThreadHub {
       .filter(({ seq }) => seq >= from)
       .slice(-limit);
     const latest = new Map<string, Run>();
+    const unconfirmed: Run[] = [];
     for (const run of state.runs.values())
-      if (run.taskId && state.tasks.has(run.taskId))
+      if (run.taskId && state.tasks.has(run.taskId)) {
         latest.set(run.taskId, run);
+        if (isLost(run)) unconfirmed.push(run);
+      }
     return {
       thread: state.thread(),
       seq: state.seq,
       tasks: [...state.tasks.values()],
       ...pageOf(state, messages, [
         ...state.unfinishedRuns(),
+        ...unconfirmed,
         ...latest.values(),
       ]),
       hasMoreMessages: state.messages.length > messages.length,
@@ -873,6 +877,10 @@ export class ThreadHub {
 
   task(threadId: string, request: TaskRequest): WorkTask | undefined {
     const thread = this.require(threadId);
+    if (request.action === "create" && request.clientTaskId) {
+      const id = thread.state.createdTasks.get(request.clientTaskId);
+      if (id) return thread.state.tasks.get(id);
+    }
     const change = taskChange(thread.state, request);
     this.commit(thread, change);
     return change.type === "task.saved" ? change.task : undefined;

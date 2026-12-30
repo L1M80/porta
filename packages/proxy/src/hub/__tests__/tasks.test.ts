@@ -233,6 +233,22 @@ describe("thread task board", () => {
     expect(() => hub.retryRun(thread.id, retry.id)).toThrow("changed");
   });
 
+  it("does not create a second task when a reply is lost, even across a restart or deletion", async () => {
+    const request = {
+      action: "create" as const,
+      clientTaskId: randomUUID(),
+      fields: { title: "Cache", paths: [], dependsOn: [] },
+    };
+    const created = hub.task(thread.id, request)!;
+    hub.stop();
+    ({ hub } = await lab.start({ local: [codex, claude] }));
+    expect(hub.task(thread.id, request)).toEqual(created);
+    expect(hub.snapshot(thread.id, 1).tasks).toHaveLength(1);
+    change(created, "remove");
+    expect(hub.task(thread.id, request)).toBeUndefined();
+    expect(hub.snapshot(thread.id, 1).tasks).toHaveLength(0);
+  });
+
   it("recovers the board and latest activity outside the message page, without recycling ids", async () => {
     const a = create();
     change(create(), "remove");

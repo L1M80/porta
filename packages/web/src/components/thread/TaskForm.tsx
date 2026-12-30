@@ -14,6 +14,7 @@ import {
   type TaskEntries,
 } from "../../transforms/taskBoard";
 import { activeAgents } from "../../transforms/threadTimeline";
+import { newId } from "../../utils/newId";
 import { Choice, Field, TextField } from "../ui/Field";
 import { Problem } from "../ui/Problem";
 import { Select } from "../ui/Select";
@@ -37,6 +38,7 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
   const agents = activeAgents(thread.participants);
   /** The version that the human has in front of them. */
   const [seen, setSeen] = useState(task);
+  const [clientTaskId, setClientTaskId] = useState(newId);
   const [entries, setEntries] = useState(() =>
     toEntries(task ?? { parentId, driverId: driverOf(agents)?.id }),
   );
@@ -47,8 +49,10 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
   const isOutdated =
     !busy && !!task && (task.isHeld || task.revision !== seen?.revision);
 
-  const change = (more: Partial<TaskEntries>) =>
+  const change = (more: Partial<TaskEntries>) => {
+    if (problem && !seen) setClientTaskId(newId());
     setEntries((before) => ({ ...before, ...more }));
+  };
   const goOnWith = (latest: BoardTask, next: TaskEntries) =>
     void run(async () => {
       setEntries(next);
@@ -72,7 +76,7 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
         thread.id,
         seen
           ? { action: "edit", ...refOf(seen), fields }
-          : { action: "create", fields },
+          : { action: "create", fields, clientTaskId },
       ),
     );
     if (isSaved && isMounted()) onClose();

@@ -355,7 +355,7 @@ export type ThreadEventBody =
       thread: Pick<Thread, "id" | "title" | "project" | "createdAt">;
     }
   | { type: "participant.saved"; participant: Participant }
-  | { type: "task.saved"; task: WorkTask }
+  | { type: "task.saved"; task: WorkTask; clientTaskId?: string }
   | { type: "task.removed"; id: string }
   | { type: "message.saved"; message: Message }
   /** The human let one agent see earlier messages. */

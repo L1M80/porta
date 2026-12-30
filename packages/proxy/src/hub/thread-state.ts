@@ -51,6 +51,7 @@ export class ThreadState {
   discussion: Discussion | undefined;
   readonly participants = new Map<string, Participant>();
   readonly tasks = new Map<string, WorkTask>();
+  readonly createdTasks = new Map<string, string>();
   lastTaskNumber = 0;
   /** In the shared order. */
   readonly messages: Message[] = [];
@@ -74,6 +75,8 @@ export class ThreadState {
         this.head = event.thread;
         return;
       case "task.saved":
+        if (event.clientTaskId)
+          this.createdTasks.set(event.clientTaskId, event.task.id);
         if (!this.tasks.has(event.task.id)) this.lastTaskNumber++;
         this.tasks.set(event.task.id, event.task);
         this.noteActivity(event.at);
