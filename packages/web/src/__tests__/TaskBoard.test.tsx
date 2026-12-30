@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { agentsApi, threadsApi } from "../api/threads";
+import { threadsApi } from "../api/threads";
 import { TaskBoard } from "../components/thread/TaskBoard";
 import type { AccessLevel, Run, ThreadSnapshot, WorkTask } from "../contract";
 import { choose, list, offered } from "../test/select";
@@ -23,6 +23,7 @@ vi.mock("../api/threads");
 const save = vi.mocked(threadsApi.task);
 const start = vi.mocked(threadsApi.startTask);
 const onRun = vi.fn();
+let environments: ReturnType<typeof environment>[];
 
 const task = (id: string, more: Partial<WorkTask> = {}): WorkTask => ({
   id,
@@ -67,6 +68,7 @@ function Panel(thread: Partial<ThreadSnapshot>) {
         Elsewhere
       </button>
       <TaskBoard
+        environments={environments}
         state={fromSnapshot(snapshot(thread))}
         selectedId={selectedId}
         onSelect={select}
@@ -113,9 +115,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   save.mockResolvedValue({});
   start.mockResolvedValue({ message: message("m2", 6) });
-  vi.mocked(agentsApi.environments).mockResolvedValue({
-    environments: [environment()],
-  });
+  environments = [environment()];
 });
 
 describe("the board", () => {
@@ -640,13 +640,12 @@ describe("the message for an agent", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it("does not go before the human can see the access", async () => {
-    const { promise, answer } =
-      pending<Awaited<ReturnType<typeof agentsApi.environments>>>();
-    vi.mocked(agentsApi.environments).mockReturnValue(promise);
-    await draft();
-    expect(button("Send to codex")).toBeDisabled();
-    await answer({ environments: [environment()] });
+  it("uses the thread's access while the directory is on its way", async () => {
+    environments = [];
+    const update = await draft();
+    expect(screen.getByTitle("Access")).toHaveTextContent("full");
+    environments = [environment()];
+    update({});
     expect(screen.getByText("Full access")).toBeVisible();
     expect(button("Send to codex")).toBeEnabled();
   });
@@ -717,9 +716,7 @@ describe("the message for an agent", () => {
         ...ACCESS_LEVELS,
         { level: "auto", name: "Approve for me", description: "With a check" },
       ];
-    vi.mocked(agentsApi.environments).mockResolvedValue({
-      environments: [machine],
-    });
+    environments = [machine];
     await draft("Review", access);
     expect(screen.getByText(name)).toBeVisible();
     expect(screen.getByText("Reviewer")).toBeVisible();
@@ -755,9 +752,7 @@ describe("the message for an agent", () => {
   });
 
   it("says when the machine of the agent is away", async () => {
-    vi.mocked(agentsApi.environments).mockResolvedValue({
-      environments: [environment({ connected: false })],
-    });
+    environments = [environment({ connected: false })];
     await draft();
     expect(screen.getByText("desktop is not connected.")).toBeVisible();
   });

@@ -1,8 +1,5 @@
 import { useMemo, useState } from "react";
-import styles from "../../styles/tasks.css?inline";
-import { agentsApi } from "../../api/threads";
-import type { WorkTask } from "../../contract";
-import { usePolling } from "../../hooks/usePolling";
+import type { EnvironmentInfo, WorkTask } from "../../contract";
 import {
   readBoard,
   type BoardTask,
@@ -18,6 +15,7 @@ import { TaskList } from "./TaskList";
 
 interface Props {
   state: ThreadState;
+  environments: EnvironmentInfo[];
   selectedId?: string;
   onSelect: (id?: string) => void;
   /** Shows what an agent does in a run, or has done. */
@@ -33,7 +31,13 @@ type Form =
 const NO_TASKS: WorkTask[] = [];
 
 /** The work of a thread in tasks: what is done, what waits, and who does it. */
-export function TaskBoard({ state, selectedId, onSelect, onRun }: Props) {
+export function TaskBoard({
+  state,
+  environments,
+  selectedId,
+  onSelect,
+  onRun,
+}: Props) {
   const { thread, runs, tasks: saved = NO_TASKS } = state;
   const tasks = useMemo(
     () => readBoard(saved, runs, thread.participants),
@@ -43,10 +47,6 @@ export function TaskBoard({ state, selectedId, onSelect, onRun }: Props) {
   const [form, setForm] = useState<Form>();
   /** Where the focus goes back to: this task, or else "New task". */
   const [lastId, setLastId] = useState<string>();
-  // A draft says what its agent may do. The board asks before there is one, so
-  // that nobody has to wait for it.
-  const isDraft = form?.kind === "draft";
-  const machines = usePolling(agentsApi.environments, 30_000, isDraft);
 
   const selected = tasks.find(({ id }) => id === selectedId);
   const select = (id?: string) => {
@@ -69,7 +69,7 @@ export function TaskBoard({ state, selectedId, onSelect, onRun }: Props) {
           state={state}
           task={latest(form.task)}
           role={form.role}
-          machines={machines}
+          environments={environments}
           onClose={close}
         />
       );
@@ -156,10 +156,6 @@ export function TaskBoard({ state, selectedId, onSelect, onRun }: Props) {
       className="task-board"
       aria-label="Tasks"
     >
-      {/* Like index.css, it must not be a file of its own. See main.tsx. */}
-      <style href="porta-tasks" precedence="default">
-        {styles}
-      </style>
       {content()}
     </section>
   );

@@ -71,6 +71,7 @@ export function ThreadWork({
       content: (
         <TaskBoard
           state={state}
+          environments={environments}
           selectedId={selected}
           onSelect={select}
           onRun={work.showTurn}

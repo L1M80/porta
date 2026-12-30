@@ -332,7 +332,7 @@
 
 .task-node {
   display: grid;
-  grid-template: 16px minmax(0, 1fr) / auto auto minmax(0, 1fr) auto;
+  grid-template: 16px minmax(0, 1fr) 16px / auto auto minmax(0, 1fr);
   gap: 1px 3px;
   height: 100%;
   padding: 5px 6px;
@@ -359,15 +359,34 @@
   align-self: start;
 }
 
+.task-node .task-driver {
+  grid-area: 3 / 1 / 4 / -1;
+  width: auto;
+  min-width: 0;
+}
+
+.task-node .task-driver > span {
+  gap: 4px;
+  max-width: 100%;
+}
+
+.task-owner {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .task-node:is([data-tone="blocked"], [data-tone="done"]) {
   background: var(--bg-primary);
 }
 
 .task-node:is(
-    [data-tone="active"],
-    [data-tone="asking"],
-    [data-tone="failed"]
-  ) {
+  [data-tone="active"],
+  [data-tone="asking"],
+  [data-tone="failed"]
+) {
   border-color: var(--tone);
 }
 
@@ -388,7 +407,7 @@
 }
 
 .task-alone > ul > li {
-  height: 58px;
+  height: 76px;
 }
 
 /* ── One task ── */

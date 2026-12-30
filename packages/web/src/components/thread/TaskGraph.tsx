@@ -46,7 +46,7 @@ export function TaskGraph({ tasks, lastId, onSelect }: Props) {
     return (
       <TaskButton
         task={task}
-        className="task-node"
+        node
         title={
           dependsOn.length > 0
             ? `${title}\nDepends on ${joinNames(dependsOn)}`

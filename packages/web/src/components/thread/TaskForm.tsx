@@ -147,8 +147,7 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
           onChange={({ target }) => change({ paths: target.value })}
         />
         <span id={hintId} className="hint">
-          One project file or folder per line. No other Driver can work there at
-          the same time. Leave empty to reserve the whole project.
+          One project path per line. Empty reserves the whole project.
         </span>
       </Field>
       {needs.length > 0 && (

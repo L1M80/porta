@@ -29,16 +29,17 @@ export const TaskMark = ({ tone }: { tone: TaskTone }) => {
 
 interface Props extends ComponentProps<"button"> {
   task: BoardTask;
+  node?: boolean;
 }
 
 /** A task in short. The button opens it. */
-export const TaskButton = ({ task, children, ...rest }: Props) => {
+export const TaskButton = ({ task, node, children, ...rest }: Props) => {
   const { id, title, tone, label, driver } = task;
   const assigned = driver && `Driver: ${driver.name}`;
   return (
     <button
       type="button"
-      className="task-row"
+      className={node ? "task-node" : "task-row"}
       data-tone={tone}
       title={title}
       {...rest}
@@ -52,6 +53,7 @@ export const TaskButton = ({ task, children, ...rest }: Props) => {
         {driver && (
           <span role="img" aria-label={assigned} title={assigned}>
             <AgentDot adapterId={driver.agent?.adapterId} />
+            {node && <span className="task-owner">{driver.name}</span>}
           </span>
         )}
       </span>

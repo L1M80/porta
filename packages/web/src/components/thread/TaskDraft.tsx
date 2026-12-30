@@ -3,13 +3,12 @@ import { turnAccess } from "../../../../proxy/src/access-options.js";
 import { threadsApi } from "../../api/threads";
 import type {
   AgentInfo,
-  EnvironmentsResponse,
+  EnvironmentInfo,
   ParticipantAgent,
   WorkTask,
 } from "../../contract";
 import { useAction } from "../../hooks/useAction";
 import { useIsMounted } from "../../hooks/useIsMounted";
-import type { usePolling } from "../../hooks/usePolling";
 import {
   refOf,
   type BoardTask,
@@ -30,8 +29,7 @@ interface Props {
   /** The task as it is now. */
   task: BoardTask;
   role: TaskRole;
-  /** What Porta knows of them and their agents. It can be on its way. */
-  machines: ReturnType<typeof usePolling<EnvironmentsResponse>>;
+  environments: EnvironmentInfo[];
   onClose: () => void;
 }
 
@@ -58,7 +56,7 @@ function accessIn(
 }
 
 /** The message that gives a task to an agent. Only the human sends it. */
-export function TaskDraft({ state, task, role, machines, onClose }: Props) {
+export function TaskDraft({ state, task, role, environments, onClose }: Props) {
   const { thread, messages } = state;
   /** The version that the human has in front of them. */
   const [seen, setSeen] = useState(task);
@@ -70,12 +68,7 @@ export function TaskDraft({ state, task, role, machines, onClose }: Props) {
   const recipientId = isDriver ? seen.driverId : seen.reviewerId;
   const recipient = thread.participants.find(({ id }) => id === recipientId);
   const agent = recipient?.agent;
-  const { data, error, loading } = machines;
-  const environments = data?.environments ?? [];
-  // Nothing goes out before the human can see what the agent may do.
-  const isLoading = loading && !data;
-  const isOutdated =
-    !busy && (task.isHeld || task.revision !== seen.revision);
+  const isOutdated = !busy && (task.isHeld || task.revision !== seen.revision);
 
   // The thread can have the message although the answer has got lost.
   const hasArrived = messages.some(
@@ -106,7 +99,6 @@ export function TaskDraft({ state, task, role, machines, onClose }: Props) {
   };
 
   const unavailable = agent && whyUnavailable(environments, agent);
-  const warning = problem ?? (data ? undefined : error);
   return (
     <form className="task-form" onSubmit={(event) => void send(event)}>
       <TaskHeading>
@@ -123,7 +115,7 @@ export function TaskDraft({ state, task, role, machines, onClose }: Props) {
         <span>{isDriver ? "Driver" : "Reviewer"}</span>
         <span title="Access">
           <IconLock size={12} />{" "}
-          {isLoading || !agent
+          {!agent
             ? "…"
             : accessIn(role, agent, findAgent(environments, agent)?.agent)}
         </span>
@@ -147,7 +139,7 @@ export function TaskDraft({ state, task, role, machines, onClose }: Props) {
           onKeepMine={() => goOnWith(message.text)}
         />
       ) : (
-        warning && <Problem>{warning}</Problem>
+        problem && <Problem>{problem}</Problem>
       )}
       <div className="modal-actions">
         <button
@@ -162,7 +154,6 @@ export function TaskDraft({ state, task, role, machines, onClose }: Props) {
           className="modal-btn modal-btn-primary"
           disabled={
             busy ||
-            isLoading ||
             isOutdated ||
             !recipient ||
             !!recipient.leftAt ||

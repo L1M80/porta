@@ -6,7 +6,7 @@
 import type { WorkTask } from "../contract";
 
 export const NODE_WIDTH = 108;
-export const NODE_HEIGHT = 58;
+export const NODE_HEIGHT = 76;
 const ROW_GAP = 36;
 const GAP = 10;
 /** A link that passes a row has a place of its own there, beside the tasks. */
