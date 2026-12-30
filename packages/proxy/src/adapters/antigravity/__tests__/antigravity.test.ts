@@ -152,7 +152,7 @@ describe("live input", () => {
     const updates = [
       { ...input(nativeTurnId, ""), context: "From the user: rows only." },
       {
-        ...input(nativeTurnId, "Include this too."),
+        ...input(nativeTurnId, "\n  Include this too.  \n"),
         images: [{ mimeType: "image/png", data: "YQ==" }],
       },
     ];
@@ -161,6 +161,7 @@ describe("live input", () => {
       cascadeId: nativeSessionId,
       cascadeConfig: original.cascadeConfig,
       deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
+      items: [{ text: updates[1].prompt }],
       media: [{ mimeType: "image/png", inlineData: "YQ==" }],
     });
     expect(await recorder.result()).toEqual({

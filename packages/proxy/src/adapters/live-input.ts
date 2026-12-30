@@ -12,8 +12,9 @@ export function liveInputKey(
   text: string,
   images: Attachment[] = [],
 ): string {
+  // Native history strips surrounding whitespace; leave the sent text alone.
   const hash = createHash("sha256").update(
-    JSON.stringify([nativeTurnId, text.trimEnd()]),
+    JSON.stringify([nativeTurnId, text.trim()]),
   );
   for (const { mimeType, data } of images)
     hash.update(mimeType).update("\0").update(data);
