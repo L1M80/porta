@@ -332,6 +332,16 @@ describe("buildPrompt", () => {
       expect(requestTo()).not.toContain("[pass]");
     });
 
+    it("does not suggest making changes to a volunteer assigned to review", () => {
+      const offer = requestTo({
+        optional: true,
+        role: "reviewer",
+        access: "auto",
+      });
+      expect(offer).toContain("Do not edit files");
+      expect(offer).not.toContain("Only make changes");
+    });
+
     it("asks how much an agent wants to speak, and for nothing else", () => {
       const bid = requestTo({ optional: true, isBid: true });
       expect(bid).toContain('Reply only with "Confidence: "');

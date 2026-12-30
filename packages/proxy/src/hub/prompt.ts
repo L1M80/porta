@@ -314,7 +314,7 @@ export function buildPrompt(input: PromptInput): Prompt {
 function offerOf(
   question: string,
   isForAnybody: boolean,
-  { hasBid, access }: PromptInput,
+  { hasBid, access, role }: PromptInput,
 ): string[] {
   const reason = hasBid
     ? `You want to speak most, so it is your turn now. Respond to ${question}.`
@@ -324,7 +324,7 @@ function offerOf(
   return [
     `${reason} ${POSTED}`,
     `${OFFER}${hasBid ? " after all" : ""}, reply only with ${PASS}. To agree or to say thanks is nothing new.`,
-    ...(isForAnybody
+    ...(isForAnybody || role === "reviewer"
       ? []
       : [
           access === "auto" || access === "full"
