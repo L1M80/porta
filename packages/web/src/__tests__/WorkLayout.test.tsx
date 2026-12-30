@@ -201,6 +201,29 @@ describe("the work panel", () => {
   });
 
   describe("its tabs", () => {
+    it("keeps an edit across folding, docking and opening the drawer", async () => {
+      const tasks = {
+        ...tab("Tasks"),
+        keepMounted: true,
+        content: <input aria-label="Draft" />,
+      };
+      renderPage({ tabs: [tab("activity"), tasks] });
+      await userEvent.click(toggle());
+      await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+      const draft = screen.getByLabelText("Draft");
+      await userEvent.type(draft, "Keep this");
+      setWidth(800);
+      expect(drawer()).toBeNull();
+      await userEvent.click(toggle());
+      expect(within(drawer()!).getByLabelText("Draft")).toHaveValue(
+        "Keep this",
+      );
+      setWidth(1200);
+      expect(within(docked()!).getByLabelText("Draft")).toHaveValue(
+        "Keep this",
+      );
+    });
+
     const tabs: Options["tabs"] = [tab("Tasks"), tab("activity"), tab("Files")];
     const names = () =>
       screen.queryAllByRole("tab").map(({ textContent }) => textContent);

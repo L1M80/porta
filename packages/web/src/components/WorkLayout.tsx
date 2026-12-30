@@ -1,10 +1,12 @@
 import {
   Activity,
+  useCallback,
   useId,
   useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { WorkPanel } from "../hooks/useWorkPanel";
 import { IconX } from "./Icons";
 import { Modal } from "./ui/Dialog";
@@ -30,7 +32,19 @@ interface Props {
 /** A conversation, and the panel with the work of its agents. */
 export function WorkLayout({ work, tabs, children }: Props) {
   const { isOpen, isModal, close } = work;
-  const panel = <Panel work={work} tabs={tabs} />;
+  // Move the same panel between the drawer and the dock. Remounting it
+  // when the viewport crosses the breakpoint would discard unsent edits.
+  const [panel] = useState(() => {
+    const node = document.createElement("div");
+    node.style.display = "contents";
+    return node;
+  });
+  const attach = useCallback(
+    (parent: HTMLElement | null) => {
+      parent?.append(panel);
+    },
+    [panel],
+  );
   // A fold is not a cancellation of an edit. Wait for the first visit before
   // mounting a tab that can have a draft.
   const [keep, setKeep] = useState(false);
@@ -47,13 +61,12 @@ export function WorkLayout({ work, tabs, children }: Props) {
         <Activity mode={isOpen ? "visible" : "hidden"}>
           {isModal ? (
             <Modal className="work-drawer" label="Work" onClose={close}>
-              <div className="work-panel">{panel}</div>
+              <div className="work-panel" ref={attach} />
             </Modal>
           ) : (
-            <aside className="work-panel" aria-label="Work">
-              {panel}
-            </aside>
+            <aside className="work-panel" aria-label="Work" ref={attach} />
           )}
+          {createPortal(<Panel work={work} tabs={tabs} />, panel)}
         </Activity>
       )}
     </div>
