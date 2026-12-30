@@ -375,9 +375,13 @@ function answerIn(items) {
     .at(-1);
 }
 
-function turnsPage(data, { cursor, limit = 100, itemsView = "summary" }) {
-  const newestFirst = [...data.turns].reverse();
-  const { data: turns, nextCursor } = page(newestFirst, cursor, limit);
+function turnsPage(
+  data,
+  { cursor, limit = 100, itemsView = "summary", sortDirection },
+) {
+  const ordered =
+    sortDirection === "asc" ? data.turns : [...data.turns].reverse();
+  const { data: turns, nextCursor } = page(ordered, cursor, limit);
   return {
     data: turns.map((turn) => turnView(data, turn, itemsView)),
     nextCursor,

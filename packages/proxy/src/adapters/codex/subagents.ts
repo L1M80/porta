@@ -181,6 +181,8 @@ interface Work {
   turnId?: string;
   /** The earlier answer, or null if a wait finished without a turn ID. */
   afterTurn?: string | null;
+  /** Zero for the spawn. Steering a live turn does not start a new one. */
+  index?: number;
 }
 
 /**
@@ -263,7 +265,7 @@ export class Subagents {
           this.work.set(id, { callId, turnId: end.turnId });
           return withNews(agent, end.news);
         }
-        const begun = this.begin(id, callId);
+        const begun = this.begin(id, callId, item.action);
         return { ...agent, status: status ?? begun };
       }
       this.tell({ id, status, details });
@@ -306,6 +308,11 @@ export class Subagents {
     return previous === turnId || (previous === null && ended);
   }
 
+  /** Only known for children actually spawned in this parent turn. */
+  recoveryIndex(id: string): number | undefined {
+    return this.work.get(id)?.index;
+  }
+
   /** Whether Codex has not told yet how its newest work ended. */
   isOpen(id: string): boolean {
     return isUnderWay(this.statusOf(id));
@@ -328,18 +335,30 @@ export class Subagents {
   }
 
   /** Returns how far the subagent is with it, as far as its session tells. */
-  private begin(id: string, callId: string): ItemStatus | undefined {
+  private begin(
+    id: string,
+    callId: string,
+    action: SubagentAction,
+  ): ItemStatus | undefined {
     const turnId = this.turns.get(id);
     const previous = this.work.get(id);
+    const wasDone = isOver(this.statusOf(id));
+    const index =
+      action === "invoke"
+        ? 0
+        : previous?.index === undefined
+          ? undefined
+          : previous.index + Number(wasDone);
     // It can also be at work on what it was told before.
     const hasBegun = !!turnId && turnId !== previous?.turnId;
     this.work.set(id, {
       callId,
+      index,
       turnId: hasBegun ? turnId : undefined,
       afterTurn: !turnId
         ? (previous?.turnId ??
           previous?.afterTurn ??
-          (isOver(this.statusOf(id)) ? null : undefined))
+          (wasDone ? null : undefined))
         : undefined,
     });
     return hasBegun ? "running" : undefined;
@@ -355,6 +374,9 @@ export class Subagents {
     const work = this.work.get(id);
     if (!work) return;
     const isAtWork = !!work.turnId && work.turnId === this.turns.get(id);
+    // wait can announce the end before turn/completed. Any subsequent
+    // sendInput then belongs to new work, not to the turn still in flight.
+    if (isOver(status) && isAtWork) this.turns.delete(id);
     // A call can end a moment after the subagent, and still not know it.
     if (isUnderWay(status) && isOver(this.statusOf(id)) && !isAtWork) return;
     for (const [callId, item] of this.items) {

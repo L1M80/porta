@@ -1042,6 +1042,97 @@ describe("a run from before a restart", () => {
     expect(callsIn(recorder)).toEqual(callsIn(live));
   });
 
+  it("does not reuse the first child answer for an unanswered continuation", async () => {
+    const before = codex.adapter();
+    const { sessionId, promptId } = await codex.complete(
+      before,
+      script(
+        spawn("tests", { say: "One." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"] },
+        { say: "Parent." },
+      ),
+    );
+    await before.close();
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId: sessionId,
+      promptId,
+    });
+    await recorder.result();
+    const [spawned, , next] = callsIn(recorder);
+    expect(resultsOf(spawned.agents[0])).toEqual(["One."]);
+    expect(resultsOf(next.agents[0])).toEqual([]);
+  });
+
+  it("can recover the next child turn when the parent did not wait for it", async () => {
+    const before = codex.adapter();
+    codex.next(
+      script(
+        spawn("tests", { say: "First." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"], work: [{ say: "Second." }] },
+        askTo("ls"),
+      ),
+    );
+    const { run, recorder: live, request } = start(before, codex);
+    const { id } = await live.approval();
+    await live.until(() => resultsOf(callsIn(live)[2].agents[0])[0]);
+    await run.respond(id, { optionId: "allow" });
+    await live.result();
+    await before.close();
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId: live.of("session")[0].nativeSessionId,
+      promptId: request.promptId,
+    });
+    await recorder.result();
+    const [spawned, , next] = callsIn(recorder);
+    expect(resultsOf(spawned.agents[0])).toEqual(["First."]);
+    expect(resultsOf(next.agents[0])).toEqual(["Second."]);
+  });
+
+  it("matches the spawn, not another client's turn in the same second", async () => {
+    const before = codex.adapter();
+    codex.next(script(spawn("tests", { say: "Original." }), askTo("ls")));
+    const { run, recorder: live, request } = start(before, codex);
+    const { id } = await live.approval();
+    await live.until(() => resultsOf(callsIn(live)[0].agents[0])[0]);
+    await run.respond(id, { optionId: "allow" });
+    await live.result();
+    await before.close();
+    const nativeSessionId = live.of("session")[0].nativeSessionId;
+    const childId = callsIn(live)[0].agents[0].id!;
+    let ended = 0;
+    codex.edit(nativeSessionId, ({ turns }) => {
+      ended = (turns.at(-1) as { completedAt: number }).completedAt;
+      return {};
+    });
+    codex.edit(childId, ({ turns }) => ({
+      turns: [
+        ...turns,
+        {
+          ...turns[0],
+          id: "another",
+          startedAt: ended,
+          completedAt: ended,
+          items: [
+            {
+              type: "agentMessage",
+              id: "later",
+              text: "Other.",
+              phase: "final_answer",
+            },
+          ],
+        },
+      ],
+    }));
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId,
+      promptId: request.promptId,
+    });
+    await recorder.result();
+    expect(resultsOf(callsIn(recorder)[0].agents[0])).toEqual(["Original."]);
+  });
+
   it("is not offered again when Codex had it", async () => {
     const adapter = codex.adapter();
     const { sessionId } = await codex.complete(adapter, reply("Done."));

@@ -326,6 +326,19 @@ describe("when nobody follows them any more", () => {
     expect(endOf(next)).toEqual(["done", "Second."]);
     expect(subagents.ownedTurns).toEqual([]);
   });
+  it("does not let an old completion after wait end a new request", () => {
+    const spawn = call("spawnAgent", { [CHILD]: "running" });
+    turn("1", "inProgress");
+    call("wait", { [CHILD]: ["completed", "First."] });
+    const message = call("sendInput", { [CHILD]: ["completed", "First."] });
+    turn("1", "completed", "First.");
+    expect(endOf(spawn)).toEqual(["done", "First."]);
+    expect(endOf(message)).toEqual([undefined]);
+    expect(subagents.ownedTurns).toEqual([[CHILD, undefined]]);
+    turn("2", "inProgress");
+    turn("2", "completed", "Second.");
+    expect(endOf(message)).toEqual(["done", "Second."]);
+  });
   it("does not treat a display path as a thread ID", () => {
     event("started", "/root/review");
     expect(subagents.ownedTurns).toEqual([]);

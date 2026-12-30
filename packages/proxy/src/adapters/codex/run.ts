@@ -680,13 +680,30 @@ export class CodexRun implements AdapterRun {
     // Only read work started during this parent turn, never a later one.
     const { subagents } = this.report;
     for (const [id] of subagents.ownedTurns) {
+      // Timestamps have one-second precision. Match from the spawn forward
+      // to avoid reading a later client's answer, or an earlier wait twice.
+      const expected = subagents.recoveryIndex(id);
+      if (expected === undefined) continue;
+      let index = 0;
       const child = await findTurn(
         codex,
         id,
-        (entry) =>
-          entry.startedAt !== null &&
-          (turn.startedAt === null || entry.startedAt >= turn.startedAt) &&
-          (turn.completedAt === null || entry.startedAt <= turn.completedAt),
+        (entry) => {
+          if (
+            entry.rootTurnId &&
+            entry.rootTurnId !== (turn.rootTurnId ?? turn.id)
+          )
+            return false;
+          if (
+            entry.startedAt === null ||
+            (turn.startedAt !== null && entry.startedAt < turn.startedAt) ||
+            (turn.completedAt !== null && entry.startedAt > turn.completedAt)
+          )
+            return false;
+          return index++ === expected;
+        },
+        null,
+        "asc",
       ).catch(() => undefined);
       if (child && hasEnded(child)) subagents.follow(id, child);
     }

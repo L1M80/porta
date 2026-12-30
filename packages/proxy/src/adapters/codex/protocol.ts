@@ -31,6 +31,7 @@ export interface Thread {
 
 export interface Turn {
   id: string;
+  rootTurnId?: string | null;
   status: "inProgress" | "completed" | "interrupted" | "failed";
   items: ThreadItem[];
   error: { message: string } | null;
