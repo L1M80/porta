@@ -6,6 +6,12 @@ import type {
   SubagentEntry,
 } from "./contract/index.js";
 
+export const quoteResult = (text: string) =>
+  text
+    .split(/\r\n?|\n/)
+    .map((line) => "> " + line)
+    .join("\n");
+
 export function sameSource(
   a: PinArtifactRequest,
   b: PinArtifactRequest,

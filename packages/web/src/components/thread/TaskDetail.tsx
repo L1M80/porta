@@ -159,7 +159,7 @@ export function TaskDetail({
           />
         </Field>
       )}
-      <TaskResults state={state} taskId={id} />
+      <TaskResults state={state} task={task} />
       {related("Depends on", needs)}
       {related("Needed by", neededBy)}
       {related("Part of", partOf)}

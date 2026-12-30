@@ -819,6 +819,15 @@ describe("a shared thread", () => {
     await desktop.waitFor(
       `document.querySelector('[aria-label="Who answers"]')?.innerText.includes("Claude Code")`,
     );
+    await desktop.click(".work-main .task-turn button");
+    await desktop.clickText(".task-board button", "Review");
+    await desktop.clickText(
+      ".task-board button",
+      "T1 · Eviction check passed.",
+    );
+    await desktop.waitFor(
+      `document.querySelector(".task-board textarea").value === "Cache policy\\n\\n> Eviction check passed."`,
+    );
     const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`);
     const snapshot = (await response.json()) as ThreadSnapshot;
     expect(snapshot.runs).toHaveLength(1);
@@ -826,6 +835,7 @@ describe("a shared thread", () => {
       {
         runId: snapshot.runs[0].id,
         itemId: "checker",
+        childId: "worker-1",
         taskId: task.id,
         kind: "child",
       },

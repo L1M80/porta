@@ -1,6 +1,15 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { activityResult, sameSource } from "../../../../proxy/src/artifacts.js";
-import type { Artifact, ArtifactSource, RunActivity } from "../../contract";
+import {
+  activityResult,
+  quoteResult,
+  sameSource,
+} from "../../../../proxy/src/artifacts.js";
+import type {
+  Artifact,
+  ArtifactSource,
+  RunActivity,
+  WorkTask,
+} from "../../contract";
 import type { ThreadState } from "../../transforms/threadState";
 import { activeAgents } from "../../transforms/threadTimeline";
 import { threadsApi } from "../../api/threads";
@@ -152,13 +161,7 @@ function ResultDialog({
     });
   const quote = () => {
     onClose();
-    onQuote(
-      recipient,
-      text
-        .split(/\r\n?|\n/)
-        .map((line) => "> " + line)
-        .join("\n"),
-    );
+    onQuote(recipient, quoteResult(text));
   };
   return (
     <Dialog title={names[kind]} isForm onClose={onClose}>
@@ -273,18 +276,38 @@ function ArtifactTitle({ pin, threadId }: { pin: Artifact; threadId: string }) {
 
 export function TaskResults({
   state,
-  taskId,
+  task,
+  onInsert,
+  busy,
 }: {
   state: ThreadState;
-  taskId: string;
+  task: WorkTask;
+  onInsert?: (id: string) => void;
+  busy?: boolean;
 }) {
-  const pins = state.artifacts?.filter((pin) => pin.taskId === taskId);
+  const pins = state.artifacts?.filter(
+    ({ taskId }) =>
+      taskId === task.id ||
+      (onInsert && taskId && task.dependsOn.includes(taskId)),
+  );
   if (!pins?.length) return null;
   return (
-    <Field label="Artifacts">
-      {pins.map((pin) => (
-        <ArtifactTitle key={pin.id} threadId={state.thread.id} pin={pin} />
-      ))}
+    <Field label={onInsert ? "Quote an artifact" : "Artifacts"}>
+      {pins.map((pin) =>
+        onInsert ? (
+          <button
+            key={pin.id}
+            type="button"
+            className="text-btn use-result"
+            disabled={busy}
+            onClick={() => onInsert(pin.id)}
+          >
+            {pin.taskId} · {pin.title}
+          </button>
+        ) : (
+          <ArtifactTitle key={pin.id} threadId={state.thread.id} pin={pin} />
+        ),
+      )}
     </Field>
   );
 }

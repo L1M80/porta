@@ -230,6 +230,8 @@ participant, including the parent of a child. Edit the draft before sending.
 
 **Pin** keeps the result in **Work → Artifacts**, with a link to its source.
 Pin to a task or choose **New task…** to turn a result into a follow-up.
+When you start a task or request a review, you can quote artifacts from
+that task and its dependencies in the draft.
 Unpinning removes the bookmark, not the original result.
 
 ## Follow up while an agent works
