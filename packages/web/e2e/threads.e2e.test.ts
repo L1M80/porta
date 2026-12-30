@@ -807,6 +807,15 @@ describe("a shared thread", () => {
     }
     await desktop.clickText(".task-board button", "New task");
     await desktop.fill('.task-board input[aria-label="Title"]', "Refresh docs");
+    await desktop.clickText('[role="tab"]', "Activity");
+    await desktop.click('button[aria-label="Close work"]');
+    await desktop.click('button[aria-label="Work"]');
+    await desktop.clickText('[role="tab"]', "Tasks");
+    expect(
+      await desktop.evaluate(
+        `document.querySelector('.task-board input[aria-label="Title"]').value`,
+      ),
+    ).toBe("Refresh docs");
     await desktop.select("Driver", "Claude Code", ".task-board");
     await desktop.select("Reviewer", "Codex", ".task-board");
     await desktop.clickText(".task-board button", "Create");

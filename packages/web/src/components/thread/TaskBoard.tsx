@@ -57,7 +57,9 @@ export function TaskBoard({
     setLastId(selected?.id ?? "");
     setForm(next);
   };
-  const close = () => setForm(undefined);
+  // A save can finish in a hidden tab or after a different form opened.
+  const close = () =>
+    setForm((current) => (current === form ? undefined : current));
   /** Somebody can have changed or deleted it since the form was opened. */
   const latest = (task: BoardTask) =>
     tasks.find(({ id }) => id === task.id) ?? task;

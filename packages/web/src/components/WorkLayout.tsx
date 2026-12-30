@@ -1,4 +1,10 @@
-import { Activity, useId, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Activity,
+  useId,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type { WorkPanel } from "../hooks/useWorkPanel";
 import { IconX } from "./Icons";
 import { Modal } from "./ui/Dialog";
@@ -25,19 +31,31 @@ interface Props {
 export function WorkLayout({ work, tabs, children }: Props) {
   const { isOpen, isModal, close } = work;
   const panel = <Panel work={work} tabs={tabs} />;
+  // A fold is not a cancellation of an edit. Wait for the first visit before
+  // mounting a tab that can have a draft.
+  const [keep, setKeep] = useState(false);
+  if (
+    !keep &&
+    isOpen &&
+    tabs.some((tab) => tab.id === work.tab && tab.keepMounted)
+  )
+    setKeep(true);
   return (
     <div className="work-layout">
       <div className="work-main">{children}</div>
-      {isOpen &&
-        (isModal ? (
-          <Modal className="work-drawer" label="Work" onClose={close}>
-            <div className="work-panel">{panel}</div>
-          </Modal>
-        ) : (
-          <aside className="work-panel" aria-label="Work">
-            {panel}
-          </aside>
-        ))}
+      {(isOpen || keep) && (
+        <Activity mode={isOpen ? "visible" : "hidden"}>
+          {isModal ? (
+            <Modal className="work-drawer" label="Work" onClose={close}>
+              <div className="work-panel">{panel}</div>
+            </Modal>
+          ) : (
+            <aside className="work-panel" aria-label="Work">
+              {panel}
+            </aside>
+          )}
+        </Activity>
+      )}
     </div>
   );
 }

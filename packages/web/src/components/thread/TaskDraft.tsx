@@ -8,7 +8,6 @@ import type {
   WorkTask,
 } from "../../contract";
 import { useAction } from "../../hooks/useAction";
-import { useIsMounted } from "../../hooks/useIsMounted";
 import {
   refOf,
   type BoardTask,
@@ -62,7 +61,6 @@ export function TaskDraft({ state, task, role, environments, onClose }: Props) {
   const [seen, setSeen] = useState(task);
   const [message, setMessage] = useState(() => newMessage(textOf(task)));
   const { problem, busy, run } = useAction();
-  const isMounted = useIsMounted();
 
   const isDriver = role === "driver";
   const recipientId = isDriver ? seen.driverId : seen.reviewerId;
@@ -95,7 +93,7 @@ export function TaskDraft({ state, task, role, environments, onClose }: Props) {
         ...message,
       }),
     );
-    if (isSent && isMounted()) onClose();
+    if (isSent) onClose();
   };
 
   const unavailable = agent && whyUnavailable(environments, agent);

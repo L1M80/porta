@@ -3,7 +3,6 @@ import { driverOf } from "../../../../proxy/src/access-options.js";
 import { threadsApi } from "../../api/threads";
 import type { Thread } from "../../contract";
 import { useAction } from "../../hooks/useAction";
-import { useIsMounted } from "../../hooks/useIsMounted";
 import {
   carryOver,
   choicesFor,
@@ -43,7 +42,6 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
     toEntries(task ?? { parentId, driverId: driverOf(agents)?.id }),
   );
   const { problem, busy, run } = useAction();
-  const isMounted = useIsMounted();
   const hintId = useId();
   const { parents, needs } = choicesFor(tasks, entries, task);
   const isOutdated =
@@ -79,7 +77,7 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
           : { action: "create", fields, clientTaskId },
       ),
     );
-    if (isSaved && isMounted()) onClose();
+    if (isSaved) onClose();
   };
 
   /** Nobody can review their own work, so `other` cannot be chosen as well. */
