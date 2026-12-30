@@ -113,12 +113,14 @@ export function ThreadActivity({
             </button>
           </>
         )}
-        <RunOutcome
-          threadId={thread.id}
-          run={run}
-          name={name}
-          canRetry={false}
-        />
+        {!isLive && (
+          <RunOutcome
+            threadId={thread.id}
+            run={run}
+            name={name}
+            canRetry={false}
+          />
+        )}
       </ChatArea>
     </>
   );

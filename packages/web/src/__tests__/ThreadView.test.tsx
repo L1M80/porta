@@ -1401,6 +1401,7 @@ describe("ThreadView", () => {
       const change = openThread(running);
       await userEvent.click(lineOf("claude"));
       expect(shownTurn()).toEqual(["claude", "Thinking… · 1 step"]);
+      expect(inPanel().queryByText(/did not finish/)).toBeNull();
       await userEvent.click(inPanel().getByText("ls"));
 
       // More steps, and somebody else begins.
