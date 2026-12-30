@@ -129,9 +129,10 @@ invitation, Porta suggests the new agent unless you have assigned a Driver.
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
 [join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
-instead. In an open discussion Porta remembers your Everyone choice on this
-device for the same group, until you choose another recipient. Mentions and
-replies can still address just one agent.
+instead. In an open discussion Porta remembers **Whoever wants to** and both
+**Everyone** options on this device for the same group until you choose another
+recipient. A Driver or an agent at work does not replace that choice. Mentions
+and replies can still address just one agent for one message.
 
 - **Everyone** asks for an answer from each agent. This is also the usual
   order for the first message in a new group. Available agents bid together
