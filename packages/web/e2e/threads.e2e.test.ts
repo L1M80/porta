@@ -528,6 +528,33 @@ describe("a shared thread", () => {
       ]);
   });
 
+  it("shows and uses Auto on a Reviewer without giving it the Driver role", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        access: "auto",
+        driver: adapterId === "codex",
+      })),
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Let them discuss");
+    await phone.click('[aria-label="Participants and settings"]');
+    await phone.waitForText(
+      "Review only by instruction. Uses Auto for approvals.",
+    );
+    await phone.clickText("dialog button", "Close");
+    await send(phone, "@claude-code Check the cache.");
+    await phone.waitForText("Who invalidates it?");
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const { runs } = (await response.json()) as ThreadSnapshot;
+    expect(runs).toMatchObject([{ role: "reviewer", access: "auto" }]);
+  });
+
   it("uses Auto for discussion replies but not for bids", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {

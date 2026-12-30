@@ -45,8 +45,9 @@ export function usualAccess(levels: AccessOption[]): AccessLevel {
 }
 
 /**
- * Automatic review carries over. Full access needs a second, explicit choice.
- * A reconnected machine may no longer offer it.
+ * Automatic review carries over for every role, but not for bids. Full access
+ * on automatic turns needs a second, explicit choice and is never for Reviewers.
+ * A reconnected machine may no longer offer the chosen level.
  */
 export function turnAccess(
   { access: chosen, fullAccessInDiscussion }: ParticipantAgent,
@@ -57,14 +58,16 @@ export function turnAccess(
     direct,
   }: { role?: Run["role"]; bid?: boolean; direct?: boolean },
 ): AccessLevel {
-  if (bid || role === "reviewer") return "ask";
-  if (direct) return chosen;
-  if (
-    chosen === "full" &&
-    fullAccessInDiscussion &&
-    levels?.some(({ level }) => level === "full")
-  )
-    return "full";
+  if (bid) return "ask";
+  if (role !== "reviewer") {
+    if (direct) return chosen;
+    if (
+      chosen === "full" &&
+      fullAccessInDiscussion &&
+      levels?.some(({ level }) => level === "full")
+    )
+      return "full";
+  }
   return chosen === "auto" && levels?.some(({ level }) => level === "auto")
     ? "auto"
     : "ask";
