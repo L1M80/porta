@@ -170,6 +170,7 @@ const request: Required<RunRequest> = {
   promptId: "p1",
   access: "edit",
   unasked: true,
+  finalOnly: true,
   optional: true,
   model: "large",
   effort: "xhigh",

@@ -922,7 +922,10 @@ export class CodexRun implements AdapterRun {
   }
 
   private resultOf({ status, error }: Turn): RunResult {
-    const text = this.report.answer(status === "completed");
+    const text = this.report.answer(
+      status === "completed",
+      "send" in this.task && this.task.send.finalOnly,
+    );
     if (status === "completed") return { status, text };
     if (status === "failed") {
       return {

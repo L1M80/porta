@@ -133,6 +133,8 @@ export interface RunRequest extends RunInput {
    * before handing it to a client where Porta cannot enforce that choice.
    */
   unasked?: boolean;
+  /** Only a final answer can carry a decision. Omit commentary and native plans. */
+  finalOnly?: boolean;
   /**
    * Not even another agent asked for this turn. It ends as `session_busy` when
    * another client is at work in the session, because the others wait for it.

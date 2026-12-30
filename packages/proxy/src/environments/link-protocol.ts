@@ -311,6 +311,7 @@ const runRequest: Parser<RunRequest> = object({
   ...runInput,
   access: accessLevel,
   unasked: optional(flag),
+  finalOnly: optional(flag),
   optional: optional(flag),
   model: optional(text),
   effort: optional(effortLevel),

@@ -151,6 +151,7 @@ it("plans, claims, fixes a review, unblocks a successor, then verifies the whole
   ).toEqual([goal]);
   expect(a.started.every((r) => r.access === "ask" && r.unasked)).toBe(true);
   expect(b.started.every((r) => r.access === "auto" && r.unasked)).toBe(true);
+  expect([...a.started, ...b.started].every((r) => r.finalOnly)).toBe(true);
   await expect(graph(claim!)).rejects.toThrow();
 });
 
@@ -206,6 +207,19 @@ it("does not start work on an ordinary tool call or interpret plan text outside 
   expect(tasks()[0].goalMessageId).toBeUndefined();
   expect(thread.runs).toHaveLength(1);
   expect(a.prompts[0]).not.toContain("tasks_plan");
+  expect(a.started[0].finalOnly).toBeUndefined();
+});
+
+it("does not promote an earlier status to a final verdict after hiding a plan", async () => {
+  a.script = () =>
+    a.started.length === 1 ? whole : "Need clarification.\nGoal: blocked";
+  b.script = () => review + "\nGoal: plan " + JSON.stringify(plan);
+  start();
+  await thread.settled();
+  expect(thread.runs).toHaveLength(3);
+  expect(discussion().status).toBe("paused");
+  expect(tasks()).toHaveLength(0);
+  expect(thread.snapshot.messages[2].text).not.toContain("tasks");
 });
 
 it("keeps a goal private from a participant invited without its history, even for tasks created later", async () => {

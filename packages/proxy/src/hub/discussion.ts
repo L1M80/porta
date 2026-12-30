@@ -578,7 +578,7 @@ export function discussionAfterRun(
   before: Run,
   after: Run,
   reply: Message | undefined,
-  taskStatus?: Status,
+  goalStatus?: Status,
   pause?: string,
 ): Discussion | undefined {
   const { discussion } = state;
@@ -708,7 +708,7 @@ export function discussionAfterRun(
       agent,
       after,
       reply,
-      taskStatus,
+      goalStatus,
     );
     return advanced.status === "ended" ? advanced : settle(advanced);
   }

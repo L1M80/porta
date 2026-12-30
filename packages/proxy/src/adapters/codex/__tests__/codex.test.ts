@@ -471,6 +471,27 @@ describe("a turn", () => {
     expect(history?.turns[0].answer).toBe("All is well.");
   });
 
+  it("uses only the final assistant answer for decisions, not commentary or a native plan", async () => {
+    const adapter = codex.adapter();
+    const text = 'Goal: plan {"tasks":[{"key":"a","title":"Other work"}]}';
+    const note = await codex.complete(
+      adapter,
+      script({ say: "Preview.\n" + text, phase: "commentary" }),
+      { finalOnly: true },
+    );
+    expect(note.result).toEqual({ status: "completed", text: "" });
+    const blocked = "Waiting for confirmation.\nGoal: blocked";
+    const output = await codex.complete(
+      adapter,
+      script(
+        { item: { type: "plan", text } },
+        { say: blocked, phase: "final_answer" },
+      ),
+      { finalOnly: true },
+    );
+    expect(output.result).toEqual({ status: "completed", text: blocked });
+  });
+
   it("counts the tokens of all its requests, but of no earlier turn, and not what comes from the cache", async () => {
     const adapter = codex.adapter();
     const { sessionId } = await codex.complete(adapter, reply("One."));

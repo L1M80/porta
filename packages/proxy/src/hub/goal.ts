@@ -90,7 +90,7 @@ export function afterGoalTurn(
   agent: Participant,
   run: Run,
   reply?: Message,
-  taskStatus?: Status,
+  status?: Status,
 ): Discussion {
   const goal = discussion.goalState!;
   const pause = (note: string): Discussion => ({
@@ -102,10 +102,8 @@ export function afterGoalTurn(
     return pause(
       `${agent.name} did not finish. Check its work before resuming.`,
     );
-  const result = report(reply?.text ?? "");
-  const { evidence } = result;
+  const { evidence } = report(reply?.text ?? "");
   const assigned = goalWorker(run, discussion);
-  const status = assigned ? taskStatus : result.status;
   if (status === "blocked")
     return pause(
       `${agent.name} needs your help. See its last reply, then resume.`,

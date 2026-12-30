@@ -274,12 +274,17 @@ export function reportedPlan(
     if (!/^ \{[^\r\n]*\}$/.test(payload))
       throw invalid("The task plan must be one JSON object on the final line.");
     const { events } = planTasks(state, run, parseJson(payload, "plan"));
-    return { events, text: evidence + "\nGoal: continue" };
+    return {
+      events,
+      text: evidence + "\nGoal: continue",
+      status: "continue" as const,
+    };
   } catch (err) {
     if (!(err instanceof HubError || err instanceof ParseError)) throw err;
     return {
       events: [],
       text: evidence + "\nGoal: blocked",
+      status: "blocked" as const,
       error: err.message,
     };
   }

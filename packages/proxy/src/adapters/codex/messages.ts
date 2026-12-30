@@ -104,6 +104,7 @@ export const isTurnOf = (
 export function answerOf(
   items: Iterable<ThreadItem>,
   complete: boolean,
+  finalOnly = false,
 ): string {
   let answer = "";
   let plan = "";
@@ -114,6 +115,7 @@ export function answerOf(
     if (item.phase === "commentary") comment = item.text;
     else answer = item.text;
   }
+  if (finalOnly) return answer;
   const text = [answer, plan].filter((part) => part.trim()).join("\n\n");
   return text || (complete ? comment : "");
 }

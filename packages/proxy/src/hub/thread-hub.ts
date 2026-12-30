@@ -2091,6 +2091,7 @@ export class ThreadHub {
         promptId: promptIdOf(run),
         access,
         ...(asksHuman && role !== "reviewer" ? {} : { unasked: true }),
+        ...(goal && !run.bid ? { finalOnly: true } : {}),
         ...(run.optional ? { optional: true } : {}),
         model: agent.model,
         ...(agent.effort ? { effort: agent.effort } : {}),
@@ -2651,16 +2652,20 @@ export class ThreadHub {
     const isUnchanged = isOldNews && ended.status === "interrupted";
     if (isUnchanged) ended.finishedAt = live.lostAt;
     const wasStopped = live?.cancelRequested && ended.status === "canceled";
+    // A redacted control suffix must not promote a preceding example to a verdict.
     const evidence =
-      run.taskId && run.goalMessageId && reply && report(reply.text);
-    const status =
-      evidence && evidence.evidence
+      run.automatic && state.discussion?.goalState && reply
+        ? report(reply.text)
+        : undefined;
+    const status = plan
+      ? plan.status
+      : run.taskId && evidence?.evidence
         ? taskStatus(
             live?.taskVerdict?.outcome,
             evidence.status,
             live?.taskVerdict?.planner,
           )
-        : undefined;
+        : evidence?.status;
     const task =
       current && !isOldNews && !plan
         ? taskAfterRun(state, run, ended, reply, status)
