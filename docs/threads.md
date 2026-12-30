@@ -170,12 +170,10 @@ turns. You do not have to start a discussion or set a goal to assign roles.
 
 ## Follow up while an agent works
 
-Porta shows when it has your request and when the agent accepts it. In shared
-threads it asks for a short public update before a long task, including whether
-the agent plans to control the GUI. In an ordered round or an open or rotating
-discussion without a goal, this first update can appear as **progress** in
-the conversation. It is not a final answer or a request to a teammate. The
-agent may use a tool without giving an update.
+Porta shows when it has your request and when the agent accepts it. If an
+agent sends a public update on its own, Porta can show it as **progress** in
+an ordered round or an open or rotating discussion without a goal. It is not
+a final answer or a request to a teammate.
 
 In an open discussion, choose **Whoever wants to** to speak up without
 assigning a reply. **Add to current work** sends each message in order to
