@@ -85,12 +85,6 @@ const SWITCHED_OFF = [
   "EnterWorktree",
   "Monitor",
 ];
-/**
- * Where a rule in the settings makes Claude Code ask Porta before it sends a
- * message. That is for its subagents, but can also be for its other sessions.
- * In the other modes, Claude Code can decide by itself, so it cannot send any.
- */
-const ASKING_MODES = new Set(["manual", "acceptEdits"]);
 const RUN_ARGS = [
   "-p",
   "--input-format",
@@ -101,12 +95,15 @@ const RUN_ARGS = [
   "--include-partial-messages",
   "--permission-prompt-tool",
   "stdio",
+  `--disallowedTools=${SWITCHED_OFF.join(",")}`,
 ];
 
 export const settingsFor = (promptId: string, effort?: string): string =>
   `--settings=${JSON.stringify({
     // Nor may another session of the user write to this one.
     crossSessionInbound: "refuse",
+    // An explicit ask rule goes to the permission tool even in Auto. Only
+    // LiveTurn can confirm that this recipient belongs to the same session.
     permissions: { ask: [MESSAGE_TOOL] },
     // A Porta that has lost the process knows it again by its arguments.
     env: {
@@ -411,17 +408,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   /** Checks everything that can be known before the prompt is sent. */
   private async prepare(request: RunRequest): Promise<Launch> {
     const { nativeSessionId, promptId, model, access } = request;
-    const mode = PERMISSION_MODES[access] ?? "manual";
-    const switchedOff = ASKING_MODES.has(mode)
-      ? SWITCHED_OFF
-      : [MESSAGE_TOOL, ...SWITCHED_OFF];
     const args = [
       ...this.args,
       ...RUN_ARGS,
-      `--disallowedTools=${switchedOff.join(",")}`,
       settingsFor(promptId, request.effort),
       "--permission-mode",
-      mode,
+      PERMISSION_MODES[access] ?? "manual",
     ];
     if (request.effort) args.push("--effort", request.effort);
     if (model) {

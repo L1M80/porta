@@ -11,10 +11,12 @@ import { isUnderWay } from "../subagents.js";
 import { limitText } from "../text.js";
 import { linesBackwards } from "./backward-lines.js";
 import {
+  asNumber,
   asRecord,
   asText,
   contentBlocks,
   parseLine,
+  textOf,
   type Json,
 } from "./json.js";
 
@@ -83,16 +85,39 @@ const withAgent = (
 export const messageTo = (item: SubagentItem, id: string): SubagentItem =>
   withAgent(item, { id });
 
-/** The item after its call. The answer to a message only comes later. */
+/** A tool result for the model can be a receipt surrounded by harness text.
+ * Only the agent's actual answer is a report. */
+function handback(result: Json, fallback: string): string {
+  const direct = asText(asRecord(result.handbackReport).text);
+  if (direct || result.handback === "send") return direct;
+  const blocks = contentBlocks(result);
+  if (!blocks.length) return fallback;
+  const start = asNumber(result.harnessNoteCount);
+  const end = blocks.length - asNumber(result.harnessTailCount);
+  return textOf(
+    blocks
+      .slice(start, Math.max(start, end))
+      .filter((b) => b.type === "text" || !b.type),
+  );
+}
+
+/** A resumed foreground worker can return its next report in the same call. */
 export function afterSubagentCall(
   item: SubagentItem,
   failed: boolean,
-  report: string,
+  answer: string,
   result: Json,
 ): SubagentItem {
-  const called: SubagentItem = { ...item, status: failed ? "failed" : "done" };
-  if (item.action === "message") return called;
-  const status = failed ? "failed" : statusIn(result);
+  const isMessage = item.action === "message";
+  const failedCall = failed || result.success === false;
+  const called: SubagentItem = {
+    ...item,
+    status: failedCall ? "failed" : "done",
+  };
+  if (isMessage && (failedCall || !result.inlineHandback)) return called;
+  const data = isMessage ? asRecord(result.inlineHandback) : result;
+  const status = failedCall ? "failed" : statusIn(data);
+  const report = handback(data, isMessage ? "" : answer);
   // Otherwise the text only tells the model that the work has begun.
   const details =
     report && status !== "running"
@@ -104,7 +129,7 @@ export function afterSubagentCall(
           },
         ]
       : [];
-  const id = asText(result.agentId);
+  const id = isMessage ? item.agents[0].id : asText(result.agentId);
   return withAgent(called, {
     ...(id ? { id } : {}),
     status,
@@ -151,10 +176,15 @@ export function afterTask(
   if (calls.length > 0) {
     const newest = calls.at(-1);
     return calls
-      .filter(
-        (call) => call === newest || isUnderWay(call[1].agents[0].status),
-      )
-      .map(([id, item]) => [id, withAgent(item, { status })]);
+      .filter((call) => call === newest || isUnderWay(call[1].agents[0].status))
+      .map(([id, item]) => {
+        const taskId = asText(task.task_id);
+        const identity =
+          task.task_type === "local_agent" && taskId && !item.agents[0].id
+            ? { id: taskId }
+            : {};
+        return [id, withAgent(item, { status, ...identity })];
+      });
   }
   const item = items.get(callId);
   return item && !hasBegun && goesOn(callId)

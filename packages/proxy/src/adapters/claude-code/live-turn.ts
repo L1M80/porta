@@ -5,11 +5,7 @@ import type {
   ItemStatus,
 } from "../../contract/index.js";
 import type { RunEmitter } from "../run-emitter.js";
-import {
-  approvalFor,
-  permissionFor,
-  permissionToWrite,
-} from "./approvals.js";
+import { approvalFor, permissionFor, permissionToWrite } from "./approvals.js";
 import {
   asRecord,
   asRecords,
@@ -374,7 +370,14 @@ export class LiveTurn {
   private async checkMessage(requestId: string, request: Json): Promise<void> {
     const input = asRecord(request.input);
     const to = asText(input.to);
-    const isText = typeof input.message === "string";
+    // Recent CLIs pass both the public fields and their normalized aliases.
+    const isText =
+      typeof input.message === "string" &&
+      (input.type === undefined || input.type === "message") &&
+      (input.recipient_kind === undefined ||
+        input.recipient_kind === "agent") &&
+      (input.recipient === undefined || input.recipient === to) &&
+      (input.content === undefined || input.content === input.message);
     const isAllowed = isText && (await this.isOwnSubagent(to));
     const callId = asText(request.tool_use_id);
     const item = this.items.get(callId);

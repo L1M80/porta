@@ -170,10 +170,8 @@ export function withResult(
         ...(patch.length > 0 ? { diff: limitDiff(patch) } : {}),
       };
     }
-    case "subagent": {
-      const report = textOf(asRecords(result.content)) || answer;
-      return afterSubagentCall(item, failed, report, result);
-    }
+    case "subagent":
+      return afterSubagentCall(item, failed, answer, result);
     default:
       return { ...item, status };
   }
