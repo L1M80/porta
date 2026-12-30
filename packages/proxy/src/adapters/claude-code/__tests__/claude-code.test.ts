@@ -2010,13 +2010,14 @@ describe("a run that Porta lost", () => {
 
   it("includes its work in the background", async () => {
     const [sessionId, promptId] = [randomUUID(), randomUUID()];
+    const observed = join(claude.cwd, "observed");
     claude.next({
       kind: "steps",
       steps: [
         { use: "Bash", input: { command: "make" }, background: "b1" },
         { say: "Started it." },
         { endTurn: true, idle: true },
-        { wait: 300 },
+        { waitFor: observed },
         { finish: "b1" },
         { say: "It worked." },
       ],
@@ -2025,6 +2026,10 @@ describe("a run that Porta lost", () => {
     await promptArrives();
 
     const { recorder } = recover(sessionId, promptId);
+    // Process discovery, especially on Windows, can take longer than the
+    // work itself. Keep it running until recovery has actually observed it.
+    await recorder.until(() => recorder.of("activity")[0]);
+    mkdirSync(observed);
     expect(await recorder.result()).toEqual({
       status: "completed",
       text: "Started it.\n\nIt worked.",

@@ -715,6 +715,9 @@ async function play(steps) {
     else if ("unstreamed" in step) canStream = false;
     else if ("wait" in step) {
       await Promise.race([pause(step.wait), untilInterrupted()]);
+    } else if ("waitFor" in step) {
+      while (!fs.existsSync(step.waitFor))
+        await pause(10, undefined, { signal: interruption.signal });
     } else if ("finish" in step) {
       const task = finishTask(step);
       if (step.beside) notifyBeside(task);
