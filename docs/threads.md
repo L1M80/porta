@@ -158,10 +158,11 @@ to the agent at work.
 
 When you start with several agents, or in **Participants and settings**, choose
 one **Driver** to do the work. The other agents become **Reviewers**. They
-inspect the work and report problems without making changes, even if you ask
-one of them directly. Porta uses the agent's restricted level where available.
-For agents that control their own permissions, this is an instruction, not a
-file lock. The Driver still needs the [permissions](#permissions) for the job.
+are asked not to make changes, even if you ask one of them directly. If you
+choose **Auto** for a Reviewer, it keeps automatic approval review. Otherwise
+Porta uses the agent's restricted level where available. With Auto or an agent
+that controls its own permissions, review only is an instruction, not a file
+lock. The Driver still needs the [permissions](#permissions) for the job.
 
 Speaking first does not change who can edit. After the first message, Porta
 suggests the Driver unless you reply, mention someone or choose a recipient.
@@ -373,13 +374,13 @@ in by itself. It can still refuse an action or ask you to decide.
 access on automatic discussion and goal turns** for an eligible agent. This
 lets it act without asking even when another agent starts the turn. Leave it
 off unless you want that in this thread. Changing to a lower level or making
-the agent a Reviewer clears the choice. Otherwise automatic turns use
-**Read Only** or **Manual**. Reviewers and bids always use the restricted
-level, even with automatic review or delegated Full access.
+the agent a Reviewer clears the choice. Without Auto or delegated Full access,
+automatic turns use **Read Only** or **Manual** where available. Bids always
+use the restricted level.
 
 A message of yours that any agent can answer is different: whoever answers it
-has the level you have chosen, unless it is a Reviewer or another agent has
-said something since.
+has the level you have chosen until another agent speaks. The same Reviewer
+limits apply: **Auto** if selected and supported, otherwise the restricted level.
 
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.

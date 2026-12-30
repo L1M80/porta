@@ -1,6 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { driverOf, roleOf } from "../../../../proxy/src/access-options.js";
+import {
+  driverOf,
+  roleOf,
+  turnAccess,
+} from "../../../../proxy/src/access-options.js";
 import { threadsApi } from "../../api/threads";
 import type {
   EnvironmentInfo,
@@ -150,11 +154,13 @@ function AgentSettings({
   const [delegating, setDelegating] = useState(false);
   const { problem, run, busy } = useAction();
   const driver = driverOf(thread.participants);
-  const reviewer = roleOf(participant.id, driver) === "reviewer";
+  const role = roleOf(participant.id, driver);
+  const reviewer = role === "reviewer";
   const delegated = !!participant.agent?.fullAccessInDiscussion;
   const found = findAgent(environments, participant.agent!);
   const levels = found?.agent.capabilities.accessLevels;
-  const reviewLevel = levels?.find(({ level }) => level === "ask");
+  const effective = turnAccess(participant.agent!, levels, { role });
+  const reviewLevel = levels?.find(({ level }) => level === effective);
   const unavailable = whyUnavailable(environments, participant.agent!);
   const ownChat = ownChatUrl(thread, participant.agent!);
 
@@ -204,9 +210,11 @@ function AgentSettings({
       </div>
       {reviewer ? (
         <span className="hint">
-          {reviewLevel
-            ? `Review only. Uses ${reviewLevel.name} while assigned.`
-            : "Review only by instruction. This agent controls its own permissions."}
+          {!reviewLevel
+            ? "Review only by instruction. This agent controls its own permissions."
+            : reviewLevel.level === "auto"
+              ? `Review only by instruction. Uses ${reviewLevel.name} for approvals.`
+              : `Review only. Uses ${reviewLevel.name} while assigned.`}
         </span>
       ) : (
         access === "full" &&

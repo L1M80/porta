@@ -270,8 +270,8 @@ export function DiscussionForm({
             <>Driver: {driver}. Assigned work and a sole Reviewer skip bids. </>
           )}
           Choose Auto in Participants and settings for automatic review. Full
-          access requires separate permission for automatic turns. Reviewers and
-          bids stay restricted.{" "}
+          access requires separate permission for automatic turns. Reviewers can
+          use Auto, but not Full access. Bids stay restricted.{" "}
           {withoutLevels.length > 0 && warningOf(withoutLevels)}
         </span>
       </div>

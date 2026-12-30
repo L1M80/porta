@@ -49,7 +49,7 @@ function assign() {
 }
 
 describe("one Driver and independent Reviewers", () => {
-  it("allows only the Driver's normal access on Everyone, including the first question", async () => {
+  it("allows Full access only for the Driver on Everyone, including the first question", async () => {
     const created = await hub.create({
       agents: [ref("claude"), { ...ref("codex"), driver: true }],
       message: { clientMessageId: "first", text: "Implement this." },
@@ -72,6 +72,41 @@ describe("one Driver and independent Reviewers", () => {
         agents: ["claude", "codex"].map((id) => ({ ...ref(id), driver: true })),
       }),
     ).rejects.toThrow("only one Driver");
+  });
+
+  it("keeps the Reviewer's Auto for direct requests, Everyone and handoffs but not bids", async () => {
+    assign();
+    claude.capabilities.accessLevels.push({
+      level: "auto",
+      name: "Auto",
+      description: "",
+    });
+    hub.updateParticipant(thread.id, reviewer, { access: "auto" });
+    await thread.ask("@claude Check this.");
+    await thread.ask("Check together.", { to: [writer, reviewer] });
+    codex.script = () => "@claude Check the result.";
+    hub.discuss(thread.id, { action: "start", maxTurns: 4 });
+    await thread.ask("@codex Implement this.");
+    expect(claude.started.map(({ access }) => access)).toEqual([
+      "auto",
+      "ask",
+      "auto",
+      "auto",
+    ]);
+    expect(claude.started.at(-1)?.unasked).toBe(true);
+    expect(claude.prompts.at(-1)).toContain("You are a Reviewer");
+  });
+
+  it("only uses Auto when the Reviewer has it selected and still supports it", async () => {
+    assign();
+    const levels = claude.capabilities.accessLevels;
+    levels.push({ level: "auto", name: "Auto", description: "" });
+    hub.updateParticipant(thread.id, reviewer, { access: "edit" });
+    await thread.ask("@claude Check this.");
+    hub.updateParticipant(thread.id, reviewer, { access: "auto" });
+    levels.pop();
+    await thread.ask("@claude Check again.");
+    expect(claude.started.map(({ access }) => access)).toEqual(["ask", "ask"]);
   });
 
   it("requires a separate delegation, keeps bids restricted and revokes it on downgrade", async () => {
