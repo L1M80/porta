@@ -140,6 +140,48 @@ describe("ThreadFeed", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
+  it("loads an older run only when another client pins a source outside the page", async () => {
+    const run = fixture.run("older", { status: "completed", replyId: "m2" });
+    const artifact = {
+      id: "art_1",
+      title: "Report",
+      kind: "answer" as const,
+      runId: run.id,
+      participantId: run.participantId,
+    };
+    const get = vi
+      .spyOn(threadsApi, "get")
+      .mockResolvedValueOnce(response(5, message(5)))
+      .mockResolvedValueOnce({
+        ...response(6, message(5)),
+        artifacts: [artifact],
+        runs: [run],
+      });
+    feed.start();
+    await pass();
+    socket().receive(ready, {
+      type: "event",
+      event: { type: "artifact.saved", artifact, seq: 6, at: "" },
+    });
+    await pass(20);
+    expect(get).toHaveBeenLastCalledWith("th_1", 5);
+    expect(feed.getView().state?.runs[run.id]).toEqual(run);
+    expect(socket().url).toMatch(/after=6$/);
+    socket().receive({
+      type: "event",
+      event: {
+        type: "artifact.saved",
+        artifact: { ...artifact, id: "art_2", taskId: "T1" },
+        seq: 7,
+        at: "",
+      },
+    });
+    await pass(20);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(feed.getView().state?.artifacts).toHaveLength(2);
+    expect(ids()).toEqual(["m5"]);
+  });
+
   it("asks why when a connection was refused, and keeps the thread on screen", async () => {
     const get = vi
       .spyOn(threadsApi, "get")

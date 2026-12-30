@@ -93,6 +93,13 @@ export function applyFrame(
     case "event":
       if (frame.event.seq <= state.seq) return state;
       if (frame.event.seq !== state.seq + 1) return undefined;
+      // Another client can pin work outside our message page. The normal
+      // snapshot catch-up includes the source run and its approvals.
+      if (
+        frame.event.type === "artifact.saved" &&
+        !state.runs[frame.event.artifact.runId]
+      )
+        return undefined;
       return applyEvent({ ...state, seq: frame.event.seq }, frame.event);
     case "activity": {
       const { runId } = frame.activity;
