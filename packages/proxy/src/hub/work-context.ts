@@ -1,5 +1,6 @@
 /** The small, factual part of a shared workspace that may travel to an agent. */
 import type { Run, RunActivity, WorkTask } from "../contract/index.js";
+import { activityCounts } from "../activity-counts.js";
 import {
   isLost,
   isUnfinished,
@@ -14,23 +15,6 @@ interface Progress {
 interface Workspace {
   state: ThreadState;
   live: ReadonlyMap<string, Progress>;
-}
-
-function counts(live?: Progress) {
-  let commands = 0;
-  let changes = 0;
-  let delegations = 0;
-  if (live)
-    for (const { item } of live.activity.values()) {
-      if (item.kind === "command") commands++;
-      if (item.kind === "file_change") changes++;
-      if (item.kind === "subagent" && item.action === "invoke") delegations++;
-    }
-  return {
-    commands: commands || undefined,
-    changes: changes || undefined,
-    delegations: delegations || undefined,
-  };
 }
 
 /**
@@ -68,7 +52,7 @@ export function workContext(
       task: taskId(turn.taskId),
       role: turn.role,
       status: isLost(turn) ? "unconfirmed" : turn.status,
-      ...counts(live.get(turn.id)),
+      ...activityCounts(live.get(turn.id)?.activity.values() ?? []),
     });
   }
   if (!peers.length && !visible.size) return;

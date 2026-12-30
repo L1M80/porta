@@ -153,6 +153,8 @@ export function buildPrompt(input: PromptInput): Prompt {
   // What the agent has missed can wait for the next prompt, a command cannot.
   const isAlone =
     agentsEver.length === 1 &&
+    // An explicit review is still a review, even without another participant.
+    !(input.taskId && input.role === "reviewer") &&
     (!hasSplit || COMMAND.test(fresh[0]?.text ?? ""));
   const given = isAlone ? fresh : input.messages;
   const messages = fit(given, triggerId, input.questions);

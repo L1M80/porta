@@ -35,6 +35,34 @@ afterEach(() => lab.dispose());
 const facts = (prompt: string) =>
   JSON.parse(prompt.split("Shared work:\n")[1].split("\n")[0]);
 
+it("keeps one-on-one chat raw but respects an explicit task review", async () => {
+  const created = await hub.create({ agents: [team[0]] });
+  const t = new ThreadUnderTest(hub, created.thread.id);
+  const participantId = t.participant("codex");
+  const task = hub.task(t.id, {
+    action: "create",
+    fields: {
+      title: "Cache",
+      paths: [],
+      dependsOn: [],
+      reviewerId: participantId,
+    },
+  })!;
+  hub.startTask(t.id, {
+    id: task.id,
+    revision: task.revision,
+    role: "reviewer",
+    participantId,
+    text: "Check.",
+    clientMessageId: "check",
+  });
+  await t.settled();
+  expect(codex.prompts[0]).toContain("You are a Reviewer for T1.");
+  expect(questionIn({ prompt: codex.prompts[0] }).prompt).toBe("Check.");
+  await t.ask("Next.");
+  expect(codex.prompts[1]).toBe("Next.");
+});
+
 it("shares current work from the agent-independent run boundary, not private tool data", async () => {
   const hold = gate();
   codex.script = async ({ activity, write }) => {
@@ -111,6 +139,11 @@ it("shares current work from the agent-independent run boundary, not private too
   );
   hold.open();
   await thread.settled();
+  expect(thread.runs[0].counts).toEqual({
+    commands: 1,
+    changes: 1,
+    delegations: 1,
+  });
   await thread.ask("@peer Next?");
   const next = facts(peer.prompts[1]);
   expect(next.active).toEqual([]);

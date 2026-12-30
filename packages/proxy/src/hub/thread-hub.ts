@@ -17,6 +17,7 @@ import {
   usualAccess,
 } from "../access-options.js";
 import { keyOfUpdate } from "../adapters/live-input.js";
+import { activityCounts } from "../activity-counts.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -2407,7 +2408,14 @@ export class ThreadHub {
       ...(missed.length ? { missedMessageIds: missed } : {}),
       finishedAt: now(),
       ...(usage ? { usage } : {}),
-      ...(facts.steps && isWorthReading ? { steps: facts.steps } : {}),
+      ...(facts.steps && isWorthReading
+        ? {
+            steps: facts.steps,
+            counts: live?.activity.size
+              ? activityCounts(live.activity.values())
+              : run.counts,
+          }
+        : {}),
       ...(reply ? { replyId: reply.id } : {}),
       ...(run.bid && result.status === "completed"
         ? { bid: { confidence: confidenceIn(result.text) } }

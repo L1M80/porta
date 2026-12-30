@@ -199,8 +199,15 @@ export interface Run {
   usage?: TokenUsage;
   /** How many activity items the run recorded. Set when it ends. */
   steps?: number;
+  counts?: ActivityCounts;
   /** The run this one repeats, when the human asked for a retry. */
   retryOf?: string;
+}
+
+export interface ActivityCounts {
+  commands?: number;
+  changes?: number;
+  delegations?: number;
 }
 
 export interface RunActivity {
