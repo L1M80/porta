@@ -14,6 +14,7 @@ import { Spinner } from "../ui/Busy";
 import { Problem } from "../ui/Problem";
 import { ActivityList } from "./ActivityList";
 import { RunOutcome } from "./RunOutcome";
+import { TaskLink } from "./TaskLink";
 
 interface Props {
   state: ThreadState;
@@ -82,6 +83,7 @@ export function ThreadActivity({
           run.automatic && "automatic turn",
         ]}
       >
+        <TaskLink id={run.taskId} />
         {question && (
           <Quote
             author={personOf(question.authorId)?.name}

@@ -779,4 +779,71 @@ describe("a shared thread", () => {
       1,
     );
   });
+
+  it("starts and reviews from the same board on two clients without changing the conversation Driver", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      title: "Release checklist",
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        environmentId: "local",
+        adapterId,
+        access: "auto",
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    const path = "/api/threads/" + thread.id;
+    const read = async () =>
+      (await (
+        await fetch(`http://127.0.0.1:${API_PORT}${path}`)
+      ).json()) as ThreadSnapshot;
+    await desktop.navigate(harness.url(threadUrl(thread)));
+    await phone.becomePhone();
+    await phone.navigate(harness.url(threadUrl(thread)));
+    for (const page of [desktop, phone]) {
+      await page.waitFor(`!!document.querySelector(".chat-input")`);
+      if (await page.exists('button[aria-label="Work"][aria-expanded="false"]'))
+        await page.click('button[aria-label="Work"]');
+      await page.clickText('[role="tab"]', "Tasks");
+    }
+    await desktop.clickText(".task-board button", "New task");
+    await desktop.fill('.task-board input[aria-label="Title"]', "Refresh docs");
+    await desktop.clickText('[role="tab"]', "Activity");
+    await desktop.click('button[aria-label="Close work"]');
+    await desktop.click('button[aria-label="Work"]');
+    await desktop.clickText('[role="tab"]', "Tasks");
+    expect(
+      await desktop.evaluate(
+        `document.querySelector('.task-board input[aria-label="Title"]').value`,
+      ),
+    ).toBe("Refresh docs");
+    await desktop.select("Driver", "Claude Code", ".task-board");
+    await desktop.select("Reviewer", "Codex", ".task-board");
+    await desktop.clickText(".task-board button", "Create");
+    await phone.waitForText("Refresh docs");
+    await phone.clickText(".task-board .task-title", "Refresh docs");
+    await phone.clickText(".task-board button", "Start");
+    await phone.clickText(".task-board button", "Send to Claude Code");
+    await desktop.waitForText("To review");
+    await desktop.clickText(".task-board .task-title", "Refresh docs");
+    await desktop.clickText(".task-board button", "Review");
+    await desktop.clickText(".task-board button", "Send to Codex");
+    await phone.waitForText("Reviewed");
+    await phone.clickText(".task-board button", "Mark done");
+    await desktop.waitForText("Reopen");
+    const after = await read();
+    expect(after.tasks).toMatchObject([{ done: true, title: "Refresh docs" }]);
+    const [codex, claude] = after.thread.participants.slice(1);
+    expect(codex.agent?.driver).toBe(true);
+    expect(
+      after.runs.map(({ role, participantId, taskId, access }) => [
+        role,
+        participantId,
+        taskId,
+        access,
+      ]),
+    ).toEqual([
+      ["driver", claude.id, "T1", "auto"],
+      ["reviewer", codex.id, "T1", "auto"],
+    ]);
+  });
 });

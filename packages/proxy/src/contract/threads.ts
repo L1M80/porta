@@ -9,6 +9,7 @@ import type { AccessLevel, ProjectRef, SessionRef } from "./agents.js";
 import type { ApprovalRequest } from "./approvals.js";
 import type { ActivityItem } from "./items.js";
 import type { RunError, TokenUsage } from "./runs.js";
+import type { WorkTask } from "./work.js";
 
 // ── Participants ──
 
@@ -145,6 +146,9 @@ export interface Run {
   access: AccessLevel;
   /** The assignment in force when this turn began. */
   role?: "driver" | "reviewer";
+  /** Set only for a turn explicitly dispatched from the task board. */
+  taskId?: string;
+  taskRevision?: number;
   /** The native client confirmed a live turn it can accept input on. */
   canSteer?: boolean;
   /** Reserved before sending. An uncertain receipt must never be replayed. */
@@ -327,6 +331,8 @@ export interface RunDraft {
 
 export interface ThreadSnapshot {
   thread: Thread;
+  /** Absent on machines without task support. */
+  tasks?: WorkTask[];
   /** Everything up to and including this event is in the snapshot. */
   seq: number;
   /** Oldest first. */
@@ -349,6 +355,8 @@ export type ThreadEventBody =
       thread: Pick<Thread, "id" | "title" | "project" | "createdAt">;
     }
   | { type: "participant.saved"; participant: Participant }
+  | { type: "task.saved"; task: WorkTask; clientTaskId?: string }
+  | { type: "task.removed"; id: string }
   | { type: "message.saved"; message: Message }
   /** The human let one agent see earlier messages. */
   | { type: "messages.shared"; participantId: string; messageIds: string[] }

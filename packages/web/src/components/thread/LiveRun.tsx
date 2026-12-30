@@ -16,6 +16,7 @@ import { InfoCard } from "../StepCard";
 import { TurnLine } from "../TurnLine";
 import { CopyButton } from "../ui/CopyButton";
 import { Problem } from "../ui/Problem";
+import { TaskLink } from "./TaskLink";
 
 interface Props {
   threadId: string;
@@ -146,13 +147,15 @@ export function LiveRun({
           }}
         />
       ))}
-      <TurnLine
-        state={stateNow}
-        isBusy={pending.length === 0}
-        steps={activity.length}
-        isShown={isShown}
-        onOpen={onShowSteps}
-      />
+      <TaskLink id={run.taskId}>
+        <TurnLine
+          state={stateNow}
+          isBusy={pending.length === 0}
+          steps={activity.length}
+          isShown={isShown}
+          onOpen={onShowSteps}
+        />
+      </TaskLink>
     </Turn>
   );
 }

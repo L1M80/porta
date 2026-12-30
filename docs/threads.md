@@ -13,6 +13,7 @@ not stop an agent.
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
 - [Assign a Driver](#assign-a-driver)
+- [Coordinate tasks](#coordinate-tasks)
 - [Follow up while an agent works](#follow-up-while-an-agent-works)
 - [Let agents answer each other](#let-agents-answer-each-other)
 - [Work toward a goal](#work-toward-a-goal)
@@ -194,6 +195,24 @@ Speaking first does not change who can edit. After the first message, Porta
 suggests the Driver unless you reply, mention someone or choose a recipient.
 Choose **No Driver** for independent agents again. Change assignments between
 turns. You do not have to start a discussion or set a goal to assign roles.
+
+## Coordinate tasks
+
+Open **Work → Tasks**. Split the goal into tasks and subtasks. A parent
+groups work; **Depends on** sets the order. The graph shows only dependencies
+you chose. Finish the children before marking their parent done.
+
+Choose a Driver and, optionally, a different Reviewer per task. Those roles
+apply to that task's turns instead of the thread defaults. Check the message
+and send it to start work or request review. Assignment alone starts nothing.
+Each agent keeps its own model, effort and permission settings.
+
+Porta reserves the task when the message is sent, including while it waits
+in the queue. For parallel Drivers, use separate project folders or list
+the relative files and directories each needs, one per line. An empty list
+reserves the project. These reservations coordinate task starts; they do not
+change file permissions. The latest run links to its activity. Mark the task
+done when you accept the result. This unblocks dependent tasks.
 
 ## Follow up while an agent works
 

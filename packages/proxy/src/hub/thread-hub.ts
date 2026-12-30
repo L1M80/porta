@@ -48,6 +48,9 @@ import type {
   RunError,
   SessionRef,
   ShareSelection,
+  StartTaskRequest,
+  TaskRequest,
+  WorkTask,
   Thread,
   ThreadApproval,
   ThreadEvent,
@@ -68,6 +71,7 @@ import { withTimeout } from "../with-timeout.js";
 import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
+import { claimTask, taskChange } from "./tasks.js";
 import {
   followUpTargets,
   missedQuestions,
@@ -508,10 +512,22 @@ export class ThreadHub {
     const messages = state.messages
       .filter(({ seq }) => seq >= from)
       .slice(-limit);
+    const latest = new Map<string, Run>();
+    const unconfirmed: Run[] = [];
+    for (const run of state.runs.values())
+      if (run.taskId && state.tasks.has(run.taskId)) {
+        latest.set(run.taskId, run);
+        if (isLost(run)) unconfirmed.push(run);
+      }
     return {
       thread: state.thread(),
       seq: state.seq,
-      ...pageOf(state, messages, state.unfinishedRuns()),
+      tasks: [...state.tasks.values()],
+      ...pageOf(state, messages, [
+        ...state.unfinishedRuns(),
+        ...unconfirmed,
+        ...latest.values(),
+      ]),
       hasMoreMessages: state.messages.length > messages.length,
       activity: [...thread.live.values()].flatMap((live) => [
         ...live.activity.values(),
@@ -859,7 +875,35 @@ export class ThreadHub {
 
   // ── Messages and turns ──
 
+  task(threadId: string, request: TaskRequest): WorkTask | undefined {
+    const thread = this.require(threadId);
+    if (request.action === "create" && request.clientTaskId) {
+      const id = thread.state.createdTasks.get(request.clientTaskId);
+      if (id) return thread.state.tasks.get(id);
+    }
+    const change = taskChange(thread.state, request);
+    this.commit(thread, change);
+    return change.type === "task.saved" ? change.task : undefined;
+  }
+
+  startTask(threadId: string, request: StartTaskRequest): Message {
+    const { text, participantId, clientMessageId } = request;
+    return this.postRequest(
+      threadId,
+      { text, clientMessageId, to: [participantId] },
+      request,
+    );
+  }
+
   post(threadId: string, request: PostMessageRequest): Message {
+    return this.postRequest(threadId, request);
+  }
+
+  private postRequest(
+    threadId: string,
+    request: PostMessageRequest,
+    start?: StartTaskRequest,
+  ): Message {
     const thread = this.require(threadId);
     const { state } = thread;
     const known = state.messageFor(request.clientMessageId);
@@ -870,6 +914,7 @@ export class ThreadHub {
       throw notFound("message you reply to");
     }
     const to = recipientsOf(state, request);
+    const task = start && claimTask(state, start);
     this.checkDeadline(thread);
     const canAnybodyAnswer =
       state.discussion?.open && state.discussion.status === "active";
@@ -911,6 +956,15 @@ export class ThreadHub {
       optional: true,
     }));
     for (const participantId of readers) {
+      if (task && start) {
+        runs.push({
+          ...newRun(participantId, message.id),
+          taskId: task.id,
+          taskRevision: task.revision,
+          role: start.role,
+        });
+        continue;
+      }
       const target = targets.find(
         ({ run }) =>
           run.participantId === participantId &&
@@ -936,7 +990,13 @@ export class ThreadHub {
         if (!message.toAnybody && followUp?.mode === "interrupt") {
           interrupt.push(active);
           runs.push(
-            ...this.runsForQuestion(thread, participantId, message, active.id),
+            ...this.runsForQuestion(
+              thread,
+              participantId,
+              message,
+              active.id,
+              active,
+            ),
           );
           continue;
         }
@@ -947,7 +1007,16 @@ export class ThreadHub {
           ...newRun(participantId, message.id),
           roundId: message.id,
         });
-      else runs.push(...this.runsForQuestion(thread, participantId, message));
+      else
+        runs.push(
+          ...this.runsForQuestion(
+            thread,
+            participantId,
+            message,
+            undefined,
+            active,
+          ),
+        );
     }
     if (message.toAnybody && pending.length)
       message.liveFor = pending.map(({ runId }) => runId);
@@ -960,6 +1029,7 @@ export class ThreadHub {
     this.commit(
       thread,
       { type: "message.saved", message },
+      ...(task ? [{ type: "task.saved" as const, task }] : []),
       ...runs.map((run): ThreadEventBody => ({ type: "run.saved", run })),
       ...(discussion
         ? [{ type: "discussion.saved" as const, discussion }]
@@ -1079,6 +1149,7 @@ export class ThreadHub {
             participantId,
             message,
             continuing ? runId : undefined,
+            latest,
           );
           for (const run of queued) changes.push({ type: "run.saved", run });
         }
@@ -1222,13 +1293,29 @@ export class ThreadHub {
     if (state.runsOf(participant.id).some(isUnfinished)) {
       throw conflict("agent_busy", `${participant.name} is already working.`);
     }
+    const task =
+      run.taskId && run.role
+        ? claimTask(state, {
+            id: run.taskId,
+            revision: run.taskRevision,
+            role: run.role,
+            participantId: participant.id,
+          })
+        : undefined;
     const retry: Run = {
       ...newRun(run.participantId, run.triggerId),
+      ...(task
+        ? { taskId: task.id, taskRevision: task.revision, role: run.role }
+        : {}),
       ...(run.optional ? { optional: true } : {}),
       messageIds: run.messageIds,
       retryOf: run.id,
     };
-    this.commit(thread, { type: "run.saved", run: retry });
+    this.commit(
+      thread,
+      ...(task ? [{ type: "task.saved" as const, task }] : []),
+      { type: "run.saved", run: retry },
+    );
     this.advance(thread);
     return retry;
   }
@@ -1489,6 +1576,7 @@ export class ThreadHub {
     participantId: string,
     message: Message,
     continueAfter?: string,
+    source?: Run,
   ): Run[] {
     const { state } = thread;
     const queue = state
@@ -1514,6 +1602,13 @@ export class ThreadHub {
         triggerId,
         messageIds,
         automatic: false,
+        ...(source?.taskId
+          ? {
+              taskId: source.taskId,
+              taskRevision: source.taskRevision,
+              role: source.role,
+            }
+          : {}),
         ...(continueAfter ? { continueAfter } : {}),
       };
     };
@@ -1530,15 +1625,22 @@ export class ThreadHub {
       index < 0 ? batch.length : batch.findIndex((m) => m.seq > message.seq);
     const before = slot.messageIds.slice(0, cut);
     const after = slot.messageIds.slice(cut);
-    if (canBatch(batch, message))
+    if (slot.taskId === source?.taskId && canBatch(batch, message))
       return [questions([...before, message.id, ...after], slot)];
-    if (index < 0) return [questions([message.id])];
+    const next = questions([message.id]);
+    if (index < 0 || !before.length) return [next];
 
-    // Runs start in creation order. Split at the insertion point and move
-    // later batches forward, reusing existing slots in the same transaction.
-    const batches = [before, [message.id], after].filter((ids) => ids.length);
-    batches.push(...queue.slice(index + 1).map((r) => r.messageIds));
-    return batches.map((ids, i) => questions(ids, queue[index + i]));
+    // A late refusal landed inside an existing batch. Split only that
+    // batch. Never reuse another task's ID or role for the correction.
+    return [
+      { ...slot, triggerId: before.at(-1)!, messageIds: before },
+      next,
+      {
+        ...slot,
+        id: newRunId(),
+        messageIds: after,
+      },
+    ];
   }
 
   private tryToBegin(thread: LiveThread, runId: string, live: LiveRun): void {
@@ -1727,7 +1829,7 @@ export class ThreadHub {
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
     const driver = driverOf(state.agents());
-    const role = roleOf(participant.id, driver);
+    const role = run.taskId ? run.role : roleOf(participant.id, driver);
     const access = turnAccess(agent, adapter.capabilities.accessLevels, {
       role,
       bid: !!run.bid,
@@ -2992,6 +3094,7 @@ function pageOf(
   extraRuns: Run[] = [],
 ) {
   const ids = new Set(messages.map((message) => message.id));
+  const extra = new Set(extraRuns);
   const runs = [...state.runs.values()].filter(
     (run) =>
       [
@@ -2999,7 +3102,7 @@ function pageOf(
         run.replyId,
         ...run.messageIds,
         ...(run.steers ?? []).map((s) => s.messageId),
-      ].some((id) => id && ids.has(id)) || extraRuns.includes(run),
+      ].some((id) => id && ids.has(id)) || extra.has(run),
   );
   const runIds = new Set(runs.map((run) => run.id));
   return {
@@ -3058,9 +3161,11 @@ function replyOf(
 
 // ── Runs ──
 
+const newRunId = () => `run_${randomUUID()}`;
+
 function newRun(participantId: string, triggerId: string): Run {
   return {
-    id: `run_${randomUUID()}`,
+    id: newRunId(),
     participantId,
     status: "queued",
     triggerId,

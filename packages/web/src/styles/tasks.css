@@ -1,0 +1,574 @@
+/*
+ * The task board, in a panel beside a thread. It can come before or after the
+ * other style sheets. What it changes of theirs therefore names its own place.
+ */
+
+.task-board {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+}
+
+.task-detail,
+.task-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+/* Its icon stands above the text, and its room reaches into the margin. */
+.task-detail > .text-btn {
+  justify-self: start;
+  margin-left: -6px;
+}
+
+.task-detail > .file-error-toast,
+.task-form > .file-error-toast {
+  margin: 0;
+}
+
+.task-form > .file-error-toast > .field-row {
+  margin-top: 8px;
+}
+
+.task-board .main-header-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ── What all of it is for ── */
+
+.task-goal {
+  display: grid;
+  gap: 4px;
+}
+
+.task-goal > h2,
+.task-title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.task-goal > h2 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  -webkit-line-clamp: 3;
+}
+
+.task-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.task-progress > progress {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  appearance: none;
+  border: none;
+  border-radius: 2px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.task-progress > progress::-webkit-progress-bar {
+  background: var(--bg-active);
+}
+
+.task-progress > progress::-webkit-progress-value {
+  background: rgb(var(--c-success));
+}
+
+.task-progress > progress::-moz-progress-bar {
+  background: rgb(var(--c-success));
+}
+
+.task-tools,
+.task-tools > [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.task-tools > .main-header-btn {
+  margin-left: auto;
+}
+
+.task-view {
+  padding: 4px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.task-view[aria-pressed="true"] {
+  background: rgb(var(--c-accent) / 0.12);
+  color: var(--text-accent);
+}
+
+/* ── A task: one color for each state, always with a sign and words ── */
+
+[data-tone] {
+  --tone: var(--text-secondary);
+}
+
+[data-tone="blocked"],
+[data-tone="done"] {
+  --tone: var(--text-tertiary);
+}
+
+[data-tone="active"] {
+  --tone: rgb(var(--c-success));
+}
+
+[data-tone="asking"] {
+  --tone: var(--text-accent);
+}
+
+[data-tone="failed"] {
+  --tone: rgb(var(--c-error));
+}
+
+.task-mark,
+.task-label {
+  color: var(--tone);
+}
+
+.task-mark,
+.task-driver,
+.task-driver > span {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.task-mark {
+  justify-content: center;
+  width: 12px;
+}
+
+.task-ring {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+/* It keeps its place, so that the words before it end in one line. */
+.task-driver {
+  width: 7px;
+}
+
+.task-id,
+.task-label,
+.task-parts {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.task-id,
+.task-parts {
+  color: var(--text-tertiary);
+}
+
+.task-row,
+.task-node,
+.task-run {
+  width: 100%;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.task-row:focus-visible,
+.task-node:focus-visible,
+.task-run:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+:is(.task-row, .task-node)[data-tone="done"] > .task-title {
+  color: var(--text-secondary);
+}
+
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 6px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.task-row > .task-mark,
+.task-row > .task-driver {
+  height: 18px;
+}
+
+.task-row > .task-id {
+  min-width: 20px;
+}
+
+.task-row > .task-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── List ── */
+
+.task-tree {
+  width: 100%;
+  list-style: none;
+}
+
+/* The line begins below the sign of the parent. */
+.task-tree .task-tree {
+  width: auto;
+  margin-left: 11px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* Far down, the titles need the room. */
+.task-tree .task-tree .task-tree .task-tree .task-tree {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+}
+
+/* ── Graph ── */
+
+.task-graph {
+  padding: 2px 0 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.task-graph::-webkit-scrollbar {
+  height: 6px;
+}
+
+.task-canvas {
+  position: relative;
+  margin: 0 auto;
+}
+
+.task-canvas > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.task-canvas [data-look] {
+  --link: var(--text-tertiary);
+}
+
+/* Nobody waits for it any more. */
+.task-canvas [data-look="done"] {
+  --link: var(--border-default);
+}
+
+.task-canvas [data-look="near"] {
+  --link: var(--accent);
+}
+
+.task-link {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.task-canvas > ol {
+  list-style: none;
+}
+
+.task-canvas > ol > li {
+  position: absolute;
+}
+
+/* The tip of the links that end here. In the picture, it would be stretched. */
+.task-canvas > ol > [data-look]::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: calc(50% - 4px);
+  border: 4px solid transparent;
+  border-top: 7px solid var(--link);
+  border-bottom: none;
+}
+
+.task-node {
+  display: grid;
+  grid-template: 16px minmax(0, 1fr) 16px / auto auto minmax(0, 1fr);
+  gap: 1px 3px;
+  height: 100%;
+  padding: 5px 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-tertiary);
+  font-size: 12px;
+  line-height: 15px;
+  overflow: hidden;
+}
+
+.task-node > :is(.task-id, .task-label) {
+  line-height: 16px;
+}
+
+/* Three tasks beside each other leave just enough room for "In progress". */
+.task-node > .task-label {
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+
+.task-node > .task-title {
+  grid-area: 2 / 1 / 3 / -1;
+  align-self: start;
+}
+
+.task-node .task-driver {
+  grid-area: 3 / 1 / 4 / -1;
+  width: auto;
+  min-width: 0;
+}
+
+.task-node .task-driver > span {
+  gap: 4px;
+  max-width: 100%;
+}
+
+.task-owner {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-node:is([data-tone="blocked"], [data-tone="done"]) {
+  background: var(--bg-primary);
+}
+
+.task-node:is(
+  [data-tone="active"],
+  [data-tone="asking"],
+  [data-tone="failed"]
+) {
+  border-color: var(--tone);
+}
+
+.task-alone {
+  display: grid;
+  gap: 6px;
+}
+
+.task-alone > h3 {
+  font-weight: 400;
+}
+
+.task-alone > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 10px;
+  list-style: none;
+}
+
+.task-alone > ul > li {
+  height: 76px;
+}
+
+/* ── One task ── */
+
+/* It has the focus only for whoever cannot see that something else is here. */
+.task-heading {
+  outline: none;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.task-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-weight: 400;
+}
+
+.task-description {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.task-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.task-person > span:first-child {
+  flex-shrink: 0;
+  width: 62px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* A long name must not push anything out of the panel. */
+.task-board .agent-name {
+  min-width: 0;
+}
+
+.task-board .agent-name > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-person > .task-go {
+  margin-left: auto;
+  border-color: rgb(var(--c-accent) / 0.4);
+  background: rgb(var(--c-accent) / 0.12);
+  color: var(--text-accent);
+}
+
+.task-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.task-run > .agent-name + span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-run > svg {
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+}
+
+/* ── Forms ── */
+
+.task-form textarea {
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.task-form .task-paths {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.task-form .model-selector,
+.task-form .model-selector-btn {
+  width: 100%;
+  max-width: none;
+}
+
+.task-form .share-list {
+  max-height: 170px;
+  overflow-wrap: anywhere;
+}
+
+.task-people {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.task-recipient {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.task-recipient svg {
+  vertical-align: -2px;
+}
+
+.task-form > .modal-actions {
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.task-form > .modal-actions > .modal-btn {
+  width: auto;
+}
+
+/* ── A pointer that can hover ── */
+
+@media (hover: hover) {
+  .task-row:hover,
+  .task-node:hover,
+  .task-run:hover,
+  .task-view:hover {
+    background: var(--bg-hover);
+  }
+
+  .task-person > .task-go:hover:enabled {
+    background: rgb(var(--c-accent) / 0.24);
+  }
+}
+
+/* ── Fingers ── */
+
+@media (pointer: coarse) {
+  .task-row {
+    padding-block: 9px;
+  }
+
+  .task-view,
+  .task-board .main-header-btn {
+    min-height: 34px;
+    padding-inline: 12px;
+  }
+
+  /* iOS zooms in on everything smaller. */
+  .task-form .text-field {
+    font-size: 16px;
+  }
+}

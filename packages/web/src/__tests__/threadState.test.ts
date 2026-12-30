@@ -23,6 +23,28 @@ function play(state: ThreadState, ...frames: ThreadFrame[]): ThreadState {
 }
 
 describe("applyFrame", () => {
+  it("plays task changes once across reconnects without turning them into messages", () => {
+    const task = {
+      id: "T1",
+      title: "API",
+      paths: [],
+      dependsOn: [],
+      revision: 1,
+      done: false,
+    };
+    const state = fromSnapshot(snapshot({ tasks: [task] }));
+    const update = event(11, {
+      type: "task.saved",
+      task: { ...task, revision: 2, done: true },
+    });
+    const done = play(state, update, update);
+    expect(done.tasks).toEqual([{ ...task, revision: 2, done: true }]);
+    expect(done.messages).toBe(state.messages);
+    expect(
+      play(done, event(12, { type: "task.removed", id: task.id })).tasks,
+    ).toEqual([]);
+  });
+
   it("adds and replaces messages in the shared order", () => {
     const state = play(
       fromSnapshot(snapshot()),

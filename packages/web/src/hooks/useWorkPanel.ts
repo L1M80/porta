@@ -70,7 +70,7 @@ export function useWorkPanel(
   const [isDocked, setDocked] = useState(wasDocked);
   const [isAbove, setAbove] = useState(false);
   const isOpen = isAbove || (isWide && isDocked);
-  const [tab, showTab] = useState(ACTIVITY);
+  const [tab, setTab] = useState(ACTIVITY);
   const [turn, setTurn] = useState<string>();
   if (isOpen && turn === undefined) {
     const first = findTurn();
@@ -93,13 +93,19 @@ export function useWorkPanel(
     setDocked(false);
     remember(false);
   }, [area, isWide]);
+  const showTab = useCallback(
+    (id: string) => {
+      setTab(id);
+      open();
+    },
+    [open],
+  );
   const showTurn = useCallback(
     (next: string) => {
       setTurn(next);
       showTab(ACTIVITY);
-      open();
     },
-    [open],
+    [showTab],
   );
 
   return {

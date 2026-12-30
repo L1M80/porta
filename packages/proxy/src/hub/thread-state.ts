@@ -12,6 +12,7 @@ import type {
   ThreadEvent,
   ThreadEventBody,
   ThreadSummary,
+  WorkTask,
 } from "../contract/index.js";
 
 export const HUMAN_ID = "human";
@@ -49,6 +50,9 @@ export class ThreadState {
   head: ThreadHead | undefined;
   discussion: Discussion | undefined;
   readonly participants = new Map<string, Participant>();
+  readonly tasks = new Map<string, WorkTask>();
+  readonly createdTasks = new Map<string, string>();
+  lastTaskNumber = 0;
   /** In the shared order. */
   readonly messages: Message[] = [];
   readonly runs = new Map<string, Run>();
@@ -69,6 +73,17 @@ export class ThreadState {
     switch (event.type) {
       case "thread.saved":
         this.head = event.thread;
+        return;
+      case "task.saved":
+        if (event.clientTaskId)
+          this.createdTasks.set(event.clientTaskId, event.task.id);
+        if (!this.tasks.has(event.task.id)) this.lastTaskNumber++;
+        this.tasks.set(event.task.id, event.task);
+        this.noteActivity(event.at);
+        return;
+      case "task.removed":
+        this.tasks.delete(event.id);
+        this.noteActivity(event.at);
         return;
       case "participant.saved": {
         const { id, leftAt } = event.participant;
@@ -92,7 +107,7 @@ export class ThreadState {
         }
         return;
       case "run.saved":
-        this.runs.set(event.run.id, event.run);
+        this.saveRun(event.run);
         this.noteActivity(event.run.finishedAt ?? event.run.createdAt);
         return;
       case "approval.saved":
@@ -153,6 +168,26 @@ export class ThreadState {
     return [...this.participants.values()].filter(
       (participant) => participant.kind === "agent" && !participant.leftAt,
     );
+  }
+
+  /** A refused steer can become a queued question after newer requests.
+   * Keep their identities and restore the message order, also on replay. */
+  private saveRun(run: Run): void {
+    const isRequest = (r: Run) =>
+      r.status === "queued" && !r.automatic && !r.bid && !r.retryOf;
+    const insert =
+      isRequest(run) &&
+      !this.runs.has(run.id) &&
+      run.triggerId !== this.messages.at(-1)?.id;
+    this.runs.set(run.id, run);
+    if (!insert) return;
+    const position = this.messageNumber(run.triggerId);
+    for (const later of this.runsOf(run.participantId)) {
+      if (isRequest(later) && this.messageNumber(later.triggerId) > position) {
+        this.runs.delete(later.id);
+        this.runs.set(later.id, later);
+      }
+    }
   }
 
   unfinishedRuns(): Run[] {

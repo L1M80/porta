@@ -98,6 +98,34 @@ async function createThread(): Promise<string> {
 const read = async (id: string): Promise<ThreadResponse> =>
   (await call("GET", `/api/threads/${id}`)).json() as Promise<ThreadResponse>;
 
+it("validates board mutations and starts only one run for competing starts", async () => {
+  const id = await createThread();
+  const before = await read(id);
+  const driverId = before.thread.participants[1].id;
+  const route = "/api/threads/" + id + "/tasks";
+  const fields = { title: "API", paths: [], dependsOn: [], driverId };
+  const post = (body: unknown) => call("POST", route, body);
+  expect(
+    (await post({ action: "create", fields: { ...fields, paths: 1 } })).status,
+  ).toBe(400);
+  expect((await post({ action: "create", fields })).status).toBe(200);
+  const task = (await read(id)).tasks![0];
+  const start = () =>
+    call("POST", route + "/start", {
+      id: task.id,
+      revision: task.revision,
+      role: "driver",
+      participantId: driverId,
+      text: "Check the API.",
+      clientMessageId: randomUUID(),
+    });
+  const results = await Promise.all([start(), start()]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  const after = await read(id);
+  expect(after.runs).toHaveLength(1);
+  expect(after.runs[0].taskId).toBe(task.id);
+});
+
 /** Follows a thread like a browser tab does. */
 function follow(id: string, after: number, headers = {}) {
   const ws = new WebSocket(`ws://${base}/api/threads/${id}/ws?after=${after}`, {
