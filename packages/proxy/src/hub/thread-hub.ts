@@ -76,10 +76,11 @@ import { withTimeout } from "../with-timeout.js";
 import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
-import { claimTask, invalidatedReviews, taskChange } from "./tasks.js";
+import { claimTask, invalidatedAssignments, taskChange } from "./tasks.js";
 import { boardRefused, boardTools, reportedPlan } from "./task-tools.js";
 import {
   goalWorker,
+  outdatedAssignment,
   taskAfterRun,
   taskStatus,
   type TaskVerdict,
@@ -1882,6 +1883,14 @@ export class ThreadHub {
       this.finish(thread, runId, { status: "canceled", text: "" });
       return;
     }
+    if (outdatedAssignment(state, run)) {
+      this.finish(thread, runId, {
+        status: "canceled",
+        text: "",
+        notice: "The task changed before it started.",
+      });
+      return;
+    }
     if (this.isBehind(thread, run)) {
       // The agent is there again, and so is a turn that Porta had lost.
       clearTimers(live);
@@ -3059,7 +3068,7 @@ export class ThreadHub {
   private commit(thread: LiveThread, ...bodies: ThreadEventBody[]): void {
     this.assertAvailable();
     if (bodies.length === 0) return;
-    bodies.push(...invalidatedReviews(thread.state, bodies));
+    bodies.push(...invalidatedAssignments(thread.state, bodies));
     const at = now();
     const events = bodies.map((body, index): ThreadEvent => {
       const seq = thread.state.seq + index + 1;

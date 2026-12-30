@@ -407,20 +407,27 @@ it("refuses an entire batch reusing a key with different dependencies or files",
   expect(tasks()).toMatchObject([{ title: "Cache", paths: [], dependsOn: [] }]);
 });
 
-it("does not publish plan data when a paused planner finishes", async () => {
-  const hold = gate();
-  a.script = async () => {
-    await hold.opened;
-    return 'A proposal.\nGoal: plan {"tasks":[{"key":"a","title":"Private","paths":["private/key"]}]}';
-  };
-  start();
-  await thread.waitFor(() => expect(a.started).toHaveLength(1));
-  hub.discuss(thread.id, { action: "pause" });
-  hold.open();
-  await thread.settled();
-  expect(tasks()).toHaveLength(0);
-  expect(thread.snapshot.messages.at(-1)?.text).toBe("A proposal.");
-});
+it.each(["", "\n", "\u2028", "\u2029"])(
+  "does not publish plan data when a paused planner finishes (%j)",
+  async (separator) => {
+    const hold = gate();
+    a.script = async () => {
+      await hold.opened;
+      return (
+        'A proposal.\nGoal: plan {"tasks":[{"key":"a","title":"Private' +
+        separator +
+        '","paths":["private/key"]}]}'
+      );
+    };
+    start();
+    await thread.waitFor(() => expect(a.started).toHaveLength(1));
+    hub.discuss(thread.id, { action: "pause" });
+    hold.open();
+    await thread.settled();
+    expect(tasks()).toHaveLength(0);
+    expect(thread.snapshot.messages.at(-1)?.text).toBe("A proposal.");
+  },
+);
 
 it.each(["plan", "review"])(
   "ignores a %s recovered by the agent's machine",
@@ -450,9 +457,13 @@ it.each(["plan", "review"])(
   },
 );
 
-it.each([true, false])(
-  "never routes around a board approval and can work alongside a pending command (allow %s)",
-  async (allow) => {
+it.each([
+  [true, "porta_board: tasks_plan"],
+  [false, "porta_board: tasks_plan"],
+  [false, "tasks_plan"],
+] as const)(
+  "never routes around a board approval and can work alongside a pending command (allow %s, %s)",
+  async (allow, subject) => {
     const options = [
       { id: "yes", label: "Yes", intent: "allow" as const },
       { id: "no", label: "No", intent: "deny" as const },
@@ -469,7 +480,7 @@ it.each([true, false])(
         kind: "tool",
         id: "board",
         title: "Allow tool?",
-        subject: "porta_board: tasks_plan",
+        subject,
         options,
       });
       if (allow) await tools!.call("tasks_plan", plan);
@@ -543,6 +554,45 @@ it("checks a queued review against the submission, not its delayed start time", 
     thread.runs.filter((r) => r.taskId === "T2" && r.role === "driver"),
   ).toHaveLength(2);
   expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("releases a queued goal reservation when a new prerequisite blocks it", async () => {
+  const normal = a.script;
+  a.script = async (run) => {
+    const result = await normal(run);
+    if (a.started.length === 1) [...a.sessions.values()][0].isInUse = true;
+    return result;
+  };
+  start(7);
+  await thread.waitFor(() =>
+    expect(thread.runs[1]).toMatchObject({ status: "queued", taskId: "T2" }),
+  );
+  hub.discuss(thread.id, { action: "pause" });
+  const child = hub.task(thread.id, {
+    action: "create",
+    fields: {
+      title: "Inspect inputs",
+      parentId: "T2",
+      paths: [],
+      dependsOn: [],
+    },
+  })!;
+  [...a.sessions.values()][0].isInUse = false;
+  hub.discuss(thread.id, { action: "resume" });
+  await thread.settled();
+  expect(a.started).toHaveLength(1);
+  expect(discussion()).toMatchObject({ status: "paused", turnsUsed: 1 });
+  hub.task(thread.id, {
+    action: "finish",
+    id: child.id,
+    revision: child.revision,
+  });
+  hub.discuss(thread.id, { action: "resume" });
+  await thread.settled();
+  expect(discussion()).toMatchObject({
+    turnsUsed: 7,
+    endReason: "goal_verified",
+  });
 });
 
 it("invalidates an in-flight review when a new child changes the scope", async () => {
@@ -663,6 +713,48 @@ it("charges plan, work and review to the same limit", async () => {
   expect(discussion()).toMatchObject({ turnsUsed: 3, endReason: "turn_limit" });
   expect(tasks().map((t) => t.done)).toEqual([false, true]);
 });
+
+it.each(["message", "edit"])(
+  "does not sign off an outdated whole goal after a %s",
+  async (change) => {
+    const hold = gate();
+    b.script = async () => {
+      if (b.started.length === 3) await hold.opened;
+      return review;
+    };
+    const normal = a.script;
+    a.script = async (run) => {
+      const result = await normal(run);
+      if (change === "message" && a.started.length === 4)
+        [...b.sessions.values()][0].isInUse = true;
+      return result;
+    };
+    start();
+    if (change === "message") {
+      await thread.waitFor(() =>
+        expect(thread.runs[6]).toMatchObject({ status: "queued" }),
+      );
+      thread.post("Check invalidation too.", { to: [] });
+      [...b.sessions.values()][0].isInUse = false;
+    } else {
+      await thread.waitFor(() => expect(b.started).toHaveLength(3));
+      const old = tasks()[0];
+      hub.task(thread.id, {
+        action: "edit",
+        id: old.id,
+        revision: old.revision,
+        fields: { ...old, title: "Test expiry too" },
+      });
+    }
+    hold.open();
+    await thread.settled();
+    expect(thread.runs[7]).toMatchObject({
+      role: "driver",
+      goalStep: "progress",
+    });
+    expect(discussion().endReason).toBe("goal_verified");
+  },
+);
 
 it("keeps a submitted task across a pause and restart, without repeating the work", async () => {
   const hold = gate();
@@ -794,32 +886,51 @@ it("respects a human edit before resuming", async () => {
   expect(tasks()[1].done).toBe(true);
 });
 
-it("counts parallel reservations once and records the last worker's result", async () => {
-  hub.updateParticipant(thread.id, thread.participant("alpha"), {
-    driver: false,
-  });
-  const hold = gate();
-  a.script = async ({ tools }) => {
-    if (a.started.length === 1) {
-      await tools!.call("tasks_plan", {
-        tasks: [
-          { key: "基盤", title: "Backend", paths: ["server"] },
-          { key: "画面", title: "Frontend", driver: "beta", paths: ["ui"] },
-        ],
-      });
-      return planned;
+it.each([true, false])(
+  "counts parallel reservations once and records the last worker's result (recovery %s)",
+  async (recovered) => {
+    hub.updateParticipant(thread.id, thread.participant("alpha"), {
+      driver: false,
+    });
+    const hold = gate();
+    a.script = async ({ tools }) => {
+      if (a.started.length === 1) {
+        await tools!.call("tasks_plan", {
+          tasks: [
+            { key: "基盤", title: "Backend", paths: ["server"] },
+            { key: "画面", title: "Frontend", driver: "beta", paths: ["ui"] },
+          ],
+        });
+        return planned;
+      }
+      await hold.opened;
+      return done;
+    };
+    b.script = async () => {
+      await thread.waitFor(() => expect(a.started).toHaveLength(2));
+      return done;
+    };
+    if (recovered) {
+      const original = b.startRun.bind(b);
+      vi.spyOn(b, "startRun").mockImplementationOnce((...args) => ({
+        ...original(...args),
+        lookupOnly: true,
+      }));
     }
-    await hold.opened;
-    return done;
-  };
-  b.script = () => done;
-  start(3);
-  await thread.waitFor(() => expect(tasks()[1].reviewOf).toBeDefined());
-  hold.open();
-  await thread.settled();
-  expect(discussion()).toMatchObject({ turnsUsed: 3, endReason: "turn_limit" });
-  expect(tasks().every((task) => task.reviewOf)).toBe(true);
-});
+    start(3);
+    await thread.waitFor(() =>
+      expect(thread.runs[2]?.status).toBe("completed"),
+    );
+    hold.open();
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      turnsUsed: 3,
+      endReason: "turn_limit",
+    });
+    expect(tasks()[0].reviewOf).toBeDefined();
+    expect(!!tasks()[1].reviewOf).toBe(!recovered);
+  },
+);
 
 it.each([true, false])(
   "runs only disjoint branches together (overlap %s)",

@@ -55,6 +55,8 @@ export class ThreadState {
   readonly createdTasks = new Map<string, string>();
   /** A new participant does not acquire the pre-invitation board through a run. */
   readonly taskSharedAt = new Map<string, number>();
+  /** A change to the goal graph can supersede a final handoff just like new input. */
+  goalWorkSeq = 0;
   readonly artifacts = new Map<string, Artifact>();
   lastTaskNumber = 0;
   /** In the shared order. */
@@ -79,6 +81,11 @@ export class ThreadState {
         this.head = event.thread;
         return;
       case "task.saved":
+        if (
+          event.task.goalMessageId &&
+          event.task.goalMessageId === this.discussion?.goalState?.messageId
+        )
+          this.goalWorkSeq = event.seq;
         if (event.clientTaskId)
           this.createdTasks.set(event.clientTaskId, event.task.id);
         if (this.tasks.get(event.task.id)?.title !== event.task.title)
@@ -88,6 +95,12 @@ export class ThreadState {
         this.noteActivity(event.at);
         return;
       case "task.removed":
+        if (
+          this.discussion?.goalState?.messageId &&
+          this.tasks.get(event.id)?.goalMessageId ===
+            this.discussion.goalState.messageId
+        )
+          this.goalWorkSeq = event.seq;
         this.taskSharedAt.delete(event.id);
         this.tasks.delete(event.id);
         this.noteActivity(event.at);

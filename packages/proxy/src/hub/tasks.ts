@@ -188,9 +188,9 @@ export function taskChange(
   return { type: "task.saved", task: next };
 }
 
-/** A new or revised prerequisite invalidates the old integration report,
- * including a review already in flight. Persist this in the same batch. */
-export function invalidatedReviews(
+/** A revised prerequisite invalidates an integration or review already
+ * reserved, running or submitted. Persist this in the same batch. */
+export function invalidatedAssignments(
   state: ThreadState,
   changes: ThreadEventBody[],
 ): ThreadEventBody[] {
@@ -206,20 +206,24 @@ export function invalidatedReviews(
       parents.add(event.task.parentId);
   }
   const events: ThreadEventBody[] = [];
-  if (changed.size)
-    for (const task of state.tasks.values()) {
-      if (!task.reviewOf || changed.has(task.id)) continue;
-      if (
-        parents.has(task.id) ||
-        task.dependsOn.some((id) => changed.has(id))
-      ) {
-        const { reviewOf, ...rest } = task;
-        events.push({
-          type: "task.saved",
-          task: { ...rest, revision: task.revision + 1 },
-        });
-      }
+  if (!changed.size) return events;
+  const working = new Set(
+    state
+      .unfinishedRuns()
+      .filter((r) => r.goalMessageId && r.taskId)
+      .map((r) => r.taskId),
+  );
+  for (const task of state.tasks.values()) {
+    if (!(task.reviewOf || working.has(task.id)) || changed.has(task.id))
+      continue;
+    if (parents.has(task.id) || task.dependsOn.some((id) => changed.has(id))) {
+      const { reviewOf, ...rest } = task;
+      events.push({
+        type: "task.saved",
+        task: { ...rest, revision: task.revision + 1 },
+      });
     }
+  }
   return events;
 }
 

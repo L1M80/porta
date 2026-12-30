@@ -142,7 +142,8 @@ export function boardRefused(state: ThreadState, run: Run, ending = false) {
     if (!ending && status !== "denied") continue;
     if (
       request.title.includes(MCP_SERVER) ||
-      request.subject?.includes(MCP_SERVER)
+      request.subject?.includes(MCP_SERVER) ||
+      [read, plan, claim, report].some((tool) => tool.name === request.subject)
     )
       return true;
   }
@@ -250,10 +251,9 @@ export function reportedPlan(
   current: boolean,
 ) {
   if (!run.automatic || !run.goalMessageId || run.bid) return;
-  const lines = text.trimEnd().split(/\r?\n/);
-  const match = /^Goal: plan (\{.*)$/.exec(lines.pop() ?? "");
+  const match = /^Goal: plan\b/m.exec(text);
   if (!match) return;
-  const evidence = lines.join("\n").trim();
+  const evidence = text.slice(0, match.index).trim();
   // Never forward control data as chat, even if the turn was superseded
   // or interrupted halfway through writing its plan.
   if (
@@ -265,7 +265,10 @@ export function reportedPlan(
   )
     return { events: [], text: evidence };
   try {
-    const { events } = planTasks(state, run, parseJson(match[1], "plan"));
+    const payload = text.slice(match.index + match[0].length).trimEnd();
+    if (!/^ \{[^\r\n]*\}$/.test(payload))
+      throw invalid("The task plan must be one JSON object on the final line.");
+    const { events } = planTasks(state, run, parseJson(payload, "plan"));
     return { events, text: evidence + "\nGoal: continue" };
   } catch (err) {
     if (!(err instanceof HubError || err instanceof ParseError)) throw err;

@@ -12,8 +12,7 @@ export const newInput = (state: ThreadState, after: number, read?: string[]) =>
 
 /** A queued review covers the work at submission, not at dispatch. */
 export function workStarted(state: ThreadState, run: Run) {
-  const submission =
-    run.taskId && run.role === "reviewer" && state.message(run.triggerId);
+  const submission = run.goalStep === "verify" && state.message(run.triggerId);
   return submission ? submission.seq : (run.startedSeq ?? 0);
 }
 
@@ -30,6 +29,18 @@ export const goalWorker = (run: Run, discussion: Discussion) =>
   run.discussionId === discussion.id &&
   !!run.goalMessageId &&
   run.goalMessageId === discussion.goalState?.messageId;
+
+/** A busy session may leave a reservation queued across edits or corrections. */
+export function outdatedAssignment(state: ThreadState, run: Run) {
+  if (!run.automatic || !run.taskId || !run.goalMessageId) return false;
+  const task = state.tasks.get(run.taskId);
+  return (
+    !task ||
+    task.revision !== run.taskRevision ||
+    !!waitsFor(state, task) ||
+    (run.role === "reviewer" && newInput(state, workStarted(state, run)))
+  );
+}
 
 export interface Assignment {
   task: WorkTask;

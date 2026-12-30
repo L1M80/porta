@@ -113,7 +113,13 @@ export function afterGoalTurn(
 
   // A new request may change what "done" means. A check already in flight
   // cannot cover it, even if the checking agent reports success.
-  const changed = newInput(state, workStarted(state, run));
+  const changedSince = (turn: Run) => {
+    const since = workStarted(state, turn);
+    return (
+      newInput(state, since) || (!turn.taskId && state.goalWorkSeq > since)
+    );
+  };
+  const changed = changedSince(run);
   const pending = goalTasks(state, discussion).some((t) => !t.done);
   if (
     !assigned &&
@@ -156,7 +162,7 @@ export function afterGoalTurn(
     evidence &&
     report(previous.text).evidence === evidence &&
     !changed &&
-    !newInput(state, workStarted(state, earlier))
+    !changedSince(earlier)
   )
     return pause(
       `${agent.name} repeated the same report. Check progress before resuming.`,

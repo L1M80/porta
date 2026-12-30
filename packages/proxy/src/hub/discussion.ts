@@ -34,6 +34,7 @@ import {
   goalTasks,
   goalWorker,
   nextAssignment,
+  outdatedAssignment,
   type Assignment,
   type Status,
 } from "./goal-board.js";
@@ -638,6 +639,22 @@ export function discussionAfterRun(
   };
   // Bids cost tokens, but cannot make progress, certify, or block the goal.
   if (stale) return endedAtLimit(next);
+  // Non-open turns are charged on reservation. Even when one worker has
+  // paused the goal, the others still get their already charged turn.
+  const settle = (updated: Discussion) =>
+    !next.open &&
+    goalWorker(after, next) &&
+    state.unfinishedRuns().some((r) => r.id !== after.id && goalWorker(r, next))
+      ? (expiredDiscussion(updated) ?? updated)
+      : endedAtLimit(updated);
+  // No turn was delivered. Return its reservation and select ready work again.
+  if (
+    after.status === "canceled" &&
+    before.status === "queued" &&
+    !after.nativeTurnId &&
+    outdatedAssignment(state, after)
+  )
+    return { ...next, turnsUsed: next.turnsUsed - (next.open ? 0 : 1) };
   // There is no other writer to rotate to after stopping assigned goal work.
   if (
     goal &&
@@ -646,7 +663,7 @@ export function discussionAfterRun(
     after.status === "canceled" &&
     next.status === "active"
   )
-    return endedAtLimit({
+    return settle({
       ...next,
       status: "paused",
       note: "You stopped a goal turn.",
@@ -680,7 +697,7 @@ export function discussionAfterRun(
     const over = expiredDiscussion(next);
     if (over) return over;
     if (pause)
-      return endedAtLimit({
+      return settle({
         ...next,
         status: "paused",
         note: pause,
@@ -693,23 +710,13 @@ export function discussionAfterRun(
       reply,
       taskStatus,
     );
-    // Non-open turns are charged on reservation. Let the last concurrent
-    // worker finish its already charged turn before closing the goal.
-    if (
-      !next.open &&
-      goalWorker(after, next) &&
-      state
-        .unfinishedRuns()
-        .some((r) => r.id !== after.id && goalWorker(r, next))
-    )
-      return advanced;
-    return advanced.status === "ended" ? advanced : endedAtLimit(advanced);
+    return advanced.status === "ended" ? advanced : settle(advanced);
   }
   // In an open discussion the others can go on, and so they can without an
   // agent that the human has removed. A run that was over before, or that the
   // human has stopped, has paused it once already.
   const isNeeded = !next.open && !agent.leftAt && isUnfinished(before);
-  const last = endedAtLimit(next);
+  const last = settle(next);
   if (after.status !== "completed" && last.status === "active" && isNeeded) {
     return {
       ...last,
