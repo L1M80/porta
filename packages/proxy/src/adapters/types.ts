@@ -232,6 +232,8 @@ export interface RunTools {
 }
 
 export interface AdapterRun {
+  /** The adapter lost the original worker and can now only recover its answer. */
+  readonly lookupOnly?: boolean;
   /**
    * Advertise canSteer on "accepted" only for turns this adapter can address
    * by ID. Use the same input encoding and access as the original request.

@@ -7,7 +7,13 @@ import type {
   Run,
 } from "../contract/index.js";
 import type { ThreadState } from "./thread-state.js";
-import { goalWorker, goalTasks, newInput, type Status } from "./goal-board.js";
+import {
+  goalWorker,
+  goalTasks,
+  newInput,
+  workStarted,
+  type Status,
+} from "./goal-board.js";
 
 export function newGoal(team: string[]): NonNullable<Discussion["goalState"]> {
   const messageId = `m_${randomUUID()}`;
@@ -107,7 +113,7 @@ export function afterGoalTurn(
 
   // A new request may change what "done" means. A check already in flight
   // cannot cover it, even if the checking agent reports success.
-  const changed = newInput(state, run.startedSeq ?? 0);
+  const changed = newInput(state, workStarted(state, run));
   const pending = goalTasks(state, discussion).some((t) => !t.done);
   if (
     !assigned &&
@@ -150,7 +156,7 @@ export function afterGoalTurn(
     evidence &&
     report(previous.text).evidence === evidence &&
     !changed &&
-    !newInput(state, earlier?.startedSeq ?? previous.seq)
+    !newInput(state, workStarted(state, earlier))
   )
     return pause(
       `${agent.name} repeated the same report. Check progress before resuming.`,

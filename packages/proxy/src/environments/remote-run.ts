@@ -67,6 +67,10 @@ export class RemoteRun implements AdapterRun {
     return this.runTools;
   }
 
+  get lookupOnly(): boolean {
+    return this.order.type === "recover";
+  }
+
   async steer(request: SteerRequest): Promise<boolean> {
     if (
       this.isStopped ||

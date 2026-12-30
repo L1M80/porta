@@ -650,7 +650,8 @@ describe("a run on another machine", () => {
 
     it("follows a run that went on without the program", async () => {
       await connect();
-      const { recorder } = start();
+      const { recorder, run } = start();
+      expect(run.lookupOnly).toBe(false);
       const turn = await agent.turn();
       turn.write("Still");
       await written(recorder, "Still");
@@ -660,6 +661,7 @@ describe("a run on another machine", () => {
       expect(recorder.of("finished")).toEqual([]);
 
       await waitFor(() => expect(agent.recovered).toHaveLength(1));
+      expect(run.lookupOnly).toBe(true);
       turn.finish("Still here.");
       expect(await recorder.result()).toEqual({
         status: "completed",

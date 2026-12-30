@@ -89,7 +89,7 @@ it("plans, claims, fixes a review, unblocks a successor, then verifies the whole
       const mine = await graph(tools!);
       calls.push(mine.currentTask);
       await tools!.call("tasks_report", { outcome: "submitted" });
-      return "Evicts in insertion order.";
+      return "Evicts in insertion order.\nGoal: continue";
     }
     if (live.currentTask === "T2") {
       if (prompt.includes("Check hits")) corrections++;
@@ -379,8 +379,238 @@ it("does not unlock a successor on a staged, failed review or a stop", async () 
   expect(discussion().status).toBe("paused");
   expect(tasks().map((t) => t.done)).toEqual([false, false]);
   expect(thread.runs).toHaveLength(3);
+  expect(() => hub.retryRun(thread.id, thread.runs[2].id)).toThrow(
+    "Resume the goal",
+  );
   await expect(graph(reviewer!)).rejects.toThrow();
 });
+
+it("refuses an entire batch reusing a key with different dependencies or files", async () => {
+  const problems: string[] = [];
+  a.script = async ({ tools }) => {
+    const work = { key: "core", title: "Cache" };
+    await tools!.call("tasks_plan", { tasks: [work] });
+    for (const change of [{ dependsOn: ["tests"] }, { paths: ["tools"] }])
+      await tools!
+        .call("tasks_plan", {
+          tasks: [
+            { ...work, ...change },
+            { key: "tests", title: "Tests" },
+          ],
+        })
+        .catch((e) => problems.push(e.message));
+    return "Waiting.\nGoal: blocked";
+  };
+  start();
+  await thread.settled();
+  expect(problems).toHaveLength(2);
+  expect(tasks()).toMatchObject([{ title: "Cache", paths: [], dependsOn: [] }]);
+});
+
+it("does not publish plan data when a paused planner finishes", async () => {
+  const hold = gate();
+  a.script = async () => {
+    await hold.opened;
+    return 'A proposal.\nGoal: plan {"tasks":[{"key":"a","title":"Private","paths":["private/key"]}]}';
+  };
+  start();
+  await thread.waitFor(() => expect(a.started).toHaveLength(1));
+  hub.discuss(thread.id, { action: "pause" });
+  hold.open();
+  await thread.settled();
+  expect(tasks()).toHaveLength(0);
+  expect(thread.snapshot.messages.at(-1)?.text).toBe("A proposal.");
+});
+
+it.each(["plan", "review"])(
+  "ignores a %s recovered by the agent's machine",
+  async (stage) => {
+    const agent = stage === "plan" ? a : b;
+    const original = agent.startRun.bind(agent);
+    let recovered = false;
+    vi.spyOn(agent, "startRun").mockImplementationOnce((...args) => ({
+      ...original(...args),
+      get lookupOnly() {
+        return recovered;
+      },
+    }));
+    agent.script = async ({ tools }) => {
+      if (stage === "review")
+        await tools!.call("tasks_report", { outcome: "accepted" });
+      recovered = true;
+      return stage === "plan"
+        ? "Ready.\nGoal: plan " + JSON.stringify(plan)
+        : review;
+    };
+    start();
+    await thread.settled();
+    expect(discussion().status).toBe("paused");
+    expect(tasks()).toHaveLength(stage === "plan" ? 0 : 2);
+    expect(tasks().some((t) => t.done)).toBe(false);
+  },
+);
+
+it.each([true, false])(
+  "never routes around a board approval and can work alongside a pending command (allow %s)",
+  async (allow) => {
+    const options = [
+      { id: "yes", label: "Yes", intent: "allow" as const },
+      { id: "no", label: "No", intent: "deny" as const },
+    ];
+    const hold = gate();
+    a.script = async ({ ask, tools }) => {
+      const waiting = ask({
+        kind: "command",
+        id: "other",
+        title: "Command",
+        options,
+      });
+      await ask({
+        kind: "tool",
+        id: "board",
+        title: "Allow tool?",
+        subject: "porta_board: tasks_plan",
+        options,
+      });
+      if (allow) await tools!.call("tasks_plan", plan);
+      await hold.opened;
+      await waiting;
+      return allow
+        ? "Waiting.\nGoal: blocked"
+        : "Plan.\nGoal: plan " + JSON.stringify(plan);
+    };
+    start();
+    await thread.waitFor(() =>
+      expect(thread.snapshot.approvals).toHaveLength(2),
+    );
+    const approval = (id: string) =>
+      thread.snapshot.approvals.find((r) => r.request.id === id)!;
+    await hub.respond(thread.id, approval("board").id, {
+      optionId: allow ? "yes" : "no",
+    });
+    if (allow) {
+      await thread.waitFor(() => expect(tasks()).toHaveLength(2));
+      expect(thread.runs[0].status).toBe("waiting");
+    }
+    await hub.respond(thread.id, approval("other").id, { optionId: "no" });
+    hold.open();
+    await thread.settled();
+    expect(discussion().status).toBe("paused");
+    expect(thread.runs).toHaveLength(1);
+    expect(tasks()).toHaveLength(allow ? 2 : 0);
+    expect(thread.snapshot.messages.at(-1)?.text).not.toContain("tasks");
+  },
+);
+
+it("does not switch a reserved Driver while its native session is busy", async () => {
+  const normal = a.script;
+  a.script = async (run) => {
+    const answer = await normal(run);
+    if (a.started.length === 1) [...a.sessions.values()][0].isInUse = true;
+    return answer;
+  };
+  start();
+  await thread.waitFor(() =>
+    expect(thread.runs[1]).toMatchObject({ status: "queued", taskId: "T2" }),
+  );
+  hub.discuss(thread.id, { action: "pause" });
+  expect(() =>
+    hub.updateParticipant(thread.id, thread.participant("beta"), {
+      driver: true,
+    }),
+  ).toThrow("changing the Driver");
+  [...a.sessions.values()][0].isInUse = false;
+  hub.discuss(thread.id, { action: "resume" });
+  await thread.settled();
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("checks a queued review against the submission, not its delayed start time", async () => {
+  await thread.ask("@beta Hello");
+  const session = [...b.sessions.values()][0];
+  session.isInUse = true;
+  start();
+  await thread.waitFor(() =>
+    expect(thread.runs.at(-1)).toMatchObject({
+      status: "queued",
+      role: "reviewer",
+    }),
+  );
+  thread.post("Handle empty caches too.", { to: [] });
+  session.isInUse = false;
+  await thread.settled();
+  expect(
+    thread.runs.filter((r) => r.taskId === "T2" && r.role === "driver"),
+  ).toHaveLength(2);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("invalidates an in-flight review when a new child changes the scope", async () => {
+  const hold = gate();
+  const normal = a.script;
+  a.script = (run) =>
+    a.started.length === 3
+      ? "Integrated key checks.\nGoal: ready"
+      : normal(run);
+  b.script = async () => {
+    if (b.started.length === 1) await hold.opened;
+    return b.started.length === 2
+      ? "Verified invalid keys.\nGoal: verified"
+      : review;
+  };
+  start();
+  await thread.waitFor(() => expect(b.started).toHaveLength(1));
+  const old = tasks()[1];
+  const child = hub.task(thread.id, {
+    action: "create",
+    fields: {
+      title: "Handle invalid keys",
+      parentId: old.id,
+      paths: [],
+      dependsOn: [],
+    },
+  })!;
+  expect(tasks()[1].reviewOf).toBeUndefined();
+  expect(tasks()[1].revision).toBeGreaterThan(old.revision);
+  hub.task(thread.id, {
+    action: "finish",
+    id: child.id,
+    revision: child.revision,
+  });
+  hold.open();
+  await thread.settled();
+  expect(thread.runs[3]).toMatchObject({ role: "driver", taskId: old.id });
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it.each([true, false])(
+  "protects the work under review while another task is ready (overlap %s)",
+  async (overlap) => {
+    const hold = gate();
+    const normal = a.script;
+    a.script = async (run) => {
+      if (a.started.length !== 1) return normal(run);
+      await run.tools!.call("tasks_plan", {
+        tasks: [
+          { key: "a", title: "One", paths: ["src"] },
+          { key: "b", title: "Two", paths: [overlap ? "src/cache" : "tests"] },
+        ],
+      });
+      return planned;
+    };
+    b.script = async () => {
+      await hold.opened;
+      return review;
+    };
+    start();
+    await thread.waitFor(() => expect(b.started).toHaveLength(1));
+    if (!overlap) await thread.waitFor(() => expect(a.started).toHaveLength(3));
+    expect(thread.runs.some((r) => r.taskId === "T2")).toBe(!overlap);
+    hold.open();
+    await thread.settled();
+    expect(discussion().endReason).toBe("goal_verified");
+  },
+);
 
 it("drops stale checks and returns to the Driver when the human changes requirements", async () => {
   const hold = gate();
@@ -480,6 +710,19 @@ it("does not accept a status alone, even after a staged vote", async () => {
   expect(tasks().some((task) => task.done)).toBe(false);
   expect(discussion().status).toBe("paused");
   expect(thread.runs).toHaveLength(4);
+});
+
+it("lets an assigned Driver withdraw a staged submission on finding a failure", async () => {
+  const normal = a.script;
+  a.script = async (run) => {
+    if (a.started.length !== 2) return normal(run);
+    await run.tools!.call("tasks_report", { outcome: "submitted" });
+    return "A test still fails.\nGoal: continue";
+  };
+  start();
+  await thread.settled();
+  expect(thread.runs[2]).toMatchObject({ role: "driver", taskId: "T2" });
+  expect(discussion().endReason).toBe("goal_verified");
 });
 
 it("pauses on an invalid plan without creating tasks or publishing the JSON", async () => {

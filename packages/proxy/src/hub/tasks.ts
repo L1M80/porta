@@ -48,7 +48,10 @@ function relative(path: string): string {
   return name;
 }
 
-function cleanFields(state: ThreadState, fields: TaskFields): TaskFields {
+export function cleanFields(
+  state: ThreadState,
+  fields: TaskFields,
+): TaskFields {
   const title = fields.title.trim();
   if (!title) throw invalid("Give the task a title.");
   const { driverId, reviewerId, parentId } = fields;
@@ -185,6 +188,41 @@ export function taskChange(
   return { type: "task.saved", task: next };
 }
 
+/** A new or revised prerequisite invalidates the old integration report,
+ * including a review already in flight. Persist this in the same batch. */
+export function invalidatedReviews(
+  state: ThreadState,
+  changes: ThreadEventBody[],
+): ThreadEventBody[] {
+  const changed = new Set<string>();
+  const parents = new Set<string>();
+  for (const event of changes) {
+    if (event.type !== "task.saved" && event.type !== "task.removed") continue;
+    const id = event.type === "task.saved" ? event.task.id : event.id;
+    changed.add(id);
+    const previous = state.tasks.get(id)?.parentId;
+    if (previous) parents.add(previous);
+    if (event.type === "task.saved" && event.task.parentId)
+      parents.add(event.task.parentId);
+  }
+  const events: ThreadEventBody[] = [];
+  if (changed.size)
+    for (const task of state.tasks.values()) {
+      if (!task.reviewOf || changed.has(task.id)) continue;
+      if (
+        parents.has(task.id) ||
+        task.dependsOn.some((id) => changed.has(id))
+      ) {
+        const { reviewOf, ...rest } = task;
+        events.push({
+          type: "task.saved",
+          task: { ...rest, revision: task.revision + 1 },
+        });
+      }
+    }
+  return events;
+}
+
 /** Compare reservations in the agent's filesystem, not the hub's filesystem. */
 function roots(directory: string | undefined, paths: string[]): string[] {
   const cwd = directory?.replaceAll("\\", "/");
@@ -196,7 +234,7 @@ function roots(directory: string | undefined, paths: string[]): string[] {
   );
 }
 
-function overlap(
+export function overlap(
   state: ThreadState,
   current: WorkTask,
   other: WorkTask,
@@ -233,10 +271,17 @@ export function claimTask(state: ThreadState, claim: Claim): WorkTask {
   const waits = waitsFor(state, task);
   if (waits)
     throw conflict("task_blocked", task.id + " is waiting for " + waits + ".");
-  if (claim.role === "driver") {
+  // Reviewers can read together, but a goal review must see a stable result.
+  if (claim.role === "driver" || (task.goalMessageId && task.driverId)) {
     for (const [id, run] of active) {
       const other = state.tasks.get(id);
-      if (run.role === "driver" && other && overlap(state, task, other))
+      if (
+        other &&
+        other.driverId &&
+        (run.role === "driver" ||
+          (claim.role === "driver" && other.goalMessageId)) &&
+        overlap(state, task, other)
+      )
         throw conflict(
           "task_overlap",
           id + " already reserves part of this work area.",

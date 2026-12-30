@@ -578,6 +578,7 @@ export function discussionAfterRun(
   after: Run,
   reply: Message | undefined,
   taskStatus?: Status,
+  pause?: string,
 ): Discussion | undefined {
   const { discussion } = state;
   if (!discussion || discussion.status === "ended") return undefined;
@@ -598,6 +599,7 @@ export function discussionAfterRun(
   const asked =
     !stale &&
     !superseded &&
+    !pause &&
     !goalWorker(after, discussion) &&
     !discussion.roundRobin &&
     reply?.status === "complete"
@@ -677,6 +679,12 @@ export function discussionAfterRun(
   ) {
     const over = expiredDiscussion(next);
     if (over) return over;
+    if (pause)
+      return endedAtLimit({
+        ...next,
+        status: "paused",
+        note: pause,
+      });
     const advanced = afterGoalTurn(
       state,
       next,

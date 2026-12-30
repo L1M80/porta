@@ -76,11 +76,10 @@ import { withTimeout } from "../with-timeout.js";
 import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
-import { claimTask, taskChange } from "./tasks.js";
-import { boardTools, reportedPlan } from "./task-tools.js";
+import { claimTask, invalidatedReviews, taskChange } from "./tasks.js";
+import { boardRefused, boardTools, reportedPlan } from "./task-tools.js";
 import {
   goalWorker,
-  newInput,
   taskAfterRun,
   taskStatus,
   type TaskVerdict,
@@ -230,7 +229,7 @@ const LOOK_UP_MS = 10_000;
 /** A run in progress, with the parts that are not worth an event each. */
 interface LiveRun {
   handle?: AdapterRun;
-  taskVerdict?: TaskVerdict;
+  taskVerdict?: { outcome: TaskVerdict; planner: boolean };
   /** Ordered delivery. Even a very fast finish waits for pending receipts. */
   steering?: Promise<void>;
   /** The reader knows that it goes out as soon as the session is free. */
@@ -1410,6 +1409,8 @@ export class ThreadHub {
     // The client did not hear that it has asked already, or another one has.
     const known = [...state.runs.values()].find((r) => r.retryOf === runId);
     if (known) return known;
+    if (run.taskId && run.goalMessageId)
+      throw conflict("not_retryable", "Resume the goal to retry this task.");
     if (
       isUnfinished(run) ||
       run.status === "completed" ||
@@ -2067,7 +2068,7 @@ export class ThreadHub {
           this.advance(thread);
       },
       (outcome) => {
-        live.taskVerdict = outcome;
+        live.taskVerdict = { outcome, planner: !started.taskId };
       },
     );
     live.handle = adapter.startRun(
@@ -2102,6 +2103,7 @@ export class ThreadHub {
       !live.cancelRequested &&
       !live.gaveUp &&
       !live.lookedUp &&
+      !live.handle?.lookupOnly &&
       state.runs.get(run.id)?.startedSeq === run.startedSeq &&
       !state.participants.get(run.participantId)?.leftAt &&
       (!run.goalMessageId ||
@@ -2571,17 +2573,23 @@ export class ThreadHub {
   ): void {
     const { state } = thread;
     const live = thread.live.get(run.id);
+    const pause =
+      run.goalMessageId && result.status === "completed"
+        ? live?.lookedUp || live?.handle?.lookupOnly
+          ? "The goal reply was recovered after losing the connection."
+          : live?.cancelRequested
+            ? "You stopped a goal turn."
+            : boardRefused(state, run, true)
+              ? "Task operation declined or unconfirmed."
+              : undefined
+        : undefined;
     const current =
       run.goalMessageId &&
+      !pause &&
       live &&
       result.status === "completed" &&
       this.currentTurn(thread, live, run);
-    const plan =
-      current &&
-      state.discussion?.status === "active" &&
-      !newInput(state, run.startedSeq ?? 0, run.messageIds)
-        ? reportedPlan(state, run, result.text)
-        : undefined;
+    const plan = reportedPlan(state, run, result.text, !!current);
     if (plan) result = { ...result, text: plan.text };
     // To say how much it wants to speak is nothing for the thread either.
     const passed =
@@ -2638,7 +2646,11 @@ export class ThreadHub {
       run.taskId && run.goalMessageId && reply && report(reply.text);
     const status =
       evidence && evidence.evidence
-        ? taskStatus(live?.taskVerdict, evidence.status)
+        ? taskStatus(
+            live?.taskVerdict?.outcome,
+            evidence.status,
+            live?.taskVerdict?.planner,
+          )
         : undefined;
     const task =
       current && !isOldNews && !plan
@@ -2652,6 +2664,7 @@ export class ThreadHub {
       ended,
       reply,
       status,
+      pause,
     );
     this.commit(
       thread,
@@ -3046,6 +3059,7 @@ export class ThreadHub {
   private commit(thread: LiveThread, ...bodies: ThreadEventBody[]): void {
     this.assertAvailable();
     if (bodies.length === 0) return;
+    bodies.push(...invalidatedReviews(thread.state, bodies));
     const at = now();
     const events = bodies.map((body, index): ThreadEvent => {
       const seq = thread.state.seq + index + 1;
@@ -3201,7 +3215,16 @@ function assignDriver(
   state: ThreadState,
   driverId?: string,
 ): ThreadEventBody[] {
-  if (state.unfinishedRuns().some((r) => r.startedAt && !r.bid))
+  // A reserved goal task already has its role, even while its session is busy.
+  if (
+    state
+      .unfinishedRuns()
+      .some(
+        (r) =>
+          (r.startedAt && !r.bid) ||
+          (r.automatic && r.taskId && r.goalMessageId),
+      )
+  )
     throw conflict(
       "agent_busy",
       "Stop current work or wait for it to finish before changing the Driver.",

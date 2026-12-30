@@ -3,12 +3,19 @@ import { driverOf } from "../access-options.js";
 import type { Discussion, Message, Run, WorkTask } from "../contract/index.js";
 import { HubError } from "./errors.js";
 import { isUnfinished, HUMAN_ID, type ThreadState } from "./thread-state.js";
-import { claimTask, waitsFor } from "./tasks.js";
+import { claimTask, overlap, waitsFor } from "./tasks.js";
 
 export const newInput = (state: ThreadState, after: number, read?: string[]) =>
   state.messages.some(
     (m) => m.authorId === HUMAN_ID && m.seq > after && !read?.includes(m.id),
   );
+
+/** A queued review covers the work at submission, not at dispatch. */
+export function workStarted(state: ThreadState, run: Run) {
+  const submission =
+    run.taskId && run.role === "reviewer" && state.message(run.triggerId);
+  return submission ? submission.seq : (run.startedSeq ?? 0);
+}
 
 export function goalTasks(state: ThreadState, discussion: Discussion) {
   const id = discussion.goalState?.messageId;
@@ -43,11 +50,20 @@ export function nextAssignment(
   if (!pending.length) return;
   const goal = discussion.goalState!;
   const owner = driverOf(state.agents());
+  const reviews = pending.filter((task) => {
+    const report = task.reviewOf && state.message(task.reviewOf);
+    return report && !newInput(state, report.seq);
+  });
   let reason: string | undefined;
   for (const task of pending) {
     if (waitsFor(state, task)) continue;
-    const review = task.reviewOf && state.message(task.reviewOf);
-    const checking = !!review && !newInput(state, review.seq);
+    const checking = reviews.includes(task);
+    if (
+      !checking &&
+      task.driverId &&
+      reviews.some((r) => r.driverId && overlap(state, task, r))
+    )
+      continue;
     const participantId = checking ? task.reviewerId : task.driverId;
     const role = checking ? "reviewer" : "driver";
     if (
@@ -85,6 +101,7 @@ export type TaskVerdict = "submitted" | "accepted" | "changes" | "blocked";
 export function taskStatus(
   outcome: TaskVerdict | undefined,
   status: Status | undefined,
+  planner = false,
 ) {
   if (!outcome) return status;
   const vote: Status = (
@@ -97,7 +114,7 @@ export function taskStatus(
   )[outcome];
   if (status === "blocked" || vote === "blocked") return "blocked";
   // A planner can submit one task and still have more to do on the goal.
-  if (outcome === "submitted" && status === "continue") return vote;
+  if (planner && outcome === "submitted" && status === "continue") return vote;
   return status && status !== vote ? "continue" : vote;
 }
 
@@ -129,7 +146,7 @@ export function taskAfterRun(
     task.revision !== ended.taskRevision
   )
     return;
-  const changed = newInput(state, ended.startedSeq ?? 0);
+  const changed = newInput(state, workStarted(state, ended));
   const children = waitsFor(state, task);
   const { reviewOf, ...rest } = task;
   const next = { ...rest, revision: task.revision + 1 };

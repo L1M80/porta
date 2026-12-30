@@ -1,5 +1,7 @@
 /** Agent operations on this board, independent of how its agent runs. */
+import { isDeepStrictEqual } from "node:util";
 import { driverOf } from "../access-options.js";
+import { MCP_SERVER } from "../adapters/mcp.js";
 import type { RunTools } from "../adapters/types.js";
 import type {
   Run,
@@ -20,7 +22,7 @@ import {
 } from "../parse.js";
 import { invalid, HubError } from "./errors.js";
 import { newInput, type TaskVerdict } from "./goal-board.js";
-import { claimTask, newTasks, nextTaskId } from "./tasks.js";
+import { claimTask, cleanFields, newTasks, nextTaskId } from "./tasks.js";
 import type { ThreadState } from "./thread-state.js";
 import { sharedWork, type Workspace } from "./work-context.js";
 
@@ -126,6 +128,27 @@ const parsePlan = object<{ tasks: Entry[] }>({
 });
 const parseClaim = object<TaskRef>({ id: ref, revision: count });
 
+/** A final-line report is not another way to perform a declined tool call.
+ * An agent can display the MCP server in either part of the approval. */
+export function boardRefused(state: ThreadState, run: Run, ending = false) {
+  for (const { runId, status, request } of state.approvals.values()) {
+    if (
+      request.kind !== "tool" ||
+      runId !== run.id ||
+      status === "allowed" ||
+      status === "answered"
+    )
+      continue;
+    if (!ending && status !== "denied") continue;
+    if (
+      request.title.includes(MCP_SERVER) ||
+      request.subject?.includes(MCP_SERVER)
+    )
+      return true;
+  }
+  return false;
+}
+
 /** Neither client-supplied thread IDs nor model-selected credentials cross this boundary. */
 function teamOf(state: ThreadState, run: Run) {
   const team = run.goalMessageId && state.discussion?.goalState?.team;
@@ -159,19 +182,11 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
   const keyOf = (key: string) => "plan#" + scope + "#" + key;
   const known = (key: string) => state.createdTasks.get(keyOf(key));
   const ids = new Map<string, string>();
-  const fresh: Entry[] = [];
+  let count = 0;
   for (const entry of tasks) {
     const { key } = entry;
     if (ids.has(key)) throw invalid("Use distinct keys.");
-    const existing = known(key);
-    if (existing) {
-      if (state.tasks.get(existing)?.title !== entry.title.trim())
-        throw invalid("This key was already used. Check tasks_read.");
-      ids.set(key, existing);
-    } else {
-      ids.set(key, nextTaskId(state, fresh.length));
-      fresh.push(entry);
-    }
+    ids.set(key, known(key) ?? nextTaskId(state, count++));
   }
   const resolve = (id: string) => {
     const planned = ids.get(id);
@@ -186,7 +201,7 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
       throw invalid("Choose an existing task of this plan.");
     return id;
   };
-  const batch = fresh.map(
+  const batch = tasks.flatMap(
     ({ key, title, parent, dependsOn = [], driver, reviewer, paths = [] }) => {
       const driverId = driver ? find(driver) : run.participantId;
       if (owner && driverId !== owner.id)
@@ -194,17 +209,26 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
       const reviewerId = reviewer
         ? find(reviewer)
         : team.find((p) => p.id !== driverId)?.id;
-      return {
-        clientTaskId: keyOf(key),
-        fields: {
-          title,
-          driverId,
-          reviewerId,
-          dependsOn: dependsOn.map(resolve),
-          parentId: parent && resolve(parent),
-          paths,
-        },
+      const fields = {
+        title,
+        driverId,
+        reviewerId,
+        dependsOn: dependsOn.map(resolve),
+        parentId: parent && resolve(parent),
+        paths,
       };
+      const previous = known(key);
+      if (!previous) return [{ clientTaskId: keyOf(key), fields }];
+      const saved = state.tasks.get(previous);
+      if (
+        !saved ||
+        !isDeepStrictEqual(
+          cleanFields(state, saved),
+          cleanFields(state, fields),
+        )
+      )
+        throw invalid("This key was already used with different details.");
+      return [];
     },
   );
   const events = newTasks(state, batch, run.goalMessageId);
@@ -219,12 +243,27 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
 
 /** A client already open in another window may not accept per-run tools. Only
  * an unquoted final goal report can carry a plan, never chat or tool output. */
-export function reportedPlan(state: ThreadState, run: Run, text: string) {
-  if (!run.automatic || !run.goalMessageId || !mayPlan(state, run)) return;
+export function reportedPlan(
+  state: ThreadState,
+  run: Run,
+  text: string,
+  current: boolean,
+) {
+  if (!run.automatic || !run.goalMessageId || run.bid) return;
   const lines = text.trimEnd().split(/\r?\n/);
-  const match = /^Goal: plan (\{.*\})$/.exec(lines.pop() ?? "");
+  const match = /^Goal: plan (\{.*)$/.exec(lines.pop() ?? "");
+  if (!match) return;
   const evidence = lines.join("\n").trim();
-  if (!match || !evidence) return;
+  // Never forward control data as chat, even if the turn was superseded
+  // or interrupted halfway through writing its plan.
+  if (
+    !evidence ||
+    !current ||
+    !mayPlan(state, run) ||
+    state.discussion?.status !== "active" ||
+    newInput(state, run.startedSeq ?? 0, run.messageIds)
+  )
+    return { events: [], text: evidence };
   try {
     const { events } = planTasks(state, run, parseJson(match[1], "plan"));
     return { events, text: evidence + "\nGoal: continue" };
@@ -287,10 +326,11 @@ export function boardTools(
         !run ||
         !active() ||
         !run.nativeTurnId ||
-        run.status !== "running" ||
+        (run.status !== "running" && run.status !== "waiting") ||
         !definitions.some((t) => t.name === name)
       )
         throw invalid("This tool is not available for this turn.");
+      if (boardRefused(state, run)) throw invalid("Task operation declined.");
       if (name === read.name) {
         const team = teamOf(state, run);
         return JSON.stringify({
