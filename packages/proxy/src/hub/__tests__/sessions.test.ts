@@ -75,6 +75,26 @@ describe("opening a session", () => {
     });
   });
 
+  it("invites with the thread's history across pages but not a private native session", async () => {
+    const thread = await open();
+    codex.script = () => "Use a time limit.";
+    await thread.ask("Public question about expiry.");
+    expect(hub.snapshot(thread.id, 1).hasMoreMessages).toBe(true);
+    const invited = await hub.invite(thread.id, {
+      environmentId: "local",
+      adapterId: "claude",
+      share: { mode: "thread" },
+    });
+    expect(invited.agent?.nativeSessionId).toBeUndefined();
+    for (const message of thread.snapshot.messages)
+      expect(message.audience.includes(invited.id)).toBe(!message.native);
+    await thread.ask("@claude review the proposal.");
+    expect(claude.prompts[0]).toContain("Public question about expiry.");
+    expect(claude.prompts[0]).toContain("Use a time limit.");
+    expect(claude.prompts[0]).not.toContain("Design the cache.");
+    expect(claude.prompts[0]).not.toContain("Use an LRU map.");
+  });
+
   it("uses the agent's usual access for a session opened from the list", async () => {
     codex.capabilities.accessLevels.reverse(); // edit, then ask
     const thread = await open();

@@ -78,13 +78,23 @@ describe("InviteDialog", () => {
     };
   }
   const chooseAgent = () => choose("Agent", "claude");
+  const advanced = () =>
+    userEvent.click(screen.getByText("Session and history"));
   const submit = () =>
     userEvent.click(screen.getByRole("button", { name: "Invite" }));
 
-  it("shares no earlier message unless it is told to", async () => {
+  it("invites to the current thread with its context and workspace, without a session decision", async () => {
     open();
+    expect(
+      screen.getByRole("dialog", { name: "Invite to this thread" }),
+    ).toBeVisible();
+    expect(screen.getByText("Cache")).toBeVisible();
     expect(screen.getByRole("button", { name: "Invite" })).toBeDisabled();
     await chooseAgent();
+    expect(
+      screen.getByText("Session and history").closest("details"),
+    ).not.toHaveAttribute("open");
+    expect(screen.getByText(/not private chats/)).toBeVisible();
     await submit();
 
     expect(invite).toHaveBeenCalledWith(
@@ -94,9 +104,43 @@ describe("InviteDialog", () => {
         cwd: "/work/porta",
         access: "ask",
       },
-      { mode: "none" },
+      { mode: "thread" },
     );
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("lets the user choose a model reported by the agent without opening advanced options", async () => {
+    vi.mocked(agentsApi.models).mockResolvedValue({
+      models: [{ id: "opus", name: "Opus 5.6" }],
+    });
+    open();
+    await chooseAgent();
+    await choose("Model", "Opus 5.6");
+    await submit();
+    expect(invite).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "opus" }),
+      { mode: "thread" },
+    );
+  });
+
+  it("makes private sharing explicit and resets it on changing agents", async () => {
+    open();
+    await chooseAgent();
+    await advanced();
+    expect(
+      screen.getByRole("radio", { name: "This thread only" }),
+    ).toBeChecked();
+    await userEvent.click(
+      screen.getByRole("radio", { name: /All, including private/ }),
+    );
+    await advanced();
+    expect(screen.getByText(/Shares all earlier messages/)).toBeVisible();
+    await choose("Agent", "codex");
+    expect(screen.getByText(/not private chats/)).toBeVisible();
+    await advanced();
+    await userEvent.click(screen.getByRole("radio", { name: "None" }));
+    await submit();
+    expect(invite.mock.lastCall![1]).toEqual({ mode: "none" });
   });
 
   it("lets the human choose from the lists of the agent, and begins again with another one", async () => {
@@ -120,6 +164,7 @@ describe("InviteDialog", () => {
   it("shares exactly the messages that were ticked", async () => {
     open();
     await chooseAgent();
+    await advanced();
     await userEvent.click(screen.getByRole("radio", { name: "Selected" }));
     await userEvent.click(
       screen.getByRole("checkbox", { name: /Where do we cache/ }),
@@ -141,6 +186,7 @@ describe("InviteDialog", () => {
   it("goes on from a session, unless another thread already uses it", async () => {
     open();
     await chooseAgent();
+    await advanced();
     await userEvent.click(list("Session"));
     expect(offered()).toEqual(["New session", "review", "notes"]);
     await userEvent.keyboard("{Escape}");
@@ -186,6 +232,7 @@ describe("InviteDialog", () => {
       },
     );
     await chooseAgent();
+    await advanced();
     await userEvent.click(list("Session"));
     const groups = within(screen.getByRole("listbox")).getAllByRole("group");
     expect(groups.map(({ textContent }) => textContent)).toEqual([
@@ -197,6 +244,7 @@ describe("InviteDialog", () => {
   it("keeps the chosen session while the list goes without it", async () => {
     const { change } = open();
     await chooseAgent();
+    await advanced();
     await choose("Session", "review");
     // The agent did not answer in time.
     change({ sessions: [session("notes", "website")] });

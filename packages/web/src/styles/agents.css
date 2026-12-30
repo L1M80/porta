@@ -438,6 +438,39 @@ button.quote {
   cursor: default;
 }
 
+.invite-destination {
+  display: grid;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.invite-options {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+.invite-options > summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.invite-options > summary:hover {
+  color: var(--text-primary);
+}
+
+.invite-options > summary > span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.invite-options > .field {
+  margin-top: 12px;
+}
+
 .share-list {
   display: flex;
   flex-direction: column;

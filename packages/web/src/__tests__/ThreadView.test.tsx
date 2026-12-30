@@ -379,6 +379,7 @@ describe("ThreadView", () => {
     await click("Invite");
     const dialog = within(screen.getByRole("dialog"));
     await choose("Agent", "claude");
+    await userEvent.click(dialog.getByText("Session and history"));
     await userEvent.click(dialog.getByRole("radio", { name: "Selected" }));
     await userEvent.click(
       dialog.getByRole("checkbox", { name: /Use a cache/ }),
@@ -1239,6 +1240,7 @@ describe("ThreadView", () => {
     expect(screen.getAllByText("2 pictures")).toHaveLength(2);
     await click("Invite");
     await choose("Agent", "claude");
+    await userEvent.click(screen.getByText("Session and history"));
     await userEvent.click(screen.getByRole("radio", { name: "Selected" }));
     expect(
       screen.getByRole("checkbox", { name: "You 2 pictures" }),

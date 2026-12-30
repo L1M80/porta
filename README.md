@@ -72,8 +72,9 @@ Antigravity and Antigravity IDE chats together.
 ## Shared threads
 
 Start with one agent and choose [**Invite**](docs/threads.md#invite-another-agent)
-when you want a second opinion. You decide which earlier messages the new
-agent can read. You can also [start with several agents](docs/threads.md#begin-with-several-agents),
+when you want a second opinion. The new agent joins this thread and can read
+its earlier messages. Private chats are excluded by default. You can also
+[start with several agents](docs/threads.md#begin-with-several-agents),
 each with its own folder, model, and [permissions](docs/threads.md#permissions).
 
 By default, agents wait for you. Pick a recipient, mention `@codex`, or ask

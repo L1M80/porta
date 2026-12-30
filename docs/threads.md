@@ -99,19 +99,23 @@ elevated permissions again.
 
 ## Invite another agent
 
-Choose **Invite** at the top of a thread. You decide:
+Choose **Invite**, pick an agent, and confirm **Invite**. The agent joins the
+thread you are looking at. It starts a fresh session of its own and can read
+earlier messages from this thread, including messages you have not scrolled
+back to. Conversations imported from an agent's own client stay private.
 
-- **Earlier messages to share**: none, all, or the ones you tick. An agent never
-  sees an earlier message that you did not share with it. You can share more of
-  them later with the **Share with …** button on each message.
-- **Session**: a new one, or one that the agent already has. What such a session
-  contains so far is not added to the thread. An agent that has left the thread
-  comes back under its old name when you choose its session under **From this
-  thread**.
-- **Folder**: where the agent works.
-- **Access**: what it may do without asking you. See [Permissions](#permissions).
-- **Model**: one from the agent's own list. Until you choose one, the agent uses its
-  default, and Porta shows which one that is.
+Porta suggests the workspace used by the other agents on that machine. If
+there is no matching workspace, choose one. You can also change the
+[access level](#permissions) and model before inviting the agent.
+
+Open **Session and history** only if you want different defaults:
+
+- **Session** lets the agent continue a conversation it already knows. That
+  conversation is not copied into this thread. Choose a session under
+  **From this thread** to bring back an agent that left.
+- **Earlier messages to share** defaults to **This thread only**. You can
+  share nothing, pick individual messages, or explicitly include private
+  messages as well. You can share more later with **Share with …**.
 
 From then on, each agent reads every new message in the thread, no matter who
 wrote it, the next time it is asked something. What you write to an agent in its own

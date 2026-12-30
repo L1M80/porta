@@ -55,7 +55,9 @@ export function InviteDialog({
   const [folder, setFolder] = useState("");
   const [access, setAccess] = useState<AccessLevel>();
   const [model, setModel] = useState<string>();
-  const [share, setShare] = useState<ShareSelection>({ mode: "none" });
+  const [share, setShare] = useState<ShareSelection>({
+    mode: history ? "thread" : "none",
+  });
   const { problem, busy, run } = useAction();
   const isMounted = useIsMounted();
 
@@ -85,8 +87,10 @@ export function InviteDialog({
   const elsewhere = others.filter((one) => !inProject.includes(one));
 
   const choose = (next: AgentRef) => {
+    if (agent && isSameAgent(agent, next)) return;
     setAgent(next);
     setSession(undefined);
+    setShare({ mode: history ? "thread" : "none" });
     setAccess(undefined);
     setModel(undefined);
     // An agent works where the others on its machine already do.
@@ -126,9 +130,57 @@ export function InviteDialog({
       group,
     }));
 
+  const sessionPicker = (
+    <Field label="Session">
+      <Select
+        label="Session"
+        options={[
+          { value: "", label: "New session" },
+          ...optionsOf(fromHere, "From this thread"),
+          ...optionsOf(inProject, project ? `In ${project}` : NO_PROJECT),
+          ...optionsOf(elsewhere, "Other projects"),
+        ]}
+        value={session?.nativeSessionId ?? ""}
+        onChange={(id) =>
+          setSession(free.find((one) => one.nativeSessionId === id))
+        }
+      />
+      {session ? (
+        <p className="hint">
+          The agent continues this session without adding its history to the
+          thread.
+        </p>
+      ) : history ? (
+        <p className="hint">
+          The agent joins this thread without continuing another chat.
+        </p>
+      ) : null}
+    </Field>
+  );
+
   return (
-    <Dialog title="Invite an agent" isForm onClose={onClose}>
+    <Dialog
+      title={history ? "Invite to this thread" : "Invite an agent"}
+      isForm
+      onClose={onClose}
+    >
       <form onSubmit={invite}>
+        {history && (
+          <div className="invite-destination">
+            <p className="one-line" title={history.state.thread.title}>
+              {history.state.thread.title}
+            </p>
+            <p className="hint">
+              {share.mode === "thread"
+                ? "Shares this thread’s messages, not private chats."
+                : share.mode === "none"
+                  ? "No earlier messages will be shared."
+                  : share.mode === "all"
+                    ? "Shares all earlier messages, including private chats."
+                    : `Shares only the selected messages (${share.messageIds.length}).`}
+            </p>
+          </div>
+        )}
         <Field label="Agent">
           <AgentSelect
             environments={environments}
@@ -138,40 +190,7 @@ export function InviteDialog({
         </Field>
         {agent && (
           <>
-            {history && history.state.messages.length > 0 && (
-              <ShareChoice
-                value={share}
-                onChange={setShare}
-                messages={history.state.messages}
-                participants={history.state.thread.participants}
-                hasMore={history.state.hasMoreMessages}
-                onLoadOlder={history.onLoadOlder}
-              />
-            )}
-            <Field label="Session">
-              <Select
-                label="Session"
-                options={[
-                  { value: "", label: "New session" },
-                  ...optionsOf(fromHere, "From this thread"),
-                  ...optionsOf(
-                    inProject,
-                    project ? `In ${project}` : NO_PROJECT,
-                  ),
-                  ...optionsOf(elsewhere, "Other projects"),
-                ]}
-                value={session?.nativeSessionId ?? ""}
-                onChange={(id) =>
-                  setSession(free.find((one) => one.nativeSessionId === id))
-                }
-              />
-              {session && (
-                <p className="hint">
-                  The agent goes on from this session. What the session already
-                  contains is not added to the thread.
-                </p>
-              )}
-            </Field>
+            {!history && sessionPicker}
             {!session && (
               <Field label="Workspace">
                 <FolderSelect
@@ -193,6 +212,29 @@ export function InviteDialog({
                 isGoingOn={!!session}
               />
             </Field>
+            {history && (
+              <details className="invite-options">
+                <summary>
+                  Session and history
+                  {session && (
+                    <span className="one-line" title={session.title}>
+                      {session.title}
+                    </span>
+                  )}
+                </summary>
+                {sessionPicker}
+                {history.state.messages.length > 0 && (
+                  <ShareChoice
+                    value={share}
+                    onChange={setShare}
+                    messages={history.state.messages}
+                    participants={history.state.thread.participants}
+                    hasMore={history.state.hasMoreMessages}
+                    onLoadOlder={history.onLoadOlder}
+                  />
+                )}
+              </details>
+            )}
           </>
         )}
         {problem && <Problem>{problem}</Problem>}
