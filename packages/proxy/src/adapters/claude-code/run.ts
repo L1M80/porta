@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ApprovalResponse, RunError } from "../../contract/index.js";
 import { AgentProcess, type AgentCommand } from "../agent-process.js";
 import { MCP_SERVER, ToolServer, withoutProxy } from "../mcp.js";
@@ -126,12 +127,15 @@ export class ClaudeRun implements AdapterRun {
     // Other users can see the arguments of a program, but not this folder.
     const folder = await mkdtemp(join(tmpdir(), "porta-mcp-"));
     try {
-      this.toolServer = await ToolServer.start(tools, (meta) => {
+      this.toolServer = await ToolServer.start(tools, async (meta) => {
         const callId = asText(asRecord(meta)["claudecode/toolUseId"]);
-        return !!this.live?.turn.hasCalled(callId);
+        const isOwn = () => !!this.live?.turn.hasCalled(callId);
+        // A call can arrive before the line that tells who makes it.
+        for (let looks = 0; looks < 100 && !isOwn(); looks++) await delay(10);
+        return isOwn();
       });
       const { url, headers } = this.toolServer;
-      // Without `alwaysLoad`, the agent only gets to see the names of the tools.
+      // Without `alwaysLoad`, the agent only sees the names of the tools.
       const server = { type: "http", url, headers, alwaysLoad: true };
       const config = { mcpServers: { [MCP_SERVER]: server } };
       const file = join(folder, "config.json");

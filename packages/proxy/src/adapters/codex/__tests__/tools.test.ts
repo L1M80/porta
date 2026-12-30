@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunRequest, RunTools } from "../../types.js";
+import { ToolServer } from "../../mcp.js";
 import type { CodexAdapter } from "../adapter.js";
 import {
   command,
@@ -87,6 +88,37 @@ const sessionOf = ({ recorder }: ReturnType<typeof start>) =>
   recorder.of("session")[0].nativeSessionId;
 
 describe("tools for one turn", () => {
+  it.each(["bind", "config"])(
+    "continues without the optional server after %s failure",
+    async (failure) => {
+      const failed =
+        failure === "bind"
+          ? vi
+              .spyOn(ToolServer, "start")
+              .mockRejectedValueOnce(new Error("Cannot bind"))
+          : undefined;
+      try {
+        const adapter = codex.adapter({
+          env: { ...codex.env, FAKE_CODEX_REJECT_BOARD: "yes" },
+        });
+        const { recorder } = start(
+          toolsWith(),
+          script({ say: "Still here." }),
+          {},
+          adapter,
+        );
+        expect(await recorder.result()).toMatchObject({
+          status: "completed",
+          text: "Still here.",
+        });
+        expect(codex.sent("turn/start")).toHaveLength(1);
+        expect(servers()).toHaveLength(failure === "bind" ? 0 : 1);
+      } finally {
+        failed?.mockRestore();
+      }
+    },
+  );
+
   it("are used like those of any other server, and are gone after it", async () => {
     const tools = toolsWith(async (name, input) =>
       JSON.stringify([name, input]),
@@ -214,13 +246,25 @@ describe("a turn that ends early", () => {
     const { run, recorder, isClean } = start(tools, working, {}, adapter);
     await until(() => expect(tools.call).toHaveBeenCalled());
     await (code ? adapter.close() : run.cancel());
-    // Codex can take a while to stop, but nothing more happens meanwhile.
-    expect(await isGone(servers()[0].url)).toBe(true);
     const result = await recorder.result();
     expect([result.status, result.error?.code]).toEqual([status, code]);
     expect(await isClean()).toBe(true);
     finish();
     expect(tools.call).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes them back at once, even if Codex takes long to stop", async () => {
+    const { tools } = slowTools();
+    const { run, recorder } = start(
+      tools,
+      script({ ignoreInterrupt: true }, { use: "look" }, { hang: true }),
+      {},
+      codex.adapter({ timing: { graceMs: 300 } }),
+    );
+    await until(() => expect(tools.call).toHaveBeenCalled());
+    await run.cancel();
+    expect(await isGone(servers()[0].url)).toBe(true);
+    expect((await recorder.result()).status).toBe("canceled");
   });
 
   it("takes them back when Codex crashes or fails", async () => {

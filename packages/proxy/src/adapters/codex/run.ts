@@ -11,7 +11,7 @@ import type {
   ApprovalResponse,
   RunError,
 } from "../../contract/index.js";
-import { ToolServer } from "../mcp.js";
+import { MCP_SERVER, ToolServer } from "../mcp.js";
 import { RunEmitter } from "../run-emitter.js";
 import { amountOf } from "../step-words.js";
 import {
@@ -285,10 +285,27 @@ export class CodexRun implements AdapterRun {
       // A subagent has a session of its own.
       const isOwnCall = (meta: unknown) =>
         (meta as { threadId?: unknown } | null)?.threadId === this.threadId;
-      this.toolServer = await ToolServer.start(this.tools, isOwnCall);
+      this.toolServer = await ToolServer.start(this.tools, isOwnCall).catch(
+        () => undefined,
+      );
       this.checkWanted();
     }
-    return openSession(this.connection!, session, this.toolServer);
+    try {
+      return await openSession(this.connection!, session, this.toolServer);
+    } catch (err) {
+      // A policy may reject the extra server. Retry only the config, before
+      // any turn was submitted. Never replay a prompt or a lost connection.
+      const { code, message } = toRunError(err);
+      if (
+        !this.toolServer ||
+        code !== "agent_error" ||
+        !(message.includes(MCP_SERVER) || /mcp_servers\b/i.test(message))
+      )
+        throw err;
+      this.takeToolsBack();
+      this.checkWanted();
+      return openSession(this.connection!, session);
+    }
   }
 
   private takeToolsBack(): void {

@@ -40,6 +40,7 @@ const cwd = process.cwd();
  *   tool works until the turn is interrupted. A `subagent` says this text, and
  *   has its ID in `result`. It `takes` some milliseconds, and `calls` tools of
  *   MCP servers. Those servers are real, and decide themselves what comes back.
+ *   A call that `overtakes` gets there before Porta hears of it.
  * - `together`: calls like that in one message, which are at work side by side.
  * - `background`: the tool call only starts work, with this ID. `finish` ends
  *   that work with a `status`, and another turn follows, unless it happens
@@ -516,6 +517,12 @@ async function use(...steps) {
     name: step.use,
     input: step.input,
   }));
+  const [first] = steps;
+  if (first.overtakes) {
+    // Porta can still be reading a long line when it gets the call itself.
+    first.answer = callServer(blocks[0]);
+    await pause(50);
+  }
   for (const block of blocks) {
     const json = JSON.stringify(block.input);
     beginBlock(current, { ...block, input: {} }, [
@@ -568,7 +575,8 @@ async function run(step, block) {
   for (const call of step.calls ?? []) await callAsSubagent(block, call);
   endSubagent?.();
   if (mcpTools.has(step.use)) {
-    const answer = Promise.race([callServer(block), untilInterrupted()]);
+    const called = step.answer ?? callServer(block);
+    const answer = Promise.race([called, untilInterrupted()]);
     const { content, isError } = await answer.catch(
       reject("stopped_during_run"),
     );

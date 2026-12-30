@@ -187,6 +187,19 @@ describe("tools for one turn", () => {
     ]);
   });
 
+  it("do not mind a call that comes before the line about it", async () => {
+    const tools = toolsWith();
+    const { recorder } = start(tools, [
+      { use: CHANGE, input: {}, overtakes: true },
+      { say: "Done." },
+    ]);
+    expect((await recorder.result()).status).toBe("completed");
+    expect(tools.call).toHaveBeenCalledTimes(1);
+    expect(claude.toolResults()).toEqual([
+      { content: [{ type: "text", text: "Done." }] },
+    ]);
+  });
+
   it("tell the agent what went wrong, and it goes on", async () => {
     const tools = toolsWith(async () => {
       throw new Error("The task has changed.");

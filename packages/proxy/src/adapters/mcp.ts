@@ -2,7 +2,7 @@
  * Lends the tools of one run to its agent, as an MCP server that ends with it.
  *
  * Every program on this machine can reach the port, and so can a website that
- * is open in a browser. Only the agent gets the token, which is never used again.
+ * is open in a browser. Only the agent gets the token, a new one for each run.
  */
 
 import { randomBytes } from "node:crypto";
@@ -17,7 +17,7 @@ import { toRunError, type RunTools } from "./types.js";
 /** What agents call the server. */
 export const MCP_SERVER = "porta_board";
 const HOST = "127.0.0.1";
-/** Newest first. The few answers that Porta gives are the same in all of them. */
+/** Newest first. The few answers that Porta gives are the same in all. */
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_INPUT_BYTES = 1_000_000;
 const MAX_ERROR_CHARS = 2_000;
@@ -26,7 +26,7 @@ interface Params {
   protocolVersion?: string;
   name?: string;
   arguments?: unknown;
-  /** What the agent's program says about a call. The model cannot write it. */
+  /** What the agent's program adds to a call of the model. */
   _meta?: unknown;
 }
 
@@ -42,6 +42,9 @@ const parseMessage = object<{ id?: unknown; method: string; params?: Params }>({
     }),
   ),
 });
+
+/** Tells the agent from its subagents, which get the same servers. */
+type OwnCallCheck = (meta: unknown) => boolean | Promise<boolean>;
 
 export class ToolServer {
   private readonly token = randomBytes(32).toString("base64url");
@@ -63,15 +66,12 @@ export class ToolServer {
 
   private constructor(
     private readonly tools: RunTools,
-    private readonly isOwnCall: (meta: unknown) => boolean,
+    private readonly isOwnCall: OwnCallCheck,
   ) {}
 
-  /**
-   * `isOwnCall` tells the agent from its subagents, which get the same servers.
-   */
   static async start(
     tools: RunTools,
-    isOwnCall: (meta: unknown) => boolean,
+    isOwnCall: OwnCallCheck,
   ): Promise<ToolServer> {
     const lent = new ToolServer(tools, isOwnCall);
     await once(lent.server.listen(0, HOST), "listening");
@@ -147,8 +147,10 @@ export class ToolServer {
     try {
       const tool = this.tools.definitions.find((known) => known.name === name);
       if (!tool) throw new Error("There is no such tool.");
-      if (!this.isOwnCall(_meta))
+      if (!(await this.isOwnCall(_meta)))
         throw new Error("Only the main agent can use this, not a subagent.");
+      // The run can have ended during the check.
+      if (!this.server.listening) throw new Error("This turn is over.");
       return { content: content(await this.tools.call(tool.name, input)) };
     } catch (err) {
       const reason = oneLine(toRunError(err).message, MAX_ERROR_CHARS);

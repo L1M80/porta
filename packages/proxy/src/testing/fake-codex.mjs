@@ -422,6 +422,11 @@ const methods = {
   },
 
   "thread/start": (client, { cwd, ...params }) => {
+    if (
+      process.env.FAKE_CODEX_REJECT_BOARD &&
+      params.config?.["mcp_servers.porta_board"]
+    )
+      throw new Refusal("MCP server porta_board is not allowed.");
     const session = openSession(newSession({ cwd }));
     return enter(client, session, params);
   },
@@ -587,7 +592,10 @@ function enter(client, session, params, turns) {
   session.releaseAtOnce = params.config?.thread_unload_delay_secs === 0;
   session.servers = Object.entries(params.config ?? {})
     .filter(([path]) => path.startsWith(SERVER_PATH))
-    .map(([path, server]) => ({ name: path.slice(SERVER_PATH.length), server }));
+    .map(([path, server]) => ({
+      name: path.slice(SERVER_PATH.length),
+      server,
+    }));
   changeSettings(session.data.settings, params);
   return openedView(session, turns);
 }
@@ -847,13 +855,20 @@ async function askServer({ url, http_headers }, method, params = {}) {
   return (await response.json()).result;
 }
 
-/** Calls the tool of an MCP server, and asks first unless it only reads. */
+async function toolsOf(server) {
+  await askServer(server, "initialize", { protocolVersion: "2025-06-18" });
+  return (await askServer(server, "tools/list")).tools;
+}
+
+/**
+ * Calls the tool of an MCP server, and asks first unless it only reads. The
+ * turn goes on when the server is gone.
+ */
 async function useTool(session, turn, { use: name, input = {} }) {
   const report = (method, item) =>
     tell(session, method, { turnId: turn.id, item: { ...item } });
   for (const { name: serverName, server } of session.servers ?? []) {
-    await askServer(server, "initialize", { protocolVersion: "2025-06-18" });
-    const { tools } = await askServer(server, "tools/list");
+    const tools = await toolsOf(server).catch(() => []);
     const tool = tools.find((known) => known.name === name);
     if (!tool) continue;
     const item = {
@@ -883,9 +898,10 @@ async function useTool(session, turn, { use: name, input = {} }) {
       isYes(await ask(session, turn, { method, params: question }));
     const _meta = { threadId: session.data.id, callId: item.id };
     const params = { name, arguments: input, _meta };
+    const failed = { isError: true };
     const result = isAllowed
-      ? await askServer(server, "tools/call", params)
-      : { isError: true };
+      ? await askServer(server, "tools/call", params).catch(() => failed)
+      : failed;
     item.status = result.isError ? "failed" : "completed";
     log({ tool: { name, result } });
     report("item/completed", item);

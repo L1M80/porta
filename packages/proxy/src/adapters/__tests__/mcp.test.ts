@@ -15,7 +15,7 @@ afterEach(() => servers.splice(0).forEach((server) => server.close()));
 
 async function lend(
   call: RunTools["call"] = async () => "Done.",
-  isOwnCall: (meta: unknown) => boolean = () => true,
+  isOwnCall: (meta: unknown) => boolean | Promise<boolean> = () => true,
 ) {
   const tools = { definitions: DEFINITIONS, call: vi.fn(call) };
   const server = await ToolServer.start(tools, isOwnCall);
@@ -277,6 +277,20 @@ describe("the end of a run", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     server.close();
     expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a call that is still being checked", async () => {
+    let allow = (_: boolean) => {};
+    const isOwnCall = vi.fn(
+      () => new Promise<boolean>((resolve) => (allow = resolve)),
+    );
+    const { server, call } = await lend(undefined, isOwnCall);
+    const answer = expect(use(server, "change")).rejects.toThrow(/hang up/);
+    await vi.waitFor(() => expect(isOwnCall).toHaveBeenCalled());
+    server.close();
+    allow(true);
+    await answer;
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("drops a call that has only arrived in part", async () => {
