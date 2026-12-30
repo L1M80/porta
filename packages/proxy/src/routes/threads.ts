@@ -20,6 +20,7 @@ import type {
 import { CONTRACT_VERSION } from "../contract/version.js";
 import {
   accessLevel,
+  effortLevel,
   approvalResponse,
   attachment,
 } from "../contract-parsers.js";
@@ -61,6 +62,7 @@ const agentInvite = {
   nativeSessionId: optional(identifier),
   cwd: optional(path),
   model: optional(modelName),
+  effort: optional(effortLevel),
   access: optional(accessLevel),
 };
 
@@ -206,6 +208,7 @@ export function threadRoutes(hub: ThreadHub, projects?: ProjectStore): Hono {
         driver: optional(flag),
         fullAccessInDiscussion: optional(flag),
         model: optional(nullable(modelName)),
+        effort: optional(nullable(effortLevel)),
       }),
     );
     const { id, participantId } = c.req.param();

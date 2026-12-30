@@ -91,11 +91,24 @@ own chat**.
 ## Begin with several agents
 
 Choose **Invite** at the top of a new chat to add an agent before you write. You can
-add as many as you like, each with a folder, a model and permissions of its own. All
+add as many as you like, each with its own folder, model, effort and permissions. All
 of them answer your first message unless you address it to someone in particular.
 An existing session keeps its earlier messages to itself, as with an invitation
 below. If you reload the page, a draft keeps its recipients, but you must choose
 elevated permissions again.
+
+## Choose effort per agent
+
+In **Participants and settings**, use **Effort** beside each participant's
+model. You can also choose it when starting a thread or inviting an agent.
+The choice applies to that participant's next turns, not a turn in progress.
+Choose **Default** to remove the override. Switching models resets it.
+
+The list comes from the selected model. If you continued a session and Porta
+does not know its model, choose one first. Models with no adjustable levels
+have no effort selector. Antigravity's thinking variants appear under one
+model, with their original level shown next to **Default**. These settings
+use native options, not instructions added to the conversation.
 
 ## Invite another agent
 
@@ -106,7 +119,8 @@ back to. Conversations imported from an agent's own client stay private.
 
 Porta suggests the workspace used by the other agents on that machine. If
 there is no matching workspace, choose one. You can also change the
-[access level](#permissions) and model before inviting the agent.
+[access level](#permissions), model and [effort](#choose-effort-per-agent)
+before inviting the agent.
 
 Open **Session and history** only if you want different defaults:
 

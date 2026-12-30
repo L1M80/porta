@@ -49,6 +49,21 @@ function assign() {
 }
 
 describe("one Driver and independent Reviewers", () => {
+  it("keeps each participant's effort across direct and automatic turns and resets it independently", async () => {
+    assign();
+    hub.updateParticipant(thread.id, writer, { effort: "high" });
+    hub.updateParticipant(thread.id, reviewer, { effort: "low" });
+    codex.script = () => "@claude Check this.";
+    hub.discuss(thread.id, { action: "start", maxTurns: 4 });
+    await thread.ask("@codex Implement.");
+    expect(codex.started[0].effort).toBe("high");
+    expect(claude.started[0]).toMatchObject({ effort: "low", unasked: true });
+    hub.updateParticipant(thread.id, reviewer, { effort: null });
+    await thread.ask("@codex Again.");
+    expect(codex.started[1].effort).toBe("high");
+    expect(claude.started[1]).not.toHaveProperty("effort");
+  });
+
   it("allows Full access only for the Driver on Everyone, including the first question", async () => {
     const created = await hub.create({
       agents: [ref("claude"), { ...ref("codex"), driver: true }],

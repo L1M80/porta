@@ -71,6 +71,7 @@ export const NEW_CHAT = "new";
 
 export interface NewChatRequest extends ChatRequest {
   agent: AgentRef;
+  effort?: string;
   driverIndex?: number;
   parallel?: boolean;
   /** Where the agent works. Without a name, Porta makes one from the path. */
@@ -93,6 +94,7 @@ export const newChatOutbox = new Outbox<NewChatRequest, StartedChat>(
   async (_, request) => {
     const {
       agent,
+      effort,
       folder = {},
       access,
       others = [],
@@ -105,7 +107,13 @@ export const newChatOutbox = new Outbox<NewChatRequest, StartedChat>(
       const { thread } = await threadsApi.create({
         ...(name ? { project: { name, path } } : {}),
         agents: [
-          { ...agent, access, cwd: path, ...(model ? { model } : {}) },
+          {
+            ...agent,
+            access,
+            cwd: path,
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+          },
           ...others,
         ].map((entry, index) =>
           request.driverIndex === index ? { ...entry, driver: true } : entry,

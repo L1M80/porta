@@ -164,6 +164,7 @@ const request: Required<RunRequest> = {
   unasked: true,
   optional: true,
   model: "large",
+  effort: "xhigh",
 };
 
 const overTheWire = (value: unknown): unknown =>
@@ -214,6 +215,24 @@ describe("the link protocol", () => {
     expect(
       linkCalls.readSession.params(overTheWire(question), "question"),
     ).toEqual(question);
+  });
+
+  it("keeps a remote model's native effort choices and variant labels", () => {
+    const choices = {
+      models: [
+        {
+          id: "Neon (High)",
+          name: "Neon",
+          efforts: [
+            { level: "high", name: "High", model: "Neon (High)" },
+            { level: "low", name: "Low", model: "Neon (Low)" },
+          ],
+        },
+      ],
+    };
+    expect(linkCalls.models.result(overTheWire(choices), "models")).toEqual(
+      choices,
+    );
   });
 
   it("keeps every field of an order", () => {

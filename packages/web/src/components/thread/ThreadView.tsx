@@ -474,6 +474,8 @@ export function ThreadView({
               agent={only.agent!}
               value={only.agent!.model}
               onChange={(model) => change({ model })}
+              effort={only.agent!.effort}
+              onEffortChange={(effort) => change({ effort: effort ?? null })}
               isGoingOn={!!only.agent!.joinedAfterTurn}
             />
             <AccessSelect

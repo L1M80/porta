@@ -239,10 +239,12 @@ export class AntigravityRun implements AdapterRun {
         : null;
       if (history?.session.activity === "running") throw stillWorking();
       const { numTotalSteps = 0 } = await fetchTrajectory(id);
-      const model = await findModel(id, request.model).catch((err: unknown) => {
-        if (request.model) throw err;
-        return undefined; // Antigravity can have a default of its own.
-      });
+      const model = await findModel(id, request.model, request.effort).catch(
+        (err: unknown) => {
+          if (request.model || request.effort) throw err;
+          return undefined; // Antigravity can have a default of its own.
+        },
+      );
       if (this.emitter.finished) return;
 
       this.conversationId = id;

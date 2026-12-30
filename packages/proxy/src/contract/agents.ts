@@ -18,11 +18,20 @@ export interface AccessOption {
   description: string;
 }
 
+/** A native effort level. Some agents expose each level as a model variant. */
+export interface EffortOption {
+  level: string;
+  name?: string;
+  /** Also matches participants saved before variants were grouped. */
+  model?: string;
+}
+
 /** A model, in the words that the agent's own clients use for it. */
 export interface AgentModel {
   id: string;
   name: string;
   description?: string;
+  efforts?: EffortOption[];
 }
 
 /** The models of an agent, in the order of its own list. */

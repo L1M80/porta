@@ -33,6 +33,7 @@ import type {
 } from "../contract/index.js";
 import {
   accessLevel,
+  effortLevel,
   activityItem,
   approvalRequest,
   approvalResponse,
@@ -136,7 +137,20 @@ const adapterStatus: Parser<AdapterStatus> = object({
 
 const agentModels: Parser<AgentModels> = object({
   models: list(
-    object<AgentModel>({ id: text, name: text, description: optional(text) }),
+    object<AgentModel>({
+      id: text,
+      name: text,
+      description: optional(text),
+      efforts: optional(
+        list(
+          object({
+            level: effortLevel,
+            name: optional(text),
+            model: optional(text),
+          }),
+        ),
+      ),
+    }),
   ),
   usual: optional(text),
 });
@@ -297,6 +311,7 @@ const runRequest: Parser<RunRequest> = object({
   unasked: optional(flag),
   optional: optional(flag),
   model: optional(text),
+  effort: optional(effortLevel),
 });
 
 const recoverRequest: Parser<RecoverRequest> = object({

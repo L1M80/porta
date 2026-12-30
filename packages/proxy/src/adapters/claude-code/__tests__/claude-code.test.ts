@@ -214,6 +214,21 @@ describe("starting Claude Code", () => {
     ]);
   });
 
+  it("uses the native effort option on a resumed session without changing its prompt", async () => {
+    const nativeSessionId = await newSession();
+    await play([{ say: "Two." }], {
+      nativeSessionId,
+      model: "opus",
+      effort: "max",
+      prompt: "Check again.",
+    });
+    const [first, second] = claude.starts();
+    expect(first.args).not.toContain("--effort");
+    const offset = second.args.indexOf("--effort");
+    expect(second.args.slice(offset, offset + 2)).toEqual(["--effort", "max"]);
+    expect(claude.prompts().at(-1)).toBe("Check again.");
+  });
+
   it("lists the models without a session, hooks or tools of other programs", async () => {
     expect(await claude.adapter.models()).toEqual({
       models: [
@@ -225,6 +240,7 @@ describe("starting Claude Code", () => {
         {
           id: "opus",
           name: "Opus",
+          efforts: [{ level: "low" }, { level: "high" }, { level: "max" }],
           description: "Opus 5.5 · For complex work and everyday tasks",
         },
         {

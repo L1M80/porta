@@ -149,7 +149,7 @@ function AgentSettings({
   environments,
 }: AgentSettingsProps) {
   const { id: threadId } = thread;
-  const { access, cwd, joinedAfterTurn, model } = participant.agent!;
+  const { access, cwd, joinedAfterTurn, model, effort } = participant.agent!;
   const [removing, setRemoving] = useState(false);
   const [delegating, setDelegating] = useState(false);
   const { problem, run, busy } = useAction();
@@ -200,6 +200,8 @@ function AgentSettings({
           agent={participant.agent!}
           value={model}
           onChange={(model) => update({ model })}
+          effort={effort}
+          onEffortChange={(level) => update({ effort: level ?? null })}
           isGoingOn={!!joinedAfterTurn}
         />
         <AccessSelect

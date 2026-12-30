@@ -55,6 +55,7 @@ export function InviteDialog({
   const [folder, setFolder] = useState("");
   const [access, setAccess] = useState<AccessLevel>();
   const [model, setModel] = useState<string>();
+  const [effort, setEffort] = useState<string>();
   const [share, setShare] = useState<ShareSelection>({
     mode: history ? "thread" : "none",
   });
@@ -93,6 +94,7 @@ export function InviteDialog({
     setShare({ mode: history ? "thread" : "none" });
     setAccess(undefined);
     setModel(undefined);
+    setEffort(undefined);
     // An agent works where the others on its machine already do.
     const neighbor = present.find(
       (other) => other.environmentId === next.environmentId && other.cwd,
@@ -115,6 +117,7 @@ export function InviteDialog({
             ? { nativeSessionId: session.nativeSessionId }
             : { cwd: folder }),
           ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
           access: accessFor(info, access),
         },
         share,
@@ -141,9 +144,10 @@ export function InviteDialog({
           ...optionsOf(elsewhere, "Other projects"),
         ]}
         value={session?.nativeSessionId ?? ""}
-        onChange={(id) =>
-          setSession(free.find((one) => one.nativeSessionId === id))
-        }
+        onChange={(id) => {
+          setSession(free.find((one) => one.nativeSessionId === id));
+          if (!model) setEffort(undefined);
+        }}
       />
       {session ? (
         <p className="hint">
@@ -205,12 +209,19 @@ export function InviteDialog({
               <AccessSelect agent={info} value={access} onChange={setAccess} />
             </Field>
             <Field label="Model">
-              <AgentModelSelect
-                agent={agent}
-                value={model}
-                onChange={setModel}
-                isGoingOn={!!session}
-              />
+              <div className="field-row">
+                <AgentModelSelect
+                  agent={agent}
+                  value={model}
+                  onChange={(next) => {
+                    setModel(next);
+                    setEffort(undefined);
+                  }}
+                  effort={effort}
+                  onEffortChange={setEffort}
+                  isGoingOn={!!session}
+                />
+              </div>
             </Field>
             {history && (
               <details className="invite-options">

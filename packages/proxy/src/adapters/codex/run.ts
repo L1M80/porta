@@ -221,7 +221,7 @@ export class CodexRun implements AdapterRun {
   ): Promise<void> {
     this.checkWanted();
     const codex = this.connection!;
-    const { nativeSessionId, promptId, access, model } = request;
+    const { nativeSessionId, promptId, access, model, effort } = request;
     if (opened.thread.status.type === "active") {
       throw new AdapterError(
         "session_busy",
@@ -247,15 +247,16 @@ export class CodexRun implements AdapterRun {
         input: inputOf(request),
         ...rules,
         ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
       })
       .catch(this.refused);
-    // Put the sandbox, policy and model back at once for the next client.
+    // Put the sandbox, policy, model and effort back for the next client.
     // Codex 0.177 reads the session reviewer again at each MCP call, even the
     // first one. Restoring that here can also turn a manual review into Auto.
     if (rules.approvalsReviewer !== opened.approvalsReviewer)
       this.previousReviewer = opened.approvalsReviewer;
     codex
-      .request("thread/settings/update", settingsOf(opened, !!model))
+      .request("thread/settings/update", settingsOf(opened, request))
       .catch(() => {});
     this.turnId = turn.id;
     if (this.stopReason === "canceled") void this.interrupt();
@@ -953,13 +954,14 @@ const notReceived: RunResult = {
 };
 
 /** What can go back to the user's settings while the turn is still running. */
-function settingsOf(opened: OpenedThread, withModel: boolean): object {
+function settingsOf(opened: OpenedThread, overrides: RunRequest): object {
   const { thread, approvalPolicy, model, sandbox } = opened;
   const profile = opened.activePermissionProfile;
   return {
     threadId: thread.id,
     approvalPolicy,
-    ...(withModel ? { model } : {}),
+    ...(overrides.model ? { model } : {}),
+    ...(overrides.effort ? { effort: opened.reasoningEffort ?? null } : {}),
     ...(profile ? { permissions: profile.id } : { sandboxPolicy: sandbox }),
   };
 }

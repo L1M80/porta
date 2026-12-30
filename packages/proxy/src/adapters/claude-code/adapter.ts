@@ -407,6 +407,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       "--permission-mode",
       PERMISSION_MODES[access] ?? "manual",
     ];
+    if (request.effort) args.push("--effort", request.effort);
     if (model) {
       if (!MODEL_NAME.test(model)) {
         throw new AdapterError(

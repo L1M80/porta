@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import type {
   CreateThreadResponse,
+  ParticipantResponse,
   SessionsResponse,
   ThreadFrame,
   ThreadResponse,
@@ -199,6 +200,36 @@ describe("the REST API", () => {
     expect(await changed.json()).toMatchObject({
       participant: { agent: { model: "GPT-6 (Medium), fast" } },
     });
+  });
+
+  it("sets, changes and clears a participant's effort without accepting arbitrary arguments", async () => {
+    const agent = {
+      environmentId: "local",
+      adapterId: "codex",
+      model: "large",
+      effort: "high",
+    };
+    const created = await call("POST", "/api/threads", { agents: [agent] });
+    const { thread } = (await created.json()) as CreateThreadResponse;
+    const participant = thread.participants.find((p) => p.agent)!;
+    expect(participant.agent?.effort).toBe("high");
+    const path = `/api/threads/${thread.id}/participants/${participant.id}`;
+    const change = async (fields: object) => {
+      const result = await call("PATCH", path, fields);
+      expect(result.status).toBe(200);
+      return ((await result.json()) as ParticipantResponse).participant.agent;
+    };
+    expect(await change({ effort: "xhigh" })).toMatchObject({
+      model: "large",
+      effort: "xhigh",
+    });
+    expect((await call("PATCH", path, { effort: "--help" })).status).toBe(400);
+    expect(await change({ access: "ask" })).toMatchObject({ effort: "xhigh" });
+    expect(await change({ effort: null })).not.toHaveProperty("effort");
+    expect(await change({ model: "other", effort: "low" })).toMatchObject({
+      effort: "low",
+    });
+    expect(await change({ model: "small" })).not.toHaveProperty("effort");
   });
 
   it("explains what is wrong with a request", async () => {

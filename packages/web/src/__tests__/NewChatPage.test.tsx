@@ -323,7 +323,11 @@ describe("NewChatPage", () => {
     ).toBeVisible();
     // What stands in the message field is for the chat, not for one of them.
     expect(listsIn(".chat-input-wrap")).toEqual([]);
-    expect(screen.getByText("website · large · Ask first")).toBeVisible();
+    const guest = screen
+      .getByRole("button", { name: "Remove claude" })
+      .closest<HTMLElement>(".new-chat-agent")!;
+    expect(guest).toHaveTextContent("website · Ask first");
+    expect(list("Model", guest)).toHaveTextContent("Large 2");
     await choose("Access", "Edit files");
 
     await say("Hello");

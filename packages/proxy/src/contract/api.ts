@@ -123,6 +123,7 @@ export interface AgentInvite extends AgentRef {
   /** Project directory for a new session. */
   cwd?: string;
   model?: string;
+  effort?: string;
   /** The agent's usual level unless chosen explicitly. */
   access?: AccessLevel;
 }
@@ -216,6 +217,8 @@ export interface UpdateParticipantRequest {
   fullAccessInDiscussion?: boolean;
   /** Null returns to the agent's own default. */
   model?: string | null;
+  /** Null clears the override. Changing models also resets it unless supplied. */
+  effort?: string | null;
 }
 
 /** POST /api/threads/:id/participants/:participantId/share */

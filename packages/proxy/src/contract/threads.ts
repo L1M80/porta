@@ -20,6 +20,8 @@ export interface ParticipantAgent {
   /** Working directory on the agent's machine. */
   cwd?: string;
   model?: string;
+  /** Per participant; omitted to use the agent's own model settings. */
+  effort?: string;
   access: AccessLevel;
   /** At most one active participant. The other agents then review. */
   driver?: boolean;

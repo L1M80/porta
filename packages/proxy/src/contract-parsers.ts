@@ -26,6 +26,7 @@ import {
   count,
   flag,
   list,
+  matching,
   number,
   object,
   oneOf,
@@ -38,6 +39,12 @@ import {
 } from "./parse.js";
 
 export const attachment = object<Attachment>({ mimeType: text, data: text });
+
+/** Provider-defined tokens, never a CLI option or free-form instructions. */
+export const effortLevel = matching(
+  /^[a-z][a-z0-9_-]{0,31}$/,
+  "an effort level",
+);
 
 export const accessLevel = oneOf<AccessLevel>({
   ask: true,
