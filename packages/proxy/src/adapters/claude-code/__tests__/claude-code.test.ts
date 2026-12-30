@@ -290,7 +290,6 @@ describe("starting Claude Code", () => {
   });
 
   it.each([
-    "SendMessage",
     "ListAgents",
     "CronCreate",
     "CronDelete",
@@ -305,12 +304,12 @@ describe("starting Claude Code", () => {
     expect(itemsOf(recorder)).toMatchObject([{ status: "failed" }]);
   });
 
-  it("does not take requests from other sessions", async () => {
+  it("does not take requests from other sessions, and has to ask before it writes", async () => {
     const promptId = randomUUID();
     await play([{ say: "Hello." }], { promptId });
     const { args } = claude.starts()[0];
     expect(args).toContain(
-      `--settings={"crossSessionInbound":"refuse","env":{"PORTA_PROMPT_ID":"${promptId}"}}`,
+      `--settings={"crossSessionInbound":"refuse","permissions":{"ask":["SendMessage"]},"env":{"PORTA_PROMPT_ID":"${promptId}"}}`,
     );
   });
 
@@ -499,10 +498,6 @@ describe("the answer", () => {
 
     expect(result.text).toBe("Done.");
     expect(JSON.stringify(recorder.events)).not.toContain("Note to self");
-    expect(recorder.of("activity").map(({ item }) => item.status)).toEqual([
-      "running",
-      "done",
-    ]);
     expect(itemsOf(recorder)).toMatchObject([
       {
         kind: "subagent",
@@ -2036,6 +2031,27 @@ describe("a run that Porta lost", () => {
     });
     const states = recorder.of("activity").map(({ item }) => item.status);
     expect(states).toEqual(["running", "done"]);
+  });
+
+  it("does not say how such work ended when the session does not tell", async () => {
+    await setUp({ timing: { followUpMs: 20 } });
+    const promptId = randomUUID();
+    const { recorder: before } = await play(
+      [
+        { use: "Workflow", input: { description: "Build" }, background: "w1" },
+        { say: "Started it." },
+        { endTurn: true, idle: true },
+        { finish: "w1", silently: true },
+      ],
+      { promptId },
+    );
+    expect(itemsOf(before)).toMatchObject([{ status: "done" }]);
+
+    const [{ nativeSessionId }] = before.of("session");
+    const { recorder } = recover(nativeSessionId, promptId);
+    expect((await recorder.result()).status).toBe("completed");
+    const states = recorder.of("activity").map(({ item }) => item.status);
+    expect(states).toEqual(["running", undefined]);
   });
 
   it("can still be canceled", async () => {

@@ -34,6 +34,7 @@ import { belongsTo, isPath, projectName } from "./projects.js";
 import { RecoveredRun, type RecoveryTiming } from "./recovered-run.js";
 import { ClaudeRun, type Launch, type RunTiming } from "./run.js";
 import { TextSearch } from "./search.js";
+import { MESSAGE_TOOL } from "./subagents.js";
 import { Transcripts, type Summary, type Transcript } from "./transcripts.js";
 import { lastRunAt, readTurns, type Turn } from "./turns.js";
 
@@ -72,12 +73,11 @@ const ACCESS_LEVELS: AccessOption[] = [
 ];
 /**
  * Tools that reach beyond the run, although Claude Code does not ask before it
- * uses them. They write to its other sessions, make appointments that only a
+ * uses them. They show its other sessions, make appointments that only a
  * process that stays can keep, move the session to a copy of the project, or
  * go on in the background and never let the turn end.
  */
 const SWITCHED_OFF = [
-  "SendMessage",
   "ListAgents",
   "CronCreate",
   "CronDelete",
@@ -85,6 +85,12 @@ const SWITCHED_OFF = [
   "EnterWorktree",
   "Monitor",
 ];
+/**
+ * Where a rule in the settings makes Claude Code ask Porta before it sends a
+ * message. That is for its subagents, but can also be for its other sessions.
+ * In the other modes, Claude Code can decide by itself, so it cannot send any.
+ */
+const ASKING_MODES = new Set(["manual", "acceptEdits"]);
 const RUN_ARGS = [
   "-p",
   "--input-format",
@@ -95,13 +101,13 @@ const RUN_ARGS = [
   "--include-partial-messages",
   "--permission-prompt-tool",
   "stdio",
-  `--disallowedTools=${SWITCHED_OFF.join(",")}`,
 ];
 
 export const settingsFor = (promptId: string, effort?: string): string =>
   `--settings=${JSON.stringify({
     // Nor may another session of the user write to this one.
     crossSessionInbound: "refuse",
+    permissions: { ask: [MESSAGE_TOOL] },
     // A Porta that has lost the process knows it again by its arguments.
     env: {
       PORTA_PROMPT_ID: promptId,
@@ -405,12 +411,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   /** Checks everything that can be known before the prompt is sent. */
   private async prepare(request: RunRequest): Promise<Launch> {
     const { nativeSessionId, promptId, model, access } = request;
+    const mode = PERMISSION_MODES[access] ?? "manual";
+    const switchedOff = ASKING_MODES.has(mode)
+      ? SWITCHED_OFF
+      : [MESSAGE_TOOL, ...SWITCHED_OFF];
     const args = [
       ...this.args,
       ...RUN_ARGS,
+      `--disallowedTools=${switchedOff.join(",")}`,
       settingsFor(promptId, request.effort),
       "--permission-mode",
-      PERMISSION_MODES[access] ?? "manual",
+      mode,
     ];
     if (request.effort) args.push("--effort", request.effort);
     if (model) {
@@ -445,6 +456,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       args,
       cwd,
       sessionId: nativeSessionId,
+      transcript: transcript.path,
       ...(isNews ? { notice } : {}),
     };
   }

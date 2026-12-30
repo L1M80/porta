@@ -183,6 +183,16 @@ export function permissionFor(request: Json, response: ApprovalResponse): Json {
   throw new Error("Choose one of the offered options.");
 }
 
+/** Porta answers this itself, because the human cannot know such an ID. */
+export const permissionToWrite = (input: Json, isAllowed: boolean): Json =>
+  isAllowed
+    ? { behavior: "allow", updatedInput: input }
+    : {
+        behavior: "deny",
+        message:
+          "Porta only passes on text to a subagent of this session, by its ID.",
+      };
+
 /** Claude Code expects the labels, or free text in their place. */
 function answersTo(
   input: Json,

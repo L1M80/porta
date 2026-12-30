@@ -172,11 +172,17 @@ const diffLine: Parser<DiffLine> = object({
 });
 
 const subagentEntry: Parser<SubagentEntry> = object({
+  id: optional(text),
   role: text,
   typeName: text,
   model: optional(text),
+  status: optional(itemStatus),
   details: list(
-    object<SubagentEntry["details"][number]>({ label: text, text }),
+    object<SubagentEntry["details"][number]>({
+      label: text,
+      text,
+      isResult: optional(flag),
+    }),
   ),
 });
 

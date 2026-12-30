@@ -26,6 +26,18 @@ const reviewers = (status: ItemStatus = "done"): SubagentItem => ({
 });
 
 describe("SubagentCard", () => {
+  it("separates the status of the call from the state of each child", () => {
+    const item = reviewers("done");
+    item.agents[0].id = "a";
+    item.agents[0].status = "running";
+    item.agents[1].id = "b";
+    render(<SubagentCard item={item} />);
+    expect(screen.getByText("Call finished")).toBeInTheDocument();
+    expect(screen.getByTitle("a")).toHaveTextContent("Running");
+    expect(screen.getByTitle("b")).toHaveTextContent("Unknown");
+    expect(screen.queryByText("Done")).not.toBeInTheDocument();
+  });
+
   it("shows every subagent, and every instruction on request", async () => {
     render(<SubagentCard item={reviewers()} />);
 

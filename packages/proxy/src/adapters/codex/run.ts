@@ -12,6 +12,7 @@ import type {
   RunError,
 } from "../../contract/index.js";
 import { RunEmitter } from "../run-emitter.js";
+import { amountOf } from "../step-words.js";
 import {
   AdapterError,
   stopUnconfirmed,
@@ -597,10 +598,19 @@ export class CodexRun implements AdapterRun {
       ancestorThreadId: threadId,
       limit: 100,
     });
+    const { subagents } = this.report;
     for (const { id, status } of data) {
-      if (status.type === "active" && (await this.isOurs(id))) {
-        await this.joinSession(codex, id);
-      }
+      const isActive = status.type === "active";
+      // The others can have ended while Porta was away.
+      if (!isActive && !subagents.isOpen(id)) continue;
+      if (!(await this.isOurs(id))) continue;
+      const newest = isActive
+        ? await this.joinSession(codex, id)
+        : await newestTurn(codex, id).then(
+            ({ turn }) => turn,
+            () => undefined, // Then it stays unknown how that one ended.
+          );
+      if (newest) subagents.follow(id, newest);
     }
     // What Codex sent in the meantime comes first.
     this.next(() => {
@@ -707,9 +717,16 @@ export class CodexRun implements AdapterRun {
         }
         return;
       }
+      case "turn/started":
       case "turn/completed": {
         const { threadId, turn } = message.params;
-        if (this.isOurTurn({ threadId, turnId: turn.id }))
+        if (threadId !== this.threadId) {
+          if (await this.isOurs(threadId))
+            this.report.subagents.follow(threadId, turn);
+          return;
+        }
+        const isOver = message.method === "turn/completed";
+        if (isOver && this.isOurTurn({ threadId, turnId: turn.id }))
           await this.complete(turn);
       }
     }
@@ -865,14 +882,18 @@ export class CodexRun implements AdapterRun {
   private async end(result: RunResult, turnEnded = false): Promise<void> {
     this.approvals.clear();
     this.catchingUp = false;
-    const commands = this.report.settle(
-      result.status === "canceled" ? "canceled" : "interrupted",
-    );
-    if (result.status === "completed" && commands.length > 0) {
-      result.notice = `This was still running when Codex answered, and Porta cannot keep it running: ${commands.map(firstLine).join(", ")}`;
+    const status = result.status === "canceled" ? "canceled" : "interrupted";
+    const { subagents } = this.report;
+    const left = this.report.settle(status).map(firstLine);
+    const { size } = subagents.turns;
+    if (size > 0) left.push(amountOf(size, "subagent"));
+    if (result.status === "completed" && left.length > 0) {
+      result.notice = `This was still running when Codex answered, and Porta cannot keep it running: ${left.join(", ")}`;
     }
     // The next prompt can follow at once, so the session has to be free first.
     await this.release(turnEnded);
+    // Only a process of its own has surely taken the subagents with it.
+    subagents.leave(this.connection?.shared === false ? status : undefined);
     this.emitter.finish(result);
   }
 
@@ -883,6 +904,7 @@ export class CodexRun implements AdapterRun {
 
   private async closeConnection(codex: CodexConnection, turnEnded: boolean) {
     this.closeAfterGrace();
+    if (turnEnded && codex.shared) await this.stopSubagents(codex);
     const approvalsReviewer = this.previousReviewer;
     // An unfinished turn can keep running on a shared server. Never switch
     // that turn from manual to automatic review when Porta disconnects.
@@ -896,6 +918,17 @@ export class CodexRun implements AdapterRun {
     }
     await codex.close();
     clearTimeout(this.graceTimer);
+  }
+
+  /** On the shared server, they would go on where nobody sees them. */
+  private async stopSubagents(codex: CodexConnection): Promise<void> {
+    await Promise.all(
+      [...this.report.subagents.turns].map(([threadId, turnId]) =>
+        codex
+          .request("turn/interrupt", { threadId, turnId })
+          .catch(() => {}), // It can have ended by itself in the meantime.
+      ),
+    );
   }
 
   private closeAfterGrace(): void {

@@ -5,20 +5,12 @@ import type {
   DiffLine,
   FileChangeItem,
   ItemStatus,
-  SubagentAction,
-  SubagentItem,
   ToolItem,
 } from "../../contract/index.js";
-import {
-  code,
-  fileWord,
-  line,
-  SUBAGENT,
-  subagentTitle,
-  toolLine,
-} from "../step-words.js";
+import { code, fileWord, line, toolLine } from "../step-words.js";
 import { limitDiff, limitText } from "../text.js";
 import type { FileChange, ThreadItem } from "./protocol.js";
+import { subagentCall, subagentEvent } from "./subagents.js";
 import { withoutShell } from "./text.js";
 
 export interface Activity {
@@ -35,31 +27,6 @@ const STATUSES: Record<string, ItemStatus> = {
   // The human said no, so it never ran.
   declined: "canceled",
   interrupted: "interrupted",
-};
-
-const SUBAGENT_TOOLS: Record<
-  string,
-  { action: SubagentAction; title: string }
-> = {
-  spawnAgent: { action: "invoke", title: subagentTitle.invoke() },
-  sendInput: { action: "message", title: subagentTitle.message() },
-  sendMessage: { action: "message", title: subagentTitle.message() },
-  followupTask: { action: "message", title: subagentTitle.message() },
-  resumeAgent: { action: "manage", title: "Resume Subagent" },
-  wait: { action: "manage", title: "Wait for Subagents" },
-  closeAgent: { action: "manage", title: "Close Subagent" },
-  interruptAgent: { action: "manage", title: subagentTitle.stop },
-  listAgents: { action: "manage", title: subagentTitle.list },
-};
-
-const SUBAGENT_EVENTS: Record<
-  string,
-  { action: SubagentAction; title: string }
-> = {
-  started: { action: "invoke", title: subagentTitle.invoke() },
-  interacted: { action: "message", title: subagentTitle.message() },
-  interrupted: { action: "manage", title: subagentTitle.stop },
-  completed: { action: "manage", title: "Subagent Finished" },
 };
 
 const DIFF_LINE_TYPES: Record<string, DiffLine["type"]> = {
@@ -186,59 +153,4 @@ function webSearch({ query, action }: ItemOf<"webSearch">): ToolItem {
     return line("web", `Searched for ${code(action.pattern)} on ${page}`);
   }
   return toolLine.searchWeb(query);
-}
-
-// ── Subagents ──
-
-function subagentCall(item: ItemOf<"collabAgentToolCall">): SubagentItem {
-  const { action, title } = SUBAGENT_TOOLS[item.tool] ?? {
-    action: "manage",
-    title: subagentTitle.manage,
-  };
-  const label = action === "invoke" ? "Instructions" : "Message";
-  const answers = Object.values(item.agentsStates).map(
-    ({ message }) => message,
-  );
-  return {
-    kind: "subagent",
-    action,
-    title,
-    agents: [
-      {
-        role: SUBAGENT,
-        typeName: "subagent",
-        model: item.model || undefined,
-        details: [
-          { label, text: item.prompt },
-          ...answers.map((text) => ({ label: "Answer", text })),
-        ].flatMap(({ label, text }) =>
-          text ? [{ label, text: limitText(text) }] : [],
-        ),
-      },
-    ],
-  };
-}
-
-function subagentEvent({
-  kind,
-  agentPath,
-  model,
-}: ItemOf<"subAgentActivity">): SubagentItem {
-  const { action, title } = SUBAGENT_EVENTS[kind] ?? {
-    action: "manage",
-    title: subagentTitle.manage,
-  };
-  return {
-    kind: "subagent",
-    action,
-    title,
-    agents: [
-      {
-        role: agentPath.split("/").at(-1) || SUBAGENT,
-        typeName: "subagent",
-        model: model ?? undefined,
-        details: [],
-      },
-    ],
-  };
 }

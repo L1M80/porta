@@ -114,6 +114,25 @@ export const isNotification = (entry: Json): boolean =>
   entry.type === "user" &&
   textOf(messageBlocks(entry)).startsWith(NOTIFICATION);
 
+/**
+ * What such an entry says, in the shape that Claude Code prints. While the agent
+ * is working, the model gets it as an attachment.
+ */
+export function notificationIn(entry: Json): Json | undefined {
+  const { commandMode, prompt } = asRecord(entry.attachment);
+  const isAttached = commandMode === "task-notification";
+  if (!isAttached && !isNotification(entry)) return undefined;
+  const text = textOf(
+    isAttached ? contentBlocks({ content: prompt }) : messageBlocks(entry),
+  );
+  return {
+    subtype: "task_notification",
+    task_id: insideTag(text, "task-id"),
+    tool_use_id: insideTag(text, "tool-use-id"),
+    status: insideTag(text, "status"),
+  };
+}
+
 function insideTag(text: string, tag: string): string {
   const start = text.indexOf(`<${tag}>`);
   const end = text.indexOf(`</${tag}>`, start);

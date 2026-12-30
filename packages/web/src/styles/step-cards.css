@@ -718,7 +718,7 @@
 
 .subagent-status {
   margin-left: auto;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -740,6 +740,7 @@
 
 .subagent-entry-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -753,7 +754,7 @@
 }
 
 .subagent-model {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 10px;
   overflow-wrap: anywhere;
@@ -769,7 +770,7 @@
 
 .subagent-prompt-label {
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   margin-bottom: 4px;
   font-size: 11px;
   text-transform: uppercase;

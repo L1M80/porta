@@ -17,6 +17,8 @@ import { LiveTurn } from "./live-turn.js";
 /** How to start Claude Code for a request. */
 export interface Launch extends AgentCommand {
   sessionId: string;
+  /** The file with what the session has so far. A new one has none. */
+  transcript?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   notice?: string;

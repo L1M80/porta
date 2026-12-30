@@ -206,7 +206,10 @@ export type Notification =
         tokenUsage: { total: TokenCount; last: TokenCount };
       };
     }
-  | { method: "turn/completed"; params: { threadId: string; turn: Turn } }
+  | {
+      method: "turn/started" | "turn/completed";
+      params: { threadId: string; turn: Turn };
+    }
   | {
       method: "serverRequest/resolved";
       params: { threadId: string; requestId: RequestId };

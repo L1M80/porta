@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
   ApprovalRequest,
+  SubagentItem,
   TranscriptItem,
 } from "../../../contract/index.js";
 import { placeholderStep } from "../../../step-recovery.js";
@@ -1648,13 +1649,33 @@ describe("subagents", () => {
 
     expect(itemFor(step)).toMatchObject({
       title: "Message to Subagent",
-      agents: [{ role: "Subagent" }],
+      agents: [{ id: Recipient, role: "Subagent" }],
     });
     expect(itemFor({ ...step, generic: { result } })).toMatchObject({
       title: "Message to Config Auditor",
-      agents: [{ role: "Config Auditor" }],
+      agents: [{ id: Recipient, role: "Config Auditor" }],
     });
   });
+
+  it("does not take the name of a subagent for its ID", () => {
+    const step = toolCall("send_message", { Recipient: "agent-1" });
+    const [agent] = (itemFor(step) as SubagentItem).agents;
+
+    expect(agent.role).toBe("agent-1");
+    expect(agent.id).toBeUndefined();
+  });
+
+  // Antigravity only tells how the call itself went.
+  it.each(["invoke_subagent", "send_message", "manage_subagents"])(
+    "does not say how a subagent is doing after %s",
+    (name) => {
+      const status = "CORTEX_STEP_STATUS_DONE";
+      const item = itemFor({ ...toolCall(name, {}), status }) as SubagentItem;
+
+      expect(item.status).toBe("done");
+      expect(item.agents[0].status).toBeUndefined();
+    },
+  );
 
   it("does not name a model by its number", () => {
     const step = {

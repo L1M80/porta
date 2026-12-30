@@ -87,12 +87,28 @@ export interface FileChangeItem extends ItemBase {
 export type SubagentAction = "invoke" | "define" | "manage" | "message";
 
 export interface SubagentEntry {
+  /**
+   * The agent's own ID for the subagent, the same in every item about it.
+   * Missing as long as the agent has not given one.
+   */
+  id?: string;
   role: string;
   typeName: string;
   model?: string;
-  details: { label: string; text: string }[];
+  /**
+   * How far the subagent got with this work. It can go on after the call, which
+   * has a status of its own in the item. Missing when nobody knows.
+   */
+  status?: ItemStatus;
+  details: {
+    label: string;
+    text: string;
+    /** What the subagent answered when it was done. Markdown. */
+    isResult?: boolean;
+  }[];
 }
 
+/** One call. Several can be about the same subagent, such as a message to it. */
 export interface SubagentItem extends ItemBase {
   kind: "subagent";
   action: SubagentAction;

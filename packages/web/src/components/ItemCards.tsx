@@ -190,7 +190,10 @@ const Diff = ({ lines }: { lines: DiffLine[] }) => (
 export function SubagentCard({ item }: { item: SubagentItem }) {
   const { action, title, description, agents, status } = item;
   const [isOpen, setOpen] = useState(false);
+  const hasChildren = agents.some((agent) => agent.id || agent.status);
   const { color = "", ...end } = endOfSubagent(status);
+  // A successful spawn is not evidence that the child finished.
+  if (hasChildren && status === "done") end.word = "Call finished";
   const hasDetails = agents.some(({ details }) => details.length > 0);
 
   return (
@@ -207,25 +210,35 @@ export function SubagentCard({ item }: { item: SubagentItem }) {
         {description && <span className="step-card-desc">{description}</span>}
       </StepToggle>
       <div className="subagent-list">
-        {agents.map(({ role, typeName, model, details }, index) => (
-          <div key={index} className="subagent-entry">
-            <div className="subagent-entry-header">
-              <span className="subagent-entry-role">{role}</span>
-              <span className="subagent-type-badge">{typeName}</span>
-              {model && <span className="subagent-model">{model}</span>}
-            </div>
-            {isOpen && details.length > 0 && (
-              <div className="subagent-details">
-                {details.map(({ label, text }, place) => (
-                  <div key={place} className="subagent-detail">
-                    <div className="subagent-prompt-label">{label}:</div>
-                    <pre className="subagent-prompt-text">{text}</pre>
-                  </div>
-                ))}
+        {agents.map(
+          (
+            { id, role, typeName, model, status: childStatus, details },
+            index,
+          ) => (
+            <div key={index} className="subagent-entry">
+              <div className="subagent-entry-header">
+                <span className="subagent-entry-role">{role}</span>
+                <span className="subagent-type-badge">{typeName}</span>
+                {model && <span className="subagent-model">{model}</span>}
+                {(id || childStatus) && (
+                  <span className="subagent-status" title={id}>
+                    {endOfSubagent(childStatus).word ?? "Unknown"}
+                  </span>
+                )}
               </div>
-            )}
-          </div>
-        ))}
+              {isOpen && details.length > 0 && (
+                <div className="subagent-details">
+                  {details.map(({ label, text }, place) => (
+                    <div key={place} className="subagent-detail">
+                      <div className="subagent-prompt-label">{label}:</div>
+                      <pre className="subagent-prompt-text">{text}</pre>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ),
+        )}
       </div>
     </StepCard>
   );
