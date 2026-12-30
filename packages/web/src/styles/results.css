@@ -1,0 +1,82 @@
+.artifact-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.artifact-list > p {
+  margin: 18px 0;
+}
+.artifact {
+  padding: 15px 0 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.artifact-title {
+  display: block;
+  text-align: left;
+  background: none;
+  border: 0;
+  font: 600 14px/1.55 var(--font-sans);
+  color: var(--text-primary);
+  cursor: pointer;
+  margin: 6px 0;
+}
+.artifact-title:hover {
+  color: var(--text-accent);
+}
+.artifact-actions,
+.result-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.artifact .text-btn,
+.text-btn.use-result {
+  min-height: 32px;
+  color: var(--text-accent);
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.artifact .text-btn {
+  margin-left: -6px;
+}
+.artifact-actions > button:last-child {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.result-preview {
+  position: relative;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+}
+.result-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.55 var(--font-sans);
+  padding: 10px 38px 10px 12px;
+  max-height: clamp(100px, 28dvh, 320px);
+  overflow: auto;
+}
+.result-preview > button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.result-options {
+  align-items: flex-end;
+}
+.result-options .field {
+  flex: 1;
+  min-width: 0;
+}
+.result-options .modal-btn {
+  flex: 0 0 auto;
+  min-width: 78px;
+}

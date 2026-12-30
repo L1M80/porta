@@ -40,6 +40,39 @@ const codexScript: AgentScript = async ({
   if (images.length > 0) {
     return `I see: ${images.map(({ mimeType }) => mimeType).join(", ")}`;
   }
+  if (says("Review cache eviction")) {
+    activity("lookup", {
+      kind: "command",
+      status: "done",
+      command: "git diff -- src/cache.ts",
+      output: "Changed eviction to LRU.",
+      exitCode: 0,
+    });
+    activity("checker", {
+      kind: "subagent",
+      action: "invoke",
+      title: "Verify eviction",
+      status: "done",
+      agents: [
+        {
+          role: "Tester",
+          typeName: "worker",
+          details: [{ label: "Report", text: "Eviction check passed." }],
+        },
+      ],
+    });
+    activity("update", {
+      kind: "file_change",
+      status: "done",
+      path: "src/cache.ts",
+      description: "Evict the least recently used entry",
+      diff: [
+        { type: "remove", text: "cache.clear()" },
+        { type: "add", text: "cache.evictOldest()" },
+      ],
+    });
+    return "The cache now evicts the least recently used entry.";
+  }
   if (says("Who invalidates it?")) {
     return "> Who invalidates it?\n\nEach entry stores a version, so a stale one is never used.";
   }

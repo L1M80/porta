@@ -14,6 +14,7 @@ not stop an agent.
 - [Choose who answers](#choose-who-answers)
 - [Assign a Driver](#assign-a-driver)
 - [Coordinate tasks](#coordinate-tasks)
+- [Keep or hand off a result](#keep-or-hand-off-a-result)
 - [Follow up while an agent works](#follow-up-while-an-agent-works)
 - [Let agents answer each other](#let-agents-answer-each-other)
 - [Work toward a goal](#work-toward-a-goal)
@@ -220,6 +221,16 @@ requests. The snapshot counts commands, file changes and delegations without
 including their contents. A task description goes out only in the message
 you send. Agents joining later do not get earlier task titles unless you
 rename the task. An agent's ordinary one-on-one messages stay unchanged.
+
+## Keep or hand off a result
+
+Choose **Use answer** on an agent's reply, or use a child result or file
+change in **Activity**. **Quote** puts it in the composer for the selected
+participant, including the parent of a child. Edit the draft before sending.
+
+**Pin** keeps the result in **Work → Artifacts**, with a link to its source.
+Pin to a task or choose **New task…** to turn a result into a follow-up.
+Unpinning removes the bookmark, not the original result.
 
 ## Follow up while an agent works
 

@@ -8,6 +8,7 @@ import type {
   DiscussionSettings,
   InviteRequest,
   MessageReply,
+  PinArtifactRequest,
   PostMessageRequest,
   ProjectRef,
   RespondToApprovalRequest,
@@ -55,6 +56,13 @@ const modelName = matching(
   "a valid ID or name",
 );
 const messageIds = list(identifier);
+const pinArtifact = object<PinArtifactRequest>({
+  runId: identifier,
+  itemId: optional(limitedText(4096)),
+  agentIndex: optional(count),
+  taskId: optional(identifier),
+  newTask: optional(limitedText(200)),
+});
 const taskRef = { id: identifier, revision: count };
 const fields = object<TaskFields>({
   title: limitedText(200),
@@ -200,6 +208,22 @@ export function threadRoutes(hub: ThreadHub, projects?: ProjectStore): Hono {
     });
     const limit = readNumber(c, "limit", { fallback: 100, min: 1, max: 500 });
     return c.json(hub.messagesBefore(c.req.param("id"), before, limit));
+  });
+
+  app.post("/:id/artifacts", async (c) => {
+    const body = await readBody(c, pinArtifact);
+    return c.json({ artifact: hub.pinArtifact(c.req.param("id"), body) });
+  });
+
+  app.get("/:id/artifacts/:pin", (c) => {
+    return c.json({
+      text: hub.artifact(c.req.param("id"), c.req.param("pin")),
+    });
+  });
+
+  app.delete("/:id/artifacts/:pin", (c) => {
+    hub.unpinArtifact(c.req.param("id"), c.req.param("pin"));
+    return c.json({ ok: true });
   });
 
   app.post("/:id/tasks", async (c) => {
