@@ -205,11 +205,7 @@ describe("a subagent", () => {
 
 describe("a message to a subagent", () => {
   it("lets it go on, without a question to the human", async () => {
-    const { recorder, result } = await play([
-      tests,
-      message,
-      ...untilItEnds(),
-    ]);
+    const { recorder, result } = await play([tests, message, ...untilItEnds()]);
     expect(result.text).toBe("It looks at the docs as well.\n\nAll is well.");
     expect(recorder.of("approval")).toEqual([]);
     expect(permissions()).toEqual([{ behavior: "allow", updatedInput: input }]);
@@ -273,6 +269,10 @@ describe("a message to a subagent", () => {
 
   it.each([
     ["another session of the user", { to: "the-other-session" }],
+    ["a different normalized recipient", { recipient: "someone-else" }],
+    ["a session address", { recipient_kind: "session" }],
+    ["a control message", { type: "shutdown_request" }],
+    ["a different normalized body", { content: "different" }],
     ["everybody", { to: "*" }],
     ["nobody", { to: undefined }],
     ["an ID that comes from another tool", { to: "s1" }],
@@ -312,19 +312,100 @@ describe("a message to a subagent", () => {
     }
   });
 
-  it.each(["plan", "auto"] as const)(
-    "is not possible with the level %s, where Porta may not be asked",
+  it.each(["plan", "auto", "ask", "edit"] as const)(
+    "routes an explicit ask rule through the same session check in %s",
     async (access) => {
-      const { recorder } = await play([tests, message, { say: "No." }], {
-        access,
-      });
+      const { recorder } = await play(
+        [
+          tests,
+          { ...message, input: { ...input, to: "another-session" } },
+          { say: "No." },
+        ],
+        {
+          access,
+        },
+      );
       expect(callsIn(recorder)).toMatchObject([
         { action: "invoke", status: "done" },
-        { action: "message", status: "failed" },
+        { action: "message", status: "canceled" },
       ]);
-      expect(permissions()).toEqual([]);
+      expect(permissions()).toMatchObject([{ behavior: "deny" }]);
+      expect(recorder.of("approval")).toEqual([]);
     },
   );
+
+  it("keeps actual reports from an invocation and resume, not harness notes, in Auto and after restart", async () => {
+    const expanded = {
+      ...input,
+      type: "message",
+      recipient: "a1",
+      recipient_kind: "agent",
+      content: input.message,
+    };
+    const { recorder, promptId, nativeSessionId } = await play(
+      [
+        agent("tests", {
+          result: {
+            status: "completed",
+            agentId: "a1",
+            handback: "send",
+            handbackReport: { text: "First." },
+            content: [{ type: "text", text: "Already sent." }],
+            harnessNoteCount: 1,
+          },
+        }),
+        {
+          use: "SendMessage",
+          input: expanded,
+          result: {
+            success: true,
+            inlineHandback: {
+              harnessNoteCount: 1,
+              harnessTailCount: 1,
+              content: ["Receipt", "Second.", "Note"].map((text) => ({
+                type: "text",
+                text,
+              })),
+            },
+            pin: { id: "a1" },
+          },
+        },
+        { say: "Joined." },
+      ],
+      { access: "auto" },
+    );
+    expect(permissions()).toEqual([
+      { behavior: "allow", updatedInput: expanded },
+    ]);
+    for (const run of [recorder, await recover(nativeSessionId, promptId)]) {
+      expect(run.of("approval")).toEqual([]);
+      const results = callsIn(run).map((call) => call.agents[0]);
+      expect(results.map(({ id, status }) => [id, status])).toEqual([
+        ["a1", "done"],
+        ["a1", "done"],
+      ]);
+      expect(
+        results.flatMap((a) =>
+          a.details.filter((d) => d.isResult).map((d) => d.text),
+        ),
+      ).toEqual(["First.", "Second."]);
+    }
+  });
+
+  it("recognizes a refused resume even when the tool call itself succeeded", async () => {
+    const { recorder } = await play([
+      tests,
+      {
+        use: "SendMessage",
+        input,
+        result: { success: false, message: "Already closed" },
+      },
+      { say: "Stopped." },
+    ]);
+    const sent = callsIn(recorder)[1];
+    expect(sent.status).toBe("failed");
+    expect(sent.agents[0].details.some((d) => d.isResult)).toBe(false);
+  });
 });
 
 describe("after a restart of Porta", () => {

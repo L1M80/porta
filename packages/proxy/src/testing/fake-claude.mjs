@@ -164,8 +164,7 @@ if (!args.verbose) {
 }
 /** A rule of the settings can make it ask, although it normally would not. */
 const { permissions } = JSON.parse(args.settings ?? "{}");
-const mustAsk = (tool) =>
-  ["manual", "acceptEdits"].includes(mode) && permissions?.ask?.includes(tool);
+const mustAsk = (tool) => permissions?.ask?.includes(tool);
 
 // ── Transcript ──
 
