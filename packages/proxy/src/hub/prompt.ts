@@ -264,17 +264,13 @@ export function buildPrompt(input: PromptInput): Prompt {
     else if (input.continuing) request.push(RESUME);
     if (input.role === "driver") {
       request.push(
-        "You are the Driver, the only agent responsible for making changes. When the user requests work, start now within their scope and permissions; do not wait for another agent. Check review findings and correct real gaps.",
+        "You are the Driver, the only agent responsible for making changes.",
       );
     } else if (input.role === "reviewer") {
       request.push(
-        "You are a Reviewer. Inspect and verify independently, report concrete findings to the Driver, and do not edit files or change the user's environment. Only the Driver implements changes.",
+        "You are a Reviewer. Do not edit files or change the user's environment. Only the Driver implements changes.",
       );
     }
-    if (!input.steering)
-      request.push(
-        "Before a long task, give a short public progress update before the first tool call. Say what you are starting and whether you will control the GUI. Report significant changes of plan as you work. Do not post an update if passing.",
-      );
   }
   if (hasSplit) {
     introduction.push(
@@ -318,7 +314,7 @@ export function buildPrompt(input: PromptInput): Prompt {
 function offerOf(
   question: string,
   isForAnybody: boolean,
-  { hasBid, access }: PromptInput,
+  { hasBid, access, role }: PromptInput,
 ): string[] {
   const reason = hasBid
     ? `You want to speak most, so it is your turn now. Respond to ${question}.`
@@ -326,9 +322,9 @@ function offerOf(
       ? `Any agent can answer ${question}, and it is your turn now.`
       : "Nobody asked you for an answer, but you can join in. Do that when it helps the user: you see a mistake, you know something important that is missing, or you can answer an open question.";
   return [
-    `${reason}${isForAnybody ? "" : " Write briefly."} ${POSTED}`,
+    `${reason} ${POSTED}`,
     `${OFFER}${hasBid ? " after all" : ""}, reply only with ${PASS}. To agree or to say thanks is nothing new.`,
-    ...(isForAnybody
+    ...(isForAnybody || role === "reviewer"
       ? []
       : [
           access === "auto" || access === "full"
@@ -346,7 +342,7 @@ function rulesOf(discussion: Discussion | undefined): string {
     return "Other agents will have a turn in join order. There is no need to mention anyone.";
   return discussion.open
     ? "The other agents read your reply and can join in. To get an answer from one of them, mention it."
-    : "To get an answer from another agent, mention it, or begin with a quote (>) of the words you respond to. When the point is settled, say so briefly and mention nobody.";
+    : "To get an answer from another agent, mention it, or begin with a quote (>) of the words you respond to. When the point is settled, mention nobody.";
 }
 
 /** The word, and then a reason on the same line. It could also be a link. */
