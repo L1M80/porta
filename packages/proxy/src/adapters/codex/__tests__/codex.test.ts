@@ -1423,6 +1423,41 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     );
   });
 
+  it("issues child interrupts without waiting for the reviewer response", async () => {
+    await codex.serve();
+    const desktop = await desktopSession();
+    await desktop.connection.request("thread/settings/update", {
+      threadId: desktop.sessionId,
+      approvalsReviewer: "auto_review",
+    });
+    codex.next(script(spawn("tests", ...unfinished), askTo("ls")));
+    const { run, recorder } = start(codex.adapter(), codex, {
+      access: "ask",
+      nativeSessionId: desktop.sessionId,
+    });
+    const { id } = await recorder.approval();
+    await hasBegun(recorder);
+    let restoring = false;
+    let release!: () => void;
+    const interrupted = new Promise<void>((done) => (release = done));
+    onNext("thread/settings/update", async (send) => {
+      restoring = true;
+      const result = await send();
+      await interrupted;
+      return result;
+    });
+    try {
+      await run.respond(id, { optionId: "allow" });
+      await until(() =>
+        expect(codex.sent("turn/interrupt")).not.toHaveLength(0),
+      );
+      expect(restoring).toBe(true);
+    } finally {
+      release();
+    }
+    expect((await recorder.result()).status).toBe("completed");
+  });
+
   it.each(["answers", "is stopped"])(
     "leaves no subagent behind when Codex %s",
     async (how) => {

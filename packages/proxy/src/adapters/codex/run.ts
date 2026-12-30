@@ -904,33 +904,35 @@ export class CodexRun implements AdapterRun {
 
   private async closeConnection(codex: CodexConnection, turnEnded: boolean) {
     this.closeAfterGrace();
+    const cleanup: Promise<unknown>[] = [];
     const approvalsReviewer = this.previousReviewer;
     // An unfinished turn can keep running on a shared server. Never switch
     // that turn from manual to automatic review when Porta disconnects.
     if (approvalsReviewer && (turnEnded || approvalsReviewer === "user")) {
-      await codex
-        .request("thread/settings/update", {
-          threadId: this.threadId,
-          approvalsReviewer,
-        })
-        .catch(() => {}); // The session may already have closed.
+      cleanup.push(
+        codex
+          .request("thread/settings/update", {
+            threadId: this.threadId,
+            approvalsReviewer,
+          })
+          .catch(() => {}),
+      ); // The session may already have closed.
     }
-    // Child interrupts can use up the rest of the grace period. Restore
-    // the parent's native approval settings before waiting for them.
-    if (turnEnded && codex.shared) await this.stopSubagents(codex);
-    await codex.close();
+    // Dispatch both before waiting: neither may exhaust the other's grace.
+    if (turnEnded && codex.shared) cleanup.push(this.stopSubagents(codex));
+    await Promise.all(cleanup);
+    if (!codex.isOver) await codex.close();
     clearTimeout(this.graceTimer);
   }
 
   /** On the shared server, they would go on where nobody sees them. */
   private async stopSubagents(codex: CodexConnection): Promise<void> {
-    const until = performance.now() + this.timing.graceMs;
     await Promise.all(
       this.report.subagents.ownedTurns.map(async ([threadId, turnId]) => {
         // A freshly spawned child may not have announced or even begun
         // its first turn yet. Never move on to a different turn on retry.
         let check = !turnId;
-        do {
+        while (!codex.isOver) {
           try {
             if (check) {
               const { thread, turn } = await newestTurn(codex, threadId);
@@ -948,10 +950,11 @@ export class CodexRun implements AdapterRun {
             }
           } catch {
             // As for the parent, Codex can refuse until work really begins.
+            if (codex.isOver) return;
           }
           check = true;
           await delay(50);
-        } while (performance.now() < until);
+        }
       }),
     );
   }
