@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { activityCounts } from "../../../../proxy/src/activity-counts.js";
 import { Link } from "react-router-dom";
 import { threadsApi } from "../../api/threads";
 import type {
@@ -152,6 +153,7 @@ export function LiveRun({
           state={stateNow}
           isBusy={pending.length === 0}
           steps={activity.length}
+          counts={activityCounts(activity)}
           isShown={isShown}
           onOpen={onShowSteps}
         />

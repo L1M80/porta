@@ -74,6 +74,7 @@ export const History = memo(function History({
           {hasWork(run, approvals) && (
             <TurnLine
               steps={run.steps ?? 0}
+              counts={run.counts}
               isShown={run.id === shownRun}
               onOpen={() => onShowRun(run.id)}
             />

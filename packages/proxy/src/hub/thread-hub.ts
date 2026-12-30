@@ -17,6 +17,7 @@ import {
   usualAccess,
 } from "../access-options.js";
 import { keyOfUpdate } from "../adapters/live-input.js";
+import { activityCounts } from "../activity-counts.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -72,6 +73,7 @@ import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
 import { claimTask, taskChange } from "./tasks.js";
+import { workContext } from "./work-context.js";
 import {
   followUpTargets,
   missedQuestions,
@@ -1072,6 +1074,8 @@ export class ThreadHub {
       messages: [message],
       triggerId: message.id,
       steering: true,
+      taskId: run.taskId,
+      work: workContext(thread, run),
       role: run.role,
       access: run.access,
     });
@@ -1839,6 +1843,8 @@ export class ThreadHub {
       access,
       role,
       questions: asked,
+      taskId: run.taskId,
+      work: workContext(thread, run),
       continuing: !!run.continueAfter,
       goal,
       goalStep: run.goalStep,
@@ -2402,7 +2408,14 @@ export class ThreadHub {
       ...(missed.length ? { missedMessageIds: missed } : {}),
       finishedAt: now(),
       ...(usage ? { usage } : {}),
-      ...(facts.steps && isWorthReading ? { steps: facts.steps } : {}),
+      ...(facts.steps && isWorthReading
+        ? {
+            steps: facts.steps,
+            counts: live?.activity.size
+              ? activityCounts(live.activity.values())
+              : run.counts,
+          }
+        : {}),
       ...(reply ? { replyId: reply.id } : {}),
       ...(run.bid && result.status === "completed"
         ? { bid: { confidence: confidenceIn(result.text) } }

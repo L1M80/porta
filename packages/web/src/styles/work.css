@@ -175,6 +175,14 @@
 
 .turn-line {
   max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.turn-count {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 3px;
+  margin-left: 4px;
 }
 
 .turn-line > .agent-state + span::before {
