@@ -39,6 +39,8 @@ export interface Participant {
   /** Written after "@" to address this participant. Unique in the thread. */
   handle: string;
   joinedAt: string;
+  /** Place of a later invitation in the thread, independent of the clock. */
+  joinedSeq?: number;
   /** Set when the participant was removed. Their messages stay. */
   leftAt?: string;
   /** Only for kind "agent". */

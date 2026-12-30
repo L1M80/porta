@@ -712,6 +712,7 @@ export class ThreadHub {
       true,
       former,
     );
+    participant.joinedSeq = state.seq + 1;
     const messageIds = selectMessages(state, request.share);
     // What it never got to read before is up to the human once more, unless
     // they had asked it that.

@@ -222,13 +222,14 @@ describe("inviting another agent", () => {
     codex.script = () => "I suggest a write-through cache.";
     await thread.ask("Design the cache.");
 
-    await hub.invite(thread.id, {
+    const invited = await hub.invite(thread.id, {
       ...CLAUDE,
       share: {
         mode: "selected",
         messageIds: [thread.message("write-through").id],
       },
     });
+    expect(invited.joinedSeq).toBeGreaterThan(thread.message("write-through").seq);
     claude.script = () => "I disagree.";
     await thread.ask("@claude challenge this design.");
 
