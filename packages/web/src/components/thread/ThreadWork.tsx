@@ -89,22 +89,17 @@ export function ThreadWork({
         <ArtifactList state={state} onTask={showTask} onRun={work.showTurn} />
       ),
     });
-  const layout = (
-    <TaskLinks tasks={state?.tasks} onShow={showTask}>
-      <WorkLayout work={work} tabs={tabs}>
-        {children}
-      </WorkLayout>
-    </TaskLinks>
-  );
-  return state && onQuote ? (
+  return (
     <ThreadResults
       state={state}
       onQuote={onQuote}
       onPinned={() => showTab("artifacts")}
     >
-      {layout}
+      <TaskLinks tasks={state?.tasks} onShow={showTask}>
+        <WorkLayout work={work} tabs={tabs}>
+          {children}
+        </WorkLayout>
+      </TaskLinks>
     </ThreadResults>
-  ) : (
-    layout
   );
 }

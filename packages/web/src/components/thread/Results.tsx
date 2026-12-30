@@ -32,15 +32,24 @@ const names = { answer: "Answer", child: "Child result", file: "File change" };
 
 export function ThreadResults({
   children,
-  ...props
-}: Actions & { children: ReactNode }) {
+  state,
+  onQuote,
+  onPinned,
+}: {
+  state: ThreadState | null;
+  onQuote?: Actions["onQuote"];
+  onPinned: Actions["onPinned"];
+  children: ReactNode;
+}) {
   const [result, show] = useState<Result>();
   return (
-    <openResult.Provider value={props.state.artifacts ? show : null}>
+    <openResult.Provider value={state?.artifacts ? show : null}>
       {children}
-      {result && (
+      {result && state && onQuote && (
         <ResultDialog
-          {...props}
+          state={state}
+          onQuote={onQuote}
+          onPinned={onPinned}
           result={result}
           onClose={() => show(undefined)}
         />
