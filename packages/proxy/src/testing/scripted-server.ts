@@ -126,6 +126,7 @@ const codex = new ScriptedAdapter({
 codex.steer = async ({ nativeTurnId, context, prompt }) => {
   const finish = waiting.get(nativeTurnId);
   if (!finish) return false;
+  if (context?.includes("Include cache tests")) return true;
   waiting.delete(nativeTurnId);
   finish(
     [context, prompt].some((text) => text?.includes("Test eviction too"))

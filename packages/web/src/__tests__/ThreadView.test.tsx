@@ -199,7 +199,7 @@ describe("follow-ups", () => {
   });
 
   it.each([true, false])(
-    "retains Whoever after sending (explicit selection: %s) instead of steering a lone worker",
+    "retains Whoever and updates a lone worker without addressing it (explicit selection: %s)",
     async (explicit) => {
       const change = openThread({
         thread: joining,
@@ -219,7 +219,11 @@ describe("follow-ups", () => {
         [],
         [],
       ]);
-      expect(post.mock.lastCall![1].followUp).toBeUndefined();
+      const live = { mode: "steer", runIds: ["r1"] };
+      expect(post.mock.calls.map(([, request]) => request.followUp)).toEqual([
+        explicit ? live : undefined,
+        live,
+      ]);
       await ask("codex");
       expect(list("Follow-up delivery")).toHaveTextContent(
         "Add to current work",
@@ -233,6 +237,47 @@ describe("follow-ups", () => {
       expect(receiver()).toBe("codex");
     },
   );
+
+  it("keeps Whoever non-destructive and can leave a remark for later", async () => {
+    const other = run("r2", { participantId: "claude", automatic: true });
+    openThread({ ...start, thread: joining, runs: [active, other] });
+    await choose("Follow-up delivery", "Stop and continue");
+    await ask("Whoever wants to");
+    expect(screen.getByText("codex: live · claude: next turn")).toBeVisible();
+    await userEvent.click(list("Follow-up delivery"));
+    expect(offered()).not.toContain("Stop and continue");
+    await userEvent.click(
+      screen.getByRole("option", { name: "Next turn only" }),
+    );
+    await write("For later");
+    await click("Send");
+    expect(post.mock.lastCall![1].to).toEqual([]);
+    expect(post.mock.lastCall![1].followUp).toBeUndefined();
+  });
+
+  it("distinguishes a declined open update from a queued assignment", () => {
+    openThread({
+      thread: joining,
+      messages: [
+        ANSWERED[0],
+        message("m2", 7, { to: [], toAnybody: true, liveFor: ["r1", "r2"] }),
+      ],
+      runs: [
+        {
+          ...active,
+          steers: [{ messageId: "m2", promptId: "p", status: "accepted" }],
+        },
+        run("r2", {
+          participantId: "claude",
+          automatic: true,
+          canSteer: false,
+        }),
+      ],
+    });
+    expect(screen.getByText(/codex: received during work/)).toHaveTextContent(
+      "claude: not received live",
+    );
+  });
 
   it("lets the human queue instead and does not leapfrog a waiting question", async () => {
     const change = openThread(start);

@@ -16,6 +16,7 @@ import {
   type FakeWork,
 } from "../../../testing/fake-language-server.js";
 import type { ApprovalResponse } from "../../../contract/index.js";
+import { keyOfUpdate } from "../../live-input.js";
 import type { RecoverRequest, RunRequest } from "../../types.js";
 import type { NativeStep } from "../steps.js";
 import { AntigravityHarness } from "./harness.js";
@@ -116,6 +117,135 @@ const printBytes = async (agent: FakeAgent, isAsked = false) => {
   update({ status: STATUS.done });
   await agent.pause(30);
 };
+
+describe("live input", () => {
+  const input = (nativeTurnId: string, prompt: string) => ({
+    nativeTurnId,
+    prompt,
+    promptId: randomUUID(),
+  });
+
+  it("takes two corrections on the next invocation and recovers only the revised answer", async () => {
+    const pending: NativeStep[] = [];
+    porta.next(async (agent) => {
+      agent.add(answer("Original."));
+      while (pending.length < 2) await agent.pause();
+      for (const step of pending) agent.add(step);
+      await agent.say("Revised.");
+    });
+    const { run, recorder } = start();
+    await writing(recorder, "Original.");
+    const { nativeTurnId, nativeSessionId } = idsOf(recorder);
+    expect(recorder.of("accepted")[0].canSteer).toBe(true);
+    const original = bodyOf("SendUserCascadeMessage");
+    porta.server.intercept = (method, body) => {
+      if (method !== "SendUserCascadeMessage") return;
+      pending.push({
+        type: STEP.user,
+        status: STATUS.done,
+        metadata: { isInterruptingStep: true },
+        userInput: { items: body.items, media: body.media },
+      });
+      return {};
+    };
+    expect(await run.steer!(input("stale", "Wrong turn"))).toBe(false);
+    const updates = [
+      { ...input(nativeTurnId, ""), context: "From the user: rows only." },
+      {
+        ...input(nativeTurnId, "\n  Include this too.  \n"),
+        images: [{ mimeType: "image/png", data: "YQ==" }],
+      },
+    ];
+    for (const update of updates) expect(await run.steer!(update)).toBe(true);
+    expect(bodyOf("SendUserCascadeMessage")).toMatchObject({
+      cascadeId: nativeSessionId,
+      cascadeConfig: original.cascadeConfig,
+      deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
+      items: [{ text: updates[1].prompt }],
+      media: [{ mimeType: "image/png", inlineData: "YQ==" }],
+    });
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "Revised.",
+    });
+    expect(JSON.stringify(recorder.of("activity"))).not.toContain("Original.");
+    expect(await run.steer!(input(nativeTurnId, "Too late"))).toBe(false);
+    expect(porta.server.bodiesOf("SendUserCascadeMessage")).toHaveLength(3);
+    expect(porta.server.bodiesOf("CancelCascadeInvocation")).toHaveLength(0);
+    await porta.restart();
+    const steerKeys = updates.map(keyOfUpdate);
+    const history = await porta.adapter.readSession(nativeSessionId, {
+      limit: 10,
+      steerKeys,
+    });
+    expect(history?.turns).toMatchObject([
+      { id: nativeTurnId, answer: "Revised." },
+    ]);
+    const restored = recover({ nativeSessionId, nativeTurnId, steerKeys });
+    expect(await restored.recorder.result()).toEqual({
+      status: "completed",
+      text: "Revised.",
+    });
+    expect(JSON.stringify(restored.recorder.of("activity"))).not.toContain(
+      "Original.",
+    );
+    expect(restored.recorder.of("accepted")[0].canSteer).toBeUndefined();
+    expect(await restored.run.steer!(updates[0])).toBe(false);
+  });
+
+  it("never joins a private interrupt to Porta's answer or steers a different turn", async () => {
+    porta.next(hang("Still working."));
+    const { run, recorder } = start();
+    await writing(recorder, "Still working.");
+    const { nativeTurnId, nativeSessionId } = idsOf(recorder);
+    const update = input(nativeTurnId, "Public correction");
+    porta.server.intercept = (method) =>
+      method === "SendUserCascadeMessage" ? {} : undefined;
+    expect(await run.steer!(update)).toBe(true);
+    const { steps } = conversationOf(recorder);
+    steps.push(
+      { ...user(update.prompt), metadata: { isInterruptingStep: true } },
+      answer("Public."),
+      // Even identical text may only consume the receipt once.
+      { ...user(update.prompt), metadata: { isInterruptingStep: true } },
+      answer("Private."),
+    );
+    expect(await run.steer!(input(nativeTurnId, "Later"))).toBe(false);
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "Public.",
+    });
+    expect(porta.server.bodiesOf("SendUserCascadeMessage")).toHaveLength(2);
+    const history = await porta.adapter.readSession(nativeSessionId, {
+      limit: 10,
+      steerKeys: [keyOfUpdate(update)],
+    });
+    expect(history?.turns.map((t) => t.answer)).toEqual([
+      "Public.",
+      "Private.",
+    ]);
+    expect(JSON.stringify(recorder.events)).not.toContain("Private.");
+  });
+
+  it("distinguishes a refusal from a lost receipt and never retries the send", async () => {
+    porta.next(hang("Still working."));
+    const { run, recorder } = start();
+    await writing(recorder, "Still working.");
+    const { nativeTurnId } = idsOf(recorder);
+    let fail = true;
+    porta.server.intercept = (method) => {
+      if (method !== "SendUserCascadeMessage") return undefined;
+      if (fail) throw new Refusal(400, "invalid_argument", "unsupported");
+      throw new Disconnect();
+    };
+    expect(await run.steer!(input(nativeTurnId, "Refused"))).toBe(false);
+    fail = false;
+    await expect(run.steer!(input(nativeTurnId, "Lost"))).rejects.toThrow();
+    expect(porta.server.bodiesOf("SendUserCascadeMessage")).toHaveLength(3);
+    await run.cancel();
+    await recorder.result();
+  });
+});
 
 describe("starting a conversation", () => {
   it("uses the address under which Antigravity knows the project", async () => {
@@ -2320,6 +2450,27 @@ describe("reading a conversation", () => {
     expect(all?.turns).toHaveLength(400);
     expect(all?.truncated).toBe(false);
     expect(all?.turns.at(-1)?.id).toBe(history?.turns.at(-1)?.id);
+  });
+
+  it("reads back to the original input when a page starts with live corrections", async () => {
+    const { id } = porta.server.addConversation({
+      steps: [user("Original", time(1)), answer("Old.")],
+    });
+    const nativeTurnId = (await read(id))!.turns[0].id;
+    const steps = porta.server.conversations.get(id)!.steps;
+    const steerKeys = ["First", "Second"].map((prompt) => {
+      steps.push({ ...user(prompt), metadata: { isInterruptingStep: true } });
+      return keyOfUpdate({ nativeTurnId, prompt, promptId: randomUUID() });
+    });
+    steps.push(...Array.from({ length: 97 }, () => ({})), answer("Final."));
+    const history = await porta.adapter.readSession(id, {
+      limit: 1,
+      steerKeys,
+    });
+    expect(history?.turns).toMatchObject([
+      { id: nativeTurnId, prompt: "Original", answer: "Final." },
+    ]);
+    expect(history?.truncated).toBe(false);
   });
 
   it("goes back until it finds the beginning of a long turn", async () => {

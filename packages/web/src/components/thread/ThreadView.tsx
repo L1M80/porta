@@ -208,9 +208,13 @@ export function ThreadView({
     recipients.length > 1 &&
     recipients.length === agents.length &&
     (!!parallel || (!choice.length && mentions.length > 1));
-  const targets = followUpTargets(working, recipients);
+  const toAnybody = isOpen && !recipients.length;
+  const targets = followUpTargets(
+    working,
+    toAnybody ? agents.map(({ id }) => id) : recipients,
+  );
   const runIds = targets.map(({ run }) => run.id);
-  const group = runIds.join(",");
+  const group = (toAnybody ? "open:" : "") + runIds.join(",");
   const liveIds = targets.filter((t) => t.canSteer).map(({ run }) => run.id);
   const mode =
     delivery?.group === group && (delivery.mode !== "steer" || liveIds.length)
@@ -406,15 +410,24 @@ export function ThreadView({
                     ...(liveIds.length
                       ? [{ value: "steer", label: "Add to current work" }]
                       : []),
-                    { value: "queue", label: "Queue for next turn" },
-                    { value: "interrupt", label: "Stop and continue" },
+                    {
+                      value: "queue",
+                      label: toAnybody
+                        ? "Next turn only"
+                        : "Queue for next turn",
+                    },
+                    ...(toAnybody
+                      ? []
+                      : [{ value: "interrupt", label: "Stop and continue" }]),
                   ]}
                 />
                 <span className="discussion-text">
                   {mode === "interrupt"
                     ? `Stop ${targets.map(({ run }) => nameOf(run.participantId)).join(", ")} on send. Changes are not undone.`
                     : mode === "queue"
-                      ? "Current work will finish first."
+                      ? toAnybody
+                        ? "No live updates. Replies stay optional."
+                        : "Current work will finish first."
                       : targets
                           .map(
                             ({ run, canSteer }) =>

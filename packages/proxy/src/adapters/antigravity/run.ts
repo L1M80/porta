@@ -6,8 +6,10 @@
 
 import type { ApprovalResponse } from "../../contract/index.js";
 import { runConversationMutation } from "../../conversation-mutations.js";
+import { RPCError } from "../../rpc.js";
 import { conversationSignals } from "../../signals.js";
 import { withTimeout } from "../../with-timeout.js";
+import { keyOfUpdate } from "../live-input.js";
 import { RunEmitter } from "../run-emitter.js";
 import {
   AdapterError,
@@ -16,8 +18,10 @@ import {
   type AdapterRun,
   type RecoverRequest,
   type RunListener,
+  type RunInput,
   type RunRequest,
   type RunResult,
+  type SteerRequest,
   wholePrompt,
 } from "../types.js";
 import { answerRequest, requestGone } from "./answers.js";
@@ -87,6 +91,9 @@ export class AntigravityRun implements AdapterRun {
   /** Some of them are others now. After an undo, the turn can be another one. */
   private isInDoubt = false;
   private prompt = "";
+  private model?: string;
+  private readonly steerKeys: string[] = [];
+  private readonly canSteer: boolean;
   /** From here on, only Antigravity can tell what became of the message. */
   private isSent: boolean;
   /** When Antigravity confirmed that it has the message. */
@@ -107,6 +114,7 @@ export class AntigravityRun implements AdapterRun {
     private readonly timing: RunTiming,
   ) {
     this.isSent = "lookUp" in task;
+    this.canSteer = "send" in task;
     this.emitter = new RunEmitter(listener);
     this.report = new TurnReport(this.emitter);
     this.shown = new Promise((resolve) => (this.endWait = resolve));
@@ -124,6 +132,63 @@ export class AntigravityRun implements AdapterRun {
     if (!this.isSent) return this.finish({ status: "canceled", text: "" });
     this.cancelTimer = setTimeout(() => this.giveUp(), this.timing.cancelMs);
     await this.check(false).catch(() => {});
+  }
+
+  /** The native RPC addresses a conversation, so check the actual turn first. */
+  async steer(request: SteerRequest): Promise<boolean> {
+    const id = this.conversationId;
+    const current = () =>
+      this.canSteer &&
+      !this.emitter.finished &&
+      !this.isCanceled &&
+      !this.isInDoubt &&
+      this.turnId === request.nativeTurnId;
+    if (!id || !current()) return false;
+    return runConversationMutation(id, async () => {
+      if (!current()) return false;
+      let send;
+      try {
+        send = await this.prepare(request, true);
+        const { status, numTotalSteps = 0 } = await fetchTrajectory(id);
+        if (status !== RUN_STATUS.RUNNING) return false;
+        const steps = await readSteps(id, this.start, numTotalSteps);
+        const [turn, next] = splitTurns(
+          this.start,
+          steps,
+          undefined,
+          this.steerKeys,
+        );
+        if (
+          !current() ||
+          next ||
+          turn?.id !== this.turnId ||
+          this.start + steps.length !== numTotalSteps
+        )
+          return false;
+      } catch {
+        return false; // Nothing dispatched.
+      }
+      // The stream can show the input before the RPC returns. Never retry a
+      // lost receipt: the next invocation may already include the correction.
+      this.steerKeys.push(keyOfUpdate(request));
+      try {
+        await send();
+        return true;
+      } catch (err) {
+        if (
+          !(err instanceof RPCError) ||
+          ![
+            "invalid_argument",
+            "failed_precondition",
+            "unimplemented",
+            "not_found",
+          ].includes(err.code)
+        )
+          throw err;
+        this.steerKeys.pop();
+        return false;
+      }
+    });
   }
 
   async respond(approvalId: string, response: ApprovalResponse): Promise<void> {
@@ -149,6 +214,19 @@ export class AntigravityRun implements AdapterRun {
 
   // ── The message ──
 
+  private prepare(request: RunInput, live = false) {
+    return prepareMessage(this.conversationId, {
+      items: [{ type: "text", text: wholePrompt(request) || " " }],
+      media: request.images?.map(({ mimeType, data }) => ({
+        mimeType,
+        inlineData: data,
+      })),
+      model: this.model,
+      fileAccessGranted: false,
+      live,
+    });
+  }
+
   private async send(request: RunRequest): Promise<void> {
     if (this.emitter.finished) return;
     const { nativeSessionId, cwd: folder } = request;
@@ -171,16 +249,8 @@ export class AntigravityRun implements AdapterRun {
       const cwd = history?.session.project?.path ?? folder;
       this.emitter.emit({ type: "session", nativeSessionId: id, cwd });
       this.prompt = wholePrompt(request);
-      const send = await prepareMessage(id, {
-        // Porta's own chat also sends a blank when there are only pictures.
-        items: [{ type: "text", text: this.prompt || " " }],
-        media: request.images?.map(({ mimeType, data }) => ({
-          mimeType,
-          inlineData: data,
-        })),
-        model,
-        fileAccessGranted: false,
-      });
+      this.model = model;
+      const send = await this.prepare(request);
       if (this.emitter.finished) return;
 
       this.isSent = true;
@@ -207,7 +277,11 @@ export class AntigravityRun implements AdapterRun {
     if (!id || !nativeTurnId)
       return this.finish({ status: "interrupted", text: "" });
     this.conversationId = id;
-    const history = await readSession(id, { limit: RECENT_TURNS });
+    this.steerKeys.push(...(request.steerKeys ?? []));
+    const history = await readSession(id, {
+      limit: RECENT_TURNS,
+      steerKeys: this.steerKeys,
+    });
     const turn = history?.turns.find((entry) => entry.id === nativeTurnId);
     const turnId = turn?.id ?? (await findHiddenTurn(id, nativeTurnId));
     if (this.emitter.finished) return;
@@ -225,7 +299,11 @@ export class AntigravityRun implements AdapterRun {
 
   private accept(turnId: string): void {
     this.turnId = turnId;
-    this.emitter.emit({ type: "accepted", nativeTurnId: turnId });
+    this.emitter.emit({
+      type: "accepted",
+      nativeTurnId: turnId,
+      ...(this.canSteer ? { canSteer: true } : {}),
+    });
     this.endWait();
   }
 
@@ -277,7 +355,12 @@ export class AntigravityRun implements AdapterRun {
     }
     this.steps = [...this.steps.slice(0, known), ...recent];
     if (!this.turnId && !this.findMessage()) return; // Still on its way.
-    const [turn, next] = splitTurns(this.start, this.steps, this.turnId);
+    const [turn, next] = splitTurns(
+      this.start,
+      this.steps,
+      this.turnId,
+      this.steerKeys,
+    );
     if (!turn || turn.id !== this.turnId) {
       this.check(false).catch(() => {});
       return;
@@ -339,7 +422,12 @@ export class AntigravityRun implements AdapterRun {
       const id = this.conversationId;
       const { status = RUN_STATUS.IDLE, numTotalSteps = 0 } =
         await fetchTrajectory(id);
-      const [known, later] = splitTurns(this.start, this.steps, this.turnId);
+      const [known, later] = splitTurns(
+        this.start,
+        this.steps,
+        this.turnId,
+        this.steerKeys,
+      );
       const isNewest = known?.id === this.turnId && !later && !this.isInDoubt;
       if (status === RUN_STATUS.RUNNING && isNewest && !this.isCanceled) return;
 
@@ -352,6 +440,7 @@ export class AntigravityRun implements AdapterRun {
         this.start,
         steps,
         isInDoubt ? undefined : this.turnId,
+        this.steerKeys,
       );
       if (turn?.id !== this.turnId) {
         const notice = "The message is no longer in the conversation there.";

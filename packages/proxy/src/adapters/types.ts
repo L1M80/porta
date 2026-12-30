@@ -93,6 +93,8 @@ export interface SessionHistory {
 }
 
 export interface ReadSessionOptions {
+  /** Inputs that belong to existing turns, not private native follow-ups. */
+  steerKeys?: string[];
   /** Newest turns to return. */
   limit: number;
   /** Return null when the history still has this revision. */
@@ -153,6 +155,8 @@ export const wholePrompt = ({
 
 /** Looks up a run whose events were lost, for example across a restart. */
 export interface RecoverRequest {
+  /** The live inputs of this particular turn, if any. */
+  steerKeys?: string[];
   runId: string;
   /**
    * Missing when Porta lost the run before the agent reported its session. Then

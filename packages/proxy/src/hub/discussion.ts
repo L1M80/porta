@@ -554,9 +554,15 @@ export function discussionAfterRun(
   // Changing a goal while an agent works must not let its old handoff
   // control the new goal. Still account for what the turn used.
   const stale = after.automatic && after.goalMessageId !== goal?.messageId;
-  const superseded = after.missedMessageIds?.some((id) =>
-    state.message(id)?.to.includes(after.participantId),
-  );
+  // Only a correction intended for this worker supersedes its handoff.
+  // An open remark deliberately left for later can be unrelated.
+  const superseded = after.missedMessageIds?.some((id) => {
+    const message = state.message(id);
+    return (
+      message?.to.includes(after.participantId) ||
+      message?.liveFor?.includes(after.id)
+    );
+  });
   const asked =
     !stale &&
     !superseded &&

@@ -8,11 +8,20 @@ export function deliveryNotes(
   messages: Map<string, Message>,
 ) {
   const notes = new Map<string, string[]>();
+  const open = new Map<string, string[]>();
+  for (const message of messages.values())
+    for (const runId of message.liveFor ?? [])
+      open.set(runId, [...(open.get(runId) ?? []), message.id]);
   for (const run of runs) {
     const name = people.get(run.participantId)?.name;
     if (!name || run.bid) continue;
     const note = (id: string, text: string) =>
       notes.set(id, [...(notes.get(id) ?? []), `${name}: ${text}`]);
+    // A declined open update waits as context, never as a queued assignment.
+    if (!run.canSteer)
+      for (const id of open.get(run.id) ?? [])
+        if (!run.steers?.some((s) => s.messageId === id))
+          note(id, "not received live");
     for (const steer of run.steers ?? []) {
       note(
         steer.messageId,

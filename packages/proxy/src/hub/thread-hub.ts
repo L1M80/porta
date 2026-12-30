@@ -16,6 +16,7 @@ import {
   turnAccess,
   usualAccess,
 } from "../access-options.js";
+import { keyOfUpdate } from "../adapters/live-input.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -888,8 +889,10 @@ export class ThreadHub {
         this.saveUsage(thread, runId, live);
     }
     const { followUp } = request;
+    // Whoever may inform active workers without assigning them a reply.
+    const readers = message.toAnybody ? message.audience : message.to;
     const targets = followUp
-      ? followUpTargets(state.unfinishedRuns(), message.to)
+      ? followUpTargets(state.unfinishedRuns(), readers)
       : [];
     const pending: { runId: string; update: Steer }[] = [];
     const interrupt: Run[] = [];
@@ -902,7 +905,7 @@ export class ThreadHub {
       bid: {},
       optional: true,
     }));
-    for (const participantId of message.to) {
+    for (const participantId of readers) {
       const target = targets.find(
         ({ run }) =>
           run.participantId === participantId &&
@@ -925,7 +928,7 @@ export class ThreadHub {
           runs.push({ ...active, steers: [...(active.steers ?? []), update] });
           continue;
         }
-        if (followUp?.mode === "interrupt") {
+        if (!message.toAnybody && followUp?.mode === "interrupt") {
           interrupt.push(active);
           runs.push(
             ...this.runsForQuestion(thread, participantId, message, active.id),
@@ -933,6 +936,7 @@ export class ThreadHub {
           continue;
         }
       }
+      if (message.toAnybody) continue;
       if (round.has(participantId))
         runs.push({
           ...newRun(participantId, message.id),
@@ -940,6 +944,8 @@ export class ThreadHub {
         });
       else runs.push(...this.runsForQuestion(thread, participantId, message));
     }
+    if (message.toAnybody && pending.length)
+      message.liveFor = pending.map(({ runId }) => runId);
     const discussion = discussionAfterQuestion(
       state.discussion,
       runs.some(
@@ -996,21 +1002,32 @@ export class ThreadHub {
     });
     const attachments = this.loadImages(thread, images);
     if (attachments.length !== images.length) return false;
+    // In a shared thread the user's words and attribution are in context.
+    // Only a direct correction carries the request to answer rather than pass.
+    const prompt = message.toAnybody && context ? "" : text;
+    const input = {
+      nativeTurnId: run.nativeTurnId,
+      promptId,
+      context,
+      prompt,
+      images: attachments,
+    };
+    // Save the exact input before dispatch: even a lost receipt can leave
+    // a native follow-up that must not be imported as another conversation.
+    const inputKey = keyOfUpdate(input);
+    const steers = run.steers?.map((s) =>
+      s.promptId === promptId ? { ...s, inputKey } : s,
+    );
+    this.commit(thread, { type: "run.saved", run: { ...run, steers } });
     try {
       const received = await withTimeout(
-        live.handle.steer({
-          nativeTurnId: run.nativeTurnId,
-          promptId,
-          context,
-          prompt: text,
-          images: attachments,
-        }),
+        live.handle.steer(input),
         this.timing.readMs,
         participant.name,
       );
       if (received)
         live.promptChars +=
-          text.length +
+          prompt.length +
           (context?.length ?? 0) +
           images.length * CHARS_PER_IMAGE;
       return received;
@@ -1051,7 +1068,7 @@ export class ThreadHub {
         const changes: ThreadEventBody[] = [
           { type: "run.saved", run: settleSteer(latest, update, received) },
         ];
-        if (received === false) {
+        if (received === false && !message.toAnybody) {
           const queued = this.runsForQuestion(
             thread,
             participantId,
@@ -2122,7 +2139,7 @@ export class ThreadHub {
     const { sentDraft } = live;
     const run = thread.state.runs.get(runId)!;
     if (run.bid) return;
-    const draft = canPass(run)
+    const draft = canPass(thread.state, run)
       ? visibleDraft(live.draft, !!run.optional)
       : live.draft;
     if (draft === sentDraft) return;
@@ -2250,7 +2267,7 @@ export class ThreadHub {
     // To say how much it wants to speak is nothing for the thread either.
     const passed =
       !!run.bid ||
-      (canPass(run) &&
+      (canPass(state, run) &&
         isPass(result.text, !!run.optional, result.status === "completed"));
     const reply =
       result.text.trim() && !passed ? replyOf(state, run, result) : undefined;
@@ -2346,6 +2363,7 @@ export class ThreadHub {
         nativeSessionId: run.nativeSessionId,
         nativeTurnId: run.nativeTurnId,
         promptId: promptIdOf(run),
+        ...knownUpdates([run]),
       },
       this.listenerFor(thread.id, run.id),
     );
@@ -2449,10 +2467,16 @@ export class ThreadHub {
 
     let history: SessionHistory | null = null;
     let limit = 0;
+    const updates = knownUpdates(
+      state
+        .runsOf(participantId)
+        .filter((r) => r.nativeSessionId === session.nativeSessionId),
+    );
     for (limit of REFRESH_TURNS) {
       try {
         history = await withTimeout(
           adapter.readSession(session.nativeSessionId, {
+            ...updates,
             limit,
             unlessRevision: thread.seen.get(key)?.revision,
           }),
@@ -2482,7 +2506,13 @@ export class ThreadHub {
       history = { ...history, turns, revision: "" };
     }
     const turns = lacksImages(state, participant, history.turns)
-      ? await this.addImages(adapter, session.nativeSessionId, limit, history)
+      ? await this.addImages(
+          adapter,
+          session.nativeSessionId,
+          limit,
+          history,
+          updates.steerKeys,
+        )
       : history.turns;
     if (this.stopped || this.threads.get(thread.id) !== thread) return true;
     // The agent can have left by now, or gone on in another session.
@@ -2547,10 +2577,15 @@ export class ThreadHub {
     nativeSessionId: string,
     limit: number,
     { turns }: SessionHistory,
+    steerKeys?: string[],
   ): Promise<SessionTurn[]> {
     try {
       const history = await withTimeout(
-        adapter.readSession(nativeSessionId, { limit, withImages: true }),
+        adapter.readSession(nativeSessionId, {
+          limit,
+          withImages: true,
+          steerKeys,
+        }),
         this.timing.readMs,
       );
       const found = new Map(history?.turns.map((turn) => [turn.id, turn]));
@@ -3023,9 +3058,23 @@ function newRun(participantId: string, triggerId: string): Run {
   };
 }
 
-/** Only the human always gets an answer. */
-const canPass = ({ automatic, optional, steers }: Run): boolean =>
-  (automatic || !!optional) && !steers?.some((s) => s.status === "accepted");
+/** A native client may record live corrections as separate turns. */
+function knownUpdates(runs: Run[]) {
+  const steerKeys = runs.flatMap(
+    (run) => run.steers?.flatMap((s) => s.inputKey ?? []) ?? [],
+  );
+  return steerKeys.length ? { steerKeys } : {};
+}
+
+/** Only a direct correction makes a voluntary reply mandatory. */
+const canPass = (
+  state: ThreadState,
+  { automatic, optional, steers }: Run,
+): boolean =>
+  (automatic || !!optional) &&
+  !steers?.some(
+    (s) => s.status === "accepted" && !state.message(s.messageId)?.toAnybody,
+  );
 
 /** The human has paused the discussion that a turn belongs to. */
 const isHeldBack = (

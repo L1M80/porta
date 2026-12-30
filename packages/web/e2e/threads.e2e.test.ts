@@ -405,6 +405,47 @@ describe("a shared thread", () => {
     ).toMatchObject([{ status: "accepted" }]);
   });
 
+  it("sends successive Whoever updates to the same working Driver from a phone", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    const path = "/api/threads/" + thread.id;
+    await post(path + "/discussion", {
+      action: "start",
+      open: true,
+      maxTurns: 6,
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Codex");
+    await send(phone, "Start the cache patch");
+    await phone.waitForText("Checking the cache without the GUI.");
+    await phone.select("Who answers", "Whoever wants to");
+    await phone.waitForText("Codex: live");
+    await send(phone, "Include cache tests");
+    await phone.waitForText("Codex: received during work");
+    await send(phone, "Test eviction too");
+    await phone.waitForText("Added the patch and an eviction test.");
+    const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`);
+    const { messages, runs } = (await response.json()) as ThreadSnapshot;
+    const updates = messages.filter((m) => m.authorId === "human").slice(1);
+    expect(updates.map((m) => [m.to, m.toAnybody])).toEqual([
+      [[], true],
+      [[], true],
+    ]);
+    expect(runs.filter((r) => !r.automatic)).toMatchObject([
+      {
+        status: "completed",
+        steers: updates.map((m) => ({ messageId: m.id, status: "accepted" })),
+      },
+    ]);
+  });
+
   it("keeps both phone messages open when Codex is the Driver", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {

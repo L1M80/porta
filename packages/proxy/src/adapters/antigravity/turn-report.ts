@@ -54,13 +54,20 @@ export class TurnReport {
   update({ index, steps }: NativeTurn, isAnswered = false): boolean {
     const items = stepsToItems(steps, { offset: index, asWork: true });
     const lateOutput = new Map<string | undefined, string>();
-    for (const item of items) {
+    const superseded = new Set<number>();
+    let lastText = -1;
+    items.forEach((item, position) => {
       if (item.kind === "command_output")
         lateOutput.set(item.commandId, item.output);
-    }
-    const lastText = items
-      .map((item) => item.kind === "agent_message" && item.text !== "")
-      .lastIndexOf(true);
+      if (item.kind === "agent_message" && item.text !== "")
+        lastText = position;
+      if (item.kind === "user_message" && lastText >= 0) {
+        // An answer overtaken by live input is not a progress announcement.
+        if (!goesOnAfter(steps[lastText], items.slice(lastText + 1, position)))
+          superseded.add(lastText);
+        lastText = -1;
+      }
+    });
     // The agent also writes something on the way to its answer.
     const isInterim =
       !isAnswered &&
@@ -69,7 +76,11 @@ export class TurnReport {
     const answerAt = isInterim ? -1 : lastText;
 
     items.forEach((item, position) => {
-      const activity = toActivity(item, position === answerAt, lateOutput);
+      const activity = toActivity(
+        item,
+        position === answerAt || superseded.has(position),
+        lateOutput,
+      );
       if (activity) this.show(`step-${index + position}`, activity);
     });
     const answer = items[answerAt];

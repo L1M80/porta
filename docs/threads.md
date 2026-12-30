@@ -173,15 +173,22 @@ discussion without a goal, this first update can appear as **progress** in
 the conversation. It is not a final answer or a request to a teammate. The
 agent may use a tool without giving an update.
 
-Address the agent at work. In an open discussion with one direct request in
+In an open discussion, choose **Whoever wants to** to speak up without
+assigning a reply. **Add to current work** sends each message in order to
+the workers marked **live**, including agents that joined in on their own.
+Others can read it on their next turn. This does not start a separate
+answer from everyone or stop anyone. Choose **Next turn only** to skip live
+delivery. A bid for the floor is not a working turn.
+
+For a direct correction, address the agent at work. With one direct request in
 progress and no other suggested recipient, Porta suggests that agent. Check
 **Who answers** and **Follow-up delivery** before sending:
 
 - **Add to current work** is the default when available. Porta sends the
-  correction to the specific turn shown. Codex and Claude Code can take updates
-  on turns started here, including on an up-to-date connected machine. The
-  agent may finish a tool call before reading the update. The permissions of
-  the current turn do not change.
+  correction to the specific turn shown. Codex, Claude Code and Antigravity
+  can take updates on turns started here, including on an up-to-date connected
+  machine. The agent may finish a tool call before reading the update. The
+  permissions of the current turn do not change.
 - **Queue for next turn** lets the current answer finish first. This is also
   the fallback for agents without live input, turns in another client,
   recovered turns, or when a message is already waiting. Porta groups waiting
@@ -195,7 +202,7 @@ the agent accepted the update, not that it applied the change. If the agent
 refuses the delivery, the update waits for the next turn. If delivery is
 uncertain, check its work before sending again: Porta will not replay it.
 Before posting an answer Porta checks for newer requests. It flags unconfirmed
-follow-ups and does not act on handoffs superseded by a direct correction.
+follow-ups and does not act on handoffs superseded by a missed correction.
 
 ## Let agents answer each other
 
