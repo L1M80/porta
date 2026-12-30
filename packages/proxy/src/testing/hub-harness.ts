@@ -43,6 +43,8 @@ const FAST: HubTiming = {
   retryMs: 20,
   usageMs: 60_000,
   busyMs: 10,
+  bidMs: 3_000,
+  floorMs: 2_000,
 };
 
 /** The agents of several machines, without a real connection. */
@@ -346,13 +348,14 @@ export class HubLab {
   async start(
     machines: Record<string, AgentAdapter[]>,
     dataFolder = this.folder,
+    timing: Partial<HubTiming> = {},
   ): Promise<{ hub: ThreadHub; directory: TestDirectory }> {
     const directory = new TestDirectory(machines);
     const hub = new ThreadHub({
       dataFolder,
       agents: directory,
       onNews: (news) => this.news.push(news),
-      timing: FAST,
+      timing: { ...FAST, ...timing },
     });
     this.hubs.push(hub);
     await hub.start();

@@ -8,6 +8,7 @@ export interface Address {
   chosen?: string[];
   /** An explicit Everyone choice is also the default for this group. */
   everyone?: string[];
+  parallel?: boolean;
 }
 
 const keyOf = (threadId: string) => `porta:draft-address:${threadId}`;
@@ -49,7 +50,9 @@ export function useAddress(
 ): [Address, (changes: Partial<Address>) => void] {
   const [address, setAddress] = useState<Address>(() => {
     const saved = addressStore.get(threadId);
-    return hasMessage ? saved : { everyone: saved.everyone };
+    return hasMessage
+      ? saved
+      : { everyone: saved.everyone, parallel: saved.parallel };
   });
   useEffect(() => addressStore.set(threadId, address), [threadId, address]);
   const change = useCallback(

@@ -48,11 +48,13 @@ import { Typing } from "./ui/Busy";
 import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
 import { Select } from "./ui/Select";
+import { everyoneOptions } from "../transforms/recipients";
 
 /** What the human has chosen for the next chat. Else it is what is usual. */
 export interface NewChatChoice {
   agent?: AgentRef;
   driverIndex?: number;
+  parallel?: boolean;
   /** Counts on one machine, and as long as its project is open. */
   folder?: { path: string; on: string; project?: string };
   access?: AccessLevel;
@@ -227,6 +229,7 @@ export function NewChatPage({
           agent,
           folder,
           access: accessFor(infoOf(agent), choice.access),
+          ...(others.length && choice.parallel ? { parallel: true } : {}),
           ...(others.length && choice.driverIndex !== undefined
             ? { driverIndex: choice.driverIndex }
             : {}),
@@ -258,6 +261,7 @@ export function NewChatPage({
       model,
       others,
       driverIndex: request.driverIndex,
+      parallel: request.parallel,
     });
     draft.putBack(request);
   };
@@ -384,6 +388,16 @@ export function NewChatPage({
                 </div>
               )}
               {others.length > 0 && controls}
+              {others.length > 0 && (
+                <Select
+                  label="Reply order"
+                  options={everyoneOptions}
+                  value={choice.parallel ? "parallel" : "everyone"}
+                  onChange={(order) =>
+                    onChoose({ ...choice, parallel: order === "parallel" })
+                  }
+                />
+              )}
               {others.length > 0 && (
                 <Select
                   label="Driver"

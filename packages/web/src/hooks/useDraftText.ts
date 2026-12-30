@@ -48,6 +48,7 @@ function recipients(choice: NewChatChoice): NewChatChoice {
   return {
     agent,
     folder,
+    ...(choice.parallel === true ? { parallel: true } : {}),
     ...(choice.driverIndex !== undefined
       ? { driverIndex: choice.driverIndex }
       : {}),

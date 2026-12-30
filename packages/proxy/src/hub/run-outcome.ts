@@ -32,6 +32,7 @@ export function lastEnded(messages: Message[], runs: Run[]): Run | undefined {
     .filter(
       (run) =>
         run.finishedAt &&
+        !(run.roundId && run.bid) &&
         !hasPassed(run) &&
         !wasNotNeeded(run) &&
         (run.replyId || run.status === "canceled" || isAwaited(run)),

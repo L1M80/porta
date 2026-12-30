@@ -98,7 +98,7 @@ export function ThreadView({
   const [dialog, setDialog] = useState<"invite" | "details" | null>(
     startsWithInvite ? "invite" : null,
   );
-  const [{ reply, chosen, everyone }, changeAddress] = useAddress(
+  const [{ reply, chosen, everyone, parallel }, changeAddress] = useAddress(
     threadId,
     draftText !== "" || picker.images.length > 0,
   );
@@ -180,22 +180,28 @@ export function ThreadView({
   const asksNobody = chosen?.length === 0 && agents.length > 1;
   // Keep Everyone between messages, but do not silently add a new invitee
   // or override a reply or a mention in the next message.
+  const mentions = mentionedIn(draftText, agents);
   const sameGroup =
     isOpen &&
     everyone?.length === agents.length &&
     agents.every(({ id }) => everyone.includes(id));
   const driver = driverOf(agents);
   const directWork = working.filter(
-    (r) => !r.automatic && !r.stopRequestedAt && r.status !== "queued",
+    (r) =>
+      !r.automatic && !r.bid && !r.stopRequestedAt && r.status !== "queued",
   );
   const recipients =
     choice.length > 0 || asksNobody
       ? choice
-      : sameGroup && !repliedTo && !mentionedIn(draftText, agents).length
+      : sameGroup && !repliedTo && !mentions.length
         ? everyone
         : isOpen && !suggested.length && directWork.length === 1
           ? [directWork[0].participantId]
           : suggested;
+  const independently =
+    recipients.length > 1 &&
+    recipients.length === agents.length &&
+    (!!parallel || (!choice.length && mentions.length > 1));
   const targets = followUpTargets(working, recipients);
   const runIds = targets.map(({ run }) => run.id);
   const group = runIds.join(",");
@@ -236,7 +242,7 @@ export function ThreadView({
 
   const write = (text: string) => {
     if (chosen) {
-      const before = new Set([...chosen, ...mentionedIn(draftText, agents)]);
+      const before = new Set([...chosen, ...mentions]);
       const added = mentionedIn(text, agents).filter((id) => !before.has(id));
       if (added.length > 0) changeAddress({ chosen: [...chosen, ...added] });
     }
@@ -257,6 +263,7 @@ export function ThreadView({
         void threadOutbox.send(threadId, {
           ...message,
           to: recipients,
+          ...(independently ? { parallel: true } : {}),
           ...(runIds.length > 0 && mode !== "queue"
             ? {
                 followUp: { mode, runIds: mode === "steer" ? liveIds : runIds },
@@ -275,6 +282,7 @@ export function ThreadView({
     changeAddress({
       reply: request.replyTo ?? reply,
       chosen: request.to && asChoice(request.to),
+      parallel: request.parallel,
     });
   };
 
@@ -460,8 +468,10 @@ export function ThreadView({
           <Recipients
             agents={agents}
             value={recipients}
-            onChange={(ids) =>
+            parallel={independently}
+            onChange={(ids, parallel) =>
               changeAddress({
+                parallel,
                 chosen: asChoice(ids),
                 everyone: ids.length === agents.length ? ids : undefined,
               })

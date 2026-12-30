@@ -1,0 +1,79 @@
+/** Everyone asks for one answer each. The bids decide only when to start it. */
+import type { Message, PostMessageRequest, Run } from "../contract/index.js";
+import { findMentions } from "./addressing.js";
+import type { ThreadState } from "./thread-state.js";
+
+/** Never put a vote in front of a correction, or wait for a busy session to vote. */
+export function voters(
+  state: ThreadState,
+  message: Message,
+  request: PostMessageRequest,
+): Set<string> {
+  const { to } = message;
+  if (request.parallel || request.followUp || to.length < 2) return new Set();
+  const agents = state.agents();
+  if (
+    to.length !== agents.length ||
+    (!request.to && findMentions(request.text, agents).length)
+  )
+    return new Set();
+  const busy = new Set(state.unfinishedRuns().map((r) => r.participantId));
+  const ready = to.filter((id) => !busy.has(id));
+  return new Set(ready.length > 1 ? ready : []);
+}
+
+/**
+ * Each round has one floor, not one job slot. Once given up, a speaker may
+ * keep working. Use creation order for ties, and put missing scores last.
+ * Never use the minimum for volunteering: the human asked everyone.
+ */
+export function waitingForFloor(
+  state: ThreadState,
+  pending: Run[],
+  position: (run: Run) => "waiting" | "speaking" | "released",
+): Set<string> {
+  const waiting = new Set<string>();
+  const rounds = new Map<string, Run[]>();
+  for (const run of pending) {
+    if (!run.roundId || run.bid || position(run) === "released") continue;
+    const answers = rounds.get(run.roundId) ?? [];
+    answers.push(run);
+    rounds.set(run.roundId, answers);
+    waiting.add(run.id);
+  }
+  if (!rounds.size) return waiting;
+
+  const votes = new Map<string, Map<string, Run>>();
+  for (const run of state.runs.values()) {
+    if (!run.roundId || !rounds.has(run.roundId) || !run.bid) continue;
+    const round = votes.get(run.roundId) ?? new Map<string, Run>();
+    round.set(run.participantId, run);
+    votes.set(run.roundId, round);
+  }
+  for (const [id, answers] of rounds) {
+    // A late result cannot displace somebody who already has the floor.
+    if (answers.some((r) => position(r) === "speaking")) continue;
+    const round = votes.get(id)!;
+    if (
+      [...round.values()].some(
+        (r) => !r.finishedAt && position(r) !== "released",
+      )
+    )
+      continue;
+    let winner: Run | undefined;
+    let best = -Infinity;
+    for (const answer of answers) {
+      const vote = round.get(answer.participantId)!;
+      // We can move on while a timed-out vote is stopping. Its own
+      // session must still be free before it takes another request.
+      if (!vote.finishedAt) continue;
+      const score = vote.bid?.confidence ?? -1;
+      if (score > best) {
+        winner = answer;
+        best = score;
+      }
+    }
+    if (winner) waiting.delete(winner.id);
+  }
+  return waiting;
+}

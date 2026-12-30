@@ -610,6 +610,24 @@ describe("ThreadView", () => {
       expect(receiver()).toBe("Whoever wants to");
     });
 
+    it("orders Everyone by default, and remembers the explicit parallel choice", async () => {
+      openThread({ thread: joining });
+      await ask("Everyone (parallel)");
+      await write("Separate opinions");
+      await click("Send");
+      expect(post.mock.lastCall![1]).toMatchObject({
+        to: ["codex", "claude"],
+        parallel: true,
+      });
+      cleanup();
+      openThread({ thread: joining });
+      expect(receiver()).toBe("Everyone (parallel)");
+      await ask("Everyone");
+      await write("Discuss in order");
+      await click("Send");
+      expect(post.mock.lastCall![1].parallel).toBeUndefined();
+    });
+
     it("remembers Everyone without a draft until a different choice is made", async () => {
       openThread({ thread: joining });
       await ask("Everyone");

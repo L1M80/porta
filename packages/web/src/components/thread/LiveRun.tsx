@@ -111,7 +111,7 @@ export function LiveRun({
         </TurnHeader>
       )}
       {problem && <Problem>{problem}</Problem>}
-      {!run.bid && acknowledgement && (
+      {!run.bid && acknowledgement && !run.progressId && (
         <Bubble text={acknowledgement} machine={machine} />
       )}
       {!run.bid &&
@@ -122,11 +122,13 @@ export function LiveRun({
         !steps.length &&
         !pending.length && (
           <span className="hint" role="status">
-            {run.continueAfter && run.status === "queued"
-              ? "Waiting for the previous turn to stop…"
-              : run.nativeTurnId
-                ? "Request received by the agent."
-                : "Received by Porta. Waiting for the agent…"}
+            {run.roundId && run.status === "queued"
+              ? "Waiting for the speaking order."
+              : run.continueAfter && run.status === "queued"
+                ? "Waiting for the previous turn to stop…"
+                : run.nativeTurnId
+                  ? "Request received by the agent."
+                  : "Received by Porta. Waiting for the agent…"}
           </span>
         )}
       {run.hint && (

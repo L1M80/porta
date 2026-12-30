@@ -180,6 +180,8 @@ export interface PostMessageRequest {
    * the Driver or the only agent. The first unaddressed message is for all.
    */
   to?: string[];
+  /** Ask Everyone independently instead of ordering their replies. */
+  parallel?: boolean;
   replyTo?: MessageReply;
   /** Only affect runs the user actually saw. Otherwise enqueue as usual. */
   followUp?: { mode: "steer" | "interrupt"; runIds: string[] };

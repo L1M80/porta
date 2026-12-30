@@ -32,7 +32,10 @@ const codexScript: AgentScript = async ({
   if (says("Work toward the user's goal now") && says("Cover a full cache"))
     return "Added a full-cache test.\nGoal: ready";
 
-  if (isBid(prompt)) return "Confidence: 0.2";
+  if (isBid(prompt))
+    return says("Start the cache patch")
+      ? "Confidence: 0.95"
+      : "Confidence: 0.2";
   if (isOffer(prompt)) return PASS;
   if (images.length > 0) {
     return `I see: ${images.map(({ mimeType }) => mimeType).join(", ")}`;
@@ -93,6 +96,8 @@ const claudeScript: AgentScript = ({ prompt }) => {
   )
     return "Full-cache test passed.\nGoal: verified";
   if (isBid(prompt)) return "Confidence: 0.9";
+  if (prompt.includes("Checking the cache without the GUI."))
+    return "I can check the tests while the patch is in progress.";
   if (
     prompt.includes("Work toward the user's goal now") &&
     prompt.includes("Cover a full cache")

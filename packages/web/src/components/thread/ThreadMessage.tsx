@@ -89,6 +89,7 @@ export function ThreadMessage({
             role === "driver" && "Driver",
             role === "reviewer" && "Reviewer",
             automatic && "automatic turn",
+            !!message.progress && "progress",
             isUnfinished && "not finished",
           ]}
         />

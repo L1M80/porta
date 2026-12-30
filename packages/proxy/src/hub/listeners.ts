@@ -36,9 +36,10 @@ export const hasOnlyRead = ({
 
 /** Whether an agent has said that it wants to speak. */
 const wantsToSpeak = (
-  { bid }: Run,
+  { bid, roundId }: Run,
   { minConfidence = MIN_CONFIDENCE }: Partial<Discussion> = {},
-): boolean => bid?.confidence !== undefined && bid.confidence >= minConfidence;
+): boolean =>
+  !roundId && bid?.confidence !== undefined && bid.confidence >= minConfidence;
 
 /** Where an agent has said that it wants to speak about the message of a turn. */
 export const bidFor = (
@@ -145,6 +146,7 @@ export function nextInRotation(
   agents: Participant[],
   messages: Message[],
   runs: Run[],
+  busy?: ReadonlySet<string>,
 ) {
   const candidates = listeners(agents, messages, runs);
   const last = messages.at(-1);
@@ -152,6 +154,7 @@ export function nextInRotation(
   const index = agents.findIndex((agent) => agent.id === last.authorId);
   for (let offset = 1; offset <= agents.length; offset++) {
     const agent = agents[(index + offset) % agents.length];
+    if (busy?.has(agent.id)) continue;
     const turn = candidates.find(
       (t) => t.participantId === agent.id && t.messageId === last.id,
     );

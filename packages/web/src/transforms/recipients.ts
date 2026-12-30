@@ -5,6 +5,15 @@ import { driverOf } from "../../../proxy/src/access-options.js";
 import { HUMAN_ID } from "../../../proxy/src/hub/thread-state.js";
 import type { Message, Participant } from "../contract";
 
+export const everyoneOptions = [
+  { value: "everyone", label: "Everyone", note: "Highest confidence first" },
+  {
+    value: "parallel",
+    label: "Everyone (parallel)",
+    note: "Independent answers",
+  },
+];
+
 /** The agents that a text mentions, in the order they joined. */
 export function mentionedIn(text: string, agents: Participant[]): string[] {
   const mentioned = new Set(findMentions(text, agents));

@@ -34,7 +34,7 @@ export function isReadingAlong(
     (messages.some(({ id, toAnybody }) => toAnybody && id === run.triggerId) ||
       bidFor(run, Object.values(runs), thread.discussion) !== undefined);
   return (
-    isOffer(run) &&
+    (isOffer(run) || !!(run.roundId && run.bid)) &&
     !isAnswering &&
     run.status !== "waiting" &&
     !run.hint &&
@@ -51,6 +51,10 @@ const isStoppedBid = ({ bid, status, steps }: Run): boolean =>
 /** An offered turn in which nothing happened that the human should know. */
 export const cameToNothing = (run: Run, approvals: ThreadApproval[]): boolean =>
   (isOffer(run) && isUnsentOffer(run)) ||
+  (!!run.roundId &&
+    !!run.bid &&
+    !run.steps &&
+    !approvals.some((a) => a.runId === run.id)) ||
   ((hasOnlyRead(run) || isStoppedBid(run)) &&
     !approvals.some(({ runId }) => runId === run.id));
 
@@ -88,8 +92,8 @@ export function allBelowMinimum({
 }: ThreadState): boolean {
   const newest = messages.at(-1)?.id;
   const minimum = thread.discussion?.minConfidence ?? MIN_CONFIDENCE;
-  const numbers = Object.values(runs).flatMap(({ triggerId, bid }) =>
-    triggerId === newest && bid?.confidence !== undefined
+  const numbers = Object.values(runs).flatMap(({ triggerId, bid, roundId }) =>
+    !roundId && triggerId === newest && bid?.confidence !== undefined
       ? [bid.confidence]
       : [],
   );

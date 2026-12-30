@@ -199,7 +199,8 @@ describe("a thread that begins with several agents", () => {
     ]);
     // Only the first message goes to everybody by itself.
     await thread.ask("Thanks.");
-    expect(codex.started).toHaveLength(1);
+    expect(codex.started).toHaveLength(2); // One bid, one reply.
+    expect(thread.runs.filter((r) => !r.bid)).toHaveLength(2);
   });
 
   it("asks only those that the human mentions", async () => {

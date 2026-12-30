@@ -637,6 +637,8 @@ describe("an agent that passes", () => {
     open();
     await ask("@codex begin.");
     expect(thread.runs[1].steps).toBeUndefined();
+    expect(thread.transcript).toEqual(["You: @codex begin.", "Codex: One."]);
+    expect(codex.started).toHaveLength(1);
 
     claude.script = ({ activity }) => {
       activity("t1", { kind: "agent_message", text: "Let me look." });
