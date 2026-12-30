@@ -326,6 +326,36 @@ it("rejects new work from a turn missing a human correction", async () => {
   expect(tasks()).toHaveLength(0);
 });
 
+it("an invalidated in-turn claim cannot expand the goal by either channel", async () => {
+  const hold = gate();
+  let current: RunTools | undefined;
+  a.script = async ({ tools }) => {
+    const [task] = JSON.parse(
+      await tools!.call("tasks_plan", {
+        tasks: [{ key: "csv", title: "Export" }],
+      }),
+    );
+    await tools!.call("tasks_claim", task);
+    current = tools;
+    await hold.opened;
+    return "Old direction.\nGoal: plan " + JSON.stringify(plan);
+  };
+  start();
+  await thread.waitFor(() => expect(current).toBeDefined());
+  hub.discuss(thread.id, { action: "pause" });
+  hub.task(thread.id, {
+    action: "create",
+    fields: { title: "Use JSON", parentId: "T1", dependsOn: [], paths: [] },
+  });
+  hub.discuss(thread.id, { action: "resume" });
+  await expect(current!.call("tasks_plan", plan)).rejects.toThrow("changed");
+  hold.open();
+  await thread.settled();
+  expect(tasks().map((t) => t.title)).toEqual(["Export", "Use JSON"]);
+  expect(thread.runs).toHaveLength(1);
+  expect(discussion().status).toBe("paused");
+});
+
 it("waits on children and adds a subtask inside a running assignment", async () => {
   let added = false;
   a.script = async ({ tools }) => {

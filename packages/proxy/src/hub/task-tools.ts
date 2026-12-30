@@ -21,7 +21,11 @@ import {
   ParseError,
 } from "../parse.js";
 import { invalid, HubError } from "./errors.js";
-import { newInput, type TaskVerdict } from "./goal-board.js";
+import {
+  newInput,
+  outdatedAssignment,
+  type TaskVerdict,
+} from "./goal-board.js";
 import { claimTask, cleanFields, newTasks, nextTaskId } from "./tasks.js";
 import type { ThreadState } from "./thread-state.js";
 import { sharedWork, type Workspace } from "./work-context.js";
@@ -260,6 +264,7 @@ export function reportedPlan(
     !evidence ||
     !current ||
     !mayPlan(state, run) ||
+    outdatedAssignment(state, run) ||
     state.discussion?.status !== "active" ||
     newInput(state, run.startedSeq ?? 0, run.messageIds)
   )
@@ -343,6 +348,8 @@ export function boardTools(
           ...sharedWork(workspace, run, Infinity),
         });
       }
+      if (outdatedAssignment(state, run))
+        throw invalid("This task assignment has changed.");
       if (
         run.goalMessageId &&
         (name === plan.name || name === claim.name) &&
