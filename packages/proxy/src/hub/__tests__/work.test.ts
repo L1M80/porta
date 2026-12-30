@@ -56,17 +56,17 @@ describe("one Driver and independent Reviewers", () => {
     });
     const work = new ThreadUnderTest(hub, created.thread.id);
     await work.settled();
-    expect(codex.started[0].access).toBe("full");
-    expect(codex.prompts[0]).toContain("You are the Driver");
-    expect(claude.started[0].access).toBe("ask");
-    expect(claude.prompts[0]).toContain("You are a Reviewer");
+    expect(codex.started.map((r) => r.access)).toEqual(["ask", "full"]);
+    expect(codex.prompts[1]).toContain("You are the Driver");
+    expect(claude.started.map((r) => r.access)).toEqual(["ask", "ask"]);
+    expect(claude.prompts[1]).toContain("You are a Reviewer");
     await work.ask("Is it in place?");
-    expect(codex.started).toHaveLength(2);
-    expect(codex.prompts[1]).toContain("Is it in place?");
-    expect(codex.prompts[1]).not.toMatch(/question alone/i);
-    expect(claude.started).toHaveLength(1);
+    expect(codex.started).toHaveLength(3);
+    expect(codex.prompts[2]).toContain("Is it in place?");
+    expect(codex.prompts[2]).not.toMatch(/question alone/i);
+    expect(claude.started).toHaveLength(2);
     await work.ask("@claude Check it.");
-    expect(claude.started[1].access).toBe("ask");
+    expect(claude.started[2].access).toBe("ask");
     await expect(
       hub.create({
         agents: ["claude", "codex"].map((id) => ({ ...ref(id), driver: true })),
@@ -122,7 +122,10 @@ describe("one Driver and independent Reviewers", () => {
     ).toThrow();
     hub.updateParticipant(thread.id, reviewer, { driver: false });
     await thread.ask("Both", { to: [writer, reviewer] });
-    expect(thread.runs.map((r) => r.access)).toEqual(["full", "full"]);
+    expect(thread.runs.filter((r) => !r.bid).map((r) => r.access)).toEqual([
+      "full",
+      "full",
+    ]);
   });
 
   it("skips bids on an assigned handoff and allows a volunteer to pass", async () => {

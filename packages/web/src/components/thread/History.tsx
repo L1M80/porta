@@ -73,7 +73,9 @@ export const History = memo(function History({
           threadId={threadId}
           run={run}
           name={participant.name}
-          canRetry={isActive && !askedAgain.has(run.id)}
+          canRetry={
+            isActive && !(run.roundId && run.bid) && !askedAgain.has(run.id)
+          }
           ownChat={ownChatUrl(thread, participant.agent!)}
         />
       </>
@@ -129,7 +131,7 @@ export const History = memo(function History({
         automatic={run?.automatic ?? false}
         delivery={delivery.get(message.id)}
         role={run?.role}
-        acknowledgement={run?.acknowledgement}
+        acknowledgement={run?.progressId ? undefined : run?.acknowledgement}
         onReply={onReply}
         onShare={onShare}
       >

@@ -39,6 +39,8 @@ export interface Participant {
   /** Written after "@" to address this participant. Unique in the thread. */
   handle: string;
   joinedAt: string;
+  /** Place of a later invitation in the thread, independent of the clock. */
+  joinedSeq?: number;
   /** Set when the participant was removed. Their messages stay. */
   leftAt?: string;
   /** Only for kind "agent". */
@@ -86,6 +88,8 @@ export interface Message {
   replyTo?: MessageReply;
   /** The run that produced it. */
   runId?: string;
+  /** A public update, not the final answer or an instruction to a teammate. */
+  progress?: boolean;
   clientMessageId?: string;
   /** "interrupted" marks text from a run that did not finish. */
   status: "complete" | "interrupted";
@@ -114,6 +118,8 @@ export interface Run {
   id: string;
   participantId: string;
   status: RunStatus;
+  /** The Everyone message whose bids order these replies. Shared by bids and answers. */
+  roundId?: string;
   /** The message this run answers. */
   triggerId: string;
   /** True when Porta started it in a discussion, not a question of the human. */
@@ -147,8 +153,10 @@ export interface Run {
   continueAfter?: string;
   /** User requests that came too late to be included in this answer. */
   missedMessageIds?: string[];
-  /** First public progress report, not a message or a handoff. */
+  /** First public progress report. It never requests a handoff. */
   acknowledgement?: string;
+  /** When the report was shared with other speakers, show it only there. */
+  progressId?: string;
   /**
    * Messages handed to the agent in this run. While it is queued, only the
    * questions that wait for it.

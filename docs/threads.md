@@ -129,9 +129,25 @@ invitation, Porta suggests the new agent unless you have assigned a Driver.
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
 [join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
-instead. If you select **Everyone**, Porta remembers this choice on this device
-for the same group, until you choose another recipient. Mentions and replies
-can still address just one agent.
+instead. In an open discussion Porta remembers your Everyone choice on this
+device for the same group, until you choose another recipient. Mentions and
+replies can still address just one agent.
+
+- **Everyone** asks for an answer from each agent. This is also the usual
+  order for the first message in a new group. Available agents bid together
+  once, using the same confidence scores as in an open discussion. The highest
+  score goes first. Ties follow recipient order. A low score never excludes
+  anyone. After 15 seconds Porta stops waiting for a vote; a missing vote
+  goes last. A follow-up to an agent at work does not wait for a vote.
+- **Everyone (parallel)** starts independent answers without bids. Use it for
+  separate opinions. Multiple explicit mentions also skip the vote.
+
+The next agent can read the first speaker's public update or final answer.
+If the speaker delegates to a subagent, needs approval or stays silent for
+eight seconds, the next agent can start without waiting for a message.
+The first agent keeps working. Drafts and tool details are not passed along.
+Porta never requires a subagent. You can still [send a correction](#follow-up-while-an-agent-works)
+to the agent at work.
 
 ## Assign a Driver
 
@@ -142,7 +158,7 @@ one of them directly. Porta uses the agent's restricted level where available.
 For agents that control their own permissions, this is an instruction, not a
 file lock. The Driver still needs the [permissions](#permissions) for the job.
 
-**Everyone** can still answer in parallel. After the first message, Porta
+Speaking first does not change who can edit. After the first message, Porta
 suggests the Driver unless you reply, mention someone or choose a recipient.
 Choose **No Driver** for independent agents again. Change assignments between
 turns. You do not have to start a discussion or set a goal to assign roles.
@@ -151,9 +167,10 @@ turns. You do not have to start a discussion or set a goal to assign roles.
 
 Porta shows when it has your request and when the agent accepts it. In shared
 threads it asks for a short public update before a long task, including whether
-the agent plans to control the GUI. The first update stays above the steps and
-with the answer. It does not start another turn. The agent may use a tool
-without giving an update.
+the agent plans to control the GUI. In an ordered round or an open or rotating
+discussion without a goal, this first update can appear as **progress** in
+the conversation. It is not a final answer or a request to a teammate. The
+agent may use a tool without giving an update.
 
 Address the agent at work. In an open discussion with one direct request in
 progress and no other suggested recipient, Porta suggests that agent. Check
@@ -235,8 +252,10 @@ messages do not reset its budget or extend the deadline.
 To change any of this while it goes on, choose the gear above the message field. What
 the agents have used so far still counts.
 
-Automatic turns run one at a time. You can pause, resume or stop the discussion while an
-agent works, and turn it off while nobody does. You can write at any time.
+Automatic speakers take turns, but another available agent can speak while
+the previous one works. Goal handoffs and verification still wait for results.
+You can pause, resume or stop the discussion while an agent works, and turn it
+off while nobody does. You can write at any time.
 When agents join in by themselves, stopping a reply with the square button
 does not pause the group, except for a goal with an assigned Driver. Use
 **Pause** or **Stop** in the discussion bar for

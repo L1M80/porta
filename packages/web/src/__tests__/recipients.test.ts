@@ -62,6 +62,18 @@ describe("suggestRecipients", () => {
     ]);
   });
 
+  it("keeps the newest invitation and next request in event order across clock changes", () => {
+    const team = [
+      ...agents,
+      agent("earlier", { joinedAt: at(8), joinedSeq: 4 }),
+      agent("later", { joinedAt: at(1), joinedSeq: 5 }),
+    ];
+    const before = from("human", ["codex", "claude"], 3);
+    expect(suggestRecipients("Hi", team, [before])).toEqual(["later"]);
+    const after = from("human", ["claude"], 6);
+    expect(suggestRecipients("Hi", team, [before, after])).toEqual(["claude"]);
+  });
+
   it("takes the agent that was invited last", () => {
     const back = agent("codex", { joinedAt: at(7) });
     const all = [back, ...withReviewer.slice(1)];

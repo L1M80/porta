@@ -274,14 +274,28 @@ export interface NextTurn {
   discussion: Discussion;
 }
 
-/** Whose turn it is once nothing is left that the human asked for. */
-export function nextTurn(state: ThreadState): NextTurn | undefined {
+/** Released workers keep their session, but no longer own the conversation. */
+export function nextTurn(
+  state: ThreadState,
+  working: Run[] = [],
+): NextTurn | undefined {
   const { discussion } = state;
   if (discussion?.status !== "active") return undefined;
   // A number is not a turn. The limit may have changed since we asked
   // for it, including while the discussion was paused.
   if (expiredDiscussion(discussion)) return undefined;
-  const limit = limitReached(discussion);
+  // A goal checkpoint/verification depends on the completed work.
+  if (discussion.goalState && working.length) return undefined;
+  const busy = new Set(working.map((r) => r.participantId));
+  // Open turns are charged on publication. Reserve space for unfinished
+  // replies so overlapping work cannot overshoot a turn limit.
+  const reserved = discussion.open
+    ? working.filter((r) => r.discussionId === discussion.id && !r.bid).length
+    : 0;
+  const limit = limitReached({
+    ...discussion,
+    turnsUsed: discussion.turnsUsed + reserved,
+  });
   if (
     limit === "turn_limit" ||
     (limit &&
@@ -292,11 +306,12 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
   )
     return undefined;
   const goal = discussion.goalState;
-  const [asked, ...waiting] = discussion.waiting;
-  const agents = state
+  const asked = discussion.waiting.find((t) => !busy.has(t.participantId));
+  const team = state
     .agents()
     .filter(({ id }) => !goal || goal.team.includes(id));
-  const driver = driverOf(agents);
+  const agents = team.filter(({ id }) => !busy.has(id));
+  const driver = driverOf(team);
   const start = (
     turn: Discussion["waiting"][number],
     remaining: Discussion["waiting"],
@@ -322,13 +337,17 @@ export function nextTurn(state: ThreadState): NextTurn | undefined {
     };
   };
   if (goal && (goal.checking || discussion.roundRobin)) return checkpoint();
-  if (asked && !discussion.roundRobin) return start(asked, waiting);
+  if (asked && !discussion.roundRobin)
+    return start(
+      asked,
+      discussion.waiting.filter((t) => t !== asked),
+    );
   if (driver && goal) return checkpoint();
   if (!discussion.open && !discussion.roundRobin) return checkpoint();
   const { messages } = state;
   const runs = [...state.runs.values()];
   if (discussion.roundRobin) {
-    const turn = nextInRotation(agents, messages, runs);
+    const turn = nextInRotation(team, messages, runs, busy);
     return turn && { ...start(turn, []), optional: true };
   }
   const speaker = highestBid(agents, messages, runs, discussion);

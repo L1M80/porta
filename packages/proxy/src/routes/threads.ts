@@ -69,6 +69,7 @@ const postMessage = object<PostMessageRequest>({
   images: optional(list(attachment)),
   clientMessageId: identifier,
   to: optional(list(identifier)),
+  parallel: optional(flag),
   followUp: optional(
     object<NonNullable<PostMessageRequest["followUp"]>>({
       mode: oneOf({ steer: true, interrupt: true }),

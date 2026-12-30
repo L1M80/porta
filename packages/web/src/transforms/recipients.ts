@@ -5,6 +5,15 @@ import { driverOf } from "../../../proxy/src/access-options.js";
 import { HUMAN_ID } from "../../../proxy/src/hub/thread-state.js";
 import type { Message, Participant } from "../contract";
 
+export const everyoneOptions = [
+  { value: "everyone", label: "Everyone", note: "Highest confidence first" },
+  {
+    value: "parallel",
+    label: "Everyone (parallel)",
+    note: "Independent answers",
+  },
+];
+
 /** The agents that a text mentions, in the order they joined. */
 export function mentionedIn(text: string, agents: Participant[]): string[] {
   const mentioned = new Set(findMentions(text, agents));
@@ -45,10 +54,23 @@ export function suggestRecipients(
     .filter(({ authorId, native }) => authorId === HUMAN_ID && !native)
     .reverse();
   // Without one, the last that the human wrote is older than what is loaded.
-  const { createdAt = "" } = own[0] ?? messages[0] ?? {};
+  const last = own[0] ?? messages[0];
+  // The server clock can move backwards between a post and an invitation.
+  // Use the event order when available, including when somebody rejoins.
   const [newest] = agents
-    .filter(({ joinedAt }) => joinedAt > createdAt && joinedAt > openSince)
-    .sort((a, b) => b.joinedAt.localeCompare(a.joinedAt));
+    .filter(
+      ({ joinedAt, joinedSeq }) =>
+        joinedAt > openSince &&
+        (!last ||
+          (joinedSeq !== undefined
+            ? joinedSeq > last.seq
+            : joinedAt > last.createdAt)),
+    )
+    .sort(
+      (a, b) =>
+        (b.joinedSeq ?? 0) - (a.joinedSeq ?? 0) ||
+        b.joinedAt.localeCompare(a.joinedAt),
+    );
   if (newest) return [newest.id];
   if (openSince) return [];
 

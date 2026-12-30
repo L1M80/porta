@@ -90,7 +90,10 @@ const isBehind = ({ runs }: ThreadState, run: Run): boolean =>
 export function stateOfRun(state: ThreadState, run: Run): string {
   if (run.stopRequestedAt) return STOPPING;
   if (run.status === "waiting") return NEEDS_ANSWER;
-  if (isHeldUp(run) || isBehind(state, run)) return "Waiting…";
+  if (isHeldUp(run)) return "Waiting…";
+  if (run.roundId && run.bid) return "Choosing reply order…";
+  if (run.roundId && run.status === "queued") return "Waiting to speak…";
+  if (isBehind(state, run)) return "Waiting…";
   if (run.status === "queued") return "Starting…";
   if (isReadingAlong(state, run)) return "Reading along…";
   if (state.drafts[run.id]) return WRITING;

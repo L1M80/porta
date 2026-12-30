@@ -270,6 +270,7 @@ export class ThreadState {
    * no request any more, until the human repeats the run it belongs to.
    */
   isAskedElsewhere(run: Run, message: Message): boolean {
+    if (run.bid && run.roundId === message.id) return false;
     const first = this.firstRunWith(message, run);
     return (
       isQuestionTo(message, run.participantId) &&
@@ -295,8 +296,9 @@ export class ThreadState {
     { id }: Message,
     { participantId }: Run,
   ): Run | undefined {
-    return this.runsOf(participantId).find(({ messageIds }) =>
-      messageIds.includes(id),
+    // A vote on speaking order does not consume the direct request.
+    return this.runsOf(participantId).find(
+      (r) => !(r.roundId && r.bid) && r.messageIds.includes(id),
     );
   }
 

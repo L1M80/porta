@@ -101,6 +101,7 @@ import {
   withoutImages,
   type CheckedImage,
 } from "./images.js";
+import { voters, waitingForFloor } from "./floor.js";
 import { bidFor, newestFor } from "./listeners.js";
 import {
   finishedAfterAll,
@@ -165,6 +166,10 @@ export interface HubTiming {
   usageMs: number;
   /** How often to look whether a session is free that another client uses. */
   busyMs: number;
+  /** Time allowed for an Everyone vote, not for the actual work. */
+  bidMs: number;
+  /** Do not hold the conversation for a silent speaker indefinitely. */
+  floorMs: number;
 }
 
 const DEFAULT_TIMING: HubTiming = {
@@ -176,6 +181,8 @@ const DEFAULT_TIMING: HubTiming = {
   retryMs: 5_000,
   usageMs: 60_000,
   busyMs: 2_000,
+  bidMs: 15_000,
+  floorMs: 8_000,
 };
 /** Asking the agent itself takes more, so that is done less and less often. */
 const MAX_BUSY_MS = 60_000;
@@ -221,6 +228,8 @@ interface LiveRun {
   /** The part of the draft that clients already have. */
   sentDraft: string;
   draftTimer?: ReturnType<typeof setTimeout>;
+  floorTimer?: ReturnType<typeof setTimeout>;
+  released: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
   /** Set while the run waits to be started, or to be tried again. */
   waitTimer?: ReturnType<typeof setTimeout>;
@@ -703,6 +712,7 @@ export class ThreadHub {
       true,
       former,
     );
+    participant.joinedSeq = state.seq + 1;
     const messageIds = selectMessages(state, request.share);
     // What it never got to read before is up to the human once more, unless
     // they had asked it that.
@@ -883,7 +893,15 @@ export class ThreadHub {
       : [];
     const pending: { runId: string; update: Steer }[] = [];
     const interrupt: Run[] = [];
-    const runs: Run[] = [];
+    const round = voters(state, message, request);
+    // Save votes and the actual direct requests together. A slow/bad bid
+    // must never lose a request or turn it into an automatic discussion.
+    const runs: Run[] = [...round].map((id) => ({
+      ...newRun(id, message.id),
+      roundId: message.id,
+      bid: {},
+      optional: true,
+    }));
     for (const participantId of message.to) {
       const target = targets.find(
         ({ run }) =>
@@ -915,7 +933,12 @@ export class ThreadHub {
           continue;
         }
       }
-      runs.push(...this.runsForQuestion(thread, participantId, message));
+      if (round.has(participantId))
+        runs.push({
+          ...newRun(participantId, message.id),
+          roundId: message.id,
+        });
+      else runs.push(...this.runsForQuestion(thread, participantId, message));
     }
     const discussion = discussionAfterQuestion(
       state.discussion,
@@ -1086,7 +1109,27 @@ export class ThreadHub {
         }),
       );
     }
-    if (isUnfinished(run)) await this.stopRun(thread, runId);
+    if (!isUnfinished(run)) return;
+    // In the UI, an Everyone vote and the pending reply belong to one
+    // speaker. Remove the reply first: finishing a vote can start it.
+    const pair = run.roundId
+      ? thread.state
+          .runsOf(run.participantId)
+          .find(
+            (r) =>
+              r.roundId === run.roundId &&
+              !!r.bid !== !!run.bid &&
+              isUnfinished(r),
+          )
+      : undefined;
+    const stopping = pair ? (run.bid ? [pair, run] : [run, pair]) : [run];
+    for (const { id } of stopping) {
+      if (
+        isUnfinished(thread.state.runs.get(id)!) &&
+        !thread.live.get(id)?.cancelRequested
+      )
+        await this.stopRun(thread, id);
+    }
   }
 
   private async stopRun(thread: LiveThread, runId: string): Promise<void> {
@@ -1143,7 +1186,11 @@ export class ThreadHub {
     // The client did not hear that it has asked already, or another one has.
     const known = [...state.runs.values()].find((r) => r.retryOf === runId);
     if (known) return known;
-    if (isUnfinished(run) || run.status === "completed") {
+    if (
+      isUnfinished(run) ||
+      run.status === "completed" ||
+      (run.roundId && run.bid)
+    ) {
       throw conflict(
         "not_retryable",
         "Only a run that did not finish can be repeated.",
@@ -1304,9 +1351,16 @@ export class ThreadHub {
   private startTurns(thread: LiveThread): void {
     const { state } = thread;
     this.checkDeadline(thread);
-    for (const run of state.unfinishedRuns()) {
+    const pending = state.unfinishedRuns();
+    const waiting = waitingForFloor(state, pending, (run) => {
+      const live = thread.live.get(run.id);
+      return !live ? "waiting" : live.released ? "released" : "speaking";
+    });
+    const held = new Set<string>();
+    for (const run of pending) {
       if (run.status !== "queued" || thread.live.has(run.id)) continue;
-      if (this.isBehind(thread, run)) continue;
+      if (waiting.has(run.id)) held.add(run.participantId);
+      if (held.has(run.participantId) || this.isBehind(thread, run)) continue;
       if (run.continueAfter) {
         const previous = state.runs.get(run.continueAfter);
         if (previous && isUnfinished(previous)) continue;
@@ -1328,13 +1382,15 @@ export class ThreadHub {
       }
       const live = newLiveRun();
       thread.live.set(run.id, live);
+      this.watchFloor(thread, run, live);
       this.tryToBegin(thread, run.id, live);
     }
 
-    // Agents speak one at a time, after everything the human asked for. They
-    // can all say at once how much they want to.
-    if (state.unfinishedRuns().length > 0) return;
-    const next = nextTurn(state);
+    // A queued correction follows its own worker, not every other speaker.
+    if (state.discussion?.status !== "active") return;
+    const open = state.unfinishedRuns();
+    if (open.some((r) => thread.live.get(r.id)?.released === false)) return;
+    const next = nextTurn(state, open);
     if (!next) return;
     const { turns, optional, bid, goalStep, discussion } = next;
     this.commit(
@@ -1358,6 +1414,31 @@ export class ThreadHub {
       })),
     );
     this.startTurns(thread);
+  }
+
+  /** Only the floor expires. Never interrupt a real answer or its tools. */
+  private watchFloor(thread: LiveThread, run: Run, live: LiveRun): void {
+    if (run.bid && !run.roundId) return;
+    live.floorTimer = setTimeout(
+      () => {
+        if (thread.live.get(run.id) !== live || this.stopped || live.result)
+          return;
+        this.releaseFloor(thread, live);
+        if (run.bid)
+          void this.stopRun(thread, run.id).catch((err) =>
+            console.warn(`[threads] could not stop a vote: ${messageOf(err)}`),
+          );
+      },
+      run.bid ? this.timing.bidMs : this.timing.floorMs,
+    );
+    live.floorTimer.unref();
+  }
+
+  private releaseFloor(thread: LiveThread, live: LiveRun): void {
+    if (live.released) return;
+    clearTimeout(live.floorTimer);
+    live.released = true;
+    this.advance(thread);
   }
 
   /** Whether Porta still follows another run of the same agent. */
@@ -1393,6 +1474,7 @@ export class ThreadHub {
       .filter(
         (run) =>
           run.status === "queued" &&
+          !(run.bid && run.roundId) &&
           !(run.automatic && (run.goalMessageId || state.discussion?.goal)) &&
           !run.retryOf &&
           !thread.live.get(run.id)?.cancelRequested,
@@ -1529,6 +1611,7 @@ export class ThreadHub {
     }
     if (this.isBehind(thread, run)) {
       // The agent is there again, and so is a turn that Porta had lost.
+      clearTimers(live);
       thread.live.delete(runId);
       return;
     }
@@ -1597,13 +1680,14 @@ export class ThreadHub {
       (isOffer(run) && openQuestion(state, participant.id)) ||
       state.message(run.triggerId)!;
     const triggerId = trigger.id;
-    const bid = run.optional
-      ? bidFor(
-          { ...run, triggerId },
-          [...state.runs.values()],
-          state.discussion,
-        )
-      : undefined;
+    const bid =
+      run.optional && !run.bid
+        ? bidFor(
+            { ...run, triggerId },
+            [...state.runs.values()],
+            state.discussion,
+          )
+        : undefined;
     // A question to anybody only counts as the human's until another agent
     // has said something: the next one may well act on that instead.
     const isNewest =
@@ -1613,10 +1697,10 @@ export class ThreadHub {
         ? state.discussion
         : undefined;
     const asksHuman =
-      goal || (run.automatic && state.discussion?.roundRobin)
+      run.bid || goal || (run.automatic && state.discussion?.roundRobin)
         ? false
         : run.optional
-          ? !!trigger.toAnybody && isNewest && !run.bid
+          ? !!trigger.toAnybody && isNewest
           : trigger.authorId === HUMAN_ID;
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
@@ -1813,6 +1897,57 @@ export class ThreadHub {
     }
   }
 
+  /** Use only a finished public message, never a draft, plan, or tool log. */
+  private announce(thread: LiveThread, run: Run, text: string): void {
+    const { state } = thread;
+    const original = state.message(run.roundId ?? run.triggerId);
+    // A volunteer considering somebody else's reply can still pass. Its
+    // thinking aloud must not start a new round of offers by itself.
+    const sharing =
+      run.roundId ||
+      (state.discussion?.status === "active" &&
+        !state.discussion.goal &&
+        (!run.optional || original?.toAnybody) &&
+        (state.discussion.open || state.discussion.roundRobin));
+    const audience =
+      sharing && original
+        ? state
+            .agents()
+            .filter(
+              ({ id }) => id !== run.participantId && mayRead(original, id),
+            )
+            .map(({ id }) => id)
+        : [];
+    const progress: Message | undefined = audience.length
+      ? {
+          id: shortId("m"),
+          seq: 0,
+          authorId: run.participantId,
+          text,
+          createdAt: now(),
+          to: [],
+          audience,
+          runId: run.id,
+          progress: true,
+          status: "complete",
+        }
+      : undefined;
+    this.commit(
+      thread,
+      {
+        type: "run.saved",
+        run: {
+          ...run,
+          acknowledgement: text,
+          ...(progress ? { progressId: progress.id } : {}),
+        },
+      },
+      ...(progress
+        ? [{ type: "message.saved" as const, message: progress }]
+        : []),
+    );
+  }
+
   private applyRunEvent(
     thread: LiveThread,
     run: Run,
@@ -1881,15 +2016,24 @@ export class ThreadHub {
         if (
           !run.bid &&
           !run.acknowledgement &&
+          !live.cancelRequested &&
           item.kind === "agent_message" &&
-          item.status !== "running" &&
+          (item.status === "done" || !item.status) &&
           item.text.trim() &&
+          item.text.trim() !== item.plan?.trim() &&
+          item.text.trim() !== item.reasoning?.trim() &&
           !isPass(item.text, !!run.optional)
         ) {
-          this.commit(thread, {
-            type: "run.saved",
-            run: { ...run, acknowledgement: item.text.trim().slice(0, 800) },
-          });
+          const text = item.text.trim().slice(0, 800);
+          this.announce(thread, run, text);
+          this.releaseFloor(thread, live);
+        } else if (
+          !run.bid &&
+          item.kind === "subagent" &&
+          item.action === "invoke"
+        ) {
+          // The delegation is a signal only. Its payload stays out of the chat.
+          this.releaseFloor(thread, live);
         }
         this.broadcast(thread, { type: "activity", activity });
         return;
@@ -1909,6 +2053,7 @@ export class ThreadHub {
           status: "pending",
           requestedAt: known?.requestedAt ?? now(),
         });
+        if (!run.bid) this.releaseFloor(thread, live);
         return;
       }
       case "approval_closed": {
@@ -2180,6 +2325,7 @@ export class ThreadHub {
     live.lookedUp = true;
     live.lostAt = lostAt;
     thread.live.set(run.id, live);
+    this.watchFloor(thread, run, live);
     const participant = state.participants.get(run.participantId)!;
     const agent = participant.agent!;
     const adapter = this.agents.find(agent);
@@ -2898,6 +3044,7 @@ function newLiveRun(usage?: TokenUsage): LiveRun {
   const begunAt = performance.now();
   return {
     cancelRequested: false,
+    released: false,
     refusals: 0,
     lookedUp: false,
     begunAt,
@@ -2921,6 +3068,7 @@ function abandon(run: LiveRun): void {
 
 function clearTimers(live: LiveRun): void {
   clearTimeout(live.draftTimer);
+  clearTimeout(live.floorTimer);
   clearTimeout(live.cancelTimer);
   clearTimeout(live.waitTimer);
   clearTimeout(live.saveTimer);

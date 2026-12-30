@@ -296,8 +296,9 @@ describe("a shared thread", () => {
     await send(phone, "How should we speed up the thread list?");
     await phone.waitFor(`location.pathname.startsWith("/porta/th_")`);
 
-    await phone.waitForText("Put a small cache in front of the store.");
+    // Claude bids higher. Codex now sees its question in the same round.
     await phone.waitForText("Who invalidates it?");
+    await phone.waitForText("Each entry stores a version");
     const id = (await phone.path()).split("/").at(-1);
     const response = await fetch(
       `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
@@ -352,6 +353,56 @@ describe("a shared thread", () => {
         steers: [{ status: "accepted" }],
       },
     ]);
+  });
+
+  it("Everyone hands off a public update while the phone can still steer the Driver", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["claude-code", "codex"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        access: "edit",
+        driver: adapterId === "codex",
+      })),
+    });
+    const url = harness.url(threadUrl(thread));
+    await desktop.navigate(url);
+    await phone.navigate(url);
+    await desktop.waitForText("Let them discuss");
+    await desktop.select("Who answers", "Everyone");
+    await send(desktop, "Start the cache patch");
+    const snapshot = async () =>
+      (await (
+        await fetch(`http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`)
+      ).json()) as ThreadSnapshot;
+    const review = "I can check the tests while the patch is in progress.";
+    for (const page of [desktop, phone]) {
+      await page.waitForText(review);
+      await page.waitForText("Codex 0.95");
+      const messages = (await transcriptOn(page)).filter(
+        (line) => !line.endsWith(": "),
+      );
+      expect(messages).toEqual([
+        "You: Start the cache patch",
+        "Codex: Checking the cache without the GUI.",
+        "Claude Code: " + review,
+      ]);
+    }
+    const before = await snapshot();
+    expect(before.runs.filter((r) => r.bid)).toHaveLength(2);
+    expect(before.runs.find((r) => !r.bid && r.role === "driver")?.status).toBe(
+      "running",
+    );
+    await phone.waitForText("Add to current work");
+    await send(phone, "Test eviction too");
+    await desktop.waitForText("Added the patch and an eviction test.");
+    const after = await snapshot();
+    expect(after.runs).toHaveLength(4);
+    expect(after.messages.filter((m) => m.progress)).toHaveLength(1);
+    expect(
+      after.runs.find((r) => !r.bid && r.role === "driver")?.steers,
+    ).toMatchObject([{ status: "accepted" }]);
   });
 
   it("uses Auto for discussion replies but not for bids", async () => {

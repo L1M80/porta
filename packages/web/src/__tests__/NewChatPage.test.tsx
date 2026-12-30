@@ -304,6 +304,15 @@ describe("NewChatPage", () => {
     ]);
   });
 
+  it("lets a new group give independent answers instead of choosing an order", async () => {
+    create.mockResolvedValue(created);
+    render(<Page />);
+    await bringIn("claude");
+    await choose("Reply order", "Everyone (parallel)");
+    await say("Separate opinions");
+    expect(create.mock.calls[0][0].message?.parallel).toBe(true);
+  });
+
   it("begins with several agents, and asks all of them", async () => {
     create.mockResolvedValue(created);
     render(<Page />);
