@@ -98,10 +98,8 @@ export function ThreadView({
   const [dialog, setDialog] = useState<"invite" | "details" | null>(
     startsWithInvite ? "invite" : null,
   );
-  const [{ reply, chosen, everyone, parallel }, changeAddress] = useAddress(
-    threadId,
-    draftText !== "" || picker.images.length > 0,
-  );
+  const [{ reply, chosen, everyone, whoever, parallel }, changeAddress] =
+    useAddress(threadId, draftText !== "" || picker.images.length > 0);
   const { problem: actionProblem, run: act } = useAction();
   const [goalCommand, setGoalCommand] = useState<string>();
   const [delivery, setDelivery] = useState<{ group: string; mode: Delivery }>();
@@ -176,25 +174,33 @@ export function ThreadView({
     repliedTo,
     openSince: isOpen ? discussion.startedAt : undefined,
   });
-  // Nobody is a choice too, but only where the human can see it.
-  const asksNobody = chosen?.length === 0 && agents.length > 1;
-  // Keep Everyone between messages, but do not silently add a new invitee
-  // or override a reply or a mention in the next message.
+  // Both group choices outrank the Driver and live-work suggestions. A
+  // mention or reply addresses just that message, not the next one.
   const mentions = mentionedIn(draftText, agents);
+  const groupChoice = (ids: string[], parallel?: boolean) => ({
+    everyone: ids.length > 1 && ids.length === agents.length ? ids : undefined,
+    whoever: isOpen && !ids.length ? agents.map(({ id }) => id) : undefined,
+    parallel,
+  });
+  const members = everyone ?? whoever;
   const sameGroup =
     isOpen &&
-    everyone?.length === agents.length &&
-    agents.every(({ id }) => everyone.includes(id));
+    members?.length === agents.length &&
+    agents.every(({ id }) => members.includes(id));
+  // An explicit empty list can override a mention. Never carry it over
+  // from Whoever to Nobody (a silent note) when the discussion pauses.
+  const emptyChoice =
+    chosen?.length === 0 && agents.length > 1 && (!whoever || sameGroup);
   const driver = driverOf(agents);
   const directWork = working.filter(
     (r) =>
       !r.automatic && !r.bid && !r.stopRequestedAt && r.status !== "queued",
   );
   const recipients =
-    choice.length > 0 || asksNobody
+    choice.length > 0 || emptyChoice
       ? choice
       : sameGroup && !repliedTo && !mentions.length
-        ? everyone
+        ? (everyone ?? [])
         : isOpen && !suggested.length && directWork.length === 1
           ? [directWork[0].participantId]
           : suggested;
@@ -212,14 +218,6 @@ export function ThreadView({
       : liveIds.length
         ? "steer"
         : "queue";
-  /**
-   * Where any agent can answer, to choose nobody is no choice. Else nobody would
-   * answer once the discussion pauses or ends.
-   */
-  const asChoice = (ids: string[]) =>
-    ids.length === 0 && suggested.length === 0 && !directWork.length
-      ? undefined
-      : ids;
   const isReading =
     working.length > 0 && working.every((run) => isReadingAlong(state, run));
   const withoutLevels: string[] = [];
@@ -271,7 +269,14 @@ export function ThreadView({
             : {}),
           ...(reply ? { replyTo: reply } : {}),
         });
-        changeAddress({ reply: undefined, chosen: undefined });
+        changeAddress({
+          reply: undefined,
+          chosen: undefined,
+          // Whoever can also have been the default without a menu click.
+          ...(isOpen && !recipients.length && !sameGroup
+            ? groupChoice(recipients)
+            : {}),
+        });
         setDelivery(undefined);
       },
       { asPixels: true },
@@ -281,7 +286,7 @@ export function ThreadView({
     draft.putBack(request);
     changeAddress({
       reply: request.replyTo ?? reply,
-      chosen: request.to && asChoice(request.to),
+      chosen: request.to,
       parallel: request.parallel,
     });
   };
@@ -471,9 +476,11 @@ export function ThreadView({
             parallel={independently}
             onChange={(ids, parallel) =>
               changeAddress({
-                parallel,
-                chosen: asChoice(ids),
-                everyone: ids.length === agents.length ? ids : undefined,
+                ...groupChoice(ids, parallel),
+                chosen:
+                  isOpen && !ids.length && !repliedTo && !mentions.length
+                    ? undefined
+                    : ids,
               })
             }
             isOpen={isOpen}

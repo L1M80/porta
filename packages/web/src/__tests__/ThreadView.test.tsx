@@ -198,6 +198,42 @@ describe("follow-ups", () => {
     });
   });
 
+  it.each([true, false])(
+    "retains Whoever after sending (explicit selection: %s) instead of steering a lone worker",
+    async (explicit) => {
+      const change = openThread({
+        thread: joining,
+        runs: explicit ? [active] : [],
+      });
+      if (explicit) {
+        expect(receiver()).toBe("codex");
+        await ask("Whoever wants to");
+      }
+      await write("Any ideas?");
+      await click("Send");
+      change({ thread: joining, runs: [active] });
+      expect(receiver()).toBe("Whoever wants to");
+      await write("And this?");
+      await click("Send");
+      expect(post.mock.calls.map(([, request]) => request.to)).toEqual([
+        [],
+        [],
+      ]);
+      expect(post.mock.lastCall![1].followUp).toBeUndefined();
+      await ask("codex");
+      expect(list("Follow-up delivery")).toHaveTextContent(
+        "Add to current work",
+      );
+      await write("Do it");
+      await click("Send");
+      expect(post.mock.lastCall![1]).toMatchObject({
+        to: ["codex"],
+        followUp: { mode: "steer", runIds: ["r1"] },
+      });
+      expect(receiver()).toBe("codex");
+    },
+  );
+
   it("lets the human queue instead and does not leapfrog a waiting question", async () => {
     const change = openThread(start);
     await choose("Follow-up delivery", "Queue for next turn");
@@ -608,6 +644,62 @@ describe("ThreadView", () => {
       await click("Send");
       expect(post.mock.lastCall![1].to).toEqual([]);
       expect(receiver()).toBe("Whoever wants to");
+    });
+
+    const withDriver = {
+      ...joining,
+      participants: joining.participants.map((p) =>
+        p.id === "codex" ? { ...p, agent: { ...p.agent!, driver: true } } : p,
+      ),
+    };
+
+    it("keeps Whoever over the Driver across sends and reloads until another choice", async () => {
+      openThread({ thread: withDriver });
+      expect(receiver()).toBe("codex");
+      await ask("Everyone (parallel)");
+      await ask("Whoever wants to");
+      await write("Any ideas?");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+      expect(receiver()).toBe("Whoever wants to");
+      cleanup();
+      openThread({ thread: withDriver });
+      expect(receiver()).toBe("Whoever wants to");
+      await write("And this?");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual([]);
+      await write("@claude What about you?");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["claude"]);
+      expect(receiver()).toBe("Whoever wants to");
+      await replyTo("m2");
+      expect(receiver()).toBe("codex");
+      await write("Why?");
+      await click("Send");
+      expect(receiver()).toBe("Whoever wants to");
+      await ask("Everyone");
+      await write("All of you");
+      await click("Send");
+      expect(receiver()).toBe("Everyone");
+      expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+      expect(post.mock.lastCall![1].parallel).toBeUndefined();
+    });
+
+    it("never turns Whoever into a note when a discussion pauses or the group changes", async () => {
+      const change = openThread({ thread: withDriver });
+      await write("Who knows?");
+      await ask("Whoever wants to");
+      change({ thread: { ...withDriver, discussion: paused.discussion } });
+      expect(receiver()).toBe("codex");
+      change({ thread: withDriver });
+      expect(receiver()).toBe("Whoever wants to");
+      change({
+        thread: {
+          ...withDriver,
+          participants: [...withDriver.participants, reviewer],
+        },
+      });
+      expect(receiver()).toBe("codex");
     });
 
     it("orders Everyone by default, and remembers the explicit parallel choice", async () => {

@@ -405,6 +405,51 @@ describe("a shared thread", () => {
     ).toMatchObject([{ status: "accepted" }]);
   });
 
+  it("keeps both phone messages open when Codex is the Driver", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    const path = "/api/threads/" + thread.id;
+    await post(path + "/discussion", {
+      action: "start",
+      open: true,
+      maxTurns: 6,
+    });
+    const url = harness.url(threadUrl(thread));
+    const who = () =>
+      phone.evaluate<string>(
+        `document.querySelector('[aria-label="Who answers"] .model-selector-label')?.textContent.trim()`,
+      );
+    await phone.navigate(url);
+    await expect.poll(who).toBe("Codex");
+    await phone.select("Who answers", "Whoever wants to");
+    await send(phone, "Who can check?");
+    await phone.waitForText("To any agent");
+    expect(await who()).toBe("Whoever wants to");
+    await phone.navigate(url);
+    await phone.waitForText("To any agent");
+    expect(await who()).toBe("Whoever wants to");
+    await send(phone, "Any other ideas?");
+    await expect
+      .poll(async () => {
+        const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`);
+        const { messages } = (await response.json()) as ThreadSnapshot;
+        return messages
+          .filter((m) => m.authorId === "human")
+          .map((m) => [m.to, m.toAnybody]);
+      })
+      .toEqual([
+        [[], true],
+        [[], true],
+      ]);
+  });
+
   it("uses Auto for discussion replies but not for bids", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {

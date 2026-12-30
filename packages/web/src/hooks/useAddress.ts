@@ -6,8 +6,9 @@ export interface Address {
   reply?: MessageReply;
   /** Undefined while the suggestion is good enough. */
   chosen?: string[];
-  /** An explicit Everyone choice is also the default for this group. */
+  /** The group for which Everyone or Whoever is the default, in an open discussion. */
   everyone?: string[];
+  whoever?: string[];
   parallel?: boolean;
 }
 
@@ -50,9 +51,9 @@ export function useAddress(
 ): [Address, (changes: Partial<Address>) => void] {
   const [address, setAddress] = useState<Address>(() => {
     const saved = addressStore.get(threadId);
-    return hasMessage
-      ? saved
-      : { everyone: saved.everyone, parallel: saved.parallel };
+    if (hasMessage) return saved;
+    const { everyone, whoever, parallel } = saved;
+    return { everyone, whoever, parallel };
   });
   useEffect(() => addressStore.set(threadId, address), [threadId, address]);
   const change = useCallback(
