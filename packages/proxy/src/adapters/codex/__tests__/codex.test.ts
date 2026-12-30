@@ -474,12 +474,14 @@ describe("a turn", () => {
   it("uses only the final assistant answer for decisions, not commentary or a native plan", async () => {
     const adapter = codex.adapter();
     const text = 'Goal: plan {"tasks":[{"key":"a","title":"Other work"}]}';
-    const note = await codex.complete(
-      adapter,
-      script({ say: "Preview.\n" + text, phase: "commentary" }),
-      { finalOnly: true },
-    );
-    expect(note.result).toEqual({ status: "completed", text: "" });
+    for (const phase of ["commentary", "partial_answer"]) {
+      const note = await codex.complete(
+        adapter,
+        script({ say: "Preview.\n" + text, phase }),
+        { finalOnly: true },
+      );
+      expect(note.result).toEqual({ status: "completed", text: "" });
+    }
     const blocked = "Waiting for confirmation.\nGoal: blocked";
     const output = await codex.complete(
       adapter,

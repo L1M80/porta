@@ -16,6 +16,12 @@ it("leaves out of a prompt what the IDE extension puts in front", () => {
 });
 
 describe("the answer", () => {
+  it("accepts legacy unphased answers but no intermediate phase as a decision", () => {
+    const items = [message("Done."), message("Draft.", "partial_answer")];
+    expect(answerOf(items, true, true)).toBe("Done.");
+    expect(answerOf(items, true)).toBe("Draft.");
+  });
+
   it.each([
     ["is the last message", [message("One."), message("Two.")], "Two."],
     [
