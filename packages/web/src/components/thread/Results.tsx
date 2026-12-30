@@ -78,10 +78,7 @@ export function ActivityActions({ entry }: { entry: RunActivity }) {
   return indices.map((agentIndex) => {
     const result = activityResult(item, agentIndex);
     if (!result) return null;
-    const childId =
-      agentIndex !== undefined && item.kind === "subagent"
-        ? item.agents[agentIndex].id
-        : undefined;
+    const { childId } = result;
     const label =
       agentIndex !== undefined && item.kind === "subagent"
         ? indices.length === 1

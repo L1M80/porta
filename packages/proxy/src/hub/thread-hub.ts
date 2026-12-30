@@ -915,14 +915,26 @@ export class ThreadHub {
       const entry = this.activity(thread.id, runId).find(
         (item) => item.id === itemId,
       );
-      const index = childId === undefined ? agentIndex :
-        entry?.item.kind === "subagent" && childId ? entry.item.agents.findIndex(a=>a.id===childId) : -1;
+      const index =
+        childId === undefined
+          ? agentIndex
+          : entry?.item.kind === "subagent" && childId
+            ? entry.item.agents.findIndex((a) => a.id === childId)
+            : -1;
       const result = entry && activityResult(entry.item, index);
       if (result) return result;
-    } else if (agentIndex === undefined && childId===undefined && run.replyId) {
+    } else if (
+      agentIndex === undefined &&
+      childId === undefined &&
+      run.replyId
+    ) {
       const reply = thread.state.message(run.replyId);
       if (reply?.text && !reply.progress && reply.status === "complete")
-        return { kind: "answer" as const, text: reply.text };
+        return {
+          kind: "answer" as const,
+          text: reply.text,
+          childId: undefined,
+        };
     }
     throw notFound("result");
   }
@@ -930,11 +942,19 @@ export class ThreadHub {
   pinArtifact(threadId: string, request: PinArtifactRequest): Artifact {
     const thread = this.require(threadId);
     const { artifacts, tasks } = thread.state;
-    const { newTask, taskId, ...source } = request;
+    const { newTask, taskId, runId, itemId, agentIndex } = request;
     if (newTask !== undefined && taskId) throw invalid("Choose one task.");
     if (request.taskId && !tasks.has(request.taskId)) throw notFound("task");
+    const { kind, text, childId } = this.result(thread, request);
+    // Children may arrive in a different order on a later update. Prefer
+    // a stable provider ID even when the selection was made by position.
+    const source = {
+      runId,
+      itemId,
+      ...(childId ? { childId } : { agentIndex }),
+    };
     for (const pin of artifacts.values()) {
-      if (!sameSource(pin, request)) continue;
+      if (!sameSource(pin, source)) continue;
       if (
         newTask !== undefined
           ? tasks.get(pin.taskId ?? "")?.title === newTask.trim()
@@ -942,7 +962,6 @@ export class ThreadHub {
       )
         return pin;
     }
-    const { kind, text } = this.result(thread, request);
     const change =
       newTask === undefined
         ? undefined

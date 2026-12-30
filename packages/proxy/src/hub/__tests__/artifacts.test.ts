@@ -49,6 +49,38 @@ beforeEach(async () => {
           },
         ],
       });
+      activity("parallel", {
+        kind: "subagent",
+        action: "manage",
+        title: "Waiting",
+        status: "running",
+        agents: [
+          {
+            id: "unfinished",
+            role: "Tester",
+            typeName: "worker",
+            status: "running",
+            details: [{ label: "Report", text: "PRIVATE" }],
+          },
+          {
+            id: "done",
+            role: "Tester",
+            typeName: "worker",
+            status: "done",
+            details: [
+              { label: "Instructions", text: "PRIVATE" },
+              { label: "Summary", text: "No race.", isResult: true },
+            ],
+          },
+          {
+            id: "failed",
+            role: "Tester",
+            typeName: "worker",
+            status: "failed",
+            details: [{ label: "Report", text: "PRIVATE", isResult: true }],
+          },
+        ],
+      });
       return "Patch ready.\nCache entries expire.";
     },
   });
@@ -96,6 +128,22 @@ it("links only completed deliverables and keeps the originals through unpin and 
   expect(() => hub.artifact(id, child.id)).toThrow("artifact");
   expect(hub.activity(id, runId).map((a) => a.id)).toContain("child");
   expect(agent.started).toHaveLength(1);
+});
+
+it("tracks a finished child by its identity while another child is still working", () => {
+  const source = { runId, itemId: "parallel" };
+  const pin = hub.pinArtifact(thread.id, { ...source, agentIndex: 1 });
+  expect(pin.childId).toBe("done");
+  expect(pin.agentIndex).toBeUndefined();
+  expect(hub.artifact(thread.id, pin.id)).toBe("No race.");
+  expect(
+    hub.pinArtifact(thread.id, { ...source, agentIndex: 0, childId: "done" }),
+  ).toEqual(pin);
+  expect(thread.snapshot.artifacts).toHaveLength(1);
+  for (const childId of ["unknown", "unfinished", "failed"])
+    expect(() =>
+      hub.pinArtifact(thread.id, { ...source, agentIndex: 1, childId }),
+    ).toThrow("result");
 });
 
 it("creates a shared task only for explicit promotion, never before source validation", () => {
