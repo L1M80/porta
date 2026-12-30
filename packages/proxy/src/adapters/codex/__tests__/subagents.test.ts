@@ -189,6 +189,16 @@ describe("an answer", () => {
     expect(endOf(spawn)).toEqual(["done", "First."]);
     expect(endOf(next)).toEqual(["done", "Second."]);
   });
+  it("matches consecutive turns that both finish before their calls", () => {
+    turn("1", "inProgress");
+    turn("1", "completed", "First.");
+    const spawn = call("spawnAgent", { [CHILD]: "running" });
+    turn("2", "inProgress");
+    turn("2", "completed", "Second.");
+    const message = call("sendInput", { [CHILD]: "running" });
+    expect(endOf(spawn)).toEqual(["done", "First."]);
+    expect(endOf(message)).toEqual(["done", "Second."]);
+  });
   it("keeps following the turn when the call ends without a new status", () => {
     const id = call("sendInput", { [CHILD]: "notFound" });
     turn("1", "inProgress");
@@ -293,6 +303,20 @@ describe("a call that did not wait long enough", () => {
 });
 
 describe("when nobody follows them any more", () => {
+  it("keeps the pending spawn when a message precedes the start event", () => {
+    call("spawnAgent", { [CHILD]: "running" });
+    call("sendInput", { [CHILD]: "running" });
+    expect(subagents.ownedTurns).toEqual([[CHILD, undefined]]);
+    turn("1", "inProgress");
+    call("sendInput", { [CHILD]: "notFound" });
+    expect(subagents.ownedTurns).toEqual([[CHILD, "1"]]);
+    turn("1", "completed", "First.");
+    expect(subagents.ownedTurns).toEqual([]);
+  });
+  it("does not treat a display path as a thread ID", () => {
+    event("started", "/root/review");
+    expect(subagents.ownedTurns).toEqual([]);
+  });
   it("does not interrupt work only listed on a shared server", () => {
     turn("1", "inProgress");
     expect(subagents.ownedTurns).toEqual([]);

@@ -189,7 +189,7 @@ export class Subagents {
   /** Turns of subagents that still go on, by their session. */
   private readonly turns = new Map<string, string>();
   // A short turn can end before the parent call names its receiver.
-  private readonly early = new Map<string, News>();
+  private readonly early = new Map<string, { turnId: string; news: News }>();
   /** What was shown, by the ID of the activity. */
   private readonly items = new Map<string, SubagentItem>();
   /** By the ID of the subagent. */
@@ -202,21 +202,26 @@ export class Subagents {
   /** A shared Codex server can also report older children of this session.
    * Only stop work this turn actually requested, not everything it observed. */
   get ownedTurns(): [string, string | undefined][] {
-    const owned: [string, string | undefined][] = [];
-    for (const [id, job] of this.work) {
+    const owned = new Map<string, string | undefined>();
+    // The spawn can finish before turn/started. The parent may already
+    // have sent it a message; that does not release the original spawn.
+    for (const item of this.items.values()) {
+      if (item.action !== "invoke") continue;
+      for (const { id, status } of item.agents) {
+        // Older activity events only have a display path, not a session.
+        if (id && !id.includes("/") && isUnderWay(status))
+          owned.set(id, this.turns.get(id));
+      }
+    }
+    for (const [id, turn] of this.turns) {
+      const job = this.work.get(id);
+      if (!job) continue;
       const action = this.items.get(job.callId)?.action;
       if (action !== "invoke" && action !== "message") continue;
-      const turn = this.turns.get(id);
-      // The spawn can finish before Codex sends turn/started. A mere
-      // message, in contrast, is not proof of owning an unseen turn.
-      if (
-        turn
-          ? job.turnId === turn || (!job.turnId && this.isOpen(id))
-          : action === "invoke" && this.isOpen(id)
-      )
-        owned.push([id, turn]);
+      if (job.turnId === turn || (!job.turnId && this.isOpen(id)))
+        owned.set(id, turn);
     }
-    return owned;
+    return [...owned];
   }
 
   /** Returns the item to show. An answer to earlier work goes there instead. */
@@ -236,14 +241,16 @@ export class Subagents {
         const current = this.work.get(id);
         if (current?.callId === callId)
           return { ...agent, status: status ?? previous?.status };
-        const begun = this.begin(id, callId);
         const end = this.early.get(id);
         this.early.delete(id);
         if (
           end &&
           (item.action === "invoke" || (current && item.action === "message"))
-        )
-          return withNews(agent, end);
+        ) {
+          this.work.set(id, { callId, turnId: end.turnId });
+          return withNews(agent, end.news);
+        }
+        const begun = this.begin(id, callId);
         return { ...agent, status: status ?? begun };
       }
       this.tell({ id, status, details });
@@ -271,7 +278,8 @@ export class Subagents {
       // still owns its own report, including any bookmark to it.
       const work = this.work.get(id);
       if (!work || (work.turnId && work.turnId !== turn.id)) {
-        if (active) this.early.set(id, newsOfTurn(id, turn));
+        if (active)
+          this.early.set(id, { turnId: turn.id, news: newsOfTurn(id, turn) });
         return;
       }
     }

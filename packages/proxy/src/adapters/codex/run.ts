@@ -904,7 +904,6 @@ export class CodexRun implements AdapterRun {
 
   private async closeConnection(codex: CodexConnection, turnEnded: boolean) {
     this.closeAfterGrace();
-    if (turnEnded && codex.shared) await this.stopSubagents(codex);
     const approvalsReviewer = this.previousReviewer;
     // An unfinished turn can keep running on a shared server. Never switch
     // that turn from manual to automatic review when Porta disconnects.
@@ -916,6 +915,9 @@ export class CodexRun implements AdapterRun {
         })
         .catch(() => {}); // The session may already have closed.
     }
+    // Child interrupts can use up the rest of the grace period. Restore
+    // the parent's native approval settings before waiting for them.
+    if (turnEnded && codex.shared) await this.stopSubagents(codex);
     await codex.close();
     clearTimeout(this.graceTimer);
   }

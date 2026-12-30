@@ -1392,11 +1392,26 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
 
   it("stops a shared-server child even when its turn starts after the parent answers", async () => {
     await codex.serve();
-    const desktop = await codex.client({ shared: true });
+    const desktop = await desktopSession();
     codex.next(script(spawn("tests", ...unfinished), { say: "All done." }));
-    const { recorder } = start(codex.adapter(), codex);
+    const { recorder } = start(codex.adapter(), codex, {
+      access: "auto",
+      nativeSessionId: desktop.sessionId,
+    });
     expect((await recorder.result()).notice).toContain("1 subagent");
     const [child] = callsIn(recorder)[0].agents;
+    // A child that refuses to stop must not use up the parent's grace
+    // period before its previous approval reviewer has been restored.
+    const sent = codex.sent();
+    const restore = sent.findIndex(
+      ({ method, params }) =>
+        method === "thread/settings/update" &&
+        params?.approvalsReviewer === "user",
+    );
+    expect(restore).toBeGreaterThanOrEqual(0);
+    expect(restore).toBeLessThan(
+      sent.findIndex((m) => m.method === "turn/interrupt"),
+    );
     await until(() =>
       expect(desktop.received).toContainEqual({
         method: "turn/completed",
