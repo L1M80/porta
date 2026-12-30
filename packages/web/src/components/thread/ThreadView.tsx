@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   driverOf,
   roleOf,
@@ -22,6 +22,7 @@ import { useDraftText } from "../../hooks/useDraftText";
 import type { ImagePicker } from "../../hooks/useImagePicker";
 import { useOutbox } from "../../hooks/useOutbox";
 import { useThread } from "../../hooks/useThread";
+import { useWorkPanel } from "../../hooks/useWorkPanel";
 import { stateOfRun } from "../../transforms/agentState";
 import { newsOfThread } from "../../transforms/chatNews";
 import {
@@ -32,10 +33,11 @@ import {
 } from "../../transforms/discussion";
 import { mentionedIn, suggestRecipients } from "../../transforms/recipients";
 import { activeAgents, liveRuns } from "../../transforms/threadTimeline";
+import { currentTurn } from "../../transforms/threadWork";
 import { findAgent, LOCAL_ANTIGRAVITY } from "../../utils/agents";
 import { messagePreview } from "../../utils/messagePreview";
 import { AccessSelect } from "../AccessSelect";
-import { ChatArea } from "../ChatArea";
+import { ChatArea, type ChatAreaHandle } from "../ChatArea";
 import { Composer } from "../Composer";
 import { IconPlus, IconUsers } from "../Icons";
 import { AgentModelSelect } from "../ModelSelect";
@@ -49,6 +51,7 @@ import { DiscussionBar } from "./DiscussionBar";
 import { InviteDialog } from "./InviteDialog";
 import { Recipients } from "./Recipients";
 import { ThreadDetails } from "./ThreadDetails";
+import { ThreadWork } from "./ThreadWork";
 import { Timeline } from "./Timeline";
 
 interface Props {
@@ -101,6 +104,10 @@ export function ThreadView({
   const [{ reply, chosen, everyone, whoever, parallel }, changeAddress] =
     useAddress(threadId, draftText !== "" || picker.images.length > 0);
   const { problem: actionProblem, run: act } = useAction();
+  const area = useRef<ChatAreaHandle>(null);
+  const work = useWorkPanel(area, () =>
+    state ? currentTurn(state) : undefined,
+  );
   const [goalCommand, setGoalCommand] = useState<string>();
   const [delivery, setDelivery] = useState<{ group: string; mode: Delivery }>();
 
@@ -147,7 +154,12 @@ export function ThreadView({
 
   if (!state || ended) {
     return (
-      <>
+      <ThreadWork
+        threadId={threadId}
+        state={null}
+        environments={directory.environments}
+        work={work}
+      >
         <PageHeader
           title={state?.thread.title ?? "Thread"}
           // The address of a thread that does not exist can name any project.
@@ -158,7 +170,7 @@ export function ThreadView({
           kind={problem ? "problem" : "loading"}
           text={problem ?? undefined}
         />
-      </>
+      </ThreadWork>
     );
   }
 
@@ -301,7 +313,12 @@ export function ThreadView({
 
   const warning = problem ?? actionProblem ?? goalProblem;
   return (
-    <>
+    <ThreadWork
+      threadId={threadId}
+      state={state}
+      environments={directory.environments}
+      work={work}
+    >
       <PageHeader
         title={state.thread.title}
         agents={agents.map((participant) => ({
@@ -311,6 +328,7 @@ export function ThreadView({
           state: stateOf(participant),
         }))}
         project={project}
+        work={work}
         onMenuToggle={onMenuToggle}
       >
         <IconButton
@@ -328,6 +346,7 @@ export function ThreadView({
         </button>
       </PageHeader>
       <ChatArea
+        ref={area}
         count={
           messages.length + Object.keys(state.runs).length + outgoing.length
         }
@@ -339,6 +358,8 @@ export function ThreadView({
           environments={directory.environments}
           onReply={onReply}
           onShare={onShare}
+          shownRun={work.turn}
+          onShowRun={work.showTurn}
         />
         <OutgoingMessages
           messages={outgoing}
@@ -528,6 +549,6 @@ export function ThreadView({
           onClose={() => setDialog(null)}
         />
       )}
-    </>
+    </ThreadWork>
   );
 }

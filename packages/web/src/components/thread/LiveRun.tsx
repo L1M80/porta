@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { threadsApi } from "../../api/threads";
 import type {
+  AgentMessageItem,
   Participant,
   Run,
   RunActivity,
@@ -12,13 +13,9 @@ import { isHeldUp, STOPPING } from "../../transforms/agentState";
 import { ApprovalCard } from "../ApprovalCard";
 import { Bubble, Turn, TurnHeader } from "../Message";
 import { InfoCard } from "../StepCard";
-import { Typing } from "../ui/Busy";
+import { TurnLine } from "../TurnLine";
 import { CopyButton } from "../ui/CopyButton";
 import { Problem } from "../ui/Problem";
-import { ActivityList } from "./ActivityList";
-
-/** Steps to show before the reader asks for all of them. */
-const PREVIEW_STEPS = 3;
 
 interface Props {
   threadId: string;
@@ -38,9 +35,12 @@ interface Props {
   isShared: boolean;
   /** Others work as well, and the button below the messages stops them all. */
   isOneOfMany: boolean;
+  /** The work panel has its steps right now. */
+  isShown: boolean;
+  onShowSteps: () => void;
 }
 
-/** An agent at work: what it does, what it writes and what it asks. */
+/** An agent at work: what it says and what it asks. Its steps stand apart. */
 export function LiveRun({
   threadId,
   run,
@@ -53,29 +53,14 @@ export function LiveRun({
   ownChat,
   isShared,
   isOneOfMany,
+  isShown,
+  onShowSteps,
 }: Props) {
-  /** From this step on, all stay where the reader has found them. */
-  const [firstShown, setFirstShown] = useState(Infinity);
   const [stopping, setStopping] = useState(false);
   const { problem, run: act } = useAction();
   const pending = approvals.filter(({ status }) => status === "pending");
-  const acknowledgement = run.acknowledgement;
-  const first =
-    acknowledgement &&
-    activity.find(
-      ({ item }) =>
-        item.kind === "agent_message" &&
-        item.text.trim().startsWith(acknowledgement),
-    );
-  // A request says all that there is to say about the step that asks.
-  const steps = activity.filter(
-    (step) =>
-      step !== first && !(pending.length && step.item.status === "waiting"),
-  );
-  const hidden = Math.min(
-    firstShown,
-    Math.max(0, steps.length - PREVIEW_STEPS),
-  );
+  const acknowledgement = run.bid ? undefined : run.acknowledgement;
+  const words = draft || lastWords(activity, acknowledgement);
 
   // It can have been stopped on another device.
   const isStopping = stopping || (!!run.stopRequestedAt && !problem);
@@ -91,7 +76,6 @@ export function LiveRun({
         <TurnHeader
           name={participant.name}
           adapterId={participant.agent?.adapterId}
-          state={stateNow}
           notes={[
             run.role === "driver" && "Driver",
             run.role === "reviewer" && "Reviewer",
@@ -111,15 +95,15 @@ export function LiveRun({
         </TurnHeader>
       )}
       {problem && <Problem>{problem}</Problem>}
-      {!run.bid && acknowledgement && !run.progressId && (
+      {acknowledgement && !run.progressId && (
         <Bubble text={acknowledgement} machine={machine} />
       )}
       {!run.bid &&
-        !acknowledgement &&
-        !draft &&
+        !run.acknowledgement &&
+        !words &&
         !run.hint &&
         !isStopping &&
-        !steps.length &&
+        !activity.length &&
         !pending.length && (
           <span className="hint" role="status">
             {run.roundId && run.status === "queued"
@@ -145,31 +129,11 @@ export function LiveRun({
           {run.hint}
         </InfoCard>
       )}
-      {hidden > 0 && (
-        <button
-          type="button"
-          className="text-btn"
-          onClick={() => setFirstShown(0)}
-        >
-          Show {hidden} earlier {hidden === 1 ? "step" : "steps"}
-        </button>
-      )}
-      {/* Whoever opens a step wants to read it. */}
-      <div
-        style={{ display: "contents" }}
-        onClick={() => setFirstShown(hidden)}
-      >
-        <ActivityList
-          activity={steps.slice(hidden)}
-          approvals={[]}
-          machine={machine}
-        />
-      </div>
-      {draft && (
+      {words && (
         <Bubble
-          text={draft}
+          text={words}
           machine={machine}
-          actions={<CopyButton text={draft} />}
+          actions={<CopyButton text={words} />}
         />
       )}
       {pending.map(({ id, request }) => (
@@ -182,7 +146,38 @@ export function LiveRun({
           }}
         />
       ))}
-      {pending.length === 0 && <Typing />}
+      <TurnLine
+        state={stateNow}
+        isBusy={pending.length === 0}
+        steps={activity.length}
+        isShown={isShown}
+        onOpen={onShowSteps}
+      />
     </Turn>
   );
 }
+
+/**
+ * What the agent has told everybody last, so that it does not vanish while the
+ * agent goes on to its next step. Porta decides which words are the first for
+ * everybody. They already stand on their own, and nothing before them counts.
+ */
+function lastWords(activity: RunActivity[], first?: string): string {
+  if (!first) return "";
+  const said = activity.flatMap(({ item }) =>
+    item.kind === "agent_message" && isPublic(item) ? [item.text] : [],
+  );
+  const isFirst = (text: string) => text.trim().startsWith(first);
+  return said.slice(said.findIndex(isFirst) + 1).at(-1) ?? "";
+}
+
+/** A text can also be the plan of the agent, or not be finished. */
+const isPublic = ({
+  text,
+  plan,
+  reasoning,
+  status = "done",
+}: AgentMessageItem): boolean =>
+  status === "done" &&
+  text.trim() !== "" &&
+  ![plan?.trim(), reasoning?.trim()].includes(text.trim());

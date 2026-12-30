@@ -7,6 +7,7 @@ import type {
   Message,
   Participant,
   Run,
+  ThreadApproval,
   ThreadSnapshot,
 } from "../contract";
 
@@ -59,6 +60,28 @@ export const run = (id: string, more: Partial<Run> = {}): Run => ({
   access: "ask",
   messageIds: [],
   createdAt: at(1),
+  ...more,
+});
+
+/** An agent asks whether it may run a command. */
+export const approval = (
+  more: Partial<ThreadApproval> = {},
+): ThreadApproval => ({
+  id: "a1",
+  runId: "r1",
+  participantId: "codex",
+  status: "pending",
+  requestedAt: at(1),
+  request: {
+    id: "native-1",
+    kind: "command",
+    title: "Run this command?",
+    subject: "make deploy",
+    options: [
+      { id: "deny", intent: "deny", label: "Reject" },
+      { id: "allow", intent: "allow", label: "Approve" },
+    ],
+  },
   ...more,
 });
 

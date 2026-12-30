@@ -1,0 +1,197 @@
+/*
+ * The work of the agents. It stands beside the conversation, or covers a part
+ * of it on a small screen. The conversation has just one line for each turn.
+ */
+
+.work-layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.work-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.work-panel {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  width: clamp(340px, 32vw, 480px);
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+/* The layer beside it closes it. */
+.overlay.work-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.5);
+  animation: fade-in 200ms ease-out;
+}
+
+.work-drawer > .work-panel {
+  width: min(480px, 100vw - 44px);
+  animation: work-slide-in 200ms ease-out;
+}
+
+@keyframes work-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+/* ── Its tabs, at the height of the page header ── */
+
+.work-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: var(--header-height);
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.work-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.work-tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.work-tab {
+  padding: 5px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.work-tab.active {
+  background: rgb(var(--c-accent) / 0.12);
+  color: var(--text-accent);
+}
+
+.work-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ── Activity: a turn, and its steps ── */
+
+.turn-picker {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.turn-picker .model-selector-btn {
+  width: 100%;
+  max-width: none;
+}
+
+/* A turn can have a whole message for a name. It gets one line, and no more room
+   than the panel has. */
+.turn-picker .model-selector-dropdown {
+  width: 100%;
+}
+
+.turn-picker .model-selector-label,
+.turn-picker .model-option-label {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-picker .model-option-meta {
+  flex-shrink: 0;
+}
+
+.turn-picker > .hint {
+  padding: 0 2px;
+}
+
+.turn-picker > .quote {
+  margin: 0;
+}
+
+.work-body .chat-area-inner {
+  padding: 0 12px;
+}
+
+.step-in-group {
+  margin-left: 12px;
+}
+
+/* ── The line of a turn in the conversation ── */
+
+.turn-line {
+  max-width: 100%;
+}
+
+.turn-line > .agent-state + span::before {
+  content: "· ";
+}
+
+.turn-line[aria-current] {
+  background: rgb(var(--c-accent) / 0.12);
+  color: var(--text-accent);
+}
+
+.turn-line:disabled {
+  pointer-events: none;
+}
+
+.turn-line > .typing-indicator {
+  gap: 3px;
+  padding: 0;
+}
+
+.turn-line > .typing-indicator > span {
+  width: 4px;
+  height: 4px;
+}
+
+@media (max-width: 480px) {
+  .turn-line {
+    min-height: 32px;
+  }
+
+  /* The title needs the room more than anything beside it. */
+  .main-header-actions {
+    gap: 4px;
+  }
+
+  .main-header-project {
+    max-width: 72px;
+  }
+}

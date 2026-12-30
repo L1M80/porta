@@ -1,25 +1,34 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, type Ref } from "react";
 
 import type { OutgoingMessage } from "../api/outbox";
 import type { ChatRequest } from "../api/outboxes";
 import type { TranscriptStream } from "../hooks/useTranscriptStream";
-import { itemsToMessages } from "../transforms/itemsToMessages";
-import { newestPlan, saidAfter } from "../transforms/livePlan";
+import { NEEDS_ANSWER } from "../transforms/agentState";
+import { isForHuman, type ChatTurn } from "../transforms/chatTurns";
 import type { ChatMessage } from "../types";
 import { dataUrl } from "../utils/imageAttachments";
-import { ChatArea } from "./ChatArea";
+import { ChatArea, type ChatAreaHandle } from "./ChatArea";
 import { IconUndo } from "./Icons";
 import { ItemCard, type RespondToApproval } from "./ItemCards";
 import { Bubble } from "./Message";
 import { OutgoingMessages } from "./OutgoingMessages";
-import { PlanBlock } from "./PlanBlock";
-import { Typing } from "./ui/Busy";
+import { TurnLine } from "./TurnLine";
 import { CopyButton } from "./ui/CopyButton";
 import { IconButton } from "./ui/IconButton";
 import { PageState } from "./ui/PageState";
 
 interface Props {
+  ref?: Ref<ChatAreaHandle>;
   transcript: TranscriptStream;
+  /** All that has loaded of it. */
+  turns: ChatTurn[];
+  /** The turn that goes on, or waits for the human. */
+  live?: ChatTurn;
+  /** What Antigravity does right now. Missing when it has nothing to do. */
+  state?: string;
+  /** The turn whose steps the work panel has right now. */
+  shownTurn?: ChatTurn;
+  onShowTurn: (turn: ChatTurn) => void;
   /** Messages that the chat does not have yet. */
   outgoing: OutgoingMessage<ChatRequest, true>[];
   onSendAgain: (request: ChatRequest) => void;
@@ -38,37 +47,41 @@ interface SaidProps extends ChatMessage {
 
 /** Stays as it is while the agent writes something else. */
 const Said = memo(function Said({ isLocked, onRevert, ...message }: SaidProps) {
-  const { role, content, attachments, thoughts } = message;
+  const { role, content, attachments } = message;
   const pictures = useMemo(() => attachments?.map(dataUrl), [attachments]);
-  const isOwn = role === "user";
-  if (!content && !isOwn && !thoughts) return null;
   return (
     <Bubble
-      isOwn={isOwn}
-      thoughts={thoughts}
+      isOwn={role === "user"}
       pictures={pictures}
       text={content}
       actions={
-        (content || isOwn) && (
-          <>
-            <IconButton
-              className={`msg-action-btn ${isLocked ? "locked" : ""}`}
-              icon={<IconUndo size={13} />}
-              label="Revert"
-              disabled={isLocked}
-              onClick={() => onRevert(message)}
-            />
-            {content && <CopyButton text={content} />}
-          </>
-        )
+        <>
+          <IconButton
+            className={`msg-action-btn ${isLocked ? "locked" : ""}`}
+            icon={<IconUndo size={13} />}
+            label="Revert"
+            disabled={isLocked}
+            onClick={() => onRevert(message)}
+          />
+          {content && <CopyButton text={content} />}
+        </>
       }
     />
   );
 });
 
-/** A chat with Antigravity: what was said, and every step in between. */
+/**
+ * A chat with Antigravity: what was said, and what it needs from the human. A
+ * line in each turn leads to everything else.
+ */
 export function ChatPanel({
+  ref,
   transcript,
+  turns,
+  live,
+  state,
+  shownTurn,
+  onShowTurn,
   outgoing,
   onSendAgain,
   onEdit,
@@ -76,35 +89,11 @@ export function ChatPanel({
   onRevert,
   onRespond,
 }: Props) {
-  const {
-    items,
-    offset,
-    loading,
-    loadFailed,
-    versionProblem,
-    hasMore,
-    loadOlder,
-    wsRunning,
-  } = transcript;
-  const entries = useMemo(
-    () => itemsToMessages(items, offset),
-    [items, offset],
-  );
+  const { loading, loadFailed, versionProblem, hasMore, loadOlder, wsRunning } =
+    transcript;
   const isAsked = outgoing.some(({ problem }) => !problem);
-  const isWorking = wsRunning || isAsked;
 
-  // It leaves its message while the agent follows it, and does not go back as
-  // long as the page is open.
-  const plan = newestPlan(entries);
-  const isLive = wsRunning && !isAsked;
-  const [pinnedStep, setPinnedStep] = useState<number>();
-  if (plan && isLive && plan.stepIndex !== pinnedStep) {
-    setPinnedStep(plan.stepIndex);
-  }
-  const pinned = plan?.stepIndex === pinnedStep ? plan : undefined;
-  const below = pinned && saidAfter(entries, pinned);
-
-  const isEmpty = entries.length === 0 && outgoing.length === 0;
+  const isEmpty = turns.length === 0 && outgoing.length === 0;
   if (versionProblem) return <PageState kind="problem" text={versionProblem} />;
   if (isEmpty && loadFailed) {
     return <PageState kind="problem" text={transcript.problem} />;
@@ -115,43 +104,51 @@ export function ChatPanel({
     return <PageState kind="empty" text="No messages yet" />;
   }
 
-  const pinnedPlan = pinned?.thoughts && (
-    <div
-      key="plan"
-      className="message assistant pinned-implementation-plan-message"
-    >
-      <div
-        className={`chat-block message-body pinned-implementation-plan-body ${isLive ? "live" : ""}`}
-      >
-        <PlanBlock thoughts={pinned.thoughts} isLive={isLive} />
-      </div>
-    </div>
+  const said = (message: ChatMessage) => (
+    <Said
+      key={`${message.stepIndex}-said`}
+      {...message}
+      isLocked={wsRunning || isAsked}
+      onRevert={onRevert}
+    />
   );
   // One flat list: by its position in the transcript, a card keeps its state
-  // when older items load above, and when the turn ends.
-  const rows: ReactNode[] = entries.flatMap((entry) => [
-    entry === below && pinnedPlan,
-    entry.role === "system" ? (
-      <ItemCard
-        key={`${entry.stepIndex}-${entry.item.kind}`}
-        item={entry.item}
-        onRespond={onRespond}
-      />
-    ) : (
-      <Said
-        key={`${entry.stepIndex}-said`}
-        {...entry}
-        thoughts={entry === pinned ? undefined : entry.thoughts}
-        isLocked={isWorking}
-        onRevert={onRevert}
-      />
-    ),
-  ]);
-  if (!below) rows.push(pinnedPlan);
+  // when older items load above.
+  const rows = turns
+    .flatMap((turn, index) => [
+      turn.question && said(turn.question),
+      ...turn.entries.map((entry) => {
+        if (entry.role !== "system") return entry.content.trim() && said(entry);
+        const { stepIndex, item } = entry;
+        return (
+          isForHuman(item) && (
+            <ItemCard
+              key={`${stepIndex}-${item.kind}`}
+              item={item}
+              onRespond={onRespond}
+            />
+          )
+        );
+      }),
+      (turn === live || turn.steps > 0) && (
+        <TurnLine
+          // Neither older items nor the end of the turn change what follows.
+          key={`${turns[index + 1]?.start ?? "end"}-work`}
+          state={turn === live ? state : undefined}
+          isBusy={turn === live && state !== NEEDS_ANSWER}
+          steps={turn.steps}
+          isCut={turn.isCut}
+          isShown={turn === shownTurn}
+          onOpen={() => onShowTurn(turn)}
+        />
+      ),
+    ])
+    .filter(Boolean);
 
   return (
     <ChatArea
-      count={entries.length + outgoing.length}
+      ref={ref}
+      count={rows.length + outgoing.length}
       hasMore={hasMore}
       loadOlder={loadOlder}
     >
@@ -162,7 +159,7 @@ export function ChatPanel({
         onEdit={onEdit}
         onDiscard={onDiscard}
       />
-      {isWorking && <Typing />}
+      {isAsked && <TurnLine state={state} isBusy steps={0} />}
     </ChatArea>
   );
 }

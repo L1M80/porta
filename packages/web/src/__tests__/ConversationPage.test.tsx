@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { chatOutbox } from "../api/outboxes";
 import { ConversationPage } from "../components/ConversationPage";
@@ -11,6 +18,7 @@ import {
   useTranscriptStream,
   type TranscriptStream,
 } from "../hooks/useTranscriptStream";
+import { choose, list } from "../test/select";
 import type { ConversationSummary } from "../types";
 import { showBrowserNotification } from "../utils/browserNotifications";
 
@@ -302,6 +310,157 @@ describe("ConversationPage", () => {
 
     change({ items: [user("Go"), { ...waiting, status: "canceled" }] });
     expect(state()).toBeNull();
+  });
+
+  describe("the work of Antigravity", () => {
+    const ran = (command: string): TranscriptItem => ({
+      kind: "command",
+      command,
+      status: "done",
+    });
+    const items = [
+      user("Look around"),
+      ran("ls"),
+      agent("A few files."),
+      user("Fix the cache"),
+      ran("cat cache.ts"),
+    ];
+    const panel = () => screen.queryByRole("complementary", { name: "Work" });
+    const inPanel = () => within(panel()!);
+    const conversation = () =>
+      within(document.querySelector<HTMLElement>(".work-main")!);
+    const lines = () => conversation().getAllByTitle("Show activity");
+    const turn = () => list("Turn").textContent?.replace("▾", "").trim();
+
+    beforeEach(() => {
+      vi.stubGlobal("innerWidth", 1440);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("stands beside the chat, at the turn that the human has opened", async () => {
+      const change = openChat({ items, offset: 10, wsRunning: true });
+      expect(panel()).toBeNull();
+      expect(screen.queryByText("ls")).toBeNull();
+      await userEvent.click(lines()[0]);
+      const expectSameTurn = () => {
+        expect(turn()).toBe("Look around");
+        expect(inPanel().getByText("ls")).toBeVisible();
+        expect(inPanel().queryByText(/cat/)).toBeNull();
+        expect(conversation().queryByText("ls")).toBeNull();
+      };
+      expectSameTurn();
+      expect(lines()[0]).toHaveAttribute("aria-current", "true");
+
+      // The one after it ends, and another one begins.
+      const more = [...items, agent("Fixed."), user("Thanks"), ran("cat a")];
+      change({ items: more, offset: 10, wsRunning: true });
+      expectSameTurn();
+      // Now there are others above it as well.
+      change({ items: [user("Hi"), ran("cat b"), ...more], offset: 8 });
+      expectSameTurn();
+      expect(lines()[1]).toHaveAttribute("aria-current", "true");
+
+      await choose("Turn", "Thanks");
+      expect(inPanel().getByText("cat a")).toBeVisible();
+      expect(inPanel().queryByText("ls")).toBeNull();
+    });
+
+    it("begins with the turn that goes on, and stays there to its end", async () => {
+      const change = openChat({ items, wsRunning: true });
+      await click("Work");
+      expect(turn()).toBe("Fix the cache");
+      expect(
+        inPanel().getByText("Antigravity · Thinking… · 1 step"),
+      ).toBeVisible();
+      change({ items: [...items, ran("pwd"), agent("Fixed.")] });
+      expect(turn()).toBe("Fix the cache");
+      expect(inPanel().getByText("Antigravity · 2 steps")).toBeVisible();
+      await click("Work");
+      expect(panel()).toBeNull();
+    });
+
+    it("waits for the turn that a message on its way begins", async () => {
+      sendMessage.mockReturnValue(new Promise(() => {}));
+      const change = openChat({ items });
+      await say("Go on");
+      await click("Work");
+      expect(inPanel().getByText("No activity yet")).toBeVisible();
+      const [[, , clientMessageId]] = sendMessage.mock.calls;
+      const next = [...items, user("Go on", clientMessageId)];
+      change({ items: next, wsRunning: true });
+      expect(turn()).toBe("Go on");
+      expect(inPanel().getByText("No steps yet.")).toBeVisible();
+    });
+
+    it("gets the beginning of a turn through the chat, once", async () => {
+      let arrive!: (count: number) => void;
+      const loadOlder = vi.fn(
+        () => new Promise<number>((resolve) => (arrive = resolve)),
+      );
+      const cut = { items: items.slice(1), offset: 101, hasMore: true };
+      const change = openChat({ ...cut, loadOlder });
+      await userEvent.click(lines()[0]);
+      expect(turn()).toBe("Earlier turn");
+      expect(inPanel().getByText("Antigravity · 1+ steps")).toBeVisible();
+
+      const steps = panel()!.querySelector(".chat-area")!;
+      fireEvent.scroll(steps);
+      fireEvent.scroll(document.querySelector(".work-main .chat-area")!);
+      expect(loadOlder).toHaveBeenCalledOnce();
+      // The chat gets them as well, so it has to keep its place.
+      expect(document.querySelectorAll(".loading-older")).toHaveLength(2);
+      const all = [user("Look around"), ran("cd /work"), ...items.slice(1)];
+      change({ items: all, offset: 100, loadOlder });
+      await act(async () => arrive(2));
+      expect(document.querySelector(".loading-older")).toBeNull();
+      expect(turn()).toBe("Look around");
+      expect(inPanel().getByText("cd /work")).toBeVisible();
+      expect(inPanel().getByText("ls")).toBeVisible();
+      expect(panel()!.querySelector(".chat-area")).toBe(steps);
+    });
+
+    it("keeps what was asked, but the answer belongs in the chat", async () => {
+      const approval = (status: "waiting" | "canceled"): TranscriptItem => ({
+        kind: "approval",
+        status,
+        request: {
+          id: "web-1",
+          kind: "tool",
+          title: "Allow web access to:",
+          subject: "example.com",
+          options: [{ id: "allow", intent: "allow", label: "Allow" }],
+        },
+      });
+      const change = openChat({ items: [user("Go"), approval("waiting")] });
+      const line = lines()[0];
+      expect(line).toHaveTextContent("Needs your answer1 step");
+      await userEvent.click(line);
+      expect(panel()).toHaveTextContent("Waiting for you: Allow web access to:");
+      expect(inPanel().queryByRole("button", { name: "Allow" })).toBeNull();
+      expect(
+        conversation().getByRole("button", { name: "Allow" }),
+      ).toBeVisible();
+
+      change({ items: [user("Go"), approval("canceled")] });
+      expect(conversation().queryByText("example.com")).toBeNull();
+      expect(inPanel().getByText("example.com")).toBeVisible();
+      expect(inPanel().getByText("Canceled")).toBeVisible();
+      expect(lines()).toEqual([line]);
+    });
+
+    it("covers a small screen only when the human wants that", async () => {
+      vi.stubGlobal("innerWidth", 390);
+      localStorage.setItem("porta:work", "open");
+      openChat({ items });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await userEvent.click(lines()[0]);
+      const drawer = screen.getByRole("dialog", { name: "Work" });
+      expect(within(drawer).getByText("ls")).toBeVisible();
+      await click("Close work");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
   });
 
   describe("going back", () => {

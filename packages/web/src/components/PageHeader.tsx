@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { IconFolder, IconMenu } from "./Icons";
+import type { WorkPanel } from "../hooks/useWorkPanel";
+import { IconFolder, IconMenu, IconPanelRight } from "./Icons";
 import { AgentName } from "./ui/AgentName";
 import { IconButton } from "./ui/IconButton";
 
@@ -16,6 +17,8 @@ interface Props {
   /** Who takes part. Leave it out where there is only Antigravity anyway. */
   agents?: HeaderAgent[];
   project?: string;
+  /** Leave it out where there is no work to look at. */
+  work?: WorkPanel;
   onMenuToggle: () => void;
   /** Buttons for what the header names. */
   children?: ReactNode;
@@ -31,6 +34,7 @@ export function PageHeader({
   title,
   agents = [],
   project,
+  work,
   onMenuToggle,
   children,
 }: Props) {
@@ -60,6 +64,15 @@ export function PageHeader({
           <span className="main-header-project">
             <IconFolder size={11} /> {project}
           </span>
+        )}
+        {work && (
+          <IconButton
+            className={`sidebar-icon-btn ${work.isOpen ? "active" : ""}`}
+            icon={<IconPanelRight size={16} />}
+            label="Work"
+            aria-expanded={work.isOpen}
+            onClick={work.toggle}
+          />
         )}
       </div>
     </header>
