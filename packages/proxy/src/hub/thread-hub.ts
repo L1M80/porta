@@ -2957,6 +2957,12 @@ function recipientsOf(
 
 function selectMessages(state: ThreadState, share: ShareSelection): string[] {
   if (share.mode === "none") return [];
+  // The browser may have loaded only the latest page. Native conversations
+  // are visible to the human here but are not part of a thread invitation.
+  if (share.mode === "thread")
+    return state.messages
+      .filter((message) => !message.native)
+      .map(({ id }) => id);
   if (share.mode === "all") return state.messages.map((message) => message.id);
   const wanted = new Set(share.messageIds);
   const found = state.messages.filter((message) => wanted.has(message.id));

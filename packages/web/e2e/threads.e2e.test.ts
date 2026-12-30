@@ -94,6 +94,7 @@ describe("a shared thread", () => {
   it("takes in a second agent, which reads only what was selected", async () => {
     await desktop.clickText(".main-header button", "Invite");
     await desktop.select("Agent", "Claude Code");
+    await desktop.clickText("dialog summary", "Session and history");
     await desktop.clickText("dialog label", "Selected");
     await desktop.waitFor(
       `document.querySelectorAll(".share-list .choice").length === 2`,
@@ -283,6 +284,42 @@ describe("a shared thread", () => {
       `document.querySelector('[aria-label="Agent"]')?.textContent.includes("Claude Code")`,
     );
     await phone.fill(".chat-input", "");
+  });
+
+  it("invites an agent to the open thread on a phone without choosing a session or history", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: [
+        { environmentId: "local", adapterId: "codex", cwd: "/work/porta" },
+      ],
+      message: {
+        text: "How should we speed up the thread list?",
+        clientMessageId: "invite-here",
+      },
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Put a small cache in front of the store.");
+    const path = await phone.path();
+    await phone.clickText(".main-header button", "Invite");
+    await phone.waitForText("Invite to this thread");
+    await phone.select("Agent", "Claude Code", "dialog");
+    await phone.waitForText("Session and history");
+    expect(await phone.count("dialog details[open]")).toBe(0);
+    await phone.clickText("dialog button", "Invite");
+    await phone.waitFor(`!document.querySelector("dialog")`);
+    expect(await phone.path()).toBe(path);
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const snapshot = (await response.json()) as ThreadSnapshot;
+    const invited = snapshot.thread.participants.find(
+      (p) => p.agent?.adapterId === "claude-code",
+    )!;
+    expect(invited.agent?.nativeSessionId).toBeUndefined();
+    expect(invited.agent?.cwd).toBe("/work/porta");
+    expect(snapshot.messages).toHaveLength(2);
+    for (const message of snapshot.messages)
+      expect(message.audience).toContain(invited.id);
   });
 
   it("begins with several agents, each with its own model and access", async () => {

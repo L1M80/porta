@@ -91,6 +91,7 @@ const createThread = object<CreateThreadRequest>({
 const invite = object<InviteRequest>({
   ...agentInvite,
   share: variant<"mode", ShareSelection>("mode", {
+    thread: object({}),
     none: object({}),
     all: object({}),
     selected: object({ messageIds }),

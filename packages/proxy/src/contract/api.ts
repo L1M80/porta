@@ -193,6 +193,8 @@ export interface PostMessageResponse {
 
 /** Which earlier messages a new participant gets to see. */
 export type ShareSelection =
+  /** The conversation here, excluding turns imported from native clients. */
+  | { mode: "thread" }
   | { mode: "none" }
   | { mode: "all" }
   | { mode: "selected"; messageIds: string[] };

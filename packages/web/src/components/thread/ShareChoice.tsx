@@ -44,8 +44,9 @@ export function ShareChoice({
 
   return (
     <Field label="Earlier messages to share">
+      {option({ mode: "thread" }, "This thread only")}
       {option({ mode: "none" }, "None")}
-      {option({ mode: "all" }, "All")}
+      {option({ mode: "all" }, "All, including private messages")}
       {option(
         { mode: "selected", messageIds: selected },
         selected.length > 0 ? `Selected (${selected.length})` : "Selected",

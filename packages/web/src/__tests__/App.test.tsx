@@ -717,7 +717,7 @@ describe("App", () => {
       screen.getByRole("button", { name: "Create thread" }),
     );
     expect(
-      await screen.findByRole("dialog", { name: "Invite an agent" }),
+      await screen.findByRole("dialog", { name: "Invite to this thread" }),
     ).toBeVisible();
     expect(window.location.pathname).toBe("/porta/th_1");
 
@@ -757,7 +757,7 @@ describe("App", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Create thread" }),
     );
-    await screen.findByRole("dialog", { name: "Invite an agent" });
+    await screen.findByRole("dialog", { name: "Invite to this thread" });
     const [, creation] = vi
       .mocked(fetch)
       .mock.calls.find(([, options]) => options?.method === "POST")!;
@@ -1096,7 +1096,7 @@ describe("App", () => {
       pick(image("a"));
       await click("Invite");
       await click("Create thread");
-      await screen.findByRole("dialog", { name: "Invite an agent" });
+      await screen.findByRole("dialog", { name: "Invite to this thread" });
       expect(field()).toHaveValue(written);
       expect(previews()).toHaveLength(1);
     });
