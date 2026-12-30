@@ -7,6 +7,8 @@ import type {
   AgentModelsResponse,
   AgentRef,
   ApprovalResponse,
+  Artifact,
+  PinArtifactRequest,
   CreateThreadRequest,
   CreateThreadResponse,
   DiscussionRequest,
@@ -68,6 +70,16 @@ export const threadsApi = {
     send<{ task?: WorkTask }>("POST", path(id, "/tasks"), body),
   startTask: (id: string, body: StartTaskRequest) =>
     send<PostMessageResponse>("POST", path(id, "/tasks/start"), body),
+  pin: (id: string, body: PinArtifactRequest) =>
+    send<{ artifact: Artifact }>("POST", path(id, "/artifacts"), body),
+  artifact: (id: string, pinId: string) =>
+    request<{ text: string }>(
+      path(id, "/artifacts/" + encodeURIComponent(pinId)),
+    ),
+  unpin: (id: string, pinId: string) =>
+    request(path(id, "/artifacts/" + encodeURIComponent(pinId)), {
+      method: "DELETE",
+    }),
   invite: (id: string, body: InviteRequest) =>
     send<ParticipantResponse>("POST", path(id, "/participants"), body),
   updateParticipant: (

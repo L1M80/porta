@@ -7,6 +7,7 @@ import { Bubble, Turn, TurnHeader } from "../Message";
 import { Quote } from "../Quote";
 import { CopyButton } from "../ui/CopyButton";
 import { IconButton } from "../ui/IconButton";
+import { AnswerActions } from "./Results";
 
 interface Props {
   threadId: string;
@@ -146,6 +147,9 @@ export function ThreadMessage({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onReply(message, selectedText(id))}
             />
+            {message.runId && text && !message.progress && !isUnfinished && (
+              <AnswerActions runId={message.runId} text={text} />
+            )}
             {text && <CopyButton text={text} />}
           </>
         }

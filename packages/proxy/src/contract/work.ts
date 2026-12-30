@@ -38,3 +38,26 @@ export interface StartTaskRequest extends TaskRef {
   text: string;
   clientMessageId: string;
 }
+
+/** A run's final answer, a file change, or a child result in an activity item. */
+export interface ArtifactSource {
+  runId: string;
+  itemId?: string;
+  childId?: string;
+  agentIndex?: number;
+}
+
+export interface PinArtifactRequest extends ArtifactSource {
+  taskId?: string;
+  /** Alternatively create and pin to a new task in a single transaction. */
+  newTask?: string;
+}
+
+/** A bookmark. Large answers and patches stay at their source. */
+export interface Artifact extends ArtifactSource {
+  taskId?: string;
+  participantId: string;
+  id: string;
+  kind: "answer" | "file" | "child";
+  title: string;
+}

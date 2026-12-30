@@ -47,9 +47,9 @@ export function toTimeline(
   // A turn without an answer stands where it ended.
   const shown = new Set(messages.map(({ id }) => id));
   for (const run of runs.filter((run) => !isUnfinished(run)).sort(byStart)) {
-    // The board can link a run whose whole exchange is on an older page.
+    // Tasks and pinned results can link runs whose exchange is on an older page.
     if (
-      run.taskId &&
+      (run.taskId || run.replyId || run.steps) &&
       !shown.has(run.triggerId) &&
       !shown.has(run.replyId ?? "")
     )

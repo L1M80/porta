@@ -140,6 +140,56 @@ describe("ThreadFeed", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
+  it("accepts an off-page pin without losing older replies to the 500-message reload limit", async () => {
+    const run = fixture.run("older", { status: "completed", replyId: "m2" });
+    const approval = fixture.approval({ runId: run.id, status: "allowed" });
+    const artifact = {
+      id: "art_1",
+      title: "Report",
+      kind: "answer" as const,
+      runId: run.id,
+      participantId: run.participantId,
+    };
+    const history = Array.from({ length: 600 }, (_, i) => message(i + 101));
+    history[49] = fixture.message("m150", 150, { authorId: "claude" });
+    const get = vi
+      .spyOn(threadsApi, "get")
+      .mockResolvedValueOnce(response(700, ...history.slice(100)))
+      .mockResolvedValueOnce(response(701, ...history.slice(100)));
+    vi.spyOn(threadsApi, "olderMessages").mockResolvedValue({
+      messages: history.slice(0, 100),
+      hasMoreMessages: true,
+      runs: [],
+      approvals: [],
+    });
+    feed.start();
+    await pass();
+    await feed.loadOlder();
+    const loaded = feed.getView().state!.messages;
+    socket().receive(
+      {
+        type: "event",
+        event: { type: "artifact.saved", artifact, seq: 701, at: "" },
+        source: { run, approvals: [approval] },
+      },
+      {
+        type: "draft",
+        runId: "live",
+        offset: 0,
+        text: "Checking",
+      },
+    );
+    await pass(20);
+    const state = feed.getView().state!;
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(state.messages).toBe(loaded);
+    expect(state.messages[49].authorId).toBe("claude");
+    expect(state.runs[run.id]).toEqual(run);
+    expect(state.approvals[approval.id]).toEqual(approval);
+    expect(state.artifacts).toEqual([artifact]);
+    expect(state.drafts.live).toBe("Checking");
+  });
+
   it("asks why when a connection was refused, and keeps the thread on screen", async () => {
     const get = vi
       .spyOn(threadsApi, "get")

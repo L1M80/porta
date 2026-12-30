@@ -100,6 +100,7 @@ export function ThreadActivity({
       >
         <ActivityList
           activity={activity}
+          isLive={isLive}
           approvals={approvals}
           machine={agent && otherMachine(environments, agent)}
         />

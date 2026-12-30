@@ -18,6 +18,7 @@ import {
 } from "../access-options.js";
 import { keyOfUpdate } from "../adapters/live-input.js";
 import { activityCounts } from "../activity-counts.js";
+import { activityResult, sameSource } from "../artifacts.js";
 import {
   stopUnconfirmed,
   toRunError,
@@ -33,6 +34,9 @@ import type {
   AccessLevel,
   AgentInvite,
   ApprovalResponse,
+  Artifact,
+  ArtifactSource,
+  PinArtifactRequest,
   Attachment,
   CreateThreadRequest,
   CreateThreadResponse,
@@ -516,6 +520,7 @@ export class ThreadHub {
       .slice(-limit);
     const latest = new Map<string, Run>();
     const unconfirmed: Run[] = [];
+    const artifacts = [...state.artifacts.values()];
     for (const run of state.runs.values())
       if (run.taskId && state.tasks.has(run.taskId)) {
         latest.set(run.taskId, run);
@@ -525,10 +530,12 @@ export class ThreadHub {
       thread: state.thread(),
       seq: state.seq,
       tasks: [...state.tasks.values()],
+      artifacts,
       ...pageOf(state, messages, [
         ...state.unfinishedRuns(),
         ...unconfirmed,
         ...latest.values(),
+        ...artifacts.map((a) => state.runs.get(a.runId)!),
       ]),
       hasMoreMessages: state.messages.length > messages.length,
       activity: [...thread.live.values()].flatMap((live) => [
@@ -588,7 +595,7 @@ export class ThreadHub {
     }
     send({ type: "ready", contractVersion: CONTRACT_VERSION, seq: state.seq });
     for (const event of recent)
-      if (event.seq > after) send({ type: "event", event });
+      if (event.seq > after) send(eventFrame(state, event));
     for (const [runId, live] of thread.live) {
       for (const activity of live.activity.values())
         send({ type: "activity", activity });
@@ -884,8 +891,118 @@ export class ThreadHub {
       if (id) return thread.state.tasks.get(id);
     }
     const change = taskChange(thread.state, request);
-    this.commit(thread, change);
+    const changes: ThreadEventBody[] = [change];
+    if (change.type === "task.removed") {
+      const pins = [...thread.state.artifacts.values()];
+      for (const artifact of pins) {
+        if (artifact.taskId !== change.id) continue;
+        const saved = pins.some(
+          (pin) => !pin.taskId && sameSource(artifact, pin),
+        );
+        changes.push(
+          saved
+            ? { type: "artifact.removed", id: artifact.id }
+            : {
+                type: "artifact.saved",
+                artifact: { ...artifact, taskId: undefined },
+              },
+        );
+      }
+    }
+    this.commit(thread, ...changes);
     return change.type === "task.saved" ? change.task : undefined;
+  }
+
+  private result(
+    thread: LiveThread,
+    { runId, itemId, agentIndex, childId }: ArtifactSource,
+  ) {
+    const run = thread.state.runs.get(runId);
+    if (!run || run.bid) throw notFound("run");
+    if (itemId !== undefined) {
+      const entry = this.activity(thread.id, runId).find(
+        (item) => item.id === itemId,
+      );
+      const index =
+        childId === undefined
+          ? agentIndex
+          : entry?.item.kind === "subagent" && childId
+            ? entry.item.agents.findIndex((a) => a.id === childId)
+            : -1;
+      const result = entry && activityResult(entry.item, index);
+      if (result) return result;
+    } else if (
+      agentIndex === undefined &&
+      childId === undefined &&
+      run.replyId
+    ) {
+      const reply = thread.state.message(run.replyId);
+      if (reply?.text && !reply.progress && reply.status === "complete")
+        return {
+          kind: "answer" as const,
+          text: reply.text,
+          childId: undefined,
+        };
+    }
+    throw notFound("result");
+  }
+
+  pinArtifact(threadId: string, request: PinArtifactRequest): Artifact {
+    const thread = this.require(threadId);
+    const { artifacts, tasks } = thread.state;
+    const { newTask, taskId, runId, itemId, agentIndex } = request;
+    if (newTask !== undefined && taskId) throw invalid("Choose one task.");
+    if (request.taskId && !tasks.has(request.taskId)) throw notFound("task");
+    const { kind, text, childId } = this.result(thread, request);
+    // Children may arrive in a different order on a later update. Prefer
+    // a stable provider ID even when the selection was made by position.
+    const source = {
+      runId,
+      itemId,
+      ...(childId ? { childId } : { agentIndex }),
+    };
+    for (const pin of artifacts.values()) {
+      if (!sameSource(pin, source)) continue;
+      if (
+        newTask !== undefined
+          ? tasks.get(pin.taskId ?? "")?.title === newTask.trim()
+          : pin.taskId === taskId
+      )
+        return pin;
+    }
+    const change =
+      newTask === undefined
+        ? undefined
+        : taskChange(thread.state, {
+            action: "create",
+            fields: { title: newTask, paths: [], dependsOn: [] },
+          });
+    const artifact: Artifact = {
+      ...source,
+      taskId: change?.type === "task.saved" ? change.task.id : taskId,
+      participantId: thread.state.runs.get(request.runId)!.participantId,
+      id: shortId("art"),
+      kind,
+      title: text.trim().split("\n", 1)[0].slice(0, 120),
+    };
+    this.commit(thread, ...(change ? [change] : []), {
+      type: "artifact.saved",
+      artifact,
+    });
+    return artifact;
+  }
+
+  artifact(threadId: string, id: string): string {
+    const thread = this.require(threadId);
+    const pin = thread.state.artifacts.get(id);
+    if (!pin) throw notFound("artifact");
+    return this.result(thread, pin).text;
+  }
+
+  unpinArtifact(threadId: string, id: string): void {
+    const thread = this.require(threadId);
+    if (thread.state.artifacts.has(id))
+      this.commit(thread, { type: "artifact.removed", id });
   }
 
   startTask(threadId: string, request: StartTaskRequest): Message {
@@ -2832,7 +2949,7 @@ export class ThreadHub {
       thread.state.apply(event);
       if (event.type === "discussion.saved") this.watchDeadline(thread);
       thread.recent.push(event);
-      this.broadcast(thread, { type: "event", event });
+      this.broadcast(thread, eventFrame(thread.state, event));
     }
     if (thread.recent.length > RECENT_EVENTS * 2) {
       thread.recent = thread.recent.slice(-RECENT_EVENTS);
@@ -3099,6 +3216,17 @@ function sharing(
   return messageIds.length > 0
     ? [{ type: "messages.shared", participantId, messageIds }]
     : [];
+}
+
+/** Keep the source with the pin on the wire, not a second copy in the log. */
+function eventFrame(state: ThreadState, event: ThreadEvent): ThreadFrame {
+  const frame = { type: "event" as const, event };
+  if (event.type !== "artifact.saved") return frame;
+  const run = state.runs.get(event.artifact.runId)!;
+  const approvals = [...state.approvals.values()].filter(
+    (approval) => approval.runId === run.id,
+  );
+  return { ...frame, source: { run, approvals } };
 }
 
 function pageOf(

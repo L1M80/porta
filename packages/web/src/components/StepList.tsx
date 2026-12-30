@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type ReactElement } from "react";
 import type { ApprovalRequest } from "../contract";
 import { openRequest } from "../transforms/chatTurns";
 import { foldCommands, type CommandStep } from "../transforms/foldCommands";
@@ -21,6 +21,8 @@ interface Props {
   plan?: ChatMessage;
   /** The agent follows the plan right now. */
   isPlanLive?: boolean;
+  /** A thread can attach actions to its file changes and delegations. */
+  withResult?: (entry: ChatStep, card: ReactElement) => ReactElement;
 }
 
 /** Everything that an agent thought, said and did in a turn, step by step. */
@@ -30,6 +32,7 @@ export function StepList({
   machine,
   plan,
   isPlanLive,
+  withResult,
 }: Props) {
   /** Commands that the reader has opened. Nothing may shut them again. */
   const [opened, setOpened] = useState<ReadonlySet<string | number>>(new Set());
@@ -94,9 +97,15 @@ export function StepList({
       if (request)
         return <RequestNote key={id} end="Waiting for you" request={request} />;
       if (item.kind === "command") return command(entry, false);
-      return (
+      const card = (
         <ItemCard key={`${id}-${item.kind}`} item={item} machine={machine} />
       );
+      if (
+        withResult &&
+        (item.kind === "subagent" || item.kind === "file_change")
+      )
+        return withResult(entry, card);
+      return card;
     }
     const { content } = entry;
     const thoughts = entry === plan ? undefined : entry.thoughts;

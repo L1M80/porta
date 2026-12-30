@@ -8,6 +8,7 @@ import { WorkLayout, type WorkTab } from "../WorkLayout";
 import { ThreadActivity } from "./ThreadActivity";
 import { TaskBoard } from "./TaskBoard";
 import { TaskLinks } from "./TaskLink";
+import { ArtifactList, ThreadResults } from "./Results";
 
 interface Props {
   threadId: string;
@@ -15,6 +16,7 @@ interface Props {
   state: ThreadState | null;
   environments: EnvironmentInfo[];
   work: WorkPanel;
+  onQuote?: (id: string, quote: string) => void;
   /** The conversation. */
   children: ReactNode;
 }
@@ -25,6 +27,7 @@ export function ThreadWork({
   state,
   environments,
   work,
+  onQuote,
   children,
 }: Props) {
   const [selected, select] = useState<string>();
@@ -78,11 +81,25 @@ export function ThreadWork({
         />
       ),
     });
+  if (state?.artifacts)
+    tabs.push({
+      id: "artifacts",
+      label: "Artifacts",
+      content: (
+        <ArtifactList state={state} onTask={showTask} onRun={work.showTurn} />
+      ),
+    });
   return (
-    <TaskLinks tasks={state?.tasks} onShow={showTask}>
-      <WorkLayout work={work} tabs={tabs}>
-        {children}
-      </WorkLayout>
-    </TaskLinks>
+    <ThreadResults
+      state={state}
+      onQuote={onQuote}
+      onPinned={() => showTab("artifacts")}
+    >
+      <TaskLinks tasks={state?.tasks} onShow={showTask}>
+        <WorkLayout work={work} tabs={tabs}>
+          {children}
+        </WorkLayout>
+      </TaskLinks>
+    </ThreadResults>
   );
 }

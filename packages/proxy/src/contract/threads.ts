@@ -9,7 +9,7 @@ import type { AccessLevel, ProjectRef, SessionRef } from "./agents.js";
 import type { ApprovalRequest } from "./approvals.js";
 import type { ActivityItem } from "./items.js";
 import type { RunError, TokenUsage } from "./runs.js";
-import type { WorkTask } from "./work.js";
+import type { Artifact, WorkTask } from "./work.js";
 
 // ── Participants ──
 
@@ -340,6 +340,7 @@ export interface ThreadSnapshot {
   thread: Thread;
   /** Absent on machines without task support. */
   tasks?: WorkTask[];
+  artifacts?: Artifact[];
   /** Everything up to and including this event is in the snapshot. */
   seq: number;
   /** Oldest first. */
@@ -364,6 +365,8 @@ export type ThreadEventBody =
   | { type: "participant.saved"; participant: Participant }
   | { type: "task.saved"; task: WorkTask; clientTaskId?: string }
   | { type: "task.removed"; id: string }
+  | { type: "artifact.saved"; artifact: Artifact }
+  | { type: "artifact.removed"; id: string }
   | { type: "message.saved"; message: Message }
   /** The human let one agent see earlier messages. */
   | { type: "messages.shared"; participantId: string; messageIds: string[] }
@@ -389,7 +392,12 @@ export type ThreadFrame =
       contractVersion: number;
       seq: number;
     }
-  | { type: "event"; event: ThreadEvent }
+  | {
+      type: "event";
+      event: ThreadEvent;
+      /** An artifact may refer to work outside the client's loaded messages. */
+      source?: { run: Run; approvals: ThreadApproval[] };
+    }
   /** Not numbered. Sent again for every unfinished run after "ready". */
   | { type: "activity"; activity: RunActivity }
   | {

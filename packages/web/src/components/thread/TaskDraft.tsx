@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { turnAccess } from "../../../../proxy/src/access-options.js";
+import { quoteResult } from "../../../../proxy/src/artifacts.js";
 import { threadsApi } from "../../api/threads";
 import type {
   AgentInfo,
@@ -22,6 +23,7 @@ import { Field } from "../ui/Field";
 import { Problem } from "../ui/Problem";
 import { TaskChanged } from "./TaskChanged";
 import { TaskHeading } from "./TaskHeading";
+import { TaskResults } from "./Results";
 
 interface Props {
   state: ThreadState;
@@ -129,6 +131,21 @@ export function TaskDraft({ state, task, role, environments, onClose }: Props) {
           onChange={({ target }) => setMessage(newMessage(target.value))}
         />
       </Field>
+      <TaskResults
+        state={state}
+        task={seen}
+        busy={busy}
+        onInsert={(id) =>
+          void run(async () => {
+            const { text } = await threadsApi.artifact(thread.id, id);
+            setMessage(
+              newMessage(
+                [message.text, quoteResult(text)].filter(Boolean).join("\n\n"),
+              ),
+            );
+          })
+        }
+      />
       {isOutdated ? (
         <TaskChanged
           seen={seen}

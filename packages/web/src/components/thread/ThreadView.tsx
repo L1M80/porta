@@ -318,6 +318,15 @@ export function ThreadView({
       state={state}
       environments={directory.environments}
       work={work}
+      onQuote={(id, quote) => {
+        changeAddress({ chosen: [id], reply: undefined });
+        setDelivery(undefined);
+        handleDraftChange(
+          (draftText ? draftText + "\n\n" : "") + quote + "\n\n",
+        );
+        if (work.isModal) work.close();
+        requestAnimationFrame(() => input.current?.focus());
+      }}
     >
       <PageHeader
         title={state.thread.title}

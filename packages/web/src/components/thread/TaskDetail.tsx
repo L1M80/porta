@@ -18,6 +18,7 @@ import { Field } from "../ui/Field";
 import { Problem } from "../ui/Problem";
 import { TaskButton, TaskMark } from "./TaskButton";
 import { TaskHeading } from "./TaskHeading";
+import { TaskResults } from "./Results";
 
 interface Props {
   state: ThreadState;
@@ -158,6 +159,7 @@ export function TaskDetail({
           />
         </Field>
       )}
+      <TaskResults state={state} task={task} />
       {related("Depends on", needs)}
       {related("Needed by", neededBy)}
       {related("Part of", partOf)}

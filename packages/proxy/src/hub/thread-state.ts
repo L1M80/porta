@@ -1,6 +1,7 @@
 /** A thread in memory: what its events add up to. */
 
 import type {
+  Artifact,
   Discussion,
   Message,
   Participant,
@@ -54,6 +55,7 @@ export class ThreadState {
   readonly createdTasks = new Map<string, string>();
   /** A new participant does not acquire the pre-invitation board through a run. */
   readonly taskSharedAt = new Map<string, number>();
+  readonly artifacts = new Map<string, Artifact>();
   lastTaskNumber = 0;
   /** In the shared order. */
   readonly messages: Message[] = [];
@@ -88,6 +90,14 @@ export class ThreadState {
       case "task.removed":
         this.taskSharedAt.delete(event.id);
         this.tasks.delete(event.id);
+        this.noteActivity(event.at);
+        return;
+      case "artifact.saved":
+        this.artifacts.set(event.artifact.id, event.artifact);
+        this.noteActivity(event.at);
+        return;
+      case "artifact.removed":
+        this.artifacts.delete(event.id);
         this.noteActivity(event.at);
         return;
       case "participant.saved": {

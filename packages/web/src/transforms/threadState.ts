@@ -1,6 +1,7 @@
 /** A thread as this app knows it: one snapshot plus everything that followed. */
 
 import type {
+  Artifact,
   Message,
   MessagesPage,
   Run,
@@ -16,6 +17,7 @@ import type {
 export interface ThreadState {
   thread: Thread;
   tasks?: WorkTask[];
+  artifacts?: Artifact[];
   /** Number of the last event that is part of this state. */
   seq: number;
   /** Oldest first, without gaps up to the newest. */
@@ -48,6 +50,7 @@ export function fromSnapshot(snapshot: ThreadSnapshot): ThreadState {
   return {
     thread: snapshot.thread,
     tasks: snapshot.tasks,
+    artifacts: snapshot.artifacts,
     seq: snapshot.seq,
     messages: snapshot.messages,
     hasMoreMessages: snapshot.hasMoreMessages,
@@ -90,6 +93,14 @@ export function applyFrame(
     case "event":
       if (frame.event.seq <= state.seq) return state;
       if (frame.event.seq !== state.seq + 1) return undefined;
+      if (frame.source && !state.runs[frame.source.run.id]) {
+        const { run, approvals } = frame.source;
+        state = {
+          ...state,
+          runs: { ...state.runs, [run.id]: run },
+          approvals: { ...byId(approvals), ...state.approvals },
+        };
+      }
       return applyEvent({ ...state, seq: frame.event.seq }, frame.event);
     case "activity": {
       const { runId } = frame.activity;
@@ -128,6 +139,16 @@ function applyEvent(state: ThreadState, event: ThreadEvent): ThreadState {
       return {
         ...state,
         tasks: state.tasks?.filter((task) => task.id !== event.id),
+      };
+    case "artifact.saved":
+      return {
+        ...state,
+        artifacts: replaceOrAppend(state.artifacts ?? [], event.artifact),
+      };
+    case "artifact.removed":
+      return {
+        ...state,
+        artifacts: state.artifacts?.filter((pin) => pin.id !== event.id),
       };
     case "participant.saved": {
       const participants = replaceOrAppend(
