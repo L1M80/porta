@@ -437,10 +437,14 @@ limits apply: **Auto** if selected and supported, otherwise the restricted level
 When another window of Codex answers for Porta, the settings of that window apply
 instead of the level. If the question is not from you, Porta asks you first.
 
-An agent should not go on where you cannot see or stop it. Claude Code therefore
-works without some of its tools in Porta: background commands, reminders, separate
-copies of your project, and messages to its other sessions. What Codex leaves
-running, such as a development server, ends together with its answer.
+An agent can delegate to its own subagents in parallel. Their calls and
+reports appear in **Activity** under the parent turn. A finished call can
+still have a running child. If the agent does not report how a child ended,
+Porta leaves its status unknown.
+
+Claude Code can continue a subagent of the same session by ID, including in
+Auto. Messaging other sessions, background commands, reminders and separate
+project copies stay off. Codex work belongs to the turn that launched it.
 
 A picture from another website appears as a link. Otherwise a message could make
 your browser send something to that website.

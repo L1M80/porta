@@ -31,6 +31,7 @@ export interface Thread {
 
 export interface Turn {
   id: string;
+  rootTurnId?: string | null;
   status: "inProgress" | "completed" | "interrupted" | "failed";
   items: ThreadItem[];
   error: { message: string } | null;
@@ -147,11 +148,13 @@ export type ThreadItem = { id: string } & (
       status: CallStatus;
       prompt: string | null;
       model: string | null;
+      receiverThreadIds?: string[];
       agentsStates: Record<string, { status: string; message: string | null }>;
     }
   | {
       type: "subAgentActivity";
       kind: string;
+      agentThreadId?: string;
       /** A name such as "/root/review". */
       agentPath: string;
       model: string | null;
@@ -206,7 +209,10 @@ export type Notification =
         tokenUsage: { total: TokenCount; last: TokenCount };
       };
     }
-  | { method: "turn/completed"; params: { threadId: string; turn: Turn } }
+  | {
+      method: "turn/started" | "turn/completed";
+      params: { threadId: string; turn: Turn };
+    }
   | {
       method: "serverRequest/resolved";
       params: { threadId: string; requestId: RequestId };

@@ -4,6 +4,7 @@ import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SubagentEntry, SubagentItem } from "../../../contract/index.js";
 import { RunRecorder } from "../../../testing/adapter-contract.js";
 import { picture } from "../../../testing/pictures.js";
 import { stopUnconfirmed } from "../../types.js";
@@ -69,6 +70,31 @@ const stepsOf = ({ events }: RunRecorder) =>
     if (event.type === "approval") return ["asks"];
     return event.type === "activity" ? (event.item.status ?? []) : [];
   });
+
+/** A subagent that looks after something, and gets a name for later steps. */
+const spawn = (name: string, ...work: object[]) => ({
+  tool: "spawnAgent",
+  names: [name],
+  prompt: `Look after the ${name}`,
+  model: "mini",
+  work,
+});
+const unfinished = [{ item: command("ls") }, { hang: true }];
+/** Only a subagent uses tokens before Codex itself has answered. */
+const hasBegun = (recorder: RunRecorder) =>
+  recorder.until(() => recorder.of("usage")[0]);
+/** Each call about subagents, as it was shown last. */
+const callsIn = (recorder: RunRecorder): SubagentItem[] => [
+  ...new Map(
+    recorder
+      .of("activity")
+      .flatMap(({ id, item }) =>
+        item.kind === "subagent" ? [[id, item] as const] : [],
+      ),
+  ).values(),
+];
+const resultsOf = ({ details }: SubagentEntry): string[] =>
+  details.flatMap(({ text, isResult }) => (isResult ? [text] : []));
 
 /** Turns that were made later, in another client. */
 const laterTurns = (count: number) =>
@@ -559,6 +585,151 @@ describe("a turn", () => {
   });
 });
 
+describe("a subagent", () => {
+  it("works beside others, and what each of them says stays with its work", async () => {
+    const { result, recorder } = await codex.complete(
+      codex.adapter(),
+      script(
+        spawn("tests", { item: command("npm test") }, { say: "They pass." }),
+        spawn("docs", { fail: "The model is overloaded." }),
+        { tool: "wait", names: ["tests", "docs"] },
+        { say: "Only the tests are done." },
+      ),
+    );
+    expect(result).toEqual({
+      status: "completed",
+      text: "Only the tests are done.",
+    });
+
+    const [tests, docs, wait] = callsIn(recorder);
+    const id = expect.any(String);
+    expect(tests).toEqual({
+      kind: "subagent",
+      action: "invoke",
+      title: "Subagent Invoked",
+      status: "done",
+      agents: [
+        {
+          id,
+          role: "Subagent",
+          typeName: "subagent",
+          model: "mini",
+          status: "done",
+          details: [
+            { label: "Instructions", text: "Look after the tests" },
+            { label: "Answer", text: "They pass.", isResult: true },
+          ],
+        },
+      ],
+    });
+    expect(docs.agents).toEqual([
+      {
+        id,
+        role: "Subagent",
+        typeName: "subagent",
+        model: "mini",
+        status: "failed",
+        details: [
+          { label: "Instructions", text: "Look after the docs" },
+          { label: "Error", text: "The model is overloaded." },
+        ],
+      },
+    ]);
+    const [first, second] = [tests.agents[0].id, docs.agents[0].id];
+    expect(first).not.toBe(second);
+    expect(wait.status).toBe("done");
+    expect(wait.agents).toMatchObject([
+      { id: first, status: "done", details: [] },
+      { id: second, status: "failed", details: [] },
+    ]);
+    // Its commands and its answer are no part of what the agent itself does.
+    const kinds = recorder.of("activity").map(({ item }) => item.kind);
+    expect(new Set(kinds)).toEqual(new Set(["subagent"]));
+    expect(recorder.draft()).toBe("Only the tests are done.");
+  });
+
+  it("can go on with more work, and keeps its first answer where it was", async () => {
+    const { recorder } = await codex.complete(
+      codex.adapter(),
+      script(
+        spawn("tests", { say: "One fails." }),
+        { tool: "wait", names: ["tests"] },
+        {
+          tool: "sendInput",
+          names: ["tests"],
+          prompt: "Fix it",
+          work: [{ say: "Fixed." }],
+        },
+        { tool: "wait", names: ["tests"] },
+        { say: "All is well." },
+      ),
+    );
+    const calls = callsIn(recorder);
+    expect(calls.map(({ action }) => action)).toEqual([
+      "invoke",
+      "manage",
+      "message",
+      "manage",
+    ]);
+    const agents = calls.flatMap((call) => call.agents);
+    expect(new Set(agents.map(({ id }) => id)).size).toBe(1);
+    expect(agents.map(({ status }) => status)).toEqual(Array(4).fill("done"));
+    expect(agents.map(resultsOf)).toEqual([["One fails."], [], ["Fixed."], []]);
+    // The first answer never looks like one to the message.
+    const answers = recorder
+      .of("activity")
+      .flatMap(({ item }) => (item.kind === "subagent" ? [item] : []))
+      .filter(({ action }) => action === "message")
+      .flatMap((call) => call.agents.flatMap(resultsOf));
+    expect(new Set(answers)).toEqual(new Set(["Fixed."]));
+  });
+
+  it("tells its answer by itself when nobody waits for it", async () => {
+    codex.next(script(spawn("tests", { say: "They pass." }), askTo("ls")));
+    const { run, recorder } = start(codex.adapter(), codex);
+    const { id } = await recorder.approval();
+    await recorder.until(() => {
+      const [{ agents }] = callsIn(recorder);
+      return resultsOf(agents[0])[0];
+    });
+    await run.respond(id, { optionId: "allow" });
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "I ran it.",
+    });
+    const [{ agents }] = callsIn(recorder);
+    expect(agents).toMatchObject([{ status: "done" }]);
+    expect(agents.flatMap(resultsOf)).toEqual(["They pass."]);
+  });
+
+  it.each([
+    ["answers", "completed", "interrupted"],
+    ["is stopped", "canceled", "canceled"],
+  ])(
+    "ends with the process when Codex %s before it is done",
+    async (how, status, end) => {
+      codex.next(script(spawn("tests", ...unfinished), askTo("ls")));
+      const { run, recorder } = start(codex.adapter(), codex);
+      const { id } = await recorder.approval();
+      await hasBegun(recorder);
+      if (how === "answers") await run.respond(id, { optionId: "allow" });
+      else await run.cancel();
+
+      const result = await recorder.result();
+      expect(result.status).toBe(status);
+      expect(result.notice).toBe(
+        how === "answers"
+          ? "This was still running when Codex answered, and Porta cannot keep it running: 1 subagent"
+          : undefined,
+      );
+      expect(callsIn(recorder)).toMatchObject([
+        { status: "done", agents: [{ status: end }] },
+      ]);
+      expect(codex.running()).toEqual([]);
+    },
+  );
+});
+
 describe("a request of Codex", () => {
   it("is answered under its ID, for the session only when Codex offers that", async () => {
     codex.next(
@@ -848,6 +1019,118 @@ describe("a run from before a restart", () => {
       nativeSessionId: sessionId,
     });
     expect(result.text).toBe("Again.");
+  });
+
+  it("shows its subagents as they were shown before", async () => {
+    const before = codex.adapter();
+    const { recorder: live, ...run } = await codex.complete(
+      before,
+      script(
+        spawn("tests", { say: "One fails." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"], work: [{ say: "Fixed." }] },
+        { tool: "wait", names: ["tests"] },
+        { say: "All is well." },
+      ),
+    );
+    await before.close();
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId: run.sessionId,
+      promptId: run.promptId,
+    });
+    expect(await recorder.result()).toEqual(run.result);
+    expect(callsIn(recorder)).toEqual(callsIn(live));
+  });
+
+  it("does not reuse the first child answer for an unanswered continuation", async () => {
+    const before = codex.adapter();
+    const { sessionId, promptId } = await codex.complete(
+      before,
+      script(
+        spawn("tests", { say: "One." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"] },
+        { say: "Parent." },
+      ),
+    );
+    await before.close();
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId: sessionId,
+      promptId,
+    });
+    await recorder.result();
+    const [spawned, , next] = callsIn(recorder);
+    expect(resultsOf(spawned.agents[0])).toEqual(["One."]);
+    expect(resultsOf(next.agents[0])).toEqual([]);
+  });
+
+  it("can recover the next child turn when the parent did not wait for it", async () => {
+    const before = codex.adapter();
+    codex.next(
+      script(
+        spawn("tests", { say: "First." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"], work: [{ say: "Second." }] },
+        askTo("ls"),
+      ),
+    );
+    const { run, recorder: live, request } = start(before, codex);
+    const { id } = await live.approval();
+    await live.until(() => resultsOf(callsIn(live)[2].agents[0])[0]);
+    await run.respond(id, { optionId: "allow" });
+    await live.result();
+    await before.close();
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId: live.of("session")[0].nativeSessionId,
+      promptId: request.promptId,
+    });
+    await recorder.result();
+    const [spawned, , next] = callsIn(recorder);
+    expect(resultsOf(spawned.agents[0])).toEqual(["First."]);
+    expect(resultsOf(next.agents[0])).toEqual(["Second."]);
+  });
+
+  it("matches the spawn, not another client's turn in the same second", async () => {
+    const before = codex.adapter();
+    codex.next(script(spawn("tests", { say: "Original." }), askTo("ls")));
+    const { run, recorder: live, request } = start(before, codex);
+    const { id } = await live.approval();
+    await live.until(() => resultsOf(callsIn(live)[0].agents[0])[0]);
+    await run.respond(id, { optionId: "allow" });
+    await live.result();
+    await before.close();
+    const nativeSessionId = live.of("session")[0].nativeSessionId;
+    const childId = callsIn(live)[0].agents[0].id!;
+    let ended = 0;
+    codex.edit(nativeSessionId, ({ turns }) => {
+      ended = (turns.at(-1) as { completedAt: number }).completedAt;
+      return {};
+    });
+    codex.edit(childId, ({ turns }) => ({
+      turns: [
+        ...turns,
+        {
+          ...turns[0],
+          id: "another",
+          startedAt: ended,
+          completedAt: ended,
+          items: [
+            {
+              type: "agentMessage",
+              id: "later",
+              text: "Other.",
+              phase: "final_answer",
+            },
+          ],
+        },
+      ],
+    }));
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId,
+      promptId: request.promptId,
+    });
+    await recorder.result();
+    expect(resultsOf(callsIn(recorder)[0].agents[0])).toEqual(["Original."]);
   });
 
   it("is not offered again when Codex had it", async () => {
@@ -1196,6 +1479,226 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     // What the turn used before is not known any more.
     expect(recorder.of("usage").at(-1)?.usage.estimated).toBe(true);
     expect(codex.prompts()).toHaveLength(1);
+  });
+
+  it("stops a shared-server child even when its turn starts after the parent answers", async () => {
+    await codex.serve();
+    const desktop = await desktopSession();
+    codex.next(script(spawn("tests", ...unfinished), { say: "All done." }));
+    const { recorder } = start(codex.adapter(), codex, {
+      access: "auto",
+      nativeSessionId: desktop.sessionId,
+    });
+    expect((await recorder.result()).notice).toContain("1 subagent");
+    const [child] = callsIn(recorder)[0].agents;
+    // A child that refuses to stop must not use up the parent's grace
+    // period before its previous approval reviewer has been restored.
+    const sent = codex.sent();
+    const restore = sent.findIndex(
+      ({ method, params }) =>
+        method === "thread/settings/update" &&
+        params?.approvalsReviewer === "user",
+    );
+    expect(restore).toBeGreaterThanOrEqual(0);
+    expect(restore).toBeLessThan(
+      sent.findIndex((m) => m.method === "turn/interrupt"),
+    );
+    await until(() =>
+      expect(desktop.received).toContainEqual({
+        method: "turn/completed",
+        params: {
+          threadId: child.id,
+          turn: expect.objectContaining({ status: "interrupted" }),
+        },
+      }),
+    );
+  });
+
+  it("stops a continuation before the next child turn is announced", async () => {
+    await codex.serve();
+    const desktop = await codex.client({ shared: true });
+    codex.next(
+      script(
+        spawn("tests", { say: "First." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"], work: unfinished },
+        { say: "Parent done." },
+      ),
+    );
+    const { recorder } = start(codex.adapter(), codex);
+    const result = await recorder.result();
+    expect(result.notice).toContain("1 subagent");
+    const [spawned, , message] = callsIn(recorder);
+    expect(resultsOf(spawned.agents[0])).toEqual(["First."]);
+    expect(resultsOf(message.agents[0])).toEqual([]);
+    await until(() =>
+      expect(desktop.received).toContainEqual({
+        method: "turn/completed",
+        params: {
+          threadId: spawned.agents[0].id,
+          turn: expect.objectContaining({ status: "interrupted" }),
+        },
+      }),
+    );
+  });
+
+  it("issues child interrupts without waiting for the reviewer response", async () => {
+    await codex.serve();
+    const desktop = await desktopSession();
+    await desktop.connection.request("thread/settings/update", {
+      threadId: desktop.sessionId,
+      approvalsReviewer: "auto_review",
+    });
+    codex.next(script(spawn("tests", ...unfinished), askTo("ls")));
+    const { run, recorder } = start(codex.adapter(), codex, {
+      access: "ask",
+      nativeSessionId: desktop.sessionId,
+    });
+    const { id } = await recorder.approval();
+    await hasBegun(recorder);
+    let restoring = false;
+    let release!: () => void;
+    const interrupted = new Promise<void>((done) => (release = done));
+    onNext("thread/settings/update", async (send) => {
+      restoring = true;
+      const result = await send();
+      await interrupted;
+      return result;
+    });
+    try {
+      await run.respond(id, { optionId: "allow" });
+      await until(() =>
+        expect(codex.sent("turn/interrupt")).not.toHaveLength(0),
+      );
+      expect(restoring).toBe(true);
+    } finally {
+      release();
+    }
+    expect((await recorder.result()).status).toBe("completed");
+  });
+
+  it.each(["answers", "is stopped"])(
+    "leaves no subagent behind when Codex %s",
+    async (how) => {
+      await codex.serve();
+      const desktop = await codex.client({ shared: true });
+      codex.next(script(spawn("tests", ...unfinished), askTo("ls")));
+      const { run, recorder } = start(codex.adapter(), codex);
+      const { id } = await recorder.approval();
+      await hasBegun(recorder);
+      if (how === "answers") await run.respond(id, { optionId: "allow" });
+      else await run.cancel();
+
+      const { notice } = await recorder.result();
+      if (how === "answers") expect(notice).toContain("1 subagent");
+      // The server goes on without Porta, so nobody has seen the end.
+      const [{ agents }] = callsIn(recorder);
+      expect(agents[0].status).toBeUndefined();
+      await until(() =>
+        expect(desktop.received).toContainEqual({
+          method: "turn/completed",
+          params: {
+            threadId: agents[0].id,
+            turn: expect.objectContaining({ status: "interrupted" }),
+          },
+        }),
+      );
+    },
+  );
+
+  it("goes on with subagents while Porta restarts, and tells what became of them", async () => {
+    await codex.serve();
+    const desktop = await codex.client({ shared: true });
+    const goOn = (name: string) =>
+      desktop.connection.request(`test/${name}`, {}).catch(() => {});
+    const work = (name: string) => [
+      { item: command("ls") },
+      { say: `The ${name} are fine.`, pauseUntil: `test/${name}` },
+    ];
+    codex.next(
+      script(
+        spawn("tests", ...work("tests")),
+        spawn("docs", ...work("docs")),
+        askTo("ls"),
+      ),
+    );
+    const before = codex.adapter();
+    const { recorder: lost, request } = start(before, codex);
+    const { id } = await lost.approval();
+    await lost.until(() => lost.of("usage")[1]);
+    await before.close();
+    expect(codex.sent("turn/interrupt")).toEqual([]);
+    void goOn("tests");
+    await until(() =>
+      expect(desktop.received).toContainEqual(
+        expect.objectContaining({ method: "turn/completed" }),
+      ),
+    );
+
+    const { run, recorder } = recover(codex.adapter(), {
+      nativeSessionId: lost.of("session")[0].nativeSessionId,
+      promptId: request.promptId,
+    });
+    await recorder.approval();
+    const stateOf = () =>
+      callsIn(recorder).flatMap(({ agents }) =>
+        agents.map((agent) => [agent.status, ...resultsOf(agent)]),
+      );
+    const tests = ["done", "The tests are fine."];
+    expect(stateOf()).toEqual([tests, ["running"]]);
+    void goOn("docs");
+    await until(() =>
+      expect(stateOf()).toEqual([tests, ["done", "The docs are fine."]]),
+    );
+    await run.respond(id, { optionId: "allow" });
+    expect((await recorder.result()).text).toBe("I ran it.");
+  });
+
+  it("recovers a child report when both turns ended offline without a wait", async () => {
+    await codex.serve();
+    const desktop = await codex.client({ shared: true });
+    codex.next(
+      script(
+        spawn(
+          "tests",
+          { item: command("ls") },
+          { say: "All passed.", pauseUntil: "test/child" },
+        ),
+        { say: "Parent done.", pauseUntil: "test/parent" },
+      ),
+    );
+    const before = codex.adapter();
+    const { recorder: lost, request } = start(before, codex);
+    await lost.until(() => lost.draft() || undefined);
+    await hasBegun(lost);
+    await before.close();
+    for (const name of ["child", "parent"]) {
+      await desktop.connection.request("test/" + name, {}).catch(() => {});
+      if (name === "child")
+        await until(() =>
+          expect(desktop.received).toContainEqual(
+            expect.objectContaining({ method: "turn/completed" }),
+          ),
+        );
+    }
+    const nativeSessionId = lost.of("session")[0].nativeSessionId;
+    await until(async () => {
+      const { thread } = await desktop.connection.request<OpenedThread>(
+        "thread/read",
+        { threadId: nativeSessionId },
+      );
+      expect(thread.status.type).not.toBe("active");
+    });
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId,
+      promptId: request.promptId,
+    });
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "Parent done.",
+    });
+    expect(resultsOf(callsIn(recorder)[0].agents[0])).toEqual(["All passed."]);
+    expect(codex.sent("turn/interrupt")).toEqual([]);
   });
 
   it("finds a new session whose first prompt was not confirmed", async () => {

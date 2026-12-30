@@ -5,7 +5,7 @@ import type {
   ItemStatus,
 } from "../../contract/index.js";
 import type { RunEmitter } from "../run-emitter.js";
-import { approvalFor, permissionFor } from "./approvals.js";
+import { approvalFor, permissionFor, permissionToWrite } from "./approvals.js";
 import {
   asRecord,
   asRecords,
@@ -14,7 +14,14 @@ import {
   type Json,
 } from "./json.js";
 import {
-  afterBackgroundWork,
+  afterTask,
+  hasStarted,
+  hasStartedBefore,
+  MESSAGE_TOOL,
+  messageTo,
+} from "./subagents.js";
+import {
+  endOfWork,
   isInBackground,
   startedItem,
   withResult,
@@ -22,7 +29,7 @@ import {
 import { UsageCount } from "./usage.js";
 
 interface LiveTurnOptions {
-  launch: { sessionId: string; cwd: string };
+  launch: { sessionId: string; transcript?: string; cwd: string };
   promptId: string;
   emitter: RunEmitter;
   send: (line: Json) => void;
@@ -158,14 +165,7 @@ export class LiveTurn {
       asText(request.tool_use_id),
       permission.behavior === "allow" ? "running" : "canceled",
     );
-    this.options.send({
-      type: "control_response",
-      response: {
-        subtype: "success",
-        request_id: approvalId,
-        response: permission,
-      },
-    });
+    this.answer(approvalId, permission);
   }
 
   /** Asks Claude Code to end the turn now. */
@@ -186,8 +186,8 @@ export class LiveTurn {
     this.pending.clear();
     this.requests.clear();
     for (const [id, item] of this.items) {
-      if (item.status === "running" || item.status === "waiting")
-        this.setStatus(id, status);
+      const last = endOfWork(item, status);
+      if (last !== item) this.setItem(id, last);
     }
   }
 
@@ -214,13 +214,11 @@ export class LiveTurn {
         this.backgroundTasks = asRecords(line.tasks).length;
         // Another turn normally begins a moment after a task has ended.
         return this.endWhenIdle(this.options.followUpMs);
+      case "task_started":
       case "task_notification": {
-        const id = asText(line.tool_use_id);
-        const item = this.items.get(id);
-        // Any other task tells about its end in the result of its call.
-        if (item && this.inBackground.has(id)) {
-          this.setItem(id, afterBackgroundWork(item, line));
-        }
+        const goesOn = (id: string) => this.inBackground.has(id);
+        for (const [id, item] of afterTask(this.items, line, goesOn))
+          this.setItem(id, item);
         return;
       }
     }
@@ -311,8 +309,9 @@ export class LiveTurn {
     for (const block of contentBlocks(asRecord(line.message))) {
       const id = asText(block.tool_use_id);
       const item = this.items.get(id);
-      if (isInBackground(result)) this.inBackground.add(id);
-      if (!item || this.inBackground.has(id)) continue;
+      if (!item) continue;
+      if (isInBackground(item, result)) this.inBackground.add(id);
+      if (this.inBackground.has(id)) continue;
       // The result of a call that was denied or interrupted only repeats that.
       if (
         item.status === "canceled" ||
@@ -352,11 +351,59 @@ export class LiveTurn {
       });
       return;
     }
+    if (request.tool_name === MESSAGE_TOOL) {
+      void this.checkMessage(id, request);
+      return;
+    }
     this.requests.set(id, request);
     this.setStatus(asText(request.tool_use_id), "waiting");
     this.options.emitter.emit({
       type: "approval",
       request: approvalFor(id, request),
+    });
+  }
+
+  /**
+   * Lets the agent go on with its own subagents, but not write to the other
+   * sessions of the user. Anything but text can change what a subagent may do.
+   */
+  private async checkMessage(requestId: string, request: Json): Promise<void> {
+    const input = asRecord(request.input);
+    const to = asText(input.to);
+    // Recent CLIs pass both the public fields and their normalized aliases.
+    const isText =
+      typeof input.message === "string" &&
+      (input.type === undefined || input.type === "message") &&
+      (input.recipient_kind === undefined ||
+        input.recipient_kind === "agent") &&
+      (input.recipient === undefined || input.recipient === to) &&
+      (input.content === undefined || input.content === input.message);
+    const isAllowed = isText && (await this.isOwnSubagent(to));
+    const callId = asText(request.tool_use_id);
+    const item = this.items.get(callId);
+    if (!isAllowed) this.setStatus(callId, "canceled");
+    else if (item?.kind === "subagent")
+      this.setItem(callId, messageTo(item, to));
+    this.answer(requestId, permissionToWrite(input, isAllowed));
+  }
+
+  /** It can be from an earlier turn of the session as well. */
+  private async isOwnSubagent(id: string): Promise<boolean> {
+    const { transcript } = this.options.launch;
+    if (!id) return false;
+    if (hasStarted(this.items, id)) return true;
+    // If Porta cannot tell, the answer is no.
+    return !!transcript && hasStartedBefore(transcript, id).catch(() => false);
+  }
+
+  private answer(requestId: string, permission: Json): void {
+    this.options.send({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: requestId,
+        response: permission,
+      },
     });
   }
 

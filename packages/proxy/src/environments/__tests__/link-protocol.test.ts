@@ -10,6 +10,7 @@ import type {
   ApprovalRequest,
   CommandItem,
   FileChangeItem,
+  SubagentEntry,
   SubagentItem,
   ToolItem,
 } from "../../contract/index.js";
@@ -84,6 +85,18 @@ const fileChange: Required<FileChangeItem> = {
   ],
 };
 
+const reviewer: Required<SubagentEntry> = {
+  id: "agent-1",
+  role: "Reviewer",
+  typeName: "review",
+  model: "small",
+  status: "done",
+  details: [
+    { label: "Task", text: "Read" },
+    { label: "Report", text: "It is **fine**.", isResult: true },
+  ],
+};
+
 const subagent: Required<SubagentItem> = {
   kind: "subagent",
   status: "running",
@@ -91,14 +104,8 @@ const subagent: Required<SubagentItem> = {
   action: "invoke",
   title: "Reviewer",
   description: "Reads the diff",
-  agents: [
-    {
-      role: "Reviewer",
-      typeName: "review",
-      model: "small",
-      details: [{ label: "Task", text: "Read" }],
-    },
-  ],
+  // An older Porta knows less about the second one.
+  agents: [reviewer, { role: "Helper", typeName: "review", details: [] }],
 };
 
 const tool: Required<ToolItem> = {
@@ -298,6 +305,13 @@ describe("the link protocol", () => {
     [
       "an unknown status",
       activity({ ...tool, status: "hasOwnProperty" } as never),
+    ],
+    [
+      "an unknown status of a subagent",
+      activity({
+        ...subagent,
+        agents: [{ ...reviewer, status: "unknown" }],
+      } as never),
     ],
     ["a time that is none", activity({ ...tool, createdAt: "yesterday" })],
     ["a huge number", activity({ ...command, exitCode: JSON.parse("1e999") })],

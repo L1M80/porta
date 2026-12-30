@@ -5,11 +5,15 @@ import type { RunEmitter } from "../run-emitter.js";
 import { toActivity, type Activity } from "./items.js";
 import { answerOf } from "./messages.js";
 import type { ThreadItem, TokenCount } from "./protocol.js";
+import { Subagents } from "./subagents.js";
 
 type AgentMessage = Extract<ThreadItem, { type: "agentMessage" }>;
 type Usage = Omit<TokenUsage, "estimated">;
 
 export class TurnReport {
+  readonly subagents = new Subagents((id, item) =>
+    this.emitter.emit({ type: "activity", id, item }),
+  );
   private readonly items = new Map<string, ThreadItem>();
   /** Activity that was last reported as running. */
   private readonly running = new Map<string, ActivityItem>();
@@ -105,7 +109,9 @@ export class TurnReport {
     const left = [...this.running];
     this.running.clear();
     for (const [id, item] of left) {
-      this.emitter.emit({ type: "activity", id, item: { ...item, status } });
+      if (item.kind === "subagent") this.subagents.breakOff(id, status);
+      else
+        this.emitter.emit({ type: "activity", id, item: { ...item, status } });
     }
     return left.flatMap(([, item]) =>
       item.kind === "command" ? [item.command] : [],
@@ -119,7 +125,9 @@ export class TurnReport {
     } catch {
       return; // A newer Codex can change its items. The answer matters more.
     }
-    for (const { id, item: activity } of activities) {
+    for (const { id, item: shown } of activities) {
+      const activity =
+        shown.kind === "subagent" ? this.subagents.add(id, shown) : shown;
       if (activity.status === "running") this.running.set(id, activity);
       else this.running.delete(id);
       this.emitter.emit({ type: "activity", id, item: activity });

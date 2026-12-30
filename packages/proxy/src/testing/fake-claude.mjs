@@ -37,10 +37,15 @@ const cwd = process.cwd();
  * - `use`: a tool call with `input`, `output`, `error` and `result`, the last
  *   being the part that only Claude Code sees. `ask` holds extra fields of a
  *   permission request, `withdraw` takes the request back. With `hang`, the
- *   tool works until the turn is interrupted. A `subagent` says this text.
+ *   tool works until the turn is interrupted. A `subagent` says this text, and
+ *   has its ID in `result`. It `takes` some milliseconds.
+ * - `together`: calls like that in one message, which are at work side by side.
  * - `background`: the tool call only starts work, with this ID. `finish` ends
- *   that work, and another turn follows, unless it happens `silently`. Only a
- *   workflow can do this when CLAUDE_CODE_DISABLE_BACKGROUND_TASKS is set.
+ *   that work with a `status`, and another turn follows, unless it happens
+ *   `silently` or `beside` the rest of this one. When
+ *   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS is set, only a workflow can do this,
+ *   and a subagent that gets a message. The latter was not compared with the
+ *   real program yet.
  * - `write`: a tool call that puts `content` into the file with this path, for
  *   real. Then a hook looks at it until the turn is interrupted.
  * - `endTurn`: a result, although more steps follow. `idle` waits for them.
@@ -157,6 +162,9 @@ if (!args.verbose) {
     "Error: When using --print, --output-format=stream-json requires --verbose",
   );
 }
+/** A rule of the settings can make it ask, although it normally would not. */
+const { permissions } = JSON.parse(args.settings ?? "{}");
+const mustAsk = (tool) => permissions?.ask?.includes(tool);
 
 // ── Transcript ──
 
@@ -437,28 +445,34 @@ function refusalOf({ use: tool, background }) {
     return `Error: No such tool available: ${tool}. ${tool} is disabled for this session, in subagents as well as here.`;
   }
   const canDetach =
-    tool === "Workflow" ||
+    ["Workflow", "SendMessage"].includes(tool) ||
     process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== "1";
   return background && !canDetach
     ? "InputValidationError: An unexpected parameter `run_in_background` was provided"
     : undefined;
 }
 
-async function use(step) {
-  const block = {
+/** The calls of one message. */
+async function use(...steps) {
+  const current = beginMessage();
+  const blocks = steps.map((step, index) => ({
     type: "tool_use",
-    id: `toolu_fake${messages + 1}`,
+    id: `toolu_fake${messages}${index > 0 ? `_${index + 1}` : ""}`,
     name: step.use,
     input: step.input,
-  };
-  const current = beginMessage();
-  const json = JSON.stringify(step.input);
-  beginBlock(current, { ...block, input: {} }, [
-    { type: "input_json_delta", partial_json: json },
-  ]);
-  endBlock(current, block);
-  endMessage(current, [block], "tool_use");
+  }));
+  for (const block of blocks) {
+    const json = JSON.stringify(block.input);
+    beginBlock(current, { ...block, input: {} }, [
+      { type: "input_json_delta", partial_json: json },
+    ]);
+    endBlock(current, block);
+  }
+  endMessage(current, blocks, "tool_use");
+  await Promise.all(steps.map((step, index) => run(step, blocks[index])));
+}
 
+async function run(step, block) {
   const refusal = refusalOf(step);
   if (refusal) {
     const content = `<tool_use_error>${refusal}</tool_use_error>`;
@@ -472,18 +486,12 @@ async function use(step) {
     });
     throw err;
   };
-  if (step.ask) {
+  const asks = step.ask || mustAsk(step.use);
+  if (asks) {
     const rejected = reject("stopped_before_run");
     permission = await ask(block, step).catch(rejected);
   }
-  if ("write" in step) fs.writeFileSync(step.write, step.content);
-  if (step.hang) {
-    failTool = () => giveResult(block.id, "Exit code 137", true, "Error");
-    // The tool keeps the process alive, also when nobody listens any more.
-    const end = Promise.race([pause(600_000), untilInterrupted()]);
-    await end.catch(reject("stopped_during_run"));
-  }
-  if (step.ask && permission.behavior !== "allow") {
+  if (asks && permission.behavior !== "allow") {
     giveResult(
       block.id,
       permission.message,
@@ -493,19 +501,29 @@ async function use(step) {
     );
     return;
   }
-  if (step.subagent) workAsSubagent(block, step.subagent);
+  const endSubagent = step.subagent && workAsSubagent(block, step);
+  if ("write" in step) fs.writeFileSync(step.write, step.content);
+  if (step.hang) {
+    failTool = () => giveResult(block.id, "Exit code 137", true, "Error");
+    // The tool keeps the process alive, also when nobody listens any more.
+    const end = Promise.race([pause(600_000), untilInterrupted()]);
+    await end.catch(reject("stopped_during_run"));
+  }
+  if (step.takes) await pause(step.takes);
+  endSubagent?.();
   if (step.background) {
+    const { description, summary } = step.input;
     const task = {
       task_id: step.background,
       tool_use_id: block.id,
-      description: step.input.description,
+      description: description ?? summary,
     };
     tasks.push(task);
     listTasks();
     system("task_started", task);
     const text = `Workflow launched in background. Task ID: ${step.background}`;
     const known = { status: "async_launched", taskId: step.background };
-    giveResult(block.id, text, false, known);
+    giveResult(block.id, text, false, step.result ?? known);
     return;
   }
   const output = step.error ?? step.output ?? "";
@@ -513,7 +531,14 @@ async function use(step) {
   giveResult(block.id, output, "error" in step, step.result ?? known);
 }
 
+const NOBODY_LISTENS = {
+  behavior: "deny",
+  message: "Tool permission stream closed before response received",
+};
+let isListening = true;
+
 async function ask(block, step) {
+  if (!isListening) return NOBODY_LISTENS;
   const id = randomUUID();
   changeState("requires_action");
   print({
@@ -569,15 +594,17 @@ function giveResult(id, content, is_error, result, refusal = {}) {
   });
 }
 
-function workAsSubagent({ id }, text) {
-  const task = { task_id: `task_${id}`, tool_use_id: id };
+/** Returns what it does in the end. */
+function workAsSubagent({ id }, { subagent: text, result, error }) {
+  const task = { task_id: result?.agentId ?? `task_${id}`, tool_use_id: id };
   system("task_started", { ...task, is_backgrounded: false });
   tell({
     type: "assistant",
     message: { ...newMessage(), content: [{ type: "text", text }] },
     parent_tool_use_id: id,
   });
-  system("task_notification", { ...task, status: "completed", summary: text });
+  const status = error ? "failed" : "completed";
+  return () => system("task_notification", { ...task, status, summary: text });
 }
 
 function endTask({ task_id, tool_use_id }, status, summary) {
@@ -591,26 +618,43 @@ const listTasks = () =>
     tasks: tasks.map(({ task_id, description }) => ({ task_id, description })),
   });
 
-function finishTask(id) {
-  const task = tasks.find(({ task_id }) => task_id === id);
-  const summary = `Dynamic workflow "${task.description}" completed`;
-  endTask(task, "completed", summary);
-  return summary;
+function finishTask({ finish, status = "completed" }) {
+  const task = tasks.find(({ task_id }) => task_id === finish);
+  const summary = `Dynamic workflow "${task.description}" ${status}`;
+  endTask(task, status, summary);
+  return { ...task, status, summary };
 }
 
-/** Tells the model about work that ended, which starts another turn. */
-async function notify(summary) {
+/** What the model gets to read about work that ended. */
+const notification = ({ task_id, tool_use_id, status, summary }) =>
+  [
+    "<task-notification>",
+    `<task-id>${task_id}</task-id>`,
+    `<tool-use-id>${tool_use_id}</tool-use-id>`,
+    `<status>${status}</status>`,
+    `<summary>${summary}</summary>`,
+    "</task-notification>",
+  ].join("\n");
+
+/** Starts another turn. */
+async function notify(task) {
   await pause(50);
   needsResult = true;
   changeState("running");
   init();
   record({
     type: "user",
-    message: {
-      role: "user",
-      content: `<task-notification>\n<summary>${summary}</summary>\n</task-notification>`,
-    },
+    message: { role: "user", content: notification(task) },
     origin: { kind: "task-notification" },
+  });
+}
+
+function notifyBeside(task) {
+  const commandMode = "task-notification";
+  const prompt = notification(task);
+  record({
+    type: "attachment",
+    attachment: { type: "queued_command", commandMode, prompt },
   });
 }
 
@@ -662,6 +706,7 @@ async function play(steps) {
     interruption.signal.throwIfAborted();
     if ("say" in step) await say(step);
     else if ("use" in step) await use(step);
+    else if ("together" in step) await use(...step.together);
     else if ("write" in step) {
       const input = { file_path: step.write, content: step.content };
       await use({ ...step, use: "Write", input, hang: true });
@@ -670,9 +715,13 @@ async function play(steps) {
     else if ("unstreamed" in step) canStream = false;
     else if ("wait" in step) {
       await Promise.race([pause(step.wait), untilInterrupted()]);
+    } else if ("waitFor" in step) {
+      while (!fs.existsSync(step.waitFor))
+        await pause(10, undefined, { signal: interruption.signal });
     } else if ("finish" in step) {
-      const summary = finishTask(step.finish);
-      if (!step.silently) await notify(summary);
+      const task = finishTask(step);
+      if (step.beside) notifyBeside(task);
+      else if (!step.silently) await notify(task);
     } else if ("endTurn" in step) {
       giveResultOfTurn({ result: lastText });
       if (step.idle) changeState("idle");
@@ -892,9 +941,8 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
 });
 // Like the real program, this finishes its turn when nobody listens any more.
 process.stdin.on("end", async () => {
-  const message = "Tool permission stream closed before response received";
-  for (const resolve of waiting.values())
-    resolve({ behavior: "deny", message });
+  isListening = false;
+  for (const resolve of waiting.values()) resolve(NOBODY_LISTENS);
   await turn;
   for (const task of tasks) endTask(task, "stopped", task.description);
   await printed();

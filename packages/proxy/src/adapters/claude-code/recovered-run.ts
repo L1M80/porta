@@ -11,6 +11,7 @@ import {
 } from "../types.js";
 import { readOpenSessions } from "./open-sessions.js";
 import { readSteps } from "./steps.js";
+import { endOfWork } from "./tool-items.js";
 import type { Transcripts } from "./transcripts.js";
 import { readTurns, type Turn } from "./turns.js";
 
@@ -139,15 +140,14 @@ export class RecoveredRun implements AdapterRun {
   }
 
   /** For the steps that are still going on. */
-  private endSteps(status: ItemStatus): void {
-    for (const [id, item] of this.shown) {
-      if (item.status === "running") this.show(id, { ...item, status });
-    }
+  private endSteps(status?: ItemStatus): void {
+    for (const [id, item] of this.shown) this.show(id, endOfWork(item, status));
   }
 
   private finish(turn: Turn | undefined, goesOn = false): void {
-    // Only work in the background can do without a result.
-    this.endSteps(turn?.status === "completed" ? "done" : "interrupted");
+    // Only work in the background can do without a result, and nobody knows how
+    // that ended if the session does not tell.
+    this.endSteps(turn?.status === "completed" ? undefined : "interrupted");
     if (turn?.status === "failed")
       return this.emitter.fail(new Error(turn.error));
     const text = turn?.answer ?? "";

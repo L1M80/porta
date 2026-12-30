@@ -190,13 +190,39 @@ describe("other work", () => {
         status: "done",
         agents: [
           {
+            id: "t2",
             role: "Subagent",
             typeName: "subagent",
             model: "mini",
+            status: "done",
             details: [
               { label: "Instructions", text: "Look around" },
-              { label: "Answer", text: "All fine" },
+              { label: "Answer", text: "All fine", isResult: true },
             ],
+          },
+        ],
+      },
+    ],
+    [
+      "a subagent that has begun, by its name",
+      {
+        type: "subAgentActivity",
+        kind: "started",
+        agentPath: "/root/review",
+        model: null,
+      },
+      {
+        kind: "subagent",
+        action: "invoke",
+        title: "Subagent Invoked",
+        status: "done",
+        agents: [
+          {
+            id: "/root/review",
+            role: "review",
+            typeName: "subagent",
+            status: "running",
+            details: [],
           },
         ],
       },

@@ -6,17 +6,10 @@ import type {
   FileChangeItem,
   FileOperation,
   ItemStatus,
-  SubagentItem,
   ToolItem,
 } from "../../contract/index.js";
-import {
-  code,
-  fileWord,
-  line,
-  SUBAGENT,
-  subagentTitle,
-  toolLine,
-} from "../step-words.js";
+import { code, fileWord, line, toolLine } from "../step-words.js";
+import { endSubagents } from "../subagents.js";
 import { limitDiff, limitText } from "../text.js";
 import { compare, linesOf, patchLines } from "./diffs.js";
 import {
@@ -28,6 +21,7 @@ import {
   textOf,
   type Json,
 } from "./json.js";
+import { afterSubagentCall, subagentCall } from "./subagents.js";
 
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
@@ -63,28 +57,11 @@ export function startedItem(call: Json): ActivityItem | undefined {
 function toolItem(tool: string, input: Json): ActivityItem {
   const command = shellCommand(tool, input);
   if (command) return { kind: "command", command };
-  if (tool === "Task" || tool === "Agent") return subagent(input);
-  return fileChange(tool, input) ?? otherCall(tool, input);
-}
-
-function subagent(input: Json): SubagentItem {
-  const description = asText(input.description);
-  return {
-    kind: "subagent",
-    action: "invoke",
-    title: subagentTitle.invoke(),
-    description: description || undefined,
-    agents: [
-      {
-        role: description || SUBAGENT,
-        typeName: asText(input.subagent_type) || "general-purpose",
-        model: asText(input.model) || undefined,
-        details: [
-          { label: "Instructions", text: limitText(asText(input.prompt)) },
-        ],
-      },
-    ],
-  };
+  return (
+    subagentCall(tool, input) ??
+    fileChange(tool, input) ??
+    otherCall(tool, input)
+  );
 }
 
 const NOTEBOOK_ACTIONS: Record<string, string> = {
@@ -194,11 +171,7 @@ export function withResult(
       };
     }
     case "subagent":
-      return withReport(
-        item,
-        status,
-        textOf(asRecords(result.content)) || answer,
-      );
+      return afterSubagentCall(item, failed, answer, result);
     default:
       return { ...item, status };
   }
@@ -228,37 +201,22 @@ function operationOf({ type }: Json): FileOperation | undefined {
   return type === "update" ? "edit" : undefined;
 }
 
-function withReport(
-  item: SubagentItem,
-  status: ItemStatus,
-  report: string,
-): SubagentItem {
-  if (!report) return { ...item, status };
-  return {
-    ...item,
-    status,
-    agents: item.agents.map((agent) => ({
-      ...agent,
-      details: [...agent.details, { label: "Report", text: limitText(report) }],
-    })),
-  };
-}
+/**
+ * True when the tool only started something that goes on, like a workflow. A
+ * subagent has a status of its own for that.
+ */
+export const isInBackground = (item: ActivityItem, { status }: Json): boolean =>
+  item.kind !== "subagent" && status === "async_launched";
 
-const BACKGROUND_STATUS: Record<string, ItemStatus> = {
-  failed: "failed",
-  killed: "canceled",
-  stopped: "canceled",
-};
-
-/** The item after its work in the background ended. */
-export function afterBackgroundWork(
+/**
+ * The item once nothing more comes from its tool. Leave out the status when
+ * nobody knows how that ended.
+ */
+export function endOfWork(
   item: ActivityItem,
-  notification: Json,
+  status?: ItemStatus,
 ): ActivityItem {
-  const status = BACKGROUND_STATUS[asText(notification.status)] ?? "done";
-  return { ...item, status };
+  const last = item.kind === "subagent" ? endSubagents(item, status) : item;
+  const isOpen = item.status === "running" || item.status === "waiting";
+  return isOpen ? { ...last, status } : last;
 }
-
-/** True when the tool only started something that goes on, like a workflow. */
-export const isInBackground = ({ status }: Json): boolean =>
-  status === "async_launched";

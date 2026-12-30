@@ -375,9 +375,13 @@ function answerIn(items) {
     .at(-1);
 }
 
-function turnsPage(data, { cursor, limit = 100, itemsView = "summary" }) {
-  const newestFirst = [...data.turns].reverse();
-  const { data: turns, nextCursor } = page(newestFirst, cursor, limit);
+function turnsPage(
+  data,
+  { cursor, limit = 100, itemsView = "summary", sortDirection },
+) {
+  const ordered =
+    sortDirection === "asc" ? data.turns : [...data.turns].reverse();
+  const { data: turns, nextCursor } = page(ordered, cursor, limit);
   return {
     data: turns.map((turn) => turnView(data, turn, itemsView)),
     nextCursor,
@@ -803,6 +807,8 @@ async function play(session, turn, steps = []) {
         }),
       );
       await orStopped(playTurn(child, startTurn(child), step.spawn));
+    } else if (step.tool) {
+      await orStopped(callSubagents(session, turn, step));
     } else if (step.fail) {
       throw new Error(step.fail);
     } else if (step.crash) {
@@ -814,6 +820,68 @@ async function play(session, turn, steps = []) {
       session.interrupt = () => {};
     }
     save(session);
+  }
+}
+
+/** Subagents by the name that the steps have for them. */
+const subagents = new Map();
+
+/**
+ * A call of the model that is about the subagents in `names`. If it gives them
+ * `work`, they do that beside the turn, until a "wait" or for as long as it takes.
+ */
+async function callSubagents(session, turn, step) {
+  const { tool, names, prompt = null, model = null, work } = step;
+  const report = (method, item) =>
+    tell(session, method, { turnId: turn.id, item: { ...item } });
+  const item = {
+    type: "collabAgentToolCall",
+    id: `call_${randomUUID()}`,
+    tool,
+    status: "inProgress",
+    prompt,
+    model,
+    agentsStates: {},
+  };
+  report("item/started", item);
+  turn.items.push(item);
+
+  if (tool === "spawnAgent") {
+    const { cwd, id: parentThreadId } = session.data;
+    const settings = session.rules;
+    for (const name of names) {
+      const child = newSession({ cwd, parentThreadId, settings });
+      subagents.set(name, { session: openSession(child) });
+    }
+  }
+  const called = names.map((name) => subagents.get(name));
+  const before = called.map(stateOf);
+  for (const subagent of work ? called : []) {
+    const { session: child } = subagent;
+    subagent.ended = playTurn(child, startTurn(child), work);
+  }
+  if (tool === "wait") await Promise.all(called.map(({ ended }) => ended));
+  // Right after a message, this can still be how they were before it.
+  const states = tool === "sendInput" ? before : called.map(stateOf);
+  item.agentsStates = Object.fromEntries(
+    called.map(({ session: { data } }, index) => [data.id, states[index]]),
+  );
+  item.status = "completed";
+  report("item/completed", item);
+}
+
+/** What the model gets to know about a subagent. */
+function stateOf({ session }) {
+  const { status, items, error } = session.data.turns.at(-1) ?? {};
+  switch (status) {
+    case "completed":
+      return { status: "completed", message: answerIn(items)?.text ?? null };
+    case "failed":
+      return { status: "errored", message: error.message };
+    case "interrupted":
+      return { status: "interrupted", message: null };
+    default:
+      return { status: status ? "running" : "pendingInit", message: null };
   }
 }
 

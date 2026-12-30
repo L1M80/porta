@@ -119,11 +119,11 @@ function describe(
       };
     }
     case "message": {
-      const role = recipientOf(step, args);
+      const { id, role } = recipientOf(step, args);
       const details = detail("Message", textField(args, "Message", "message"));
       return {
         title: subagentTitle.message(role),
-        agents: [{ role, typeName: "message", details }],
+        agents: [{ id, role, typeName: "message", details }],
       };
     }
     case "manage": {
@@ -145,11 +145,17 @@ function describe(
 }
 
 /** Until the message is sent, only the ID of the other conversation is known. */
-function recipientOf(step: NativeStep, args: JsonRecord): string {
-  const name =
-    step.generic?.result?.payload?.recipientName ||
-    textField(args, "Recipient", "recipient");
-  return name && !CONVERSATION_ID.test(name) ? name : SUBAGENT;
+function recipientOf(
+  step: NativeStep,
+  args: JsonRecord,
+): Pick<SubagentEntry, "id" | "role"> {
+  const isId = (text: string): boolean => CONVERSATION_ID.test(text);
+  const to = textField(args, "Recipient", "recipient");
+  const name = step.generic?.result?.payload?.recipientName || to;
+  return {
+    id: to && isId(to) ? to : undefined,
+    role: name && !isId(name) ? name : SUBAGENT,
+  };
 }
 
 function managementTitle(action: string): string {
