@@ -195,7 +195,7 @@ describe("a shared thread", () => {
     // What it did, and what the human said to that, stands apart.
     for (const page of [desktop, phone]) {
       expect(await page.bodyText()).not.toContain("pnpm test");
-      await page.clickText(".turn-line", "1 step");
+      await page.clickText(".turn-line span", "1 step");
       await page.waitForText("You allowed (Allow): Run this command?");
       await page.click('.work-panel [title="Toggle output"]');
       await page.waitForText("12 passed");
