@@ -43,6 +43,7 @@ export interface StartTaskRequest extends TaskRef {
 export interface ArtifactSource {
   runId: string;
   itemId?: string;
+  childId?: string;
   agentIndex?: number;
 }
 

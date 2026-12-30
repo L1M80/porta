@@ -907,7 +907,7 @@ export class ThreadHub {
 
   private result(
     thread: LiveThread,
-    { runId, itemId, agentIndex }: ArtifactSource,
+    { runId, itemId, agentIndex, childId }: ArtifactSource,
   ) {
     const run = thread.state.runs.get(runId);
     if (!run || run.bid) throw notFound("run");
@@ -915,9 +915,11 @@ export class ThreadHub {
       const entry = this.activity(thread.id, runId).find(
         (item) => item.id === itemId,
       );
-      const result = entry && activityResult(entry.item, agentIndex);
+      const index = childId === undefined ? agentIndex :
+        entry?.item.kind === "subagent" && childId ? entry.item.agents.findIndex(a=>a.id===childId) : -1;
+      const result = entry && activityResult(entry.item, index);
       if (result) return result;
-    } else if (agentIndex === undefined && run.replyId) {
+    } else if (agentIndex === undefined && childId===undefined && run.replyId) {
       const reply = thread.state.message(run.replyId);
       if (reply?.text && !reply.progress && reply.status === "complete")
         return { kind: "answer" as const, text: reply.text };

@@ -57,7 +57,8 @@ const codexScript: AgentScript = async ({
         {
           role: "Tester",
           typeName: "worker",
-          details: [{ label: "Report", text: "Eviction check passed." }],
+          id: "worker-1", status: "done",
+          details: [{ label: "Report", text: "Eviction check passed.",isResult:true }],
         },
       ],
     });

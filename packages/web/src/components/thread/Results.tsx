@@ -78,6 +78,7 @@ export function ActivityActions({ entry }: { entry: RunActivity }) {
   return indices.map((agentIndex) => {
     const result = activityResult(item, agentIndex);
     if (!result) return null;
+    const childId=agentIndex!==undefined && item.kind==="subagent"?item.agents[agentIndex].id:undefined;
     const label =
       agentIndex !== undefined && item.kind === "subagent"
         ? indices.length === 1
@@ -90,7 +91,7 @@ export function ActivityActions({ entry }: { entry: RunActivity }) {
         type="button"
         className="text-btn use-result"
         onClick={() =>
-          open({ ...result, source: { runId, itemId, agentIndex } })
+          open({ ...result, source: { runId, itemId, agentIndex,childId } })
         }
       >
         <IconFileText size={14} />
@@ -131,6 +132,7 @@ function ResultDialog({
         runId: source.runId,
         itemId: source.itemId,
         agentIndex: source.agentIndex,
+        childId: source.childId,
         ...(isNew
           ? { newTask: title.trim() }
           : { taskId: target || undefined }),

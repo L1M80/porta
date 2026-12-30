@@ -59,6 +59,7 @@ const messageIds = list(identifier);
 const pinArtifact = object<PinArtifactRequest>({
   runId: identifier,
   itemId: optional(limitedText(4096)),
+  childId: optional(limitedText(4096)),
   agentIndex: optional(count),
   taskId: optional(identifier),
   newTask: optional(limitedText(200)),
