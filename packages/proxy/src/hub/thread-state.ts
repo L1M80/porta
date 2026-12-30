@@ -12,6 +12,7 @@ import type {
   ThreadEvent,
   ThreadEventBody,
   ThreadSummary,
+  WorkTask,
 } from "../contract/index.js";
 
 export const HUMAN_ID = "human";
@@ -49,6 +50,8 @@ export class ThreadState {
   head: ThreadHead | undefined;
   discussion: Discussion | undefined;
   readonly participants = new Map<string, Participant>();
+  readonly tasks = new Map<string, WorkTask>();
+  lastTaskNumber = 0;
   /** In the shared order. */
   readonly messages: Message[] = [];
   readonly runs = new Map<string, Run>();
@@ -69,6 +72,15 @@ export class ThreadState {
     switch (event.type) {
       case "thread.saved":
         this.head = event.thread;
+        return;
+      case "task.saved":
+        if (!this.tasks.has(event.task.id)) this.lastTaskNumber++;
+        this.tasks.set(event.task.id, event.task);
+        this.noteActivity(event.at);
+        return;
+      case "task.removed":
+        this.tasks.delete(event.id);
+        this.noteActivity(event.at);
         return;
       case "participant.saved": {
         const { id, leftAt } = event.participant;

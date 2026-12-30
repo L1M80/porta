@@ -21,6 +21,9 @@ import type {
   RetryRunResponse,
   RunActivityResponse,
   SessionsResponse,
+  StartTaskRequest,
+  TaskRequest,
+  WorkTask,
   ThreadResponse,
   ThreadsResponse,
   UpdateParticipantRequest,
@@ -36,8 +39,7 @@ const path = (threadId: string, rest = "") =>
 export const projectsApi = {
   browse: (path: string) =>
     send<FolderListing>("POST", "/api/projects/browse", { path }),
-  add: (path: string) =>
-    send<FolderProject>("POST", "/api/projects", { path }),
+  add: (path: string) => send<FolderProject>("POST", "/api/projects", { path }),
   remove: (id: string) =>
     request(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
@@ -62,6 +64,10 @@ export const threadsApi = {
 
   post: (id: string, body: PostMessageRequest) =>
     send<PostMessageResponse>("POST", path(id, "/messages"), body),
+  task: (id: string, body: TaskRequest) =>
+    send<{ task?: WorkTask }>("POST", path(id, "/tasks"), body),
+  startTask: (id: string, body: StartTaskRequest) =>
+    send<PostMessageResponse>("POST", path(id, "/tasks/start"), body),
   invite: (id: string, body: InviteRequest) =>
     send<ParticipantResponse>("POST", path(id, "/participants"), body),
   updateParticipant: (

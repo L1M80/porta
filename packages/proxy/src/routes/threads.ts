@@ -13,6 +13,9 @@ import type {
   RespondToApprovalRequest,
   ShareMessagesRequest,
   ShareSelection,
+  StartTaskRequest,
+  TaskFields,
+  TaskRequest,
   ThreadResponse,
   UpdateParticipantRequest,
   UpdateThreadRequest,
@@ -52,6 +55,30 @@ const modelName = matching(
   "a valid ID or name",
 );
 const messageIds = list(identifier);
+const taskRef = { id: identifier, revision: count };
+const fields = object<TaskFields>({
+  title: limitedText(200),
+  description: optional(limitedText(4_096)),
+  parentId: optional(identifier),
+  dependsOn: list(identifier, 100),
+  driverId: optional(identifier),
+  reviewerId: optional(identifier),
+  paths: list(limitedText(1_024), 100),
+});
+const taskRequest = variant<"action", TaskRequest>("action", {
+  create: object({ fields }),
+  edit: object({ ...taskRef, fields }),
+  finish: object(taskRef),
+  reopen: object(taskRef),
+  remove: object(taskRef),
+});
+const startTask = object<StartTaskRequest>({
+  ...taskRef,
+  role: oneOf({ driver: true, reviewer: true }),
+  participantId: identifier,
+  clientMessageId: identifier,
+  text,
+});
 const name = limitedText(500);
 const path = limitedText(4_096);
 
@@ -173,6 +200,16 @@ export function threadRoutes(hub: ThreadHub, projects?: ProjectStore): Hono {
     });
     const limit = readNumber(c, "limit", { fallback: 100, min: 1, max: 500 });
     return c.json(hub.messagesBefore(c.req.param("id"), before, limit));
+  });
+
+  app.post("/:id/tasks", async (c) => {
+    const request = await readBody(c, taskRequest);
+    return c.json({ task: hub.task(c.req.param("id"), request) });
+  });
+
+  app.post("/:id/tasks/start", async (c) => {
+    const request = await readBody(c, startTask);
+    return c.json({ message: hub.startTask(c.req.param("id"), request) });
   });
 
   app.post("/:id/messages", async (c) => {

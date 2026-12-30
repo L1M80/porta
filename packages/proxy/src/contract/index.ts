@@ -19,5 +19,6 @@ export type * from "./approvals.js";
 export type * from "./agents.js";
 export type * from "./runs.js";
 export type * from "./threads.js";
+export type * from "./work.js";
 export type * from "./api.js";
 export type * from "./push.js";

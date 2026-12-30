@@ -10,10 +10,12 @@ import type {
   ThreadEvent,
   ThreadFrame,
   ThreadSnapshot,
+  WorkTask,
 } from "../contract";
 
 export interface ThreadState {
   thread: Thread;
+  tasks?: WorkTask[];
   /** Number of the last event that is part of this state. */
   seq: number;
   /** Oldest first, without gaps up to the newest. */
@@ -45,6 +47,7 @@ export function fromSnapshot(snapshot: ThreadSnapshot): ThreadState {
   }
   return {
     thread: snapshot.thread,
+    tasks: snapshot.tasks,
     seq: snapshot.seq,
     messages: snapshot.messages,
     hasMoreMessages: snapshot.hasMoreMessages,
@@ -116,6 +119,16 @@ function applyEvent(state: ThreadState, event: ThreadEvent): ThreadState {
   switch (event.type) {
     case "thread.saved":
       return { ...state, thread: { ...thread, ...event.thread } };
+    case "task.saved":
+      return {
+        ...state,
+        tasks: replaceOrAppend(state.tasks ?? [], event.task),
+      };
+    case "task.removed":
+      return {
+        ...state,
+        tasks: state.tasks?.filter((task) => task.id !== event.id),
+      };
     case "participant.saved": {
       const participants = replaceOrAppend(
         thread.participants,
