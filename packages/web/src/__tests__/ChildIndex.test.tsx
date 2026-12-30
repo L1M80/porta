@@ -68,5 +68,30 @@ it("joins updates by identity, navigates to the actual report and distinguishes 
   await userEvent.click(tree.getByRole("button", { name: /Tester.*Done/ }));
   expect(scroll).toHaveBeenCalled();
   expect(document.activeElement).toHaveTextContent("Collect");
+  rerender(
+    <ActivityList
+      activity={[
+        ...activity,
+        {
+          id: "d",
+          runId: "r",
+          item: {
+            kind: "subagent",
+            action: "message",
+            title: "Follow up",
+            status: "done",
+            agents: [{ ...child("two"), status: undefined }],
+          },
+        },
+      ]}
+      approvals={[]}
+      isLive
+    />,
+  );
+  expect(tree.queryByText("Done")).toBeNull();
+  await userEvent.click(
+    tree.getByRole("button", { name: /Tester.*two.*Unknown/ }),
+  );
+  expect(document.activeElement).toHaveTextContent("Follow up");
   scroll.mockRestore();
 });

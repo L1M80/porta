@@ -18,18 +18,17 @@ function childrenOf(activity: RunActivity[]) {
     for (const agent of item.agents) {
       if (!agent.id) continue;
       const previous = children.get(agent.id);
-      if (
-        !previous &&
-        item.action !== "invoke" &&
-        !agent.status &&
-        !childAnswer(agent)
-      )
+      const hasAnswer = !!childAnswer(agent);
+      if (!previous && item.action !== "invoke" && !agent.status && !hasAnswer)
         continue;
+      // A continuation has its own outcome. A wait or close can still link
+      // back to the last report, but new work must not inherit that success.
+      const last = item.action === "manage" ? previous : undefined;
       children.set(agent.id, {
         name: previous?.name ?? agent.role,
-        status: agent.status ?? previous?.status,
+        status: agent.status ?? last?.status,
         step,
-        report: childAnswer(agent) ? step : previous?.report,
+        report: hasAnswer ? step : last?.report,
       });
     }
   });
@@ -46,6 +45,9 @@ interface Props {
 export function ChildIndex({ activity, isLive, prefix }: Props) {
   const children = childrenOf(activity);
   if (!children.size) return null;
+  const counts = new Map<string, number>();
+  for (const { name } of children.values())
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   return (
     <ul className="child-index" aria-label="Subagents">
       {[...children].map(([id, { name, status, step, report }]) => {
@@ -58,6 +60,7 @@ export function ChildIndex({ activity, isLive, prefix }: Props) {
           <li key={id}>
             <button
               type="button"
+              title={id}
               onClick={() => {
                 const target = document.getElementById(
                   prefix + (report ?? step),
@@ -66,7 +69,10 @@ export function ChildIndex({ activity, isLive, prefix }: Props) {
                 target?.scrollIntoView({ block: "center" });
               }}
             >
-              <span>{name}</span>
+              <span>
+                {name}
+                {counts.get(name)! > 1 && " · " + id.slice(-6)}
+              </span>
               <span>{label}</span>
               <IconChevron size={12} />
             </button>
