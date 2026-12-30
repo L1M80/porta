@@ -107,7 +107,7 @@ export class ThreadState {
         }
         return;
       case "run.saved":
-        this.runs.set(event.run.id, event.run);
+        this.saveRun(event.run);
         this.noteActivity(event.run.finishedAt ?? event.run.createdAt);
         return;
       case "approval.saved":
@@ -168,6 +168,26 @@ export class ThreadState {
     return [...this.participants.values()].filter(
       (participant) => participant.kind === "agent" && !participant.leftAt,
     );
+  }
+
+  /** A refused steer can become a queued question after newer requests.
+   * Keep their identities and restore the message order, also on replay. */
+  private saveRun(run: Run): void {
+    const isRequest = (r: Run) =>
+      r.status === "queued" && !r.automatic && !r.bid && !r.retryOf;
+    const insert =
+      isRequest(run) &&
+      !this.runs.has(run.id) &&
+      run.triggerId !== this.messages.at(-1)?.id;
+    this.runs.set(run.id, run);
+    if (!insert) return;
+    const position = this.messageNumber(run.triggerId);
+    for (const later of this.runsOf(run.participantId)) {
+      if (isRequest(later) && this.messageNumber(later.triggerId) > position) {
+        this.runs.delete(later.id);
+        this.runs.set(later.id, later);
+      }
+    }
   }
 
   unfinishedRuns(): Run[] {

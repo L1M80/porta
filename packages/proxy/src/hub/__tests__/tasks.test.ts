@@ -195,6 +195,67 @@ describe("thread task board", () => {
     await thread.settled();
   });
 
+  it("does not batch ordinary questions across a task for the same agent", async () => {
+    const hold = gate();
+    claude.script = async () => {
+      await hold.opened;
+      return "Ready.";
+    };
+    const to = [driverId];
+    thread.post("Busy.", { to });
+    await thread.waitFor(() => expect(claude.started).toHaveLength(1));
+    const before = thread.post("Before.", { to });
+    const task = create();
+    const work = start(task);
+    const after = thread.post("After.", { to });
+    hold.open();
+    await thread.settled();
+    expect(thread.runs.slice(1).map((r) => [r.triggerId, r.taskId])).toEqual([
+      [before.id, undefined],
+      [work.id, task.id],
+      [after.id, undefined],
+    ]);
+    expect(claude.prompts[1]).not.toContain("After.");
+  });
+
+  it("puts a refused correction before a later task without moving its run ID or role", async () => {
+    const hold = gate();
+    const receipt = gate();
+    claude.steer = async () => {
+      await receipt.opened;
+      return false;
+    };
+    claude.script = async () => {
+      await hold.opened;
+      return "Ready.";
+    };
+    const to = [driverId];
+    thread.post("Busy.", { to });
+    await thread.waitFor(() => expect(thread.runs[0].canSteer).toBe(true));
+    const correction = thread.post("Correction.", {
+      to,
+      followUp: { mode: "steer", runIds: [thread.runs[0].id] },
+    });
+    const task = create();
+    const work = start(task);
+    const queued = thread.runs[1].id;
+    receipt.open();
+    hold.open();
+    await thread.settled();
+    expect(claude.prompts[1]).toContain("Correction.");
+    expect(claude.prompts[1]).not.toContain(work.text);
+    expect(thread.runs[1]).toMatchObject({
+      triggerId: correction.id,
+      role: "reviewer",
+    });
+    expect(thread.runs[2]).toMatchObject({
+      id: queued,
+      triggerId: work.id,
+      taskId: task.id,
+      role: "driver",
+    });
+  });
+
   it("keeps task corrections and queued ordinary messages in separate roles", async () => {
     const hold = gate();
     claude.script = async () => {

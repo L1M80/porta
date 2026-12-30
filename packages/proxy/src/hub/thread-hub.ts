@@ -1584,7 +1584,6 @@ export class ThreadHub {
       .filter(
         (run) =>
           run.status === "queued" &&
-          run.taskId === source?.taskId &&
           !(run.bid && run.roundId) &&
           !(run.automatic && (run.goalMessageId || state.discussion?.goal)) &&
           !run.retryOf &&
@@ -1626,15 +1625,22 @@ export class ThreadHub {
       index < 0 ? batch.length : batch.findIndex((m) => m.seq > message.seq);
     const before = slot.messageIds.slice(0, cut);
     const after = slot.messageIds.slice(cut);
-    if (canBatch(batch, message))
+    if (slot.taskId === source?.taskId && canBatch(batch, message))
       return [questions([...before, message.id, ...after], slot)];
-    if (index < 0) return [questions([message.id])];
+    const next = questions([message.id]);
+    if (index < 0 || !before.length) return [next];
 
-    // Runs start in creation order. Split at the insertion point and move
-    // later batches forward, reusing existing slots in the same transaction.
-    const batches = [before, [message.id], after].filter((ids) => ids.length);
-    batches.push(...queue.slice(index + 1).map((r) => r.messageIds));
-    return batches.map((ids, i) => questions(ids, queue[index + i]));
+    // A late refusal landed inside an existing batch. Split only that
+    // batch. Never reuse another task's ID or role for the correction.
+    return [
+      { ...slot, triggerId: before.at(-1)!, messageIds: before },
+      next,
+      {
+        ...slot,
+        id: newRunId(),
+        messageIds: after,
+      },
+    ];
   }
 
   private tryToBegin(thread: LiveThread, runId: string, live: LiveRun): void {
@@ -3155,9 +3161,11 @@ function replyOf(
 
 // ── Runs ──
 
+const newRunId = () => `run_${randomUUID()}`;
+
 function newRun(participantId: string, triggerId: string): Run {
   return {
-    id: `run_${randomUUID()}`,
+    id: newRunId(),
     participantId,
     status: "queued",
     triggerId,
