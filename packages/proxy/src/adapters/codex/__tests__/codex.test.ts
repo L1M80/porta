@@ -1423,6 +1423,34 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     );
   });
 
+  it("stops a continuation before the next child turn is announced", async () => {
+    await codex.serve();
+    const desktop = await codex.client({ shared: true });
+    codex.next(
+      script(
+        spawn("tests", { say: "First." }),
+        { tool: "wait", names: ["tests"] },
+        { tool: "sendInput", names: ["tests"], work: unfinished },
+        { say: "Parent done." },
+      ),
+    );
+    const { recorder } = start(codex.adapter(), codex);
+    const result = await recorder.result();
+    expect(result.notice).toContain("1 subagent");
+    const [spawned, , message] = callsIn(recorder);
+    expect(resultsOf(spawned.agents[0])).toEqual(["First."]);
+    expect(resultsOf(message.agents[0])).toEqual([]);
+    await until(() =>
+      expect(desktop.received).toContainEqual({
+        method: "turn/completed",
+        params: {
+          threadId: spawned.agents[0].id,
+          turn: expect.objectContaining({ status: "interrupted" }),
+        },
+      }),
+    );
+  });
+
   it("issues child interrupts without waiting for the reviewer response", async () => {
     await codex.serve();
     const desktop = await desktopSession();
@@ -1533,6 +1561,53 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     );
     await run.respond(id, { optionId: "allow" });
     expect((await recorder.result()).text).toBe("I ran it.");
+  });
+
+  it("recovers a child report when both turns ended offline without a wait", async () => {
+    await codex.serve();
+    const desktop = await codex.client({ shared: true });
+    codex.next(
+      script(
+        spawn(
+          "tests",
+          { item: command("ls") },
+          { say: "All passed.", pauseUntil: "test/child" },
+        ),
+        { say: "Parent done.", pauseUntil: "test/parent" },
+      ),
+    );
+    const before = codex.adapter();
+    const { recorder: lost, request } = start(before, codex);
+    await lost.until(() => lost.draft() || undefined);
+    await hasBegun(lost);
+    await before.close();
+    for (const name of ["child", "parent"]) {
+      await desktop.connection.request("test/" + name, {}).catch(() => {});
+      if (name === "child")
+        await until(() =>
+          expect(desktop.received).toContainEqual(
+            expect.objectContaining({ method: "turn/completed" }),
+          ),
+        );
+    }
+    const nativeSessionId = lost.of("session")[0].nativeSessionId;
+    await until(async () => {
+      const { thread } = await desktop.connection.request<OpenedThread>(
+        "thread/read",
+        { threadId: nativeSessionId },
+      );
+      expect(thread.status.type).not.toBe("active");
+    });
+    const { recorder } = recover(codex.adapter(), {
+      nativeSessionId,
+      promptId: request.promptId,
+    });
+    expect(await recorder.result()).toEqual({
+      status: "completed",
+      text: "Parent done.",
+    });
+    expect(resultsOf(callsIn(recorder)[0].agents[0])).toEqual(["All passed."]);
+    expect(codex.sent("turn/interrupt")).toEqual([]);
   });
 
   it("finds a new session whose first prompt was not confirmed", async () => {

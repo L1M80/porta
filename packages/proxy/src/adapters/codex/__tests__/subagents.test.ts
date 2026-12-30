@@ -245,11 +245,13 @@ describe("an answer", () => {
     // Codex has not looked again since then.
     const message = call("sendInput", { [CHILD]: ["completed", "One fails."] });
     expect(endOf(message)).toEqual([undefined]);
+    expect(subagents.ownedTurns).toEqual([[CHILD, undefined]]);
     turn("2", "inProgress");
     expect(endOf(message)).toEqual(["running"]);
     turn("2", "completed", "Fixed.");
     expect(endOf(message)).toEqual(["done", "Fixed."]);
     expect(endOf(spawn)).toEqual(["done", "One fails."]);
+    expect(subagents.ownedTurns).toEqual([]);
   });
 
   it("is with the call that waits when the work is from an earlier turn", () => {
@@ -311,6 +313,17 @@ describe("when nobody follows them any more", () => {
     call("sendInput", { [CHILD]: "notFound" });
     expect(subagents.ownedTurns).toEqual([[CHILD, "1"]]);
     turn("1", "completed", "First.");
+    expect(subagents.ownedTurns).toEqual([]);
+  });
+  it("owns a continuation even when only the wait saw the first answer", () => {
+    call("spawnAgent", { [CHILD]: "running" });
+    call("wait", { [CHILD]: ["completed", "Done."] });
+    const next = call("sendInput", { [CHILD]: ["completed", "Done."] });
+    expect(subagents.ownedTurns).toEqual([[CHILD, undefined]]);
+    expect(subagents.isPreviousTurn(CHILD, "old", true)).toBe(true);
+    turn("2", "inProgress");
+    turn("2", "completed", "Second.");
+    expect(endOf(next)).toEqual(["done", "Second."]);
     expect(subagents.ownedTurns).toEqual([]);
   });
   it("does not treat a display path as a thread ID", () => {

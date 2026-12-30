@@ -675,6 +675,21 @@ export class CodexRun implements AdapterRun {
     this.emitter.emit({ type: "accepted", nativeTurnId: turn.id });
     for (const item of await itemsOf(codex, threadId, turn))
       this.report.update(item, true);
+    // The parent can finish without waiting. Replaying its spawn alone
+    // then shows a running child long after the child's report was saved.
+    // Only read work started during this parent turn, never a later one.
+    const { subagents } = this.report;
+    for (const [id] of subagents.ownedTurns) {
+      const child = await findTurn(
+        codex,
+        id,
+        (entry) =>
+          entry.startedAt !== null &&
+          (turn.startedAt === null || entry.startedAt >= turn.startedAt) &&
+          (turn.completedAt === null || entry.startedAt <= turn.completedAt),
+      ).catch(() => undefined);
+      if (child && hasEnded(child)) subagents.follow(id, child);
+    }
     await this.end(this.resultOf(turn));
     return true;
   }
@@ -938,6 +953,17 @@ export class CodexRun implements AdapterRun {
               const { thread, turn } = await newestTurn(codex, threadId);
               if (!turnId && thread.parentThreadId !== this.threadId) return;
               if (turn && turnId && turn.id !== turnId) return;
+              if (
+                turn &&
+                this.report.subagents.isPreviousTurn(
+                  threadId,
+                  turn.id,
+                  !turnId && hasEnded(turn),
+                )
+              ) {
+                await delay(50);
+                continue;
+              }
               if (turn && hasEnded(turn)) {
                 this.report.subagents.follow(threadId, turn);
                 return;

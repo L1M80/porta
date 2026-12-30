@@ -179,6 +179,8 @@ interface Work {
   callId: string;
   /** The turn in which the subagent began with it. */
   turnId?: string;
+  /** The earlier answer, or null if a wait finished without a turn ID. */
+  afterTurn?: string | null;
 }
 
 /**
@@ -213,13 +215,24 @@ export class Subagents {
           owned.set(id, this.turns.get(id));
       }
     }
-    for (const [id, turn] of this.turns) {
-      const job = this.work.get(id);
-      if (!job) continue;
-      const action = this.items.get(job.callId)?.action;
-      if (action !== "invoke" && action !== "message") continue;
-      if (job.turnId === turn || (!job.turnId && this.isOpen(id)))
+    for (const [id, job] of this.work) {
+      const call = this.items.get(job.callId);
+      if (call?.action !== "invoke" && call?.action !== "message") continue;
+      const turn = this.turns.get(id);
+      if (turn && (job.turnId === turn || (!job.turnId && this.isOpen(id))))
         owned.set(id, turn);
+      // sendInput can be accepted while the server still reports the
+      // preceding turn. Follow only successful requests, not refusals.
+      else if (
+        !turn &&
+        call.action === "message" &&
+        job.afterTurn !== undefined &&
+        !id.includes("/") &&
+        !job.turnId &&
+        !isOver(this.statusOf(id)) &&
+        (!call.status || call.status === "done")
+      )
+        owned.set(id, undefined);
     }
     return [...owned];
   }
@@ -263,6 +276,7 @@ export class Subagents {
 
   /** A turn of a subagent has begun, or is over. */
   follow(id: string, turn: Turn): void {
+    if (this.isPreviousTurn(id, turn.id)) return;
     if (turn.status === "inProgress") {
       this.early.delete(id);
       this.turns.set(id, turn.id);
@@ -282,8 +296,14 @@ export class Subagents {
           this.early.set(id, { turnId: turn.id, news: newsOfTurn(id, turn) });
         return;
       }
+      if (!active) work.turnId ??= turn.id;
     }
     this.tell(newsOfTurn(id, turn));
+  }
+
+  isPreviousTurn(id: string, turnId: string, ended = false): boolean {
+    const previous = this.work.get(id)?.afterTurn;
+    return previous === turnId || (previous === null && ended);
   }
 
   /** Whether Codex has not told yet how its newest work ended. */
@@ -310,9 +330,18 @@ export class Subagents {
   /** Returns how far the subagent is with it, as far as its session tells. */
   private begin(id: string, callId: string): ItemStatus | undefined {
     const turnId = this.turns.get(id);
+    const previous = this.work.get(id);
     // It can also be at work on what it was told before.
-    const hasBegun = !!turnId && turnId !== this.work.get(id)?.turnId;
-    this.work.set(id, { callId, turnId: hasBegun ? turnId : undefined });
+    const hasBegun = !!turnId && turnId !== previous?.turnId;
+    this.work.set(id, {
+      callId,
+      turnId: hasBegun ? turnId : undefined,
+      afterTurn: !turnId
+        ? (previous?.turnId ??
+          previous?.afterTurn ??
+          (isOver(this.statusOf(id)) ? null : undefined))
+        : undefined,
+    });
     return hasBegun ? "running" : undefined;
   }
 
