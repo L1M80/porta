@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "../components/ChatPanel";
 import type { TranscriptStream } from "../hooks/useTranscriptStream";
 import type { ApprovalItem, ApprovalOption, TranscriptItem } from "../contract";
+import { toTurns } from "../transforms/chatTurns";
+import { itemsToMessages } from "../transforms/itemsToMessages";
 
 type Outgoing = ComponentProps<typeof ChatPanel>["outgoing"];
 
@@ -12,32 +14,44 @@ type Outgoing = ComponentProps<typeof ChatPanel>["outgoing"];
 function renderPanel(first: Partial<TranscriptStream>, outgoing: Outgoing = []) {
   const onRevert = vi.fn();
   const onRespond = vi.fn().mockResolvedValue(undefined);
-  const panel = (transcript: Partial<TranscriptStream>) => (
-    <ChatPanel
-      transcript={{
-        items: [],
-        offset: 0,
-        loading: false,
-        loadFailed: false,
-        versionProblem: null,
-        hasMore: false,
-        wsRunning: false,
-        loadOlder: async () => 0,
-        refresh: () => {},
-        hardRefresh: () => {},
-        ...transcript,
-      }}
-      outgoing={outgoing}
-      onSendAgain={() => {}}
-      onDiscard={() => {}}
-      onRevert={onRevert}
-      onRespond={onRespond}
-    />
-  );
+  const onShowTurn = vi.fn();
+  const panel = (more: Partial<TranscriptStream>) => {
+    const transcript = {
+      items: [],
+      offset: 0,
+      loading: false,
+      loadFailed: false,
+      versionProblem: null,
+      hasMore: false,
+      wsRunning: false,
+      loadOlder: async () => 0,
+      refresh: () => {},
+      hardRefresh: () => {},
+      ...more,
+    };
+    const { items, offset, hasMore, wsRunning } = transcript;
+    const turns = toTurns(itemsToMessages(items, offset), hasMore);
+    const isWorking = wsRunning || outgoing.length > 0;
+    return (
+      <ChatPanel
+        transcript={transcript}
+        turns={turns}
+        live={wsRunning ? turns.at(-1) : undefined}
+        state={isWorking ? "Thinking…" : undefined}
+        onShowTurn={onShowTurn}
+        outgoing={outgoing}
+        onSendAgain={() => {}}
+        onDiscard={() => {}}
+        onRevert={onRevert}
+        onRespond={onRespond}
+      />
+    );
+  };
   const { rerender } = render(panel(first));
   return {
     onRevert,
     onRespond,
+    onShowTurn,
     update: (next: Partial<TranscriptStream>) => rerender(panel(next)),
   };
 }
@@ -70,14 +84,12 @@ const textQuestion: ApprovalItem = {
 };
 
 const user = (text: string): TranscriptItem => ({ kind: "user_message", text });
-const agent = (text: string): TranscriptItem => ({ kind: "agent_message", text });
-const thinking = (plan: string, reasoningDuration: string): TranscriptItem => ({
+const agent = (text: string, reasoning?: string): TranscriptItem => ({
   kind: "agent_message",
-  text: "",
-  reasoning: plan,
-  reasoningDuration,
-  plan,
+  text,
+  reasoning,
 });
+const ran = (command: string): TranscriptItem => ({ kind: "command", command });
 
 describe("ChatPanel", () => {
   describe("requests of the agent", () => {
@@ -200,128 +212,79 @@ describe("ChatPanel", () => {
     expect(screen.getByText("Overloaded")).toBeInTheDocument();
   });
 
-  it("keeps a card open when the turn ends, and when older items load", async () => {
-    const command = {
-      kind: "command",
-      command: "ls",
-      output: "a.ts",
-      status: "running",
-    } satisfies TranscriptItem;
-    const { update } = renderPanel({
-      items: [command],
-      offset: 10,
-      wsRunning: true,
-    });
-    await userEvent.click(screen.getByTitle("Toggle output"));
-    const output = screen.getByText("a.ts");
-
-    update({ items: [{ ...command, status: "done" }], offset: 10 });
-    expect(screen.getByText("a.ts")).toBe(output);
-    update({
-      items: [
-        user("Look around"),
-        agent("I will."),
-        { ...command, status: "done" },
-        agent("Done."),
-      ],
-      offset: 8,
-    });
-    expect(screen.getByText("a.ts")).toBe(output);
-  });
-
-  describe("implementation plan", () => {
-    const steps = [
-      user("Please implement this"),
-      thinking("Look around.", "0.5s"),
-      thinking("Inspect first, then patch the UI.", "1.2s"),
-      { kind: "command", command: "ls" },
+  describe("the work of the agent", () => {
+    const lines = () => screen.queryAllByTitle("Show activity");
+    const messages = () =>
+      [...document.querySelectorAll(".message")].map((message) =>
+        message.textContent?.trim(),
+      );
+    const items = [
+      user("Hello"),
+      agent("Hi"),
+      user("Look around"),
+      agent("", "They want to see the files."),
+      ran("ls"),
+      { kind: "tool", category: "read", summary: "Read a.ts" },
+      agent("I have found it.", "That was easy."),
+      { kind: "subagent", action: "invoke", title: "Scout", agents: [] },
+      ran("pwd"),
+      agent("Done."),
     ] satisfies TranscriptItem[];
-    const plans = () => [
-      ...document.querySelectorAll<HTMLDetailsElement>(
-        ".implementation-plan-block",
-      ),
-    ];
 
-    it("stands in the message of the agent", () => {
-      renderPanel({
-        items: [
-          {
-            ...thinking("Inspect the current chat UI.", "3.4s"),
-            text: "I will make the change.",
-          } as TranscriptItem,
-        ],
-      });
-
-      const [plan] = plans();
-      expect(plan.querySelector("summary")).toHaveTextContent(
-        "Implementation plan3.4sView",
-      );
-      expect(plan).toHaveTextContent("Inspect the current chat UI.");
-      expect(plan.closest(".message")).toHaveTextContent(
-        "I will make the change.",
-      );
+    it("is a single line in each turn, which leads there", async () => {
+      const { onShowTurn } = renderPanel({ items, offset: 10 });
+      expect(messages()).toEqual([
+        "Hello",
+        "Hi",
+        "Look around",
+        "I have found it.",
+        "Done.",
+      ]);
+      // Nothing happened in the first turn.
+      const [line, ...others] = lines();
+      expect(others).toEqual([]);
+      expect(line).toHaveTextContent(/^6 steps$/);
+      expect(line.previousElementSibling).toHaveTextContent("Done.");
+      await userEvent.click(line);
+      expect(onShowTurn).toHaveBeenCalledOnce();
+      expect(onShowTurn.mock.lastCall![0]).toMatchObject({ start: 12 });
     });
 
-    it("is open and stands at the end while the agent works", () => {
-      renderPanel({ items: steps, wsRunning: true });
-
-      const [older, live] = plans();
-      expect(older).not.toHaveTextContent("Live");
-      expect(older.open).toBe(false);
-      expect(live).toHaveTextContent("Live implementation plan");
-      expect(live).toHaveTextContent("Hide");
-      expect(live.open).toBe(true);
-      expect(screen.getByText("ls").compareDocumentPosition(live)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-    });
-
-    it("opens also when the page hears later that the agent works", () => {
-      const { update } = renderPanel({ items: steps });
-      expect(plans()[1].open).toBe(false);
-
-      update({ items: steps, wsRunning: true });
-      expect(plans()[1].open).toBe(true);
-    });
-
-    it("stays shut when the reader has shut it", async () => {
-      const { update } = renderPanel({ items: steps, wsRunning: true });
-      await userEvent.click(plans()[1].querySelector("summary")!);
-
-      update({
-        items: [...steps, { kind: "command", command: "pwd" }],
+    it("keeps its line from the beginning to the end of a turn", () => {
+      const show = (count: number, wsRunning = true) =>
+        update({ items: items.slice(0, count), offset: 10, wsRunning });
+      const { update } = renderPanel({
+        items: items.slice(0, 3),
+        offset: 10,
         wsRunning: true,
       });
-      expect(plans()[1].open).toBe(false);
-    });
-
-    it("keeps the plan pinned above the answer after the run ends", () => {
-      const items = [
-        user("Please implement this"),
-        thinking("Inspect first, then patch the UI.", "1.2s"),
-        { kind: "command", command: "ls" },
-      ] satisfies TranscriptItem[];
-      const { update } = renderPanel({ items, offset: 100, wsRunning: true });
-
-      const finished = [...items, agent("Final answer.")];
-      update({ items: finished, offset: 100 });
-      expect(plans()[0]).toHaveTextContent("1.2s");
-      expect(plans()[0]).not.toHaveTextContent("Live");
-      expectPlanAboveAnswer();
-
-      update({ items: [user("Earlier"), ...finished], offset: 99 });
-      expect(screen.getByText("Earlier")).toBeInTheDocument();
-      expectPlanAboveAnswer();
-    });
-
-    function expectPlanAboveAnswer() {
-      const [plan, ...others] = plans();
+      const [line, ...others] = lines();
       expect(others).toEqual([]);
-      expect(plan.open).toBe(true);
-      const message = plan.closest(".message")!;
-      expect(message).toHaveClass("pinned-implementation-plan-message");
-      expect(message.nextElementSibling).toHaveTextContent("Final answer.");
-    }
+      expect(line).toHaveTextContent(/^Thinking…$/);
+      show(5);
+      expect(line).toHaveTextContent(/^Thinking…2 steps$/);
+      show(items.length);
+      expect(line).toHaveTextContent(/^Thinking…6 steps$/);
+      show(items.length, false);
+      expect(line).toHaveTextContent(/^6 steps$/);
+      expect(lines()).toEqual([line]);
+
+      // Also when the page gets to know the turns before.
+      update({
+        items: [user("Before"), ran("cd"), ran("cd"), ...items],
+        offset: 7,
+      });
+      expect(lines()).toHaveLength(2);
+      expect(lines()[1]).toBe(line);
+    });
+
+    it("says that there is more than the page has loaded", () => {
+      const cut = items.slice(4);
+      const { update } = renderPanel({ items: cut, offset: 14, hasMore: true });
+      expect(lines()[0]).toHaveTextContent(/^5\+ steps$/);
+      update({ items, offset: 10, hasMore: true });
+      expect(lines()[0]).toHaveTextContent(/^6 steps$/);
+    });
   });
 
   it("reverts to a message by its place in the whole transcript", async () => {

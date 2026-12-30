@@ -4,9 +4,17 @@ import type { TranscriptItem } from "../src/contract";
 import { AppHarness } from "./fixtures/appHarness";
 import { shiftWhileOlderLoad } from "./fixtures/readingPlace";
 
-const message = (index: number): TranscriptItem => ({
+const textOf = (index: number, sentences = index % 7) =>
+  `Message ${index}\n\n${"More text. ".repeat(sentences)}`;
+const message = (index: number, sentences?: number): TranscriptItem => ({
   kind: index % 2 ? "agent_message" : "user_message",
-  text: `Message ${index}\n\n${"More text. ".repeat(index % 7)}`,
+  text: textOf(index, sentences),
+});
+const command = (name: string, exitCode = 0): TranscriptItem => ({
+  kind: "command",
+  status: "done",
+  command: name,
+  exitCode,
 });
 
 describe("web e2e", () => {
@@ -30,6 +38,17 @@ describe("web e2e", () => {
     await page?.close();
     page = null;
   });
+
+  /** Opens the steps of the first turn that has any, above the chat. */
+  async function openWork() {
+    await page!.resize(1000);
+    await page!.waitFor(`Boolean(document.querySelector(".turn-line"))`);
+    await page!.click(".turn-line");
+    await page!.waitFor(
+      `document.querySelector(".work-drawer .work-panel")?.getAnimations().length === 0`,
+      { description: "the work to slide in" },
+    );
+  }
 
   it("redirects root to the first workspace and shows the new chat state", async () => {
     const app = harness!;
@@ -77,12 +96,15 @@ describe("web e2e", () => {
     await page!.waitForPath("/porta/conv-1");
     await page!.waitForText(prompt);
     await page!.waitForText(`Mock response for: ${prompt}`);
-    await page!.waitForText("Implementation plan");
+    await page!.waitForText("1 step");
 
     expect(await page!.count(".message.user")).toBe(1);
     expect(await page!.count(".message.assistant")).toBe(1);
-    expect(await page!.count(".implementation-plan-block")).toBe(1);
+    expect(await page!.count(".implementation-plan-block")).toBe(0);
 
+    await openWork();
+    await page!.waitForText("Implementation plan");
+    expect(await page!.count(".implementation-plan-block")).toBe(1);
     await page!.click(".implementation-plan-header");
     await page!.waitFor(
       `Boolean(document.querySelector(".implementation-plan-block[open]"))`,
@@ -194,6 +216,10 @@ describe("web e2e", () => {
     await page!.navigate(app.url("/porta/conv-approval"));
     await page!.waitForText("Waiting for approval");
     await page!.clickText(".approve-btn", "Approve");
+    await page!.waitFor(`!document.querySelector(".approve-btn")`, {
+      description: "the request to be over",
+    });
+    await openWork();
     await page!.waitFor(
       `document.querySelector(".command-card:not(.cmd-wait)")?.innerText.trim() === "pnpm test"`,
       { timeoutMs: 5_000, description: "the command to finish" },
@@ -218,6 +244,10 @@ describe("web e2e", () => {
       { kind: "command", status: "canceled", command: "pnpm test" },
     ]);
     await page!.clickText(".approve-btn", "Approve");
+    await page!.waitFor(`!document.querySelector(".approve-btn")`, {
+      description: "the request to be over",
+    });
+    await openWork();
     await page!.waitForText("Canceled");
 
     expect(app.api.answers).toEqual([]);
@@ -227,8 +257,13 @@ describe("web e2e", () => {
   it("keeps a card in its place that opens at the end", async () => {
     const app = harness!;
     const plan = Array.from({ length: 80 }, (_, i) => `${i + 1}. Do it`);
+    const note = (index: number): TranscriptItem => ({
+      kind: "agent_message",
+      text: textOf(index),
+    });
     const items: TranscriptItem[] = [
-      ...Array.from({ length: 24 }, (_, index) => message(index)),
+      TASK,
+      ...Array.from({ length: 24 }, (_, index) => note(index)),
       { kind: "agent_message", text: "My plan", reasoning: plan.join("\n") },
     ];
     app.api.createConversation("conv-plan", { items });
@@ -240,6 +275,13 @@ describe("web e2e", () => {
 
     await page!.navigate(app.url("/porta/conv-plan"));
     await page!.waitForText("My plan");
+    await openWork();
+    // The steps of a turn that is over begin with the first one.
+    await page!.evaluate(`{
+      const steps = document.querySelector(".work-panel .chat-area");
+      steps.scrollTop = steps.scrollHeight;
+    }`);
+    await delay(200);
     const place = await placeOf(HEADER);
     await page!.click(HEADER);
     await page!.waitFor(
@@ -249,18 +291,135 @@ describe("web e2e", () => {
     await delay(200);
     expect(Math.abs((await placeOf(HEADER)) - place)).toBeLessThan(2);
 
-    // Closed again, it is at the end, where the chat follows new messages.
+    // Closed again, it is at the end, where the list follows new messages.
     await page!.click(HEADER);
     await delay(200);
     app.api.setConversationItems("conv-plan", [
       ...items,
-      ...Array.from({ length: 24 }, (_, index) => message(index + 24)),
+      ...Array.from({ length: 24 }, (_, index) => note(index + 24)),
     ]);
     await page!.evaluate(`window.dispatchEvent(new Event("focus"))`);
     await page!.waitForText("Message 47");
     expect(await placeOf(".message")).toBeLessThan(
       await page!.evaluate<number>("innerHeight"),
     );
+  });
+
+  describe("the work beside a long chat", () => {
+    const LINE = `document.querySelector(".turn-line")`;
+    const placeOfLine = () =>
+      page!.evaluate<number>(`${LINE}.getBoundingClientRect().top`);
+
+    /**
+     * Opens a chat where only one turn has steps, and scrolls there. With less
+     * room, its messages need more lines.
+     */
+    async function readTurn(id: string) {
+      const said = Array.from({ length: 60 }, (_, index) => message(index, 60));
+      harness!.api.createConversation(id, {
+        items: [
+          ...said.slice(0, 31),
+          command("pnpm test"),
+          ...said.slice(31),
+        ],
+      });
+      await page!.navigate(harness!.url(`/porta/${id}`));
+      await page!.waitForText("Message 59");
+      await page!.waitFor(`document.fonts.status === "loaded"`);
+      expect(await page!.bodyText()).not.toContain("pnpm test");
+      await page!.evaluate(`${LINE}.scrollIntoView({ block: "center" })`);
+      await delay(200);
+    }
+    const fits = () =>
+      page!.evaluate<boolean>(
+        `document.documentElement.scrollWidth <= innerWidth &&
+          document.querySelector(".work-panel").getBoundingClientRect().right <= innerWidth`,
+      );
+    const waitForChat = () =>
+      page!.waitFor(`!document.querySelector(".work-panel")`, {
+        description: "the work to close",
+      });
+
+    it("keeps the reader's place on a wide screen, and is there again later", async () => {
+      await page!.resize(1440);
+      await readTurn("conv-wide");
+      const place = await placeOfLine();
+      const width = () =>
+        page!.evaluate<number>(
+          `document.querySelector(".work-main").getBoundingClientRect().width`,
+        );
+      const before = await width();
+      await page!.click(".turn-line");
+      await page!.waitForText("pnpm test");
+      expect(await width()).toBeLessThan(before);
+      expect(await fits()).toBe(true);
+      await delay(200);
+      expect(Math.abs((await placeOfLine()) - place)).toBeLessThan(2);
+
+      await page!.navigate(harness!.url("/porta/conv-wide"));
+      await page!.waitForText("pnpm test");
+      await page!.click('[aria-label="Close work"]');
+      await waitForChat();
+      expect(await width()).toBe(before);
+    });
+
+    it("covers the chat on a phone, and gives it back as it was", async () => {
+      await page!.becomePhone();
+      await readTurn("conv-phone");
+      const place = await placeOfLine();
+      const open = async () => {
+        await page!.tap(".turn-line");
+        await page!.waitFor(
+          `document.querySelector(".work-drawer .work-panel")?.getAnimations().length === 0`,
+          { description: "the work to slide in" },
+        );
+        expect(await page!.bodyText()).toContain("pnpm test");
+        expect(await fits()).toBe(true);
+        expect(
+          await page!.evaluate<boolean>(
+            `document.querySelector(".work-drawer").contains(document.activeElement)`,
+          ),
+        ).toBe(true);
+      };
+
+      await open();
+      await page!.pressEscape();
+      await waitForChat();
+      expect(await placeOfLine()).toBe(place);
+
+      await open();
+      await page!.evaluate(`{
+        const beside = document.querySelector(".work-drawer");
+        beside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        beside.click();
+      }`);
+      await waitForChat();
+
+      await open();
+      await page!.tap('[aria-label="Close work"]');
+      await waitForChat();
+      expect(await placeOfLine()).toBe(place);
+    });
+  });
+
+  it("finds the question above a turn with more steps than a page", async () => {
+    const app = harness!;
+    app.api.createConversation("conv-steps", {
+      items: [
+        TASK,
+        ...Array.from({ length: 250 }, (_, index) =>
+          command(`step-${index}`, index % 2),
+        ),
+        { kind: "agent_message", text: "All done" },
+      ],
+    });
+
+    await page!.navigate(app.url("/porta/conv-steps"));
+    await page!.waitForText("Run the tests");
+    await page!.waitForText("250 steps");
+    expect(await page!.count(".chat-area .message")).toBe(2);
+    await openWork();
+    expect(await page!.count(".work-panel .command-card")).toBe(250);
   });
 
   it("keeps the end in sight while the composer takes more room", async () => {

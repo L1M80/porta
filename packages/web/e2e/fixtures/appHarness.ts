@@ -312,6 +312,25 @@ class CdpPage {
     await this.evaluate(`${find}.click()`);
   }
 
+  /** From now on, the window is this wide. */
+  async resize(width: number) {
+    await this.connection.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width, height: 900, deviceScaleFactor: 1, mobile: false },
+      this.sessionId,
+    );
+  }
+
+  async pressEscape() {
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await this.connection.send(
+        "Input.dispatchKeyEvent",
+        { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+        this.sessionId,
+      );
+    }
+  }
+
   /** From now on, the page is on a phone. */
   async becomePhone() {
     await this.connection.send(

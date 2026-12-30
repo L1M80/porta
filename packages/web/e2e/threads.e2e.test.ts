@@ -191,6 +191,17 @@ describe("a shared thread", () => {
     transcript.push("You: @codex Run the tests", "Codex: All 12 tests pass.");
     await expectTranscript(transcript);
     expect(await desktop.exists(".approve-btn")).toBe(false);
+
+    // What it did, and what the human said to that, stands apart.
+    for (const page of [desktop, phone]) {
+      expect(await page.bodyText()).not.toContain("pnpm test");
+      await page.clickText(".turn-line", "1 step");
+      await page.waitForText("You allowed (Allow): Run this command?");
+      await page.click('.work-panel [title="Toggle output"]');
+      await page.waitForText("12 passed");
+      await page.click('[aria-label="Close work"]');
+      await page.waitFor(`!document.querySelector(".work-panel")`);
+    }
   });
 
   it("hands a picture to an agent and shows it on every client", async () => {

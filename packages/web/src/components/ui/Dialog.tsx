@@ -61,7 +61,7 @@ export function Modal({
       onPointerDown={({ target, currentTarget }) => {
         isPressedBeside.current =
           target === currentTarget &&
-          !currentTarget.querySelector("[aria-expanded=true]");
+          !currentTarget.querySelector("[role=combobox][aria-expanded=true]");
       }}
       onClick={({ target, currentTarget }) => {
         if (target === currentTarget && isPressedBeside.current) onClose();

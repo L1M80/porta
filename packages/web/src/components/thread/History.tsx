@@ -9,11 +9,12 @@ import type {
 } from "../../contract";
 import { bidsOn, cameToNothing } from "../../transforms/discussion";
 import { activeAgents, toTimeline } from "../../transforms/threadTimeline";
+import { hasWork } from "../../transforms/threadWork";
 import { deliveryNotes } from "../../transforms/deliveryNotes";
 import { otherMachine } from "../../utils/agents";
 import { ownChatUrl } from "../../utils/threadUrl";
 import { Turn, TurnHeader } from "../Message";
-import { RunDetails } from "./RunDetails";
+import { TurnLine } from "../TurnLine";
 import { RunOutcome } from "./RunOutcome";
 import { ThreadMessage } from "./ThreadMessage";
 
@@ -27,6 +28,9 @@ interface Props {
   isShared: boolean;
   onReply: (message: Message, quote?: string) => void;
   onShare: (participant: Participant, message: Message) => void;
+  /** The run whose steps the work panel has right now. */
+  shownRun?: string;
+  onShowRun: (runId: string) => void;
 }
 
 /**
@@ -42,6 +46,8 @@ export const History = memo(function History({
   isShared,
   onReply,
   onShare,
+  shownRun,
+  onShowRun,
 }: Props) {
   const { id: threadId, participants } = thread;
   const shown = Object.values(runs).filter(
@@ -63,12 +69,13 @@ export const History = memo(function History({
     const isActive = activeAgents([participant]).length > 0;
     return (
       <>
-        <RunDetails
-          threadId={threadId}
-          run={run}
-          approvals={approvals.filter(({ runId }) => runId === run.id)}
-          machine={machineOf(participant)}
-        />
+        {hasWork(run, approvals) && (
+          <TurnLine
+            steps={run.steps ?? 0}
+            isShown={run.id === shownRun}
+            onOpen={() => onShowRun(run.id)}
+          />
+        )}
         <RunOutcome
           threadId={threadId}
           run={run}

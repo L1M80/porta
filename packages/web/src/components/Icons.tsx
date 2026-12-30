@@ -248,6 +248,12 @@ export const IconGear = ({ size = 16, className }: IconProps) =>
 export const IconChevronLeft = ({ size = 16, className }: IconProps) =>
   d(size, className, "m15 18-6-6 6-6");
 
+export const IconPanelRight = ({ size = 16, className }: IconProps) =>
+  m(size, className, [
+    "M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z",
+    "M15 3v18",
+  ]);
+
 export const IconUsers = ({ size = 16, className }: IconProps) =>
   m(size, className, [
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",

@@ -80,6 +80,12 @@
     background: var(--bg-hover);
   }
 
+  /* Tabs of the work panel */
+  .work-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
   /* Media thumbnails */
   .message-media-thumb:hover {
     transform: scale(1.02);

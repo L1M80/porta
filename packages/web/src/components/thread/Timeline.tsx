@@ -20,10 +20,20 @@ interface Props {
   environments: EnvironmentInfo[];
   onReply: (message: Message, quote?: string) => void;
   onShare: (participant: Participant, message: Message) => void;
+  /** The run whose steps the work panel has right now. */
+  shownRun?: string;
+  onShowRun: (runId: string) => void;
 }
 
 /** Everything that was said, and the agents at work below it. */
-export function Timeline({ state, environments, onReply, onShare }: Props) {
+export function Timeline({
+  state,
+  environments,
+  onReply,
+  onShare,
+  shownRun,
+  onShowRun,
+}: Props) {
   const { thread, messages, runs, activity, drafts } = state;
   const { approvals: approvalsById } = state;
   const lastAnswer = useRef(null);
@@ -50,6 +60,8 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
         isShared={isShared}
         onReply={onReply}
         onShare={onShare}
+        shownRun={shownRun}
+        onShowRun={onShowRun}
       />
       {shown.map((run) => (
         <LiveRun
@@ -65,6 +77,8 @@ export function Timeline({ state, environments, onReply, onShare }: Props) {
           ownChat={ownChatUrl(thread, agentOf(run).agent!)}
           isShared={isShared}
           isOneOfMany={working.length > 1}
+          isShown={run.id === shownRun}
+          onShowSteps={() => onShowRun(run.id)}
         />
       ))}
     </LastAnswer.Provider>

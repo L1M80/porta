@@ -1,10 +1,7 @@
+import { memo } from "react";
 import type { RunActivity, ThreadApproval } from "../../contract";
 import { itemsToMessages } from "../../transforms/itemsToMessages";
-import { IconLock } from "../Icons";
-import { ItemCard } from "../ItemCards";
-import { Bubble } from "../Message";
-import { InfoCard } from "../StepCard";
-import { CopyButton } from "../ui/CopyButton";
+import { RequestNote, StepList } from "../StepList";
 
 interface Props {
   activity: RunActivity[];
@@ -13,39 +10,41 @@ interface Props {
   machine?: string;
 }
 
-/** What an agent did before it answered, step by step. */
-export function ActivityList({ activity, approvals, machine }: Props) {
+/**
+ * What an agent does before it answers, step by step. While it writes, its draft
+ * changes many times a second. The steps do not depend on that.
+ */
+export const ActivityList = memo(function ActivityList({
+  activity,
+  approvals,
+  machine,
+}: Props) {
+  // A request says all that there is to say about the step that asks.
+  const isAsking = approvals.some(({ status }) => status === "pending");
+  const steps = isAsking
+    ? activity.filter(({ item }) => item.status !== "waiting")
+    : activity;
   const entries = itemsToMessages(
-    activity.map(({ item }) => item),
+    steps.map(({ item }) => item),
     0,
   );
-  const decided = approvals.filter(({ status }) => status !== "pending");
   return (
     <>
-      {entries.map((entry) => {
-        const { id } = activity[entry.stepIndex];
-        return entry.role === "system" ? (
-          <ItemCard
-            key={`${id}-${entry.item.kind}`}
-            item={entry.item}
-            machine={machine}
-          />
-        ) : (
-          <Bubble
-            key={`${id}-said`}
-            thoughts={entry.thoughts}
-            text={entry.content}
-            machine={machine}
-            actions={entry.content && <CopyButton text={entry.content} />}
-          />
-        );
-      })}
-      {decided.map((approval) => (
-        <Decision key={approval.id} approval={approval} />
+      <StepList
+        entries={entries}
+        idOf={({ stepIndex }) => steps[stepIndex].id}
+        machine={machine}
+      />
+      {approvals.map((approval) => (
+        <RequestNote
+          key={approval.id}
+          end={decisionOf(approval)}
+          request={approval.request}
+        />
       ))}
     </>
   );
-}
+});
 
 const DECISIONS: Record<ThreadApproval["status"], string> = {
   pending: "Waiting for you",
@@ -62,14 +61,7 @@ const REPORTED: Partial<typeof DECISIONS> = {
   answered: "Reported as answered",
 };
 
-function Decision({ approval }: { approval: ThreadApproval }) {
-  const { request, resolution, resolvedBy, status } = approval;
-  const reported = resolvedBy ? undefined : REPORTED[status];
-  return (
-    <InfoCard icon={IconLock}>
-      {reported ?? DECISIONS[status]}
-      {resolution && ` (${resolution})`}: {request.title}{" "}
-      {request.subject && <code>{request.subject}</code>}
-    </InfoCard>
-  );
+function decisionOf({ status, resolution, resolvedBy }: ThreadApproval) {
+  const decision = (!resolvedBy && REPORTED[status]) || DECISIONS[status];
+  return resolution ? `${decision} (${resolution})` : decision;
 }

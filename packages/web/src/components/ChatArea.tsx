@@ -1,19 +1,32 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { hideKeyboard } from "../utils/hideKeyboard";
 import { Lightbox } from "./Lightbox";
 import { Spinner } from "./ui/Busy";
 
+/** What the rest of the page can ask for. */
+export interface ChatAreaHandle {
+  /** The width is about to change. What the reader sees stays in its place. */
+  hold: () => void;
+  /** Does what a reader at the top gets. Returns how many entries came. */
+  loadOlder: () => Promise<number>;
+}
+
 interface Props {
+  ref?: Ref<ChatAreaHandle>;
   /** How many entries are shown. A reader at the end follows new ones. */
   count: number;
+  /** A chat begins at its end. What is over can be read from its start. */
+  startsAtTop?: boolean;
   /** Older entries exist above the first one. */
   hasMore: boolean;
   /** Puts older entries above the first one. Returns how many. */
@@ -41,7 +54,14 @@ const isAtEnd = ({ scrollHeight, scrollTop, clientHeight }: HTMLElement) =>
   scrollHeight - scrollTop - clientHeight < 100;
 
 /** The scrolling part of a chat, with its images. */
-export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
+export function ChatArea({
+  ref,
+  count,
+  startsAtTop = false,
+  hasMore,
+  loadOlder,
+  children,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const didInitialScroll = useRef(false);
@@ -56,15 +76,21 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const prevCount = useRef(count);
   const isLoadingOlder = useRef(false);
-  /** What the reader sees while older entries are on their way. */
+  /** What the reader sees while something is about to move it. */
   const inSight = useRef<ReturnType<typeof visibleEntries>>([]);
+  /** In place of that: the reader is at the end, and stays there. */
+  const holdsEnd = useRef(false);
 
   // The spinner and the older entries push down what the reader sees, unless
   // the browser prevents that. Comparing positions works in both cases.
   useLayoutEffect(() => {
     const el = scrollRef.current;
+    if (!el) return;
     const held = inSight.current.find(({ entry }) => entry.isConnected);
-    if (el && held) el.scrollTop += topOf(held.entry) - topOf(el) - held.top;
+    if (holdsEnd.current) el.scrollTop = el.scrollHeight;
+    else if (held) el.scrollTop += topOf(held.entry) - topOf(el) - held.top;
+    holdsEnd.current = false;
+    if (!isLoadingOlder.current) inSight.current = [];
   });
 
   // Auto-scroll: on first render (instant) and when new entries arrive while near bottom
@@ -74,7 +100,8 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
 
     if (!didInitialScroll.current && count > 0) {
       didInitialScroll.current = true;
-      el.scrollTop = el.scrollHeight;
+      if (startsAtTop) isNearBottom.current = isAtEnd(el);
+      else el.scrollTop = el.scrollHeight;
       return;
     }
 
@@ -87,7 +114,7 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
       el.scrollTop = el.scrollHeight;
     }
     prevCount.current = count;
-  }, [count]);
+  }, [count, startsAtTop]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -134,26 +161,42 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
     isNearBottom.current = isAtEnd(el);
   }, []);
 
-  const loadMore = useCallback(() => {
+  const loadMore = useCallback(async () => {
+    if (isLoadingOlder.current) return 0;
     isLoadingOlder.current = true;
     inSight.current = scrollRef.current
       ? visibleEntries(scrollRef.current)
       : [];
     setOlderLoad({ isRunning: true, hasFailed: false });
-    loadOlder()
-      .catch(() => 0) // The next scroll tries again.
-      .then((added) =>
-        setOlderLoad({ isRunning: false, hasFailed: added === 0 }),
-      );
+    const added = await loadOlder().catch(() => 0); // The next scroll tries again.
+    setOlderLoad({ isRunning: false, hasFailed: added === 0 });
+    return added;
   }, [loadOlder]);
 
-  // Without enough to scroll, the reader could not ask for older entries. The
+  useImperativeHandle(
+    ref,
+    () => ({
+      hold: () => {
+        const el = scrollRef.current;
+        if (!el || isLoadingOlder.current) return;
+        holdsEnd.current = isNearBottom.current;
+        inSight.current = visibleEntries(el);
+      },
+      loadOlder: loadMore,
+    }),
+    [loadMore],
+  );
+
+  // At the very top, the reader cannot scroll to ask for older entries. The
   // last ones can all be without anything to show.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !hasMore || olderLoad.isRunning) return;
-    if (el.clientHeight === 0 || el.scrollHeight > el.clientHeight) return;
-    const timer = setTimeout(loadMore, olderLoad.hasFailed ? RETRY_MS : 0);
+    if (el.clientHeight === 0 || el.scrollTop > 0) return;
+    const timer = setTimeout(
+      () => void loadMore(),
+      olderLoad.hasFailed ? RETRY_MS : 0,
+    );
     return () => clearTimeout(timer);
   }, [count, hasMore, loadMore, olderLoad]);
 
@@ -169,7 +212,8 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
     updatePosition();
 
     // Trigger lazy load when near the top (only after initial scroll-to-bottom)
-    if (didInitialScroll.current && el.scrollTop < 200 && hasMore) loadMore();
+    if (didInitialScroll.current && el.scrollTop < 200 && hasMore)
+      void loadMore();
   }, [hasMore, loadMore, updatePosition]);
 
   const scrollToBottom = useCallback(() => {
@@ -213,11 +257,21 @@ export function ChatArea({ count, hasMore, loadOlder, children }: Props) {
   // Uses React onClick (synthetic event delegation) so it survives dangerouslySetInnerHTML DOM replacement.
   const handleClick = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
-      // A card that opens stays in its place. It has its new height two frames on.
-      isNearBottom.current = false;
-      requestAnimationFrame(() => requestAnimationFrame(updatePosition));
-
+      // What was clicked stays in its place, whether it opens a card or the panel
+      // beside the chat. Everything has its new height two frames on.
       const target = e.target as HTMLElement;
+      const el = scrollRef.current;
+      isNearBottom.current = false;
+      holdsEnd.current = false;
+      if (el && !isLoadingOlder.current)
+        inSight.current = [{ entry: target, top: topOf(target) - topOf(el) }];
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (!isLoadingOlder.current) inSight.current = [];
+          updatePosition();
+        }),
+      );
+
       if (
         target.tagName === "IMG" &&
         target.closest(".message-body") &&

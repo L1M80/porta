@@ -2,6 +2,7 @@
 
 import type { ComponentProps, ReactNode } from "react";
 import type { Thoughts } from "../types";
+import { timeOf } from "../utils/timeOf";
 import { MarkdownContent } from "./MarkdownContent";
 import { PlanBlock } from "./PlanBlock";
 import { Thumbnails } from "./Thumbnails";
@@ -67,16 +68,6 @@ export const Turn = (props: ComponentProps<"section">) => (
   <section className="turn" {...props} />
 );
 
-function timeOf(iso: string): string {
-  const date = new Date(iso);
-  const isToday = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString(undefined, {
-    ...(isToday ? {} : { month: "short", day: "numeric" }),
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 interface HeaderProps {
   /** The human speaks. They have no name here. */
   isOwn?: boolean;
@@ -84,8 +75,6 @@ interface HeaderProps {
   adapterId?: string;
   /** Whom the human has asked, for example "To Codex". */
   to?: string;
-  /** What the agent does right now. */
-  state?: string;
   /** ISO 8601. */
   time?: string;
   /** What else there is to know, each in a word or two. */
@@ -99,13 +88,12 @@ export const TurnHeader = ({
   name,
   adapterId,
   to,
-  state,
   time,
   notes = [],
   children,
 }: HeaderProps) => (
   <div className={`turn-header ${isOwn ? "own" : ""}`}>
-    {name && <AgentName name={name} adapterId={adapterId} state={state} />}
+    {name && <AgentName name={name} adapterId={adapterId} />}
     {to && <span>{to}</span>}
     {time && <time dateTime={time}>{timeOf(time)}</time>}
     {notes.map((note) => note && <span key={note}>{note}</span>)}

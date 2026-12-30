@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import { api } from "../api/client";
 import type { OutgoingMessage } from "../api/outbox";
 import { chatOutbox, type ChatRequest } from "../api/outboxes";
@@ -10,6 +16,7 @@ import type { ImagePicker } from "../hooks/useImagePicker";
 import type { ModelChoice } from "../hooks/useModelChoice";
 import { useOutbox } from "../hooks/useOutbox";
 import { useTranscriptStream } from "../hooks/useTranscriptStream";
+import { ACTIVITY, useWorkPanel } from "../hooks/useWorkPanel";
 import {
   NEEDS_ANSWER,
   stateOfWork,
@@ -17,14 +24,20 @@ import {
   WRITING,
 } from "../transforms/agentState";
 import { newsOfChat } from "../transforms/chatNews";
+import { toTurns, turnAt, type ChatTurn } from "../transforms/chatTurns";
+import { itemsToMessages } from "../transforms/itemsToMessages";
 import { UNTITLED } from "../transforms/sidebarEntries";
 import type { ChatMessage, ConversationSummary } from "../types";
 import { ANTIGRAVITY, LOCAL_ANTIGRAVITY } from "../utils/agents";
+import { ChatActivity } from "./ChatActivity";
+import type { ChatAreaHandle } from "./ChatArea";
 import { ChatPanel } from "./ChatPanel";
 import { Composer } from "./Composer";
 import { ModelControls } from "./ModelSelect";
 import { PageHeader } from "./PageHeader";
+import { PageState } from "./ui/PageState";
 import { Problem } from "./ui/Problem";
+import { WorkLayout, type WorkTab } from "./WorkLayout";
 
 interface Props {
   conversationId: string;
@@ -75,8 +88,8 @@ export function ConversationPage({
     onChanged,
     browserNotificationsEnabled,
   );
-  const { items, loading, loadFailed, wsRunning, refresh, hardRefresh } =
-    transcript;
+  const { items, offset, hasMore, loading, loadFailed, wsRunning } = transcript;
+  const { refresh, hardRefresh } = transcript;
 
   const news = useMemo(
     () => (loading || loadFailed ? undefined : newsOfChat(items, title)),
@@ -116,8 +129,31 @@ export function ConversationPage({
   const isAsked = outgoing.some(({ problem }) => !problem);
   // It looks busy for a moment after its last words, and at rest while it waits
   // for an answer.
-  const work = isAsked ? THINKING : stateOfWork(items, WRITING);
-  const isInTurn = wsRunning || isAsked || work === NEEDS_ANSWER;
+  const newest = isAsked ? THINKING : stateOfWork(items, WRITING);
+  const isInTurn = wsRunning || isAsked || newest === NEEDS_ANSWER;
+  const state = isInTurn ? newest : undefined;
+
+  const turns = useMemo(
+    () => toTurns(itemsToMessages(items, offset), hasMore),
+    [items, offset, hasMore],
+  );
+  // A message on its way begins a turn that the chat does not have yet.
+  const live = isInTurn && !isAsked ? turns.at(-1) : undefined;
+  const area = useRef<ChatAreaHandle>(null);
+  const work = useWorkPanel(area, () => {
+    const first = live ?? turns.filter(({ steps }) => steps > 0).at(-1);
+    return first && !isAsked ? String(first.start) : undefined;
+  });
+  const shownTurn =
+    work.turn === undefined
+      ? undefined
+      : (turnAt(turns, Number(work.turn)) ?? turns[0]);
+  const showTurn = ({ start }: ChatTurn) => work.showTurn(String(start));
+  /** The conversation stays in its place, although it gets them as well. */
+  const loadOlder = useCallback(
+    async () => (await area.current?.loadOlder()) ?? 0,
+    [],
+  );
 
   const { problem: actionProblem, run: act } = useAction();
 
@@ -165,8 +201,29 @@ export function ConversationPage({
   const isEmpty = items.length === 0 && outgoing.length === 0;
   const problem =
     unavailable ?? (isEmpty ? undefined : transcript.problem) ?? actionProblem;
+  const activity: WorkTab = {
+    id: ACTIVITY,
+    label: "Activity",
+    content:
+      work.turn !== undefined && shownTurn ? (
+        <ChatActivity
+          turns={turns}
+          turn={shownTurn}
+          id={work.turn}
+          onShowTurn={showTurn}
+          live={live}
+          state={state}
+          isRunning={wsRunning}
+          loadOlder={loadOlder}
+        />
+      ) : loading ? (
+        <PageState kind="loading" />
+      ) : (
+        <PageState kind="empty" text="No activity yet" />
+      ),
+  };
   return (
-    <>
+    <WorkLayout work={work} tabs={[activity]}>
       <PageHeader
         title={title}
         agents={
@@ -176,18 +233,25 @@ export function ConversationPage({
                   ...LOCAL_ANTIGRAVITY,
                   id: "self",
                   name: ANTIGRAVITY,
-                  state: isInTurn ? work : undefined,
+                  state,
                 },
               ]
             : undefined
         }
         project={project}
+        work={work}
         onMenuToggle={onMenuToggle}
       >
         {children}
       </PageHeader>
       <ChatPanel
+        ref={area}
         transcript={transcript}
+        turns={turns}
+        live={live}
+        state={state}
+        shownTurn={shownTurn}
+        onShowTurn={showTurn}
         outgoing={outgoing}
         onSendAgain={deliver}
         onEdit={picker.isPreparing ? undefined : putBack}
@@ -206,6 +270,6 @@ export function ConversationPage({
       >
         <ModelControls choice={modelChoice} />
       </Composer>
-    </>
+    </WorkLayout>
   );
 }

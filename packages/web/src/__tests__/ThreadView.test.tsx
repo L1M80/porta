@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentsApi, threadsApi } from "../api/threads";
 import { ThreadView } from "../components/thread/ThreadView";
 import type {
@@ -23,6 +23,7 @@ import { image, pick, previews, uploaded } from "../test/images";
 import { choose, list, offered } from "../test/select";
 import {
   agent,
+  approval,
   at,
   environment,
   human,
@@ -1324,22 +1325,229 @@ describe("ThreadView", () => {
       },
       environments,
     );
-    await click(/2 steps/);
-
-    for (const name of [
-      "question",
-      "answer",
-      "earlier note",
-      "earlier step",
-      "live note",
-      "live step",
-      "draft",
-    ]) {
-      const text = `${name} (/home/me/${name}.png on ${machine})`;
-      expect(await screen.findByText(text)).toBeVisible();
-    }
+    const expectNamed = async (...names: string[]) => {
+      for (const name of names) {
+        const text = `${name} (/home/me/${name}.png on ${machine})`;
+        expect(await screen.findByText(text)).toBeVisible();
+      }
+    };
+    await expectNamed("question", "answer", "draft");
+    await userEvent.click(buttonIn("m2", "2 steps")!);
+    await expectNamed("earlier note", "earlier step");
+    await choose("Turn", "codex");
+    await expectNamed("live note", "live step");
     const loaded = screen.getAllByRole<HTMLImageElement>("img");
     expect(loaded.map(({ alt }) => alt)).toEqual(["server", "human"]);
+  });
+
+  describe("the work of the agents", () => {
+    const loadSteps = vi.mocked(threadsApi.runActivity);
+    const step = (runId: string, command: string): RunActivity => ({
+      id: `${runId}-${command}`,
+      runId,
+      item: { kind: "command", command, status: "done" },
+    });
+    /** Codex has answered. Claude has the next question. */
+    const first = run("r1", { ...answered, steps: 1 });
+    const second = run("r2", { participantId: "claude", createdAt: at(7) });
+    const panel = () => screen.queryByRole("complementary", { name: "Work" });
+    const inPanel = () => within(panel()!);
+    /** Whose turn the panel shows, and what there is to know about it. */
+    const shownTurn = () => [
+      list("Turn").querySelector(".model-selector-label")!.textContent?.trim(),
+      document.querySelector(".turn-picker > .hint")!.textContent,
+    ];
+    const lineOf = (name: string) =>
+      within(
+        screen.getByRole("region", { name: new RegExp(`^${name}: `) }),
+      ).getByTitle("Show activity");
+
+    beforeEach(() => {
+      vi.stubGlobal("innerWidth", 1440);
+      loadSteps.mockImplementation(async (_, runId) => ({
+        activity: [step(runId, "make")],
+      }));
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("stands apart from the conversation, and is loaded once somebody looks", async () => {
+      openThread({ runs: [first] });
+      const conversation = document.querySelector<HTMLElement>(".work-main")!;
+      expect(panel()).toBeNull();
+      expect(loadSteps).not.toHaveBeenCalled();
+
+      const line = buttonIn("m2", "1 step")!;
+      await userEvent.click(line);
+      expect(await inPanel().findByText("make")).toBeVisible();
+      expect(shownTurn()[0]).toMatch(/^codex · /);
+      expect(shownTurn()[1]).toBe("1 step");
+      // It says what the turn was about.
+      expect(inPanel().getByText("Speed it up")).toBeVisible();
+      expect(within(conversation).queryByText("make")).toBeNull();
+      expect(line).toHaveAttribute("aria-current", "true");
+
+      await click("Close work");
+      expect(panel()).toBeNull();
+      expect(line).not.toHaveAttribute("aria-current");
+      await userEvent.click(line);
+      expect(inPanel().getByText("make")).toBeVisible();
+      expect(loadSteps).toHaveBeenCalledExactlyOnceWith("th_1", "r1");
+    });
+
+    it("stays at the turn that the human has opened, also when that ends", async () => {
+      const running = { runs: [first, second], activity: [step("r2", "ls")] };
+      const change = openThread(running);
+      await userEvent.click(lineOf("claude"));
+      expect(shownTurn()).toEqual(["claude", "Thinking… · 1 step"]);
+      expect(inPanel().queryByText(/did not finish/)).toBeNull();
+      await userEvent.click(inPanel().getByText("ls"));
+
+      // More steps, and somebody else begins.
+      const third = run("r3", { createdAt: at(8), status: "running" });
+      const activity = [step("r2", "ls"), step("r2", "pwd"), step("r3", "cat")];
+      act(() => change({ runs: [first, second, third], activity }));
+      expect(shownTurn()).toEqual(["claude", "Thinking… · 2 steps"]);
+      expect(inPanel().getByText("pwd")).toBeVisible();
+      expect(inPanel().queryByText("cat")).toBeNull();
+      expect(loadSteps).not.toHaveBeenCalled();
+
+      // The page has missed the last step, and what it has stays until then.
+      let load!: (steps: { activity: RunActivity[] }) => void;
+      loadSteps.mockReturnValue(new Promise((resolve) => (load = resolve)));
+      const over = { ...second, steps: 3, finishedAt: at(9) };
+      act(() =>
+        change({ runs: [first, { ...over, status: "completed" }, third] }),
+      );
+      expect(shownTurn()[0]).toMatch(/^claude · /);
+      expect(shownTurn()[1]).toBe("3 steps");
+      expect(loadSteps).toHaveBeenCalledExactlyOnceWith("th_1", "r2");
+      const all = [step("r2", "ls"), step("r2", "pwd"), step("r2", "whoami")];
+      await act(async () => load({ activity: all }));
+      // They fold into one line, which is open: the human has opened one.
+      expect(
+        screen.getByRole("button", { name: /^3 commands/ }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(inPanel().getByText("whoami")).toBeVisible();
+      expect(shownTurn()[1]).toBe("3 steps");
+    });
+
+    it("begins with whoever works, and has a list of all turns", async () => {
+      const change = openThread({ runs: [first], messages: ANSWERED });
+      await click("Work");
+      expect(shownTurn()[0]).toMatch(/^codex · /);
+      await click("Work");
+      expect(panel()).toBeNull();
+
+      const waiting = run("r3", { status: "queued", createdAt: at(8) });
+      act(() =>
+        change({
+          runs: [first, second, waiting],
+          activity: [step("r2", "ls")],
+        }),
+      );
+      await click("Work");
+      expect(shownTurn()[0]).toBe("claude");
+      await userEvent.click(list("Turn"));
+      expect(offered()).toEqual([
+        "codexStarting…",
+        "claudeThinking…",
+        expect.stringMatching(/^codex · .*1 step$/),
+      ]);
+      await userEvent.click(screen.getAllByRole("option")[2]);
+      expect(await inPanel().findByText("make")).toBeVisible();
+      expect(inPanel().queryByText("ls")).toBeNull();
+      expect(buttonIn("m2", "1 step")).toHaveAttribute("aria-current", "true");
+    });
+
+    it("has nothing to show before an agent has begun, and then shows it", () => {
+      localStorage.setItem("porta:work", "open");
+      const change = openThread({ messages: [] });
+      expect(inPanel().getByText("No activity yet")).toBeVisible();
+      act(() => change({ runs: [second] }));
+      expect(shownTurn()[0]).toBe("claude");
+      expect(inPanel().getByText("No steps yet.")).toBeVisible();
+    });
+
+    it("says so when a turn ends without a step", async () => {
+      const change = openThread({ runs: [first, second] });
+      await userEvent.click(lineOf("claude"));
+      expect(inPanel().getByText("No steps yet.")).toBeVisible();
+
+      const over = run("r2", {
+        ...second,
+        status: "completed",
+        finishedAt: at(8),
+      });
+      act(() => change({ runs: [first, over] }));
+      expect(inPanel().getByText("No steps.")).toBeVisible();
+      expect(shownTurn()[1]).toBe("");
+      await userEvent.click(list("Turn"));
+      expect(offered()).toEqual([
+        list("Turn").querySelector(".model-selector-label")!.textContent?.trim(),
+        expect.stringMatching(/^codex · .*1 step$/),
+      ]);
+      expect(loadSteps).not.toHaveBeenCalled();
+    });
+
+    it("says why the steps are not there, and can try again", async () => {
+      loadSteps.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      openThread({ runs: [first] });
+      await userEvent.click(buttonIn("m2", "1 step")!);
+      expect(await inPanel().findByRole("alert")).toHaveTextContent(
+        "Porta cannot be reached.",
+      );
+      await click("Try again");
+      expect(await inPanel().findByText("make")).toBeVisible();
+      expect(inPanel().queryByRole("alert")).toBeNull();
+      expect(loadSteps).toHaveBeenCalledTimes(2);
+    });
+
+    it("also has what the human was asked, and what they decided", async () => {
+      const asks = run("r2", { participantId: "claude", status: "waiting" });
+      const request = { runId: "r2", participantId: "claude" };
+      const change = openThread({
+        runs: [first, asks],
+        approvals: [approval(request)],
+      });
+      await userEvent.click(lineOf("claude"));
+      expect(panel()).toHaveTextContent("Waiting for you: Run this command?");
+      // There is one place to answer, and that is the conversation.
+      expect(inPanel().queryByRole("button", { name: "Approve" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+
+      const allowed = approval({
+        ...request,
+        status: "allowed",
+        resolvedBy: "human",
+      });
+      const over = run("r2", {
+        ...asks,
+        status: "failed",
+        finishedAt: at(8),
+        error: { code: "agent_error", message: "No tokens" },
+      });
+      act(() => change({ runs: [first, over], approvals: [allowed] }));
+      expect(panel()).toHaveTextContent("You allowed: Run this command?");
+      expect(panel()).toHaveTextContent("No tokens");
+      expect(document.querySelector(".work-main")).toHaveTextContent(
+        "No tokens",
+      );
+      expect(screen.getByRole("button", { name: "Requests" })).toBeVisible();
+    });
+
+    it("covers a small screen only when the human wants that", async () => {
+      vi.stubGlobal("innerWidth", 390);
+      localStorage.setItem("porta:work", "open");
+      openThread({ runs: [first] });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await userEvent.click(buttonIn("m2", "1 step")!);
+      const drawer = screen.getByRole("dialog", { name: "Work" });
+      expect(await within(drawer).findByText("make")).toBeVisible();
+      await click("Close work");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
   });
 
   it("shows which agent has not seen a message, and shares it", async () => {

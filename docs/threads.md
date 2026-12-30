@@ -8,6 +8,7 @@ not stop an agent.
 - [What you need](#what-you-need)
 - [Add a project folder](#add-a-project-folder)
 - [Talk to one agent](#talk-to-one-agent)
+- [Inspect activity](#inspect-activity)
 - [Begin with several agents](#begin-with-several-agents)
 - [Invite another agent](#invite-another-agent)
 - [Choose who answers](#choose-who-answers)
@@ -87,6 +88,17 @@ A chat with Antigravity becomes a shared thread when you choose **Invite** at th
 top of the chat. Plan mode is only available in the chat itself. To get back to
 it, open the list of participants at the top of the thread and choose **Open its
 own chat**.
+
+## Inspect activity
+
+Select the step count under an answer or a live status to see that turn in
+**Work → Activity**. Switch turns at the top. Commands, file changes, tool
+calls and plans stay here. Questions, approvals, errors and stop controls
+stay in the conversation.
+
+The **Work** button opens and closes this panel independently of the thread
+list. On a wide screen Porta remembers whether Work was open. On a phone,
+it slides over the conversation.
 
 ## Begin with several agents
 

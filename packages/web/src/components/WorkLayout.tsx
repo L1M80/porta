@@ -1,0 +1,102 @@
+import { useId, type KeyboardEvent, type ReactNode } from "react";
+import type { WorkPanel } from "../hooks/useWorkPanel";
+import { IconX } from "./Icons";
+import { Modal } from "./ui/Dialog";
+import { IconButton } from "./ui/IconButton";
+
+export interface WorkTab {
+  id: string;
+  label: string;
+  /** Only the open tab is on the page. It fills the panel, and scrolls itself. */
+  content: ReactNode;
+}
+
+interface Props {
+  work: WorkPanel;
+  /** In their order. The activity is open until the human takes another one. */
+  tabs: [WorkTab, ...WorkTab[]];
+  /** The conversation, with its header and the field to write. */
+  children: ReactNode;
+}
+
+/** A conversation, and the panel with the work of its agents. */
+export function WorkLayout({ work, tabs, children }: Props) {
+  const { isOpen, isModal, close } = work;
+  const panel = <Panel work={work} tabs={tabs} />;
+  return (
+    <div className="work-layout">
+      <div className="work-main">{children}</div>
+      {isOpen &&
+        (isModal ? (
+          <Modal className="work-drawer" label="Work" onClose={close}>
+            <div className="work-panel">{panel}</div>
+          </Modal>
+        ) : (
+          <aside className="work-panel" aria-label="Work">
+            {panel}
+          </aside>
+        ))}
+    </div>
+  );
+}
+
+const STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
+
+function Panel({ work, tabs }: Omit<Props, "children">) {
+  const id = useId();
+  const open = tabs.find((tab) => tab.id === work.tab) ?? tabs[0];
+
+  const handleKeyDown = ({ key, currentTarget }: KeyboardEvent) => {
+    if (!(key in STEPS)) return;
+    const next = (tabs.indexOf(open) + STEPS[key] + tabs.length) % tabs.length;
+    work.showTab(tabs[next].id);
+    (currentTarget.children[next] as HTMLElement).focus();
+  };
+
+  return (
+    <>
+      <div className="work-header">
+        {tabs.length === 1 ? (
+          <h2 className="work-title">{open.label}</h2>
+        ) : (
+          <div
+            role="tablist"
+            className="work-tabs"
+            aria-label="Work"
+            onKeyDown={handleKeyDown}
+          >
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                className={`work-tab ${tab === open ? "active" : ""}`}
+                aria-selected={tab === open}
+                aria-controls={id}
+                tabIndex={tab === open ? undefined : -1}
+                onClick={() => work.showTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <IconButton
+          className="sidebar-icon-btn"
+          icon={<IconX size={14} />}
+          label="Close work"
+          onClick={work.close}
+        />
+      </div>
+      <div
+        key={open.id}
+        id={id}
+        className="work-body"
+        role={tabs.length === 1 ? undefined : "tabpanel"}
+        aria-label={tabs.length === 1 ? undefined : open.label}
+      >
+        {open.content}
+      </div>
+    </>
+  );
+}
