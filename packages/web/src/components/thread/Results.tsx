@@ -78,7 +78,10 @@ export function ActivityActions({ entry }: { entry: RunActivity }) {
   return indices.map((agentIndex) => {
     const result = activityResult(item, agentIndex);
     if (!result) return null;
-    const childId=agentIndex!==undefined && item.kind==="subagent"?item.agents[agentIndex].id:undefined;
+    const childId =
+      agentIndex !== undefined && item.kind === "subagent"
+        ? item.agents[agentIndex].id
+        : undefined;
     const label =
       agentIndex !== undefined && item.kind === "subagent"
         ? indices.length === 1
@@ -91,7 +94,7 @@ export function ActivityActions({ entry }: { entry: RunActivity }) {
         type="button"
         className="text-btn use-result"
         onClick={() =>
-          open({ ...result, source: { runId, itemId, agentIndex,childId } })
+          open({ ...result, source: { runId, itemId, agentIndex, childId } })
         }
       >
         <IconFileText size={14} />
@@ -238,10 +241,50 @@ interface ArtifactListProps {
   onRun: (id: string) => void;
 }
 
-export function ArtifactList({ state, onRun, onTask }: ArtifactListProps) {
-  const pins = state.artifacts ?? [];
+function ArtifactTitle({ pin, threadId }: { pin: Artifact; threadId: string }) {
   const isMounted = useIsMounted();
   const open = useContext(openResult);
+  const { run: act, busy, problem } = useAction();
+  return (
+    <>
+      <button
+        type="button"
+        className="artifact-title"
+        disabled={busy}
+        onClick={() =>
+          void act(async () => {
+            const { text } = await threadsApi.artifact(threadId, pin.id);
+            if (isMounted()) open?.({ source: pin, kind: pin.kind, text, pin });
+          })
+        }
+      >
+        {pin.title}
+      </button>
+      {problem && <Problem>{problem}</Problem>}
+    </>
+  );
+}
+
+export function TaskResults({
+  state,
+  taskId,
+}: {
+  state: ThreadState;
+  taskId: string;
+}) {
+  const pins = state.artifacts?.filter((pin) => pin.taskId === taskId);
+  if (!pins?.length) return null;
+  return (
+    <Field label="Artifacts">
+      {pins.map((pin) => (
+        <ArtifactTitle key={pin.id} threadId={state.thread.id} pin={pin} />
+      ))}
+    </Field>
+  );
+}
+
+export function ArtifactList({ state, onRun, onTask }: ArtifactListProps) {
+  const pins = state.artifacts ?? [];
   const { run: act, busy, problem } = useAction();
   return (
     <div className="artifact-list">
@@ -253,7 +296,7 @@ export function ArtifactList({ state, onRun, onTask }: ArtifactListProps) {
         .slice()
         .reverse()
         .map((pin) => {
-          const { id, participantId, runId, kind, title, taskId } = pin;
+          const { id, participantId, runId, kind, taskId } = pin;
           const agent = state.thread.participants.find(
             (p) => p.id === participantId,
           );
@@ -263,22 +306,7 @@ export function ArtifactList({ state, onRun, onTask }: ArtifactListProps) {
               <div>
                 {agent?.name} · {names[kind]}
               </div>
-              <button
-                type="button"
-                className="artifact-title"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    const { text } = await threadsApi.artifact(
-                      state.thread.id,
-                      id,
-                    );
-                    if (isMounted()) open?.({ source: pin, kind, text, pin });
-                  })
-                }
-              >
-                {title}
-              </button>
+              <ArtifactTitle pin={pin} threadId={state.thread.id} />
               {task && (
                 <button className="text-btn" onClick={() => onTask(task.id)}>
                   {task.id} · {task.title}

@@ -794,10 +794,16 @@ describe("a shared thread", () => {
     );
     expect(
       await desktop.evaluate(
-        'document.querySelector(".chat-area")?.innerText ?? ""',
+        'document.querySelector(".work-main .chat-area").innerText',
       ),
     ).not.toMatch(/git diff|Eviction check passed/);
-    await desktop.clickText("button", "3 steps");
+    await desktop.clickText(".turn-line span", "3 steps");
+    await desktop.waitForText("git diff");
+    expect(
+      await desktop.evaluate(
+        'document.querySelector(".work-main .chat-area").innerText',
+      ),
+    ).not.toMatch(/git diff|Eviction check passed/);
     await desktop.clickText("button", "Use child result");
     await desktop.clickText("dialog button", "Pin");
     await desktop.waitForText("Eviction check passed.");
