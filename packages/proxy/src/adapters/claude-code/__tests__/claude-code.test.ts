@@ -224,6 +224,10 @@ describe("starting Claude Code", () => {
     });
     const [first, second] = claude.starts();
     expect(first.args).not.toContain("--effort");
+    expect(first.args.join(" ")).not.toContain("CLAUDE_CODE_EFFORT_LEVEL");
+    expect(second.args).toContainEqual(
+      expect.stringContaining('"CLAUDE_CODE_EFFORT_LEVEL":"max"'),
+    );
     const offset = second.args.indexOf("--effort");
     expect(second.args.slice(offset, offset + 2)).toEqual(["--effort", "max"]);
     expect(claude.prompts().at(-1)).toBe("Check again.");
