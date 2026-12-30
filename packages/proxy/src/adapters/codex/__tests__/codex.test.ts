@@ -1390,6 +1390,24 @@ describe.skipIf(process.platform === "win32")("the shared server", () => {
     expect(codex.prompts()).toHaveLength(1);
   });
 
+  it("stops a shared-server child even when its turn starts after the parent answers", async () => {
+    await codex.serve();
+    const desktop = await codex.client({ shared: true });
+    codex.next(script(spawn("tests", ...unfinished), { say: "All done." }));
+    const { recorder } = start(codex.adapter(), codex);
+    expect((await recorder.result()).notice).toContain("1 subagent");
+    const [child] = callsIn(recorder)[0].agents;
+    await until(() =>
+      expect(desktop.received).toContainEqual({
+        method: "turn/completed",
+        params: {
+          threadId: child.id,
+          turn: expect.objectContaining({ status: "interrupted" }),
+        },
+      }),
+    );
+  });
+
   it.each(["answers", "is stopped"])(
     "leaves no subagent behind when Codex %s",
     async (how) => {

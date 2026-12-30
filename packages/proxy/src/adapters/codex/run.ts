@@ -922,11 +922,35 @@ export class CodexRun implements AdapterRun {
 
   /** On the shared server, they would go on where nobody sees them. */
   private async stopSubagents(codex: CodexConnection): Promise<void> {
+    const until = performance.now() + this.timing.graceMs;
     await Promise.all(
-      this.report.subagents.ownedTurns.map(
-        ([threadId, turnId]) =>
-          codex.request("turn/interrupt", { threadId, turnId }).catch(() => {}), // It can have ended by itself in the meantime.
-      ),
+      this.report.subagents.ownedTurns.map(async ([threadId, turnId]) => {
+        // A freshly spawned child may not have announced or even begun
+        // its first turn yet. Never move on to a different turn on retry.
+        let check = !turnId;
+        do {
+          try {
+            if (check) {
+              const { thread, turn } = await newestTurn(codex, threadId);
+              if (!turnId && thread.parentThreadId !== this.threadId) return;
+              if (turn && turnId && turn.id !== turnId) return;
+              if (turn && hasEnded(turn)) {
+                this.report.subagents.follow(threadId, turn);
+                return;
+              }
+              turnId ??= turn?.id;
+            }
+            if (turnId) {
+              await codex.request("turn/interrupt", { threadId, turnId });
+              return;
+            }
+          } catch {
+            // As for the parent, Codex can refuse until work really begins.
+          }
+          check = true;
+          await delay(50);
+        } while (performance.now() < until);
+      }),
     );
   }
 

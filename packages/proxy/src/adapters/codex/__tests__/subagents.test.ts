@@ -179,6 +179,33 @@ describe("an answer", () => {
       "Early.",
     ]);
   });
+  it("never replaces a previous report with a fast follow-up", () => {
+    const spawn = call("spawnAgent", { [CHILD]: "running" });
+    turn("1", "inProgress");
+    turn("1", "completed", "First.");
+    turn("2", "inProgress");
+    turn("2", "completed", "Second.");
+    const next = call("followupTask", { [CHILD]: "running" });
+    expect(endOf(spawn)).toEqual(["done", "First."]);
+    expect(endOf(next)).toEqual(["done", "Second."]);
+  });
+  it("keeps following the turn when the call ends without a new status", () => {
+    const id = call("sendInput", { [CHILD]: "notFound" });
+    turn("1", "inProgress");
+    const callEnded = subagentCall({
+      id,
+      type: "collabAgentToolCall",
+      tool: "sendInput",
+      prompt: "More",
+      status: "completed",
+      model: null,
+      receiverThreadIds: [CHILD],
+      agentsStates: {},
+    });
+    shown.set(id, subagents.add(id, callEnded));
+    expect(endOf(id)).toEqual(["running"]);
+    expect(subagents.ownedTurns).toEqual([[CHILD, "1"]]);
+  });
   it("is with the call that gave the work, whoever tells it first", () => {
     const spawn = call("spawnAgent", { [CHILD]: "pendingInit" });
     turn("1", "inProgress");
