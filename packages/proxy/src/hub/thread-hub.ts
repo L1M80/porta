@@ -72,6 +72,7 @@ import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
 import { claimTask, taskChange } from "./tasks.js";
+import { workContext } from "./work-context.js";
 import {
   followUpTargets,
   missedQuestions,
@@ -1072,6 +1073,8 @@ export class ThreadHub {
       messages: [message],
       triggerId: message.id,
       steering: true,
+      taskId: run.taskId,
+      work: workContext(thread, run),
       role: run.role,
       access: run.access,
     });
@@ -1839,6 +1842,8 @@ export class ThreadHub {
       access,
       role,
       questions: asked,
+      taskId: run.taskId,
+      work: workContext(thread, run),
       continuing: !!run.continueAfter,
       goal,
       goalStep: run.goalStep,

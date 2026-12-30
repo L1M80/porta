@@ -62,6 +62,8 @@ const COMMAND = /^\/[\w:-]+(?:\s|$)/;
 export interface PromptInput {
   state: ThreadState;
   role?: Run["role"];
+  taskId?: string;
+  work?: string;
   /** Direct requests in this batch, not old requests included for context. */
   questions?: string[];
   continuing?: boolean;
@@ -264,11 +266,16 @@ export function buildPrompt(input: PromptInput): Prompt {
     else if (input.continuing) request.push(RESUME);
     if (input.role === "driver") {
       request.push(
-        "You are the Driver, the only agent responsible for making changes.",
+        input.taskId
+          ? "You are the Driver for " + input.taskId + "."
+          : "You are the Driver, the only agent responsible for making changes.",
       );
     } else if (input.role === "reviewer") {
       request.push(
-        "You are a Reviewer. Do not edit files or change the user's environment. Only the Driver implements changes.",
+        (input.taskId
+          ? "You are a Reviewer for " + input.taskId + "."
+          : "You are a Reviewer.") +
+          " Do not edit files or change the user's environment. Only the Driver implements changes.",
       );
     }
   }
@@ -301,6 +308,7 @@ export function buildPrompt(input: PromptInput): Prompt {
     ...result,
     context: [
       introduction.map(label).join("\n"),
+      ...(input.work ? [label("Shared work:") + "\n" + input.work] : []),
       ...(input.goal?.goal
         ? [label("Ongoing goal set by the user:") + "\n" + input.goal.goal]
         : []),

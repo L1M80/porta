@@ -52,6 +52,8 @@ export class ThreadState {
   readonly participants = new Map<string, Participant>();
   readonly tasks = new Map<string, WorkTask>();
   readonly createdTasks = new Map<string, string>();
+  /** A new participant does not acquire the pre-invitation board through a run. */
+  readonly taskSharedAt = new Map<string, number>();
   lastTaskNumber = 0;
   /** In the shared order. */
   readonly messages: Message[] = [];
@@ -77,11 +79,14 @@ export class ThreadState {
       case "task.saved":
         if (event.clientTaskId)
           this.createdTasks.set(event.clientTaskId, event.task.id);
+        if (this.tasks.get(event.task.id)?.title !== event.task.title)
+          this.taskSharedAt.set(event.task.id, event.seq);
         if (!this.tasks.has(event.task.id)) this.lastTaskNumber++;
         this.tasks.set(event.task.id, event.task);
         this.noteActivity(event.at);
         return;
       case "task.removed":
+        this.taskSharedAt.delete(event.id);
         this.tasks.delete(event.id);
         this.noteActivity(event.at);
         return;

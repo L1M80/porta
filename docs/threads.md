@@ -214,6 +214,13 @@ reserves the project. These reservations coordinate task starts; they do not
 change file permissions. The latest run links to its activity. Mark the task
 done when you accept the result. This unblocks dependent tasks.
 
+In a group, the context for a turn or live follow-up includes a snapshot
+of shared task titles, roles, dependencies, status and other agents' active
+requests. The snapshot counts commands, file changes and delegations without
+including their contents. A task description goes out only in the message
+you send. Agents joining later do not get earlier task titles unless you
+rename the task. An agent's ordinary one-on-one messages stay unchanged.
+
 ## Follow up while an agent works
 
 Porta shows when it has your request and when the agent accepts it. If an
