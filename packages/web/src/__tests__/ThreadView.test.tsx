@@ -796,6 +796,99 @@ describe("ThreadView", () => {
       expect(receiver()).toBe("codex");
     });
 
+    it.each(["Everyone", "Everyone (parallel)"])(
+      "keeps %s over the Driver when returning without an active discussion",
+      async (label) => {
+        const thread = { ...withDriver, discussion: undefined };
+        openThread({ thread });
+        await ask(label);
+        cleanup();
+        const change = openThread({ thread });
+        expect(receiver()).toBe(label);
+        await write("Check the cache");
+        await click("Send");
+        expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
+        expect(!!post.mock.lastCall![1].parallel).toBe(label !== "Everyone");
+        change({ thread: withDriver });
+        change({ thread: { ...withDriver, discussion: paused.discussion } });
+        expect(receiver()).toBe(label);
+
+        await write("@claude What do you think?");
+        expect(receiver()).toBe("claude");
+        await click("Send");
+        expect(receiver()).toBe(label);
+        await replyTo("m2");
+        expect(receiver()).toBe("codex");
+        await write("Why?");
+        await click("Send");
+        expect(receiver()).toBe(label);
+
+        change({
+          thread: {
+            ...thread,
+            participants: [...thread.participants, reviewer],
+          },
+        });
+        expect(receiver()).toBe("codex");
+      },
+    );
+
+    it("does not send a draft reply to Everyone when its source is on an older page", async () => {
+      const thread = { ...withDriver, discussion: undefined };
+      const source = message("old", 7, { authorId: "claude", text: "Hi" });
+      openThread({ thread, messages: [...ANSWERED, source] });
+      await ask("Everyone");
+      await write("Both of you");
+      await click("Send");
+      await replyTo("old");
+      await write("Why?");
+      cleanup();
+      openThread({
+        thread,
+        messages: [message("m9", 10)],
+        hasMoreMessages: true,
+      });
+      expect(receiver()).toBe("claude");
+      await click("Send");
+      expect(post.mock.lastCall![1].to).toEqual(["claude"]);
+      expect(post.mock.lastCall![1].replyTo).toEqual({ messageId: "old" });
+      expect(receiver()).toBe("Everyone");
+    });
+
+    it("does not carry parallel delivery to a smaller group", async () => {
+      openThread({ thread: participants("codex", "claude", "reviewer") });
+      await ask("Everyone (parallel)");
+      await write("Check this");
+      await click("Send");
+      cleanup();
+      openThread({
+        thread: {
+          ...snapshot().thread,
+          participants: [
+            ...snapshot().thread.participants,
+            agent("reviewer", { leftAt: at(10) }),
+          ],
+        },
+        messages: [message("m3", 9, { to: ["codex", "claude", "reviewer"] })],
+      });
+      expect(receiver()).toBe("Everyone");
+    });
+
+    it("keeps parallel delivery after editing a failed mention", async () => {
+      openThread({ thread: withDriver });
+      await ask("Everyone (parallel)");
+      await write("Check it");
+      await click("Send");
+      post.mockRejectedValueOnce(new Error("Offline"));
+      await write("@claude Why?");
+      await click("Send");
+      await screen.findByText("Failed to send: Offline");
+      await click("Edit");
+      expect(receiver()).toBe("claude");
+      await click("Send");
+      expect(receiver()).toBe("Everyone (parallel)");
+    });
+
     it("orders Everyone by default, and remembers the explicit parallel choice", async () => {
       openThread({ thread: joining });
       await ask("Everyone (parallel)");
@@ -1443,6 +1536,19 @@ describe("ThreadView", () => {
     });
     afterEach(() => {
       vi.unstubAllGlobals();
+    });
+
+    it("shows Activity when the selected tab is unavailable without losing it", async () => {
+      openThread({ tasks: [], artifacts: [] });
+      await click("Work");
+      await userEvent.click(inPanel().getByRole("tab", { name: "Artifacts" }));
+      cleanup();
+      openThread({ tasks: [], artifacts: undefined, runs: [first] });
+      expect(await inPanel().findByText("make")).toBeVisible();
+      expect(buttonIn("m2", "1 step")).toHaveAttribute("aria-current", "true");
+      cleanup();
+      openThread({ tasks: [], artifacts: [] });
+      expect(inPanel().getByRole("tabpanel")).toHaveAccessibleName("Artifacts");
     });
 
     it("stands apart from the conversation, and is loaded once somebody looks", async () => {

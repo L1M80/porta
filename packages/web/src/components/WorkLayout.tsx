@@ -91,7 +91,7 @@ function Panel({ work, tabs }: Omit<Props, "children">) {
   const handleKeyDown = ({ key, currentTarget }: KeyboardEvent) => {
     if (!(key in STEPS)) return;
     const next = (tabs.indexOf(open) + STEPS[key] + tabs.length) % tabs.length;
-    work.showTab(tabs[next].id);
+    work.selectTab(tabs[next].id);
     (currentTarget.children[next] as HTMLElement).focus();
   };
 
@@ -116,7 +116,7 @@ function Panel({ work, tabs }: Omit<Props, "children">) {
                 aria-selected={tab === open}
                 aria-controls={id + tab.id}
                 tabIndex={tab === open ? undefined : -1}
-                onClick={() => work.showTab(tab.id)}
+                onClick={() => work.selectTab(tab.id)}
               >
                 {tab.label}
               </button>

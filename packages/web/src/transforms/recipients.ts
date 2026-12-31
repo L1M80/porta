@@ -44,7 +44,7 @@ export function mentionedIn(text: string, agents: Participant[]): string[] {
 
 interface Occasion {
   /** The message being answered. */
-  repliedTo?: Message;
+  repliedTo?: Pick<Message, "authorId">;
   /**
    * When the human let agents join in by themselves, if they still do. Whoever
    * has something to say answers then.
