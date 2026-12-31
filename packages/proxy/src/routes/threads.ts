@@ -139,6 +139,7 @@ const invite = object<InviteRequest>({
 const discussionSettings = object<DiscussionSettings>({
   open: optional(flag),
   roundRobin: optional(flag),
+  autoGoals: optional(flag),
   goal: optional(limitedText(4_096)),
   maxTurns: optional(count),
   durationMinutes: optional(count),

@@ -77,7 +77,13 @@ import { findMentions, findQuotedMessage } from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
 import { claimTask, invalidatedAssignments, taskChange } from "./tasks.js";
-import { boardRefused, boardTools, reportedPlan } from "./task-tools.js";
+import { autoGoalFor, type AutoGoal } from "./auto-goal.js";
+import {
+  boardRefused,
+  boardTools,
+  mayPlan,
+  reportedPlan,
+} from "./task-tools.js";
 import {
   goalWorker,
   outdatedAssignment,
@@ -230,6 +236,7 @@ const LOOK_UP_MS = 10_000;
 /** A run in progress, with the parts that are not worth an event each. */
 interface LiveRun {
   handle?: AdapterRun;
+  autoGoal?: AutoGoal;
   taskVerdict?: { outcome: TaskVerdict; planner: boolean };
   /** Ordered delivery. Even a very fast finish waits for pending receipts. */
   steering?: Promise<void>;
@@ -2056,9 +2063,13 @@ export class ThreadHub {
     live.promptChars =
       (context?.length ?? 0) + text.length + images.length * CHARS_PER_IMAGE;
     const started = state.runs.get(runId)!;
+    live.autoGoal = mayPlan(state, started)
+      ? autoGoalFor(state, started)
+      : undefined;
     const tools = boardTools(
       thread,
       started,
+      live.autoGoal,
       () =>
         !live.result &&
         (!started.goalMessageId || state.discussion?.status === "active") &&
@@ -2349,6 +2360,23 @@ export class ThreadHub {
         const { id, item } = event;
         const activity = { id, runId: run.id, item };
         live.activity.set(id, activity);
+        // Clients without board tools can still confirm a file change.
+        // Neither a thought nor a late edit after a steer identifies a goal.
+        if (
+          live.autoGoal &&
+          item.kind === "file_change" &&
+          item.status === "done" &&
+          !run.goalMessageId &&
+          !run.steers?.length &&
+          run.nativeTurnId &&
+          !live.result &&
+          this.currentTurn(thread, live, run) &&
+          !boardRefused(state, run, true)
+        ) {
+          const next = live.autoGoal(run);
+          if (next && next !== state.discussion)
+            this.commit(thread, { type: "discussion.saved", discussion: next });
+        }
         if (
           !run.bid &&
           !run.acknowledgement &&
@@ -2584,7 +2612,9 @@ export class ThreadHub {
     const { state } = thread;
     const live = thread.live.get(run.id);
     const pause =
-      run.goalMessageId && result.status === "completed"
+      (run.goalMessageId ||
+        state.discussion?.goalState?.auto?.runId === run.id) &&
+      result.status === "completed"
         ? live?.lookedUp || live?.handle?.lookupOnly
           ? "The goal reply was recovered after losing the connection."
           : live?.cancelRequested

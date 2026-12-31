@@ -15,8 +15,10 @@ import {
   type Status,
 } from "./goal-board.js";
 
-export function newGoal(team: string[]): NonNullable<Discussion["goalState"]> {
-  const messageId = `m_${randomUUID()}`;
+export function newGoal(
+  team: string[],
+  messageId = `m_${randomUUID()}`,
+): NonNullable<Discussion["goalState"]> {
   return {
     team,
     messageId,
@@ -195,6 +197,7 @@ export function afterGoalTurn(
     goalState: {
       team,
       messageId: goal.messageId,
+      ...(goal.auto && { auto: goal.auto }),
       checking: ready && !changed,
       checkpoint: {
         participantId: next,

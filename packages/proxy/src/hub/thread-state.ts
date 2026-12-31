@@ -144,6 +144,8 @@ export class ThreadState {
       case "discussion.saved": {
         const { discussion } = event;
         const goal = discussion.goalState;
+        if (goal?.auto && this.discussion?.goal !== discussion.goal)
+          this.goalWorkSeq = event.seq;
         // v1.0.0 used the ordinary question queue for a rotating handoff.
         // Keep that handoff (including an outstanding check) on reload.
         this.discussion =

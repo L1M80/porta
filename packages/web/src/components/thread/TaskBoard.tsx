@@ -103,7 +103,7 @@ export function TaskBoard({
   };
 
   const overview = () => {
-    const goal = thread.discussion?.goal;
+    const { goal, goalState } = thread.discussion ?? {};
     const has = (id: string) => tasks.some((task) => task.id === id);
     const View = view === "list" ? TaskList : TaskGraph;
     const viewButton = (kind: typeof view, label: string) => (
@@ -122,7 +122,11 @@ export function TaskBoard({
     return (
       <>
         <header className="task-goal">
-          {goal && <span className="hint">Goal</span>}
+          {goal && (
+            <span className="hint">
+              {goalState?.auto ? "Auto goal" : "Goal"}
+            </span>
+          )}
           <h2 title={goal ?? thread.title}>{goal ?? thread.title}</h2>
           {tasks.length > 0 && <Progress tasks={tasks} />}
         </header>

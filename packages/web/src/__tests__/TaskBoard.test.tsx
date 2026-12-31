@@ -188,6 +188,25 @@ describe("the board", () => {
     ]);
   });
 
+  it.each([
+    ["Goal", undefined],
+    ["Auto goal", { runId: "r1", agentId: "codex", requestId: "m1" }],
+  ])("says above the goal who has set it: %s", (label, auto) => {
+    const discussion = {
+      id: "d1",
+      status: "active" as const,
+      startedAt: at(0),
+      turnsUsed: 0,
+      tokensUsed: 0,
+      waiting: [],
+      goal: "Read fast",
+      goalState: { team: ["codex", "claude"], checking: false, auto },
+    };
+    show({ thread: { ...snapshot().thread, discussion } });
+    expect(screen.getByRole("heading")).toHaveTextContent("Read fast");
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
   it("has the title of a thread without a goal, and starts empty", () => {
     show({ tasks: [] });
     expect(screen.getByRole("heading")).toHaveTextContent("Cache");

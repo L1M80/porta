@@ -85,6 +85,7 @@ export function changeDiscussion(
 function checked({
   open,
   roundRobin,
+  autoGoals,
   goal,
   maxTurns,
   durationMinutes,
@@ -125,6 +126,7 @@ function checked({
   return {
     ...(open ? { open } : {}),
     ...(roundRobin ? { roundRobin } : {}),
+    ...(autoGoals === false ? { autoGoals } : {}),
     ...(goal ? { goal } : {}),
     ...(durationMinutes !== undefined ? { durationMinutes } : {}),
     ...(maxTurns !== undefined ? { maxTurns } : {}),
@@ -201,6 +203,7 @@ function withSettings(
   const {
     open: wasOpen,
     roundRobin: _roundRobin,
+    autoGoals: _autoGoals,
     goal: previousGoal,
     goalState,
     maxTurns: _maxTurns,
@@ -588,6 +591,9 @@ export function discussionAfterRun(
   // Changing a goal while an agent works must not let its old handoff
   // control the new goal. Still account for what the turn used.
   const stale = after.automatic && after.goalMessageId !== goal?.messageId;
+  // A Whoever speaker that started this goal can still ask a teammate,
+  // but it has not been asked for a goal verdict yet.
+  const planner = !after.goalMessageId && goal?.auto?.runId === after.id;
   // Only a correction intended for this worker supersedes its handoff.
   // An open remark deliberately left for later can be unrelated.
   const superseded = after.missedMessageIds?.some((id) => {
@@ -598,7 +604,7 @@ export function discussionAfterRun(
     );
   });
   const asked =
-    !stale &&
+    (!stale || planner) &&
     !superseded &&
     !pause &&
     !goalWorker(after, discussion) &&
@@ -624,19 +630,24 @@ export function discussionAfterRun(
     ...asked.map((participantId) => ({ participantId, messageId: reply!.id })),
   ];
   const counted = discussionAfterUsage(discussion, before, after);
-  if (!counted) {
-    const unchanged =
-      asked.length === 0 && stillOpen.length === discussion.waiting.length;
-    return unchanged ? undefined : { ...discussion, waiting };
-  }
-
   // A run that was looked up later may have been counted before.
-  const isNewAnswer = reply !== undefined && !before.replyId;
+  const isNewAnswer = counted && reply !== undefined && !before.replyId;
   const next: Discussion = {
-    ...counted,
+    ...(counted ?? discussion),
     waiting,
     turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
   };
+  if (planner && !before.finishedAt && (after.status !== "completed" || pause))
+    return endedAtLimit({
+      ...next,
+      status: "paused",
+      note: pause ?? "The agent setting the goal did not finish.",
+    });
+  if (!counted) {
+    const unchanged =
+      asked.length === 0 && stillOpen.length === discussion.waiting.length;
+    return unchanged ? undefined : next;
+  }
   // Bids cost tokens, but cannot make progress, certify, or block the goal.
   if (stale) return endedAtLimit(next);
   // Non-open turns are charged on reservation. Even when one worker has

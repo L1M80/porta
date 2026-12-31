@@ -20,6 +20,7 @@ import {
   parseJson,
   ParseError,
 } from "../parse.js";
+import type { AutoGoal } from "./auto-goal.js";
 import { invalid, HubError } from "./errors.js";
 import {
   newInput,
@@ -45,6 +46,13 @@ const read = {
   inputSchema: schema({}),
   readOnly: true,
 };
+const setGoal = {
+  name: "goal_set",
+  description:
+    "Set or refine the team's goal for a multi-step request directly from the user in this turn. The team works on and verifies the outcome within the current discussion limits. Not for questions, status checks or suggestions.",
+  inputSchema: schema({ goal: string }, "goal"),
+};
+const parseGoal = object<{ goal: string }>({ goal: limitedText(4096) });
 const plan = {
   name: "tasks_plan",
   description:
@@ -147,7 +155,9 @@ export function boardRefused(state: ThreadState, run: Run, ending = false) {
     if (
       request.title.includes(MCP_SERVER) ||
       request.subject?.includes(MCP_SERVER) ||
-      [read, plan, claim, report].some((tool) => tool.name === request.subject)
+      [read, setGoal, plan, claim, report].some(
+        (tool) => tool.name === request.subject,
+      )
     )
       return true;
   }
@@ -227,6 +237,7 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
       const saved = state.tasks.get(previous);
       if (
         !saved ||
+        saved.goalMessageId !== run.goalMessageId ||
         !isDeepStrictEqual(
           cleanFields(state, saved),
           cleanFields(state, fields),
@@ -313,21 +324,30 @@ function take(state: ThreadState, run: Run, ref: TaskRef): WorkTask {
 export function boardTools(
   workspace: Workspace,
   started: Run,
+  setAuto: AutoGoal | undefined,
   active: () => boolean,
   save: (...events: ThreadEventBody[]) => void,
   stage: (outcome: TaskVerdict) => void,
 ): RunTools | undefined {
   const { state } = workspace;
-  if (
-    started.bid ||
-    (!started.goalMessageId && (started.automatic || state.agents().length < 2))
-  )
-    return;
+  if (started.bid || state.agents().length < 2) return;
   const planning = mayPlan(state, started);
+  const discussionId = state.discussion?.id;
+  if (!started.goalMessageId && started.automatic && !setAuto) return;
+  const planTool =
+    setAuto && !started.goalMessageId
+      ? {
+          ...plan,
+          description:
+            "Plan the user's multi-step work. This starts or extends an auto goal and the team executes the graph after this turn. " +
+            plan.description,
+        }
+      : plan;
   const definitions = [
     read,
+    ...(setAuto ? [setGoal] : []),
     ...(planning
-      ? [plan, ...(started.goalMessageId && !started.taskId ? [claim] : [])]
+      ? [planTool, ...(started.goalMessageId && !started.taskId ? [claim] : [])]
       : []),
     ...(started.goalMessageId && (started.taskId || planning) ? [report] : []),
   ];
@@ -346,11 +366,23 @@ export function boardTools(
       if (boardRefused(state, run)) throw invalid("Task operation declined.");
       if (name === read.name) {
         const team = teamOf(state, run);
+        const goal =
+          setAuto &&
+          state.discussion?.goalState?.auto &&
+          state.discussion.id === discussionId &&
+          state.discussion.goalState.team.includes(run.participantId)
+            ? state.discussion
+            : undefined;
         return JSON.stringify({
           you: team.find((p) => p.id === run.participantId)?.handle,
           team: team.map((p) => p.handle),
           driver: driverOf(team)?.handle,
-          ...sharedWork(workspace, run, Infinity),
+          ...(goal && { goal: goal.goal }),
+          ...sharedWork(
+            workspace,
+            goal ? { ...run, goalMessageId: goal.goalState?.messageId } : run,
+            Infinity,
+          ),
         });
       }
       if (outdatedAssignment(state, run))
@@ -363,9 +395,30 @@ export function boardTools(
         throw invalid(
           "The user has added to the goal since this turn started.",
         );
+      if (name === setGoal.name && setAuto) {
+        const next = setAuto(run, parseGoal(input, "goal").goal);
+        if (!next)
+          throw invalid(
+            "This turn needs a current user request and a goal of up to 4096 characters.",
+          );
+        if (next !== state.discussion)
+          save({ type: "discussion.saved", discussion: next });
+        return JSON.stringify({ goal: next.goal });
+      }
       if (name === plan.name) {
-        const { events, result } = planTasks(state, run, input);
-        save(...events);
+        // Validate the entire graph before saving either the tasks or the goal.
+        const next = setAuto?.(run);
+        if (setAuto && !run.goalMessageId && !next)
+          throw invalid(
+            "Check the current request and discussion. For a long request, set a shorter goal first.",
+          );
+        const scoped = next
+          ? { ...run, goalMessageId: next.goalState!.messageId }
+          : run;
+        const { events, result } = planTasks(state, scoped, input);
+        if (next && next !== state.discussion)
+          save({ type: "discussion.saved", discussion: next }, ...events);
+        else save(...events);
         return JSON.stringify(result);
       }
       if (name === report.name) {

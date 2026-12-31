@@ -52,10 +52,14 @@ export function DiscussionForm({
         : "direct",
   );
   const open = style === "open";
-  const [withGoal, setWithGoal] = useState(
-    initialGoal !== undefined || (editing && !!settings?.goal),
-  );
-  const [goal, setGoal] = useState(initialGoal ?? settings?.goal ?? "");
+  // An agent can update the goal while the human edits the limits. Follow
+  // those updates until the human makes their own choice or starts typing.
+  const [choice, setWithGoal] = useState<boolean>();
+  const [draft, setGoal] = useState(initialGoal);
+  const withGoal =
+    choice ?? (draft !== undefined || (editing && !!settings?.goal));
+  const goal = draft ?? settings?.goal ?? "";
+  const [autoGoals, setAutoGoals] = useState(settings?.autoGoals !== false);
   const [turns, setTurns] = useState(
     newGoal
       ? ""
@@ -84,6 +88,9 @@ export function DiscussionForm({
         setTurns("");
       if (!timed) setHours("");
     }
+    // Otherwise an agent could bring back the goal that the human removes.
+    if (editing && settings?.goal)
+      setAutoGoals(!withGoal && settings.autoGoals !== false);
     setWithGoal(!withGoal);
   };
 
@@ -94,6 +101,7 @@ export function DiscussionForm({
       ...(open ? { open, minConfidence: Number(least) } : {}),
       ...(style === "roundRobin" ? { roundRobin: true } : {}),
       ...(withGoal ? { goal: goal.trim() } : {}),
+      ...(autoGoals ? {} : { autoGoals }),
       ...((withGoal ? !!turns : !timed)
         ? { maxTurns: Number(turns || DEFAULT_TURNS) }
         : {}),
@@ -147,6 +155,18 @@ export function DiscussionForm({
           <Choice type="checkbox" checked={withGoal} onChange={toggleGoal}>
             Work toward a goal
           </Choice>
+          {!withGoal && (
+            <Choice
+              type="checkbox"
+              checked={autoGoals}
+              onChange={() => {
+                if (autoGoals) setWithGoal(false);
+                setAutoGoals(!autoGoals);
+              }}
+            >
+              Let agents set goals
+            </Choice>
+          )}
         </fieldset>
         {withGoal && (
           <textarea

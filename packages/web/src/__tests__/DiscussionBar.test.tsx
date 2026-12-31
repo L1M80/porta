@@ -462,3 +462,126 @@ describe("the settings of a discussion that goes on", () => {
     expect(screen.getByLabelText("Turns")).toHaveValue(7);
   });
 });
+
+describe("goals that agents set", () => {
+  const WORK = "Work toward a goal";
+  const ALLOW = "Let agents set goals";
+  const goal = "Ship the fix";
+  const goalState = { team: ["codex", "claude"], checking: false };
+  const auto: Discussion = {
+    ...active,
+    goal,
+    goalState: {
+      ...goalState,
+      auto: { runId: "r1", agentId: "codex", requestId: "m1" },
+    },
+  };
+  const box = (name: string) => screen.getByRole("checkbox", { name });
+  const toggle = (name: string) => userEvent.click(box(name));
+
+  it("are told apart from those of the human", () => {
+    const { rerender } = show(auto);
+    expect(screen.getByTitle(goal).textContent).toBe(`Auto goal: ${goal}`);
+    rerender(barWith({ ...auto, goalState }));
+    expect(screen.getByTitle(goal).textContent).toBe(`Goal: ${goal}`);
+  });
+
+  it("are welcome until the human switches them off", async () => {
+    const { rerender } = show();
+    await click("Let them discuss");
+    expect(box(ALLOW)).toBeChecked();
+    await toggle(ALLOW);
+    await click("Start");
+    expect(threadsApi.discuss).toHaveBeenLastCalledWith("th_1", {
+      action: "start",
+      maxTurns: 6,
+      autoGoals: false,
+    });
+
+    rerender(barWith({ ...active, autoGoals: false }));
+    await click("Change the settings");
+    expect(box(ALLOW)).not.toBeChecked();
+    await toggle(ALLOW);
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenLastCalledWith("th_1", {
+      action: "change",
+      maxTurns: 6,
+    });
+  });
+
+  it("stay switched off while the human sets a goal", async () => {
+    show({ ...active, autoGoals: false });
+    await click("Change the settings");
+    await toggle(WORK);
+    expect(screen.queryByRole("checkbox", { name: ALLOW })).toBeNull();
+    await fill("Goal", goal);
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      goal,
+      maxTurns: 6,
+      autoGoals: false,
+    });
+  });
+
+  it("do not override an opt-out awaiting Save", async () => {
+    const { rerender } = show(active);
+    await click("Change the settings");
+    await toggle(ALLOW);
+    rerender(barWith(auto));
+    expect(box(ALLOW)).not.toBeChecked();
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      maxTurns: 6,
+      autoGoals: false,
+    });
+  });
+
+  it("keep up with the team while the human edits the limits", async () => {
+    const { rerender } = show(active);
+    await click("Change the settings");
+    await fill("Turns", "12");
+    rerender(barWith(auto));
+    expect(screen.getByLabelText("Goal")).toHaveValue(goal);
+    rerender(barWith({ ...auto, goal: "Ship and test it" }));
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      goal: "Ship and test it",
+      maxTurns: 12,
+    });
+  });
+
+  it("can be edited like any other", async () => {
+    const { rerender } = show(auto);
+    await click("Change the settings");
+    expect(box(WORK)).toBeChecked();
+    expect(screen.getByLabelText("Goal")).toHaveValue(goal);
+    await fill("Goal", "Ship it today");
+    rerender(barWith({ ...auto, goal: "Ship and test it" }));
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      goal: "Ship it today",
+      maxTurns: 6,
+    });
+  });
+
+  it.each([
+    ["stay as they are when nothing changes", [], { goal }],
+    ["stay away once the human removes one", [WORK], { autoGoals: false }],
+    ["can follow a removed one if the human says so", [WORK, ALLOW], {}],
+    ["are not switched off by a second thought", [WORK, WORK], { goal }],
+  ])("%s", async (_, toggled, sent) => {
+    show(auto);
+    await click("Change the settings");
+    for (const name of toggled) await toggle(name);
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", {
+      action: "change",
+      maxTurns: 6,
+      ...sent,
+    });
+  });
+});
