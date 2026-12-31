@@ -25,6 +25,8 @@ export interface HostTiming extends ConnectionTiming {
   maxRetryMs: number;
   /** How long a result waits for the server to confirm it. */
   keepResultMs: number;
+  /** How long the server may take to answer when an agent uses a tool. */
+  toolMs: number;
 }
 
 const DEFAULT_TIMING: HostTiming = {
@@ -32,6 +34,7 @@ const DEFAULT_TIMING: HostTiming = {
   retryMs: 1_000,
   maxRetryMs: 30_000,
   keepResultMs: 24 * 60 * 60_000,
+  toolMs: 30_000,
 };
 
 export interface EnvironmentHostOptions {
@@ -77,7 +80,8 @@ export class EnvironmentHost {
       );
     }
     this.timing = { ...DEFAULT_TIMING, ...options.timing };
-    this.agents = new HostedAgents(options.adapters, this.timing.keepResultMs);
+    const { keepResultMs, toolMs } = this.timing;
+    this.agents = new HostedAgents(options.adapters, keepResultMs, toolMs);
   }
 
   start(): void {
@@ -93,6 +97,7 @@ export class EnvironmentHost {
     clearTimeout(this.retryTimer);
     if (this.connection) await this.connection.close(CLOSE_STOPPED);
     else this.socket?.terminate();
+    this.agents.disconnected();
     await Promise.all(this.options.adapters.map((adapter) => adapter.close()));
   }
 
@@ -166,6 +171,7 @@ export class EnvironmentHost {
         },
         onClose: (code) => {
           this.connection = undefined;
+          this.agents.disconnected();
           if (code === CLOSE_REPLACED) {
             this.giveUp(
               `Another program connected to ${host} with the token of this machine. Add each machine in Porta and give it a token of its own.`,

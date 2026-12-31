@@ -18,6 +18,7 @@ import {
   DrivenAgent,
   LinkLab,
   runRequest,
+  waitFor,
   type Machine,
   type RawClient,
 } from "./link-lab.js";
@@ -442,6 +443,127 @@ describe("LinkServer", () => {
       await lab.links.link(desktop.id)!.adapter("codex")!.status();
       turn.finish("Genuine.");
       expect((await recorder.result()).text).toBe("Genuine.");
+    });
+  });
+
+  describe("with tools for an agent", () => {
+    const definitions = [
+      { name: "save", description: "Saves a note.", inputSchema: {} },
+    ];
+
+    const startWithTools = (machine: Machine) => {
+      const recorder = new RunRecorder();
+      const request = runRequest();
+      const tools = { definitions, call: vi.fn(async () => "Saved.") };
+      const run = machine
+        .agent("codex")
+        .startRun(request, recorder.listener, tools);
+      return { run, recorder, request, runId: request.runId, tools };
+    };
+
+    let lastId = 0;
+    /** What the server answers when the machine asks for a tool. */
+    const use = async (client: RawClient, runId: string, name = "save") => {
+      const id = ++lastId;
+      client.send({ type: "tool", id, runId, name, input: {} });
+      return waitFor(() => {
+        const answer = client.received.find(
+          (message) => message.type === "tool_result" && message.id === id,
+        );
+        expect(answer).toBeDefined();
+        return answer!;
+      });
+    };
+
+    it("still works with an older machine, which ignores them", async () => {
+      const { laptop, client } = await connectByHand();
+      const { request, runId, recorder } = startWithTools(laptop);
+      expect(await client.message("start")).toEqual({
+        type: "start",
+        agent: "codex",
+        request,
+        tools: definitions,
+      });
+      const result = { status: "completed", text: "Without tools." } as const;
+      const event = { type: "finished", result };
+      client.send({ type: "event", runId, event });
+      expect(await recorder.result()).toEqual(result);
+    });
+
+    it("does not let a machine choose the run or the tool", async () => {
+      const { laptop, client } = await connectByHand();
+      const agent = new DrivenAgent({ id: "codex" });
+      const desktop = await lab.connectMachine("Desktop", [agent]);
+      const own = startWithTools(laptop);
+      const foreign = startWithTools(desktop);
+      const bare = runRequest();
+      laptop.agent("codex").startRun(bare, () => {});
+
+      for (const [runId, name] of [
+        [foreign.runId, "save"],
+        [bare.runId, "save"],
+        ["run_unknown", "save"],
+        [own.runId, "delete"],
+        [own.runId, "constructor"],
+      ]) {
+        expect(await use(client, runId, name)).toMatchObject({
+          text: "This turn cannot use this tool.",
+          isError: true,
+        });
+      }
+      expect(foreign.tools.call).not.toHaveBeenCalled();
+      expect(own.tools.call).not.toHaveBeenCalled();
+      expect(await use(client, own.runId)).toMatchObject({ text: "Saved." });
+      expect(laptop.connected).toBe(true);
+    });
+
+    type Started = ReturnType<typeof startWithTools> & {
+      laptop: Machine;
+      client: RawClient;
+    };
+
+    it.each([
+      [
+        "is over",
+        async ({ client, runId }: Started) => {
+          const result = { status: "completed", text: "" };
+          const event = { type: "finished", result };
+          client.send({ type: "event", runId, event });
+        },
+      ],
+      [
+        "was stopped",
+        async ({ run }: Started) => {
+          run.cancel().catch(() => {}); // Nobody confirms it.
+        },
+      ],
+      [
+        "is only looked up",
+        async ({ laptop, request }: Started) => {
+          const adapter = laptop.agent("codex");
+          await adapter.close();
+          adapter.recoverRun(request, () => {});
+        },
+      ],
+    ])("refuses them once the run %s", async (_case, lose) => {
+      const { laptop, client } = await connectByHand();
+      const started = startWithTools(laptop);
+      const { runId, tools } = started;
+      expect(await use(client, runId)).toMatchObject({ text: "Saved." });
+      await lose({ ...started, laptop, client });
+      expect(await use(client, runId)).toMatchObject({ isError: true });
+      expect(tools.call).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["keeps them", "the same program", hello.instanceId, { text: "Saved." }],
+      ["refuses them", "another program", randomUUID(), { isError: true }],
+    ])("%s when %s comes back", async (_case, _program, instanceId, answer) => {
+      const { laptop } = await connectByHand();
+      const { runId } = startWithTools(laptop);
+      const next = await lab.connectRaw(bearer(laptop.token)).opened();
+      next.send({ ...hello, instanceId });
+      expect(await use(next, runId)).toMatchObject(answer);
     });
   });
 

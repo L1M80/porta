@@ -199,13 +199,14 @@ turns. You do not have to start a discussion or set a goal to assign roles.
 
 ## Coordinate tasks
 
-Open **Work → Tasks**. Split the goal into tasks and subtasks. A parent
-groups work; **Depends on** sets the order. The graph shows only dependencies
-you chose. Finish the children before marking their parent done.
+Open **Work → Tasks** to follow the team's work or add tasks yourself. A
+parent groups subtasks; **Depends on** sets the order. Finish the children
+before marking their parent done.
 
 Choose a Driver and, optionally, a different Reviewer per task. Those roles
 apply to that task's turns instead of the thread defaults. Check the message
-and send it to start work or request review. Assignment alone starts nothing.
+and send it to start work or request review. Tasks added by hand or in
+ordinary chat do not start agents automatically.
 Each agent keeps its own model, effort and permission settings.
 
 Porta reserves the task when the message is sent, including while it waits
@@ -351,6 +352,17 @@ new discussion, `/goal` defaults to open participation. You can also choose
 **Let them discuss**, pick how agents speak, check **Work toward a goal** and
 choose **Start**.
 
+For multi-step work, the team can create a plan in **Work → Tasks**.
+Porta assigns ready tasks to their Drivers, waits for a different Reviewer
+to accept each result and sends changes back to the Driver. A parent runs
+after its subtasks. Independent tasks can run together if their Drivers
+and work areas are separate. With a token budget, tasks run one at a time.
+The final check covers the whole goal.
+
+Use **Pause** to edit the plan between turns, then **Resume**. Only tasks
+created by agents for this goal run automatically. They use the discussion's
+permissions and limits. A thread Driver, if chosen, owns implementation.
+
 Already discussing? Use `/goal` or open the gear, check **Work toward a goal**,
 enter the goal and choose **Save**. The speaking policy, deadline, usage and
 any pause stay in place. You can change the policy, edit the goal or uncheck
@@ -367,10 +379,11 @@ With a Driver, progress and corrections go to the Driver without bids. Only
 a separate Reviewer can verify the result. A new user message during a check
 prevents it from completing the goal on outdated instructions.
 
-Without a Driver, direct questions and volunteer bids work as usual. If nobody has the next
-turn, Porta asks one agent to assess progress and act on the next unfinished
-step. This can start another round of discussion. When someone reports the
-result ready, a different agent checks it and can send it back for corrections.
+Without a Driver or a task plan, direct questions and volunteer bids work as
+usual. If nobody has the next turn, Porta asks one agent to assess progress
+and act on the next unfinished step. This can start another round of
+discussion. When someone reports the result ready, a different agent checks
+it and can send it back for corrections.
 **Goal verified** means that agent reported success, not that Porta proved the
 result. Check the evidence in the thread. Silence and exhausted limits do not
 count as success.

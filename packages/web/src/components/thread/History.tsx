@@ -85,7 +85,10 @@ export const History = memo(function History({
           run={run}
           name={participant.name}
           canRetry={
-            isActive && !(run.roundId && run.bid) && !askedAgain.has(run.id)
+            isActive &&
+            !(run.roundId && run.bid) &&
+            !(run.taskId && run.goalMessageId) &&
+            !askedAgain.has(run.id)
           }
           ownChat={ownChatUrl(thread, participant.agent!)}
         />

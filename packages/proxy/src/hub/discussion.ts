@@ -31,6 +31,14 @@ import type {
 import { conflict, invalid } from "./errors.js";
 import { afterGoalTurn, newGoal } from "./goal.js";
 import {
+  goalTasks,
+  goalWorker,
+  nextAssignment,
+  outdatedAssignment,
+  type Assignment,
+  type Status,
+} from "./goal-board.js";
+import {
   highestBid,
   listeners,
   MIN_CONFIDENCE,
@@ -265,6 +273,7 @@ const hasAnswered = (
 
 export interface NextTurn {
   turns: Discussion["waiting"];
+  assignment?: Assignment;
   goalStep?: Run["goalStep"];
   /** Ask for a number rather than an answer. */
   bid?: boolean;
@@ -285,7 +294,12 @@ export function nextTurn(
   // for it, including while the discussion was paused.
   if (expiredDiscussion(discussion)) return undefined;
   // A goal checkpoint/verification depends on the completed work.
-  if (discussion.goalState && working.length) return undefined;
+  if (
+    discussion.goalState &&
+    working.length &&
+    (discussion.tokenBudget || working.some((r) => !goalWorker(r, discussion)))
+  )
+    return undefined;
   const busy = new Set(working.map((r) => r.participantId));
   // Open turns are charged on publication. Reserve space for unfinished
   // replies so overlapping work cannot overshoot a turn limit.
@@ -323,6 +337,24 @@ export function nextTurn(
       turnsUsed: discussion.turnsUsed + (discussion.open ? 0 : 1),
     },
   });
+  const tasks = goalTasks(state, discussion);
+  if (goal) {
+    const assignment = nextAssignment(state, discussion, working, tasks);
+    if (assignment && typeof assignment !== "string") {
+      const { participantId, messageId, role } = assignment;
+      return {
+        ...start({ participantId, messageId }, discussion.waiting),
+        assignment,
+        goalStep: role === "driver" ? "progress" : "verify",
+      };
+    }
+    if (working.length) return;
+    if (assignment)
+      return {
+        turns: [],
+        discussion: { ...discussion, status: "paused", note: assignment },
+      };
+  }
   // Goal checks never compete with speakers. With an assignment, only the
   // Driver works on the goal, even when another agent joined first.
   const checkpoint = (): NextTurn | undefined => {
@@ -342,7 +374,7 @@ export function nextTurn(
       asked,
       discussion.waiting.filter((t) => t !== asked),
     );
-  if (driver && goal) return checkpoint();
+  if (goal && (driver || tasks.length)) return checkpoint();
   if (!discussion.open && !discussion.roundRobin) return checkpoint();
   const { messages } = state;
   const runs = [...state.runs.values()];
@@ -546,6 +578,8 @@ export function discussionAfterRun(
   before: Run,
   after: Run,
   reply: Message | undefined,
+  goalStatus?: Status,
+  pause?: string,
 ): Discussion | undefined {
   const { discussion } = state;
   if (!discussion || discussion.status === "ended") return undefined;
@@ -566,6 +600,8 @@ export function discussionAfterRun(
   const asked =
     !stale &&
     !superseded &&
+    !pause &&
+    !goalWorker(after, discussion) &&
     !discussion.roundRobin &&
     reply?.status === "complete"
       ? reply.to.filter((id) => !goal || goal.team.includes(id))
@@ -603,6 +639,22 @@ export function discussionAfterRun(
   };
   // Bids cost tokens, but cannot make progress, certify, or block the goal.
   if (stale) return endedAtLimit(next);
+  // Non-open turns are charged on reservation. Even when one worker has
+  // paused the goal, the others still get their already charged turn.
+  const settle = (updated: Discussion) =>
+    !next.open &&
+    goalWorker(after, next) &&
+    state.unfinishedRuns().some((r) => r.id !== after.id && goalWorker(r, next))
+      ? (expiredDiscussion(updated) ?? updated)
+      : endedAtLimit(updated);
+  // No turn was delivered. Return its reservation and select ready work again.
+  if (
+    after.status === "canceled" &&
+    before.status === "queued" &&
+    !after.nativeTurnId &&
+    outdatedAssignment(state, after)
+  )
+    return { ...next, turnsUsed: next.turnsUsed - (next.open ? 0 : 1) };
   // There is no other writer to rotate to after stopping assigned goal work.
   if (
     goal &&
@@ -611,7 +663,7 @@ export function discussionAfterRun(
     after.status === "canceled" &&
     next.status === "active"
   )
-    return endedAtLimit({
+    return settle({
       ...next,
       status: "paused",
       note: "You stopped a goal turn.",
@@ -644,14 +696,27 @@ export function discussionAfterRun(
   ) {
     const over = expiredDiscussion(next);
     if (over) return over;
-    const advanced = afterGoalTurn(state, next, agent, after, reply);
-    return advanced.status === "ended" ? advanced : endedAtLimit(advanced);
+    if (pause)
+      return settle({
+        ...next,
+        status: "paused",
+        note: pause,
+      });
+    const advanced = afterGoalTurn(
+      state,
+      next,
+      agent,
+      after,
+      reply,
+      goalStatus,
+    );
+    return advanced.status === "ended" ? advanced : settle(advanced);
   }
   // In an open discussion the others can go on, and so they can without an
   // agent that the human has removed. A run that was over before, or that the
   // human has stopped, has paused it once already.
   const isNeeded = !next.open && !agent.leftAt && isUnfinished(before);
-  const last = endedAtLimit(next);
+  const last = settle(next);
   if (after.status !== "completed" && last.status === "active" && isNeeded) {
     return {
       ...last,

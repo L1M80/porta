@@ -394,6 +394,43 @@ describe("EnvironmentHost", () => {
       });
     });
 
+    it("gives no tools back to a run that was looked up", async () => {
+      const { server, agent } = await connect();
+      const request = runRequest();
+      const { runId, promptId } = request;
+      const definition = { name: "save", description: "", inputSchema: {} };
+      const start = {
+        type: "start",
+        agent: "scripted",
+        request,
+        tools: [definition],
+      };
+      server.send(start);
+      const { tools } = await agent.turn();
+      const answer = tools!.call("save", { title: "One" });
+      const call = await server.message("tool");
+      expect(call).toEqual({
+        type: "tool",
+        id: expect.any(Number),
+        runId,
+        name: "save",
+        input: { title: "One" },
+      });
+      server.send({ type: "tool_result", id: call.id, text: "Saved." });
+      expect(await answer).toBe("Saved.");
+
+      const recover = { runId, promptId };
+      server.send({ type: "recover", agent: "scripted", request: recover });
+      server.send(start);
+      server.send({ type: "call", id: 1, agent: "scripted", method: "status" });
+      await server.message("result");
+      await expect(tools!.call("save", {})).rejects.toThrow("any more");
+      expect(server.received.filter(({ type }) => type === "tool")).toEqual([
+        call,
+      ]);
+      expect(agent.started).toHaveLength(1);
+    });
+
     it("comes back when it could not handle a message", async () => {
       const { server, agent } = await connect();
       vi.spyOn(HostedAgents.prototype, "receive").mockImplementationOnce(() => {

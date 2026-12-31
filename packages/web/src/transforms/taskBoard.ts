@@ -16,12 +16,7 @@ export type TaskRole = NonNullable<Run["role"]>;
 
 /** How a task looks. Its label says the same in a word or two. */
 export type TaskTone =
-  | "open"
-  | "blocked"
-  | "active"
-  | "asking"
-  | "failed"
-  | "done";
+  "open" | "blocked" | "active" | "asking" | "failed" | "done";
 
 /** A task, and what its thread says about it. */
 export interface BoardTask extends WorkTask {
@@ -53,7 +48,10 @@ export function readBoard(
     const held = own.find(isUnfinished) ?? own.filter(isLost).at(-1);
     const run = held ?? own.at(-1);
     const driver = people.get(task.driverId ?? "");
-    const isBlocked = task.dependsOn.some((id) => !done.has(id));
+    const isBlocked =
+      task.dependsOn.some((id) => !done.has(id)) ||
+      (!!task.goalMessageId &&
+        tasks.some((t) => t.parentId === task.id && !t.done));
     return {
       ...task,
       ...lookOf(task, run, isBlocked, !!driver && !driver.leftAt),
@@ -66,7 +64,7 @@ export function readBoard(
 }
 
 function lookOf(
-  { done }: WorkTask,
+  { done, goalMessageId, reviewOf }: WorkTask,
   run: Run | undefined,
   isBlocked: boolean,
   hasDriver: boolean,
@@ -79,6 +77,11 @@ function lookOf(
     return { tone: "active", label: isReview ? "In review" : "In progress" };
   if (run && isLost(run)) return { tone: "failed", label: "Unconfirmed" };
   if (isBlocked) return { tone: "blocked", label: "Blocked" };
+  if (goalMessageId && (!run || run.status === "completed")) {
+    if (reviewOf) return { tone: "open", label: "To review" };
+    if (run?.automatic && isReview) return { tone: "open", label: "Rework" };
+    return { tone: "open", label: hasDriver ? "Ready" : "Open" };
+  }
   if (!run) return { tone: "open", label: hasDriver ? "Ready" : "Open" };
   if (run.status === "completed")
     return { tone: "open", label: isReview ? "Reviewed" : "To review" };

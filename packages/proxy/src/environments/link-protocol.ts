@@ -15,6 +15,7 @@ import type {
   RunEvent,
   RunRequest,
   RunResult,
+  RunTools,
   SessionHistory,
   SessionPage,
   SessionQuery,
@@ -51,6 +52,7 @@ import {
   object,
   oneOf,
   optional,
+  reject,
   text,
   timestamp,
   variant,
@@ -309,10 +311,44 @@ const runRequest: Parser<RunRequest> = object({
   ...runInput,
   access: accessLevel,
   unasked: optional(flag),
+  finalOnly: optional(flag),
   optional: optional(flag),
   model: optional(text),
   effort: optional(effortLevel),
 });
+
+const jsonObject: Parser<Record<string, unknown>> = (value, path) =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : reject(path, "an object");
+
+const toolDefinitions: Parser<RunTools["definitions"]> = list(
+  object<RunTools["definitions"][number]>({
+    // Strict, because it can become part of a command line on the machine.
+    name: agentName,
+    description: text,
+    inputSchema: jsonObject,
+    readOnly: optional(flag),
+  }),
+);
+
+/**
+ * A run can do without tools. If bad ones ended the connection, the same order
+ * would do so again after every reconnect.
+ */
+const readableTools: Parser<RunTools["definitions"] | undefined> = (
+  value,
+  path,
+) => {
+  try {
+    return optional(toolDefinitions)(value, path);
+  } catch (err) {
+    console.warn(
+      `[environments] A run gets no tools. ${(err as Error).message}.`,
+    );
+    return undefined;
+  }
+};
 
 const recoverRequest: Parser<RecoverRequest> = object({
   steerKeys: optional(list(text)),
@@ -346,7 +382,9 @@ export type HostMessage =
   | { type: "result"; id: number; value?: unknown }
   | { type: "error"; id: number; error: RunError }
   /** Checked apart from the message, so a bad event harms only its own run. */
-  | { type: "event"; runId: string; event?: unknown };
+  | { type: "event"; runId: string; event?: unknown }
+  /** The agent uses a tool of its run. The ID has nothing to do with "call". */
+  | { type: "tool"; id: number; runId: string; name: string; input?: unknown };
 
 /**
  * Hands a run to the machine. Sent again after a reconnect: a machine that knows
@@ -354,7 +392,13 @@ export type HostMessage =
  * starts anything.
  */
 export type RunOrder =
-  | { type: "start"; agent: string; request: RunRequest }
+  | {
+      type: "start";
+      agent: string;
+      request: RunRequest;
+      /** What the agent can ask the server for. An older machine ignores it. */
+      tools?: RunTools["definitions"];
+    }
   | { type: "recover"; agent: string; request: RecoverRequest };
 
 export type ServerMessage =
@@ -366,6 +410,8 @@ export type ServerMessage =
       params?: unknown;
     }
   | RunOrder
+  /** Answers "tool". After an error, the text says what went wrong. */
+  | { type: "tool_result"; id: number; text: string; isError?: boolean }
   /** The server has the result, so the machine can forget the run. */
   | { type: "confirm"; runId: string };
 
@@ -375,6 +421,7 @@ const hostMessage = variant<"type", HostMessage>("type", {
   result: object({ id: count, value: anything }),
   error: object({ id: count, error: runError }),
   event: object({ runId: text, event: anything }),
+  tool: object({ id: count, runId: text, name: text, input: anything }),
 });
 
 const serverMessage = variant<"type", ServerMessage>("type", {
@@ -392,8 +439,13 @@ const serverMessage = variant<"type", ServerMessage>("type", {
     }),
     params: anything,
   }),
-  start: object({ agent: text, request: runRequest }),
+  start: object({
+    agent: text,
+    request: runRequest,
+    tools: readableTools,
+  }),
   recover: object({ agent: text, request: recoverRequest }),
+  tool_result: object({ id: count, text, isError: optional(flag) }),
   confirm: object({ runId: text }),
 });
 

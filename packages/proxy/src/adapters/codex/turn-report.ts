@@ -94,8 +94,8 @@ export class TurnReport {
     });
   }
 
-  answer(complete: boolean): string {
-    return answerOf(this.items.values(), complete);
+  answer(complete: boolean, finalOnly = false): string {
+    return answerOf(this.items.values(), complete, finalOnly);
   }
 
   /**

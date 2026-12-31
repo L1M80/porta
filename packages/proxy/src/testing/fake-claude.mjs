@@ -38,7 +38,9 @@ const cwd = process.cwd();
  *   being the part that only Claude Code sees. `ask` holds extra fields of a
  *   permission request, `withdraw` takes the request back. With `hang`, the
  *   tool works until the turn is interrupted. A `subagent` says this text, and
- *   has its ID in `result`. It `takes` some milliseconds.
+ *   has its ID in `result`. It `takes` some milliseconds, and `calls` tools of
+ *   MCP servers. Those servers are real, and decide themselves what comes back.
+ *   A call that `overtakes` gets there before Porta hears of it.
  * - `together`: calls like that in one message, which are at work side by side.
  * - `background`: the tool call only starts work, with this ID. `finish` ends
  *   that work with a `status`, and another turn follows, unless it happens
@@ -128,6 +130,7 @@ function readArguments() {
         "session-id": text,
         "no-session-persistence": flag,
         "strict-mcp-config": flag,
+        "mcp-config": text,
         resume: text,
         model: text,
         effort: text,
@@ -160,6 +163,12 @@ if (mode !== undefined && !MODES.includes(mode)) {
 if (!args.verbose) {
   exit(
     "Error: When using --print, --output-format=stream-json requires --verbose",
+  );
+}
+const mcpConfig = args["mcp-config"];
+if (mcpConfig && process.env.FAKE_CLAUDE_MANAGED_MCP) {
+  exit(
+    "You cannot dynamically configure MCP servers when an enterprise MCP config is present",
   );
 }
 /** A rule of the settings can make it ask, although it normally would not. */
@@ -285,6 +294,53 @@ process.on("SIGTERM", () => {
   failTool();
   setTimeout(() => process.exit(143), 100);
 });
+
+// ── MCP servers ──
+
+/** Tools of these servers, by the name that the model has for them. */
+const mcpTools = new Map();
+
+/** Undefined when the server does not know the method. */
+async function askServer({ url, headers }, method, params = {}) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()).result;
+}
+
+async function connectServers() {
+  if (!mcpConfig) return;
+  const { mcpServers } = JSON.parse(fs.readFileSync(mcpConfig, "utf8"));
+  for (const [name, server] of Object.entries(mcpServers)) {
+    // Only servers with the newest protocol know the first one.
+    if (!(await askServer(server, "server/discover")))
+      await askServer(server, "initialize", { protocolVersion: "2025-11-25" });
+    const { tools } = await askServer(server, "tools/list");
+    for (const tool of tools)
+      mcpTools.set(`mcp__${name}__${tool.name}`, { server, name: tool.name });
+  }
+}
+
+async function callServer({ id, name: tool, input }) {
+  const { server, name } = mcpTools.get(tool);
+  const _meta = { "claudecode/toolUseId": id };
+  const params = { name, arguments: input, _meta };
+  const result = await askServer(server, "tools/call", params).catch(
+    ({ message }) => ({
+      content: [{ type: "text", text: message }],
+      isError: true,
+    }),
+  );
+  log({ kind: "tool", tool, result });
+  return result;
+}
 
 // ── Output ──
 
@@ -461,6 +517,12 @@ async function use(...steps) {
     name: step.use,
     input: step.input,
   }));
+  const [first] = steps;
+  if (first.overtakes) {
+    // Porta can still be reading a long line when it gets the call itself.
+    first.answer = callServer(blocks[0]);
+    await pause(50);
+  }
   for (const block of blocks) {
     const json = JSON.stringify(block.input);
     beginBlock(current, { ...block, input: {} }, [
@@ -510,7 +572,17 @@ async function run(step, block) {
     await end.catch(reject("stopped_during_run"));
   }
   if (step.takes) await pause(step.takes);
+  for (const call of step.calls ?? []) await callAsSubagent(block, call);
   endSubagent?.();
+  if (mcpTools.has(step.use)) {
+    const called = step.answer ?? callServer(block);
+    const answer = Promise.race([called, untilInterrupted()]);
+    const { content, isError } = await answer.catch(
+      reject("stopped_during_run"),
+    );
+    giveResult(block.id, content, isError, content);
+    return;
+  }
   if (step.background) {
     const { description, summary } = step.input;
     const task = {
@@ -605,6 +677,17 @@ function workAsSubagent({ id }, { subagent: text, result, error }) {
   });
   const status = error ? "failed" : "completed";
   return () => system("task_notification", { ...task, status, summary: text });
+}
+
+/** The result only goes to the subagent. */
+async function callAsSubagent({ id }, { use: name, input }) {
+  const block = { type: "tool_use", id: `${id}_sub`, name, input };
+  tell({
+    type: "assistant",
+    message: { ...newMessage(), content: [block] },
+    parent_tool_use_id: id,
+  });
+  await callServer(block);
 }
 
 function endTask({ task_id, tool_use_id }, status, summary) {
@@ -932,6 +1015,8 @@ function receive(line) {
   }
 }
 
+// The first turn waits until the model has every tool.
+await connectServers();
 // Not readline, which also splits lines at U+2028.
 let rest = "";
 process.stdin.setEncoding("utf8").on("data", (chunk) => {

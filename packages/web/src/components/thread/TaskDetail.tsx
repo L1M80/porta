@@ -50,14 +50,16 @@ export function TaskDetail({
   /** The version that the human wants to delete. */
   const [removing, setRemoving] = useState<BoardTask>();
   const { id, done, isHeld, run, paths } = task;
-  const { id: threadId, participants } = state.thread;
+  const { id: threadId, participants, discussion } = state.thread;
+  const inGoal =
+    task.goalMessageId &&
+    task.goalMessageId === discussion?.goalState?.messageId;
 
   const needs = tasks.filter((one) => task.dependsOn.includes(one.id));
   const subtasks = tasks.filter((one) => one.parentId === id);
   const neededBy = tasks.filter((one) => one.dependsOn.includes(id));
   const partOf = tasks.filter((one) => one.id === task.parentId);
-  // Subtasks do not keep a task from being started, only from being done.
-  const isBlocked = needs.some((one) => !one.done);
+  const isBlocked = task.tone === "blocked";
   const open = tasks.filter(
     (one) => !one.done && (needs.includes(one) || subtasks.includes(one)),
   );
@@ -142,6 +144,9 @@ export function TaskDetail({
         </span>{" "}
         {task.title}
       </TaskHeading>
+      {inGoal && discussion?.goal && (
+        <p className="hint">Goal: {discussion.goal}</p>
+      )}
       {task.description && (
         <p className="task-description as-typed">{task.description}</p>
       )}

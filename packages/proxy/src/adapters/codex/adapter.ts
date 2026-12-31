@@ -9,6 +9,7 @@ import type {
 } from "../../contract/index.js";
 import type { AgentCommand } from "../agent-process.js";
 import { requireFolder } from "../folder.js";
+import { withoutProxy } from "../mcp.js";
 import {
   toRunError,
   type AdapterRun,
@@ -18,6 +19,7 @@ import {
   type RecoverRequest,
   type RunListener,
   type RunRequest,
+  type RunTools,
   type SessionHistory,
   type SessionPage,
   type SessionQuery,
@@ -120,13 +122,19 @@ export class CodexAdapter implements AgentAdapter {
     this.timing = { ...TIMING, ...options.timing };
     const { startMs, joinMs, idleMs } = this.timing;
 
-    const start = (events: ConnectionEvents) =>
-      CodexConnection.start({ command, args }, env, startMs, events);
+    const start = (events: ConnectionEvents, withTools = false) =>
+      CodexConnection.start(
+        { command, args },
+        withTools ? withoutProxy(env) : env,
+        startMs,
+        events,
+      );
     const joinShared = (events: ConnectionEvents) =>
       CodexConnection.join(controlSocket, joinMs, events);
     this.lookup = new LookupProcess(start, idleMs);
     this.servers = {
-      open: async (events) => (await joinShared(events)) ?? start(events),
+      open: async (events, withTools) =>
+        (await joinShared(events)) ?? start(events, withTools),
       joinShared,
       lookUp: (question) => this.lookup.ask(question),
     };
@@ -183,8 +191,12 @@ export class CodexAdapter implements AgentAdapter {
     return requireFolder(path);
   }
 
-  startRun(request: RunRequest, listener: RunListener): AdapterRun {
-    return this.run({ send: request }, listener);
+  startRun(
+    request: RunRequest,
+    listener: RunListener,
+    tools?: RunTools,
+  ): AdapterRun {
+    return this.run({ send: request, tools }, listener);
   }
 
   recoverRun(request: RecoverRequest, listener: RunListener): AdapterRun {

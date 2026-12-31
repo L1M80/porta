@@ -18,6 +18,7 @@ import {
   type RecoverRequest,
   type RunListener,
   type RunRequest,
+  type RunTools,
   type SessionHistory,
   type SessionPage,
   type SessionQuery,
@@ -36,6 +37,7 @@ import type {
 } from "../contract/index.js";
 
 export interface ScriptTools {
+  tools?: RunTools;
   nativeTurnId: string;
   request: RunRequest;
   /** Everything the agent gets to read. */
@@ -245,7 +247,11 @@ export class ScriptedAdapter implements AgentAdapter {
     };
   }
 
-  startRun(request: RunRequest, listener: RunListener): AdapterRun {
+  startRun(
+    request: RunRequest,
+    listener: RunListener,
+    tools?: RunTools,
+  ): AdapterRun {
     const emitter = new RunEmitter(listener);
     const emitters = new Set([emitter]);
     const abort = new AbortController();
@@ -329,6 +335,7 @@ export class ScriptedAdapter implements AgentAdapter {
       try {
         abort.signal.throwIfAborted();
         const text = await this.script({
+          tools,
           nativeTurnId: turn.id,
           request,
           prompt: wholePrompt(request),

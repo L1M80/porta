@@ -22,6 +22,7 @@ import type {
 } from "../contract/index.js";
 import { imagesOf, pickImages } from "./images.js";
 import { goalInstructions } from "./goal.js";
+import { goalTasks } from "./goal-board.js";
 import { HUMAN_ID, mayRead, type ThreadState } from "./thread-state.js";
 
 /** Tells an agent that it does not have to answer. */
@@ -256,7 +257,16 @@ export function buildPrompt(input: PromptInput): Prompt {
   const request = input.isBid
     ? [...BID_REQUEST]
     : input.goal?.goalState
-      ? [...goalInstructions(input.goalStep, input.goal, input.role), POSTED]
+      ? [
+          ...goalInstructions(
+            input.goalStep,
+            input.goal,
+            input.role,
+            input.taskId,
+            goalTasks(state, input.goal).length > 0,
+          ),
+          POSTED,
+        ]
       : input.optional
         ? offerOf(question, isForAnybody, input)
         : [`${answer} ${POSTED}`];

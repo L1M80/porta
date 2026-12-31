@@ -21,7 +21,12 @@ import { expect, vi } from "vitest";
 import type { Attachment } from "../../../contract/index.js";
 import { RunRecorder } from "../../../testing/adapter-contract.js";
 import type { AgentBehavior } from "../../../testing/behavior.js";
-import type { AgentAdapter, RecoverRequest, RunRequest } from "../../types.js";
+import type {
+  AgentAdapter,
+  RecoverRequest,
+  RunRequest,
+  RunTools,
+} from "../../types.js";
 import { CodexAdapter, type CodexAdapterOptions } from "../adapter.js";
 import { CodexConnection } from "../connection.js";
 import type { Notification, ServerRequest } from "../protocol.js";
@@ -80,6 +85,14 @@ interface LogEntry {
   message?: Sent;
   /** A prompt that Codex took out of a queue, to answer it. */
   taken?: string;
+  /** Without a result when Codex does not have this tool. */
+  tool?: { name: string; result?: ToolResult };
+}
+
+/** What an MCP server answered. */
+export interface ToolResult {
+  content?: { text: string }[];
+  isError?: boolean;
 }
 
 export class FakeCodex {
@@ -252,6 +265,10 @@ export class FakeCodex {
     return this.log().flatMap(({ taken }) => taken ?? []);
   }
 
+  toolResults(): (ToolResult | undefined)[] {
+    return this.log().flatMap(({ tool }) => (tool ? [tool.result] : []));
+  }
+
   prompts(): string[] {
     return this.inputs().map((input) =>
       input.flatMap(({ text }) => text ?? []).join("\n\n"),
@@ -305,9 +322,10 @@ export class FakeCodex {
 }
 
 export function start(
-  adapter: AgentAdapter,
+  adapter: Pick<AgentAdapter, "startRun">,
   codex: FakeCodex,
   overrides: Partial<RunRequest> = {},
+  tools?: RunTools,
 ) {
   const recorder = new RunRecorder();
   const request: RunRequest = {
@@ -319,7 +337,7 @@ export function start(
     ...overrides,
   };
   return {
-    run: adapter.startRun(request, recorder.listener),
+    run: adapter.startRun(request, recorder.listener, tools),
     recorder,
     request,
   };

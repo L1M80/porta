@@ -11,6 +11,7 @@ import type {
   ApprovalResponse,
   RunError,
 } from "../../contract/index.js";
+import { MCP_SERVER, ToolServer } from "../mcp.js";
 import { RunEmitter } from "../run-emitter.js";
 import { amountOf } from "../step-words.js";
 import {
@@ -23,6 +24,7 @@ import {
   type RunListener,
   type RunRequest,
   type RunResult,
+  type RunTools,
   type SteerRequest,
   wholePrompt,
 } from "../types.js";
@@ -55,14 +57,15 @@ import { TurnReport } from "./turn-report.js";
 /** The ways to reach Codex. */
 export interface CodexServers {
   /** The shared server when one is running, else a process for this run alone. */
-  open(events: ConnectionEvents): Promise<CodexConnection>;
+  open(events: ConnectionEvents, withTools?: boolean): Promise<CodexConnection>;
   /** Undefined when no shared server is running. */
   joinShared(events: ConnectionEvents): Promise<CodexConnection | undefined>;
   lookUp<T>(question: (codex: CodexConnection) => Promise<T>): Promise<T>;
 }
 
 /** Only the first one ever sends a prompt. */
-export type Task = { send: RunRequest } | { lookUp: RecoverRequest };
+export type Task =
+  { send: RunRequest; tools?: RunTools } | { lookUp: RecoverRequest };
 
 interface OpenApproval {
   approval: PendingApproval;
@@ -83,6 +86,7 @@ export class CodexRun implements AdapterRun {
   /** Unlike the other settings, this one still decides who sees an MCP request. */
   private previousReviewer?: string;
   private closing?: Promise<void>;
+  private toolServer: ToolServer | undefined;
   private threadId = "";
   /** Not certain to be the run's own turn until the prompt is accepted. */
   private turnId = "";
@@ -159,6 +163,7 @@ export class CodexRun implements AdapterRun {
     this.closeAfterGrace();
     // Without a turn, `send` notices at its next step.
     if (this.turnId) void this.interrupt();
+    this.takeToolsBack();
   }
 
   async respond(approvalId: string, response: ApprovalResponse): Promise<void> {
@@ -179,6 +184,7 @@ export class CodexRun implements AdapterRun {
   /** Porta stops. A turn that another client can see goes on without it. */
   async stop(): Promise<void> {
     this.stopReason ??= "server_stopped";
+    this.takeToolsBack();
     const closing = this.release();
     this.wake();
     await closing;
@@ -205,11 +211,11 @@ export class CodexRun implements AdapterRun {
   private async send(request: RunRequest): Promise<void> {
     const { nativeSessionId, promptId } = request;
     const cwd = nativeSessionId ? undefined : await requireFolder(request.cwd);
-    const codex = await this.servers.open(this.events);
+    const codex = await this.servers.open(this.events, !!this.tools);
     this.connection = codex;
     this.checkWanted();
     if (!nativeSessionId)
-      return this.begin(request, await openSession(codex, { cwd }));
+      return this.begin(request, await this.openWithTools({ cwd }));
     const prompt = new PassedPrompt(codex, nativeSessionId, { promptId });
     const opened = await this.openIfFree(prompt);
     this.checkWanted();
@@ -266,6 +272,45 @@ export class CodexRun implements AdapterRun {
   private checkWanted(): void {
     if (this.stopReason)
       throw new AdapterError("server_stopped", "Porta was stopped.");
+  }
+
+  private get tools(): RunTools | undefined {
+    return "send" in this.task ? this.task.tools : undefined;
+  }
+
+  private async openWithTools(
+    session: Pick<RunRequest, "nativeSessionId" | "cwd">,
+  ): Promise<OpenedThread> {
+    if (this.tools) {
+      // A subagent has a session of its own.
+      const isOwnCall = (meta: unknown) =>
+        (meta as { threadId?: unknown } | null)?.threadId === this.threadId;
+      this.toolServer = await ToolServer.start(this.tools, isOwnCall).catch(
+        () => undefined,
+      );
+      this.checkWanted();
+    }
+    try {
+      return await openSession(this.connection!, session, this.toolServer);
+    } catch (err) {
+      // A policy may reject the extra server. Retry only the config, before
+      // any turn was submitted. Never replay a prompt or a lost connection.
+      const { code, message } = toRunError(err);
+      if (
+        !this.toolServer ||
+        code !== "agent_error" ||
+        !(message.includes(MCP_SERVER) || /mcp_servers\b/i.test(message))
+      )
+        throw err;
+      this.takeToolsBack();
+      this.checkWanted();
+      return openSession(this.connection!, session);
+    }
+  }
+
+  private takeToolsBack(): void {
+    this.toolServer?.close();
+    this.toolServer = undefined;
   }
 
   /** Codex has the prompt all the same when only the connection has ended. */
@@ -329,10 +374,11 @@ export class CodexRun implements AdapterRun {
     if (await prompt.isBehindOthers()) return undefined;
     const { threadId: nativeSessionId } = prompt;
     try {
-      return await openSession(this.connection!, { nativeSessionId });
+      return await this.openWithTools({ nativeSessionId });
     } catch (err) {
-      if (toRunError(err).code === "session_busy") return undefined;
-      throw err;
+      if (toRunError(err).code !== "session_busy") throw err;
+      this.takeToolsBack();
+      return undefined;
     }
   }
 
@@ -876,7 +922,10 @@ export class CodexRun implements AdapterRun {
   }
 
   private resultOf({ status, error }: Turn): RunResult {
-    const text = this.report.answer(status === "completed");
+    const text = this.report.answer(
+      status === "completed",
+      "send" in this.task && this.task.send.finalOnly,
+    );
     if (status === "completed") return { status, text };
     if (status === "failed") {
       return {
@@ -912,6 +961,7 @@ export class CodexRun implements AdapterRun {
   }
 
   private async end(result: RunResult, turnEnded = false): Promise<void> {
+    this.takeToolsBack();
     this.approvals.clear();
     this.catchingUp = false;
     const status = result.status === "canceled" ? "canceled" : "interrupted";

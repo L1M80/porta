@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   AdapterSession,
   RunEvent,
   RunRequest,
+  RunTools,
 } from "../../adapters/types.js";
 import type {
   ActivityItem,
@@ -169,9 +170,17 @@ const request: Required<RunRequest> = {
   promptId: "p1",
   access: "edit",
   unasked: true,
+  finalOnly: true,
   optional: true,
   model: "large",
   effort: "xhigh",
+};
+
+const lookUp: Required<RunTools["definitions"][number]> = {
+  name: "look_up",
+  description: "Finds a note.\nNeeds its title.",
+  inputSchema: { type: "object", properties: { title: { type: ["string"] } } },
+  readOnly: true,
 };
 
 const overTheWire = (value: unknown): unknown =>
@@ -246,6 +255,7 @@ describe("the link protocol", () => {
     const orders = [
       { type: "start", agent: "codex", request },
       { type: "start", agent: "codex", request: { ...request, access: "ask" } },
+      { type: "start", agent: "codex", request, tools: [lookUp] },
       {
         type: "recover",
         agent: "codex",
@@ -260,6 +270,29 @@ describe("the link protocol", () => {
     for (const order of orders) {
       expect(parseServerMessage(overTheWire(order))).toEqual(order);
     }
+  });
+
+  it("keeps every field of a tool call and its answer", () => {
+    const call = { type: "tool", id: 1, runId: "r1", name: "x", input: [null] };
+    expect(parseHostMessage(overTheWire(call))).toEqual(call);
+    const answer = { type: "tool_result", id: 1, text: "", isError: true };
+    expect(parseServerMessage(overTheWire(answer))).toEqual(answer);
+  });
+
+  it.each([
+    ["a name that is more than one", [{ ...lookUp, name: "read,write" }]],
+    ["a name that is an option", [{ ...lookUp, name: "--all" }]],
+    ["a schema that is a list", [{ ...lookUp, inputSchema: [] }]],
+    ["no schema", [{ ...lookUp, inputSchema: null }]],
+    ["no list", lookUp],
+  ])("leaves out tools with %s, but keeps the run", (_case, tools) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    const order = { type: "start", agent: "codex", request };
+    expect(parseServerMessage({ ...order, tools })).toEqual(order);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(parseServerMessage(order)).toEqual(order);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it.each([

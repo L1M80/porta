@@ -5,6 +5,7 @@ import {
   type AgentAdapter,
   type RunEvent,
   type RunResult,
+  type RunTools,
 } from "../adapters/types.js";
 import type { LinkConnection } from "./link-connection.js";
 import {
@@ -34,6 +35,14 @@ interface HostedRun {
   follower: LinkConnection;
   handle?: AdapterRun;
   finishedAt?: number;
+  /** The server only looks it up by now, and has no tools for it any more. */
+  lookedUp?: boolean;
+}
+
+interface ToolCall {
+  resolve(text: string): void;
+  reject(err: Error): void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -44,11 +53,16 @@ export class HostedAgents {
   private readonly adapters: AgentAdapter[];
   /** How long a result waits for the server to confirm it. */
   private readonly keepResultMs: number;
+  /** How long the server may take to answer when an agent uses a tool. */
+  private readonly toolMs: number;
   private readonly runs = new Map<string, HostedRun>();
+  private readonly toolCalls = new Map<number, ToolCall>();
+  private lastToolCallId = 0;
 
-  constructor(adapters: AgentAdapter[], keepResultMs: number) {
+  constructor(adapters: AgentAdapter[], keepResultMs: number, toolMs: number) {
     this.adapters = adapters;
     this.keepResultMs = keepResultMs;
+    this.toolMs = toolMs;
   }
 
   receive(connection: LinkConnection, message: ServerMessage): void {
@@ -60,11 +74,20 @@ export class HostedAgents {
       case "recover":
         this.follow(connection, message);
         return;
+      case "tool_result":
+        this.endToolCall(message.id, message.text, message.isError);
+        return;
       case "confirm":
         if (this.runs.get(message.runId)?.finishedAt)
           this.runs.delete(message.runId);
         return;
     }
+  }
+
+  /** The runs go on, but nobody answers what their agents have asked for. */
+  disconnected(): void {
+    const reason = "The connection to Porta was lost. Tool result unknown.";
+    for (const id of this.toolCalls.keys()) this.endToolCall(id, reason, true);
   }
 
   private async answer(
@@ -134,6 +157,7 @@ export class HostedAgents {
       return;
     }
     run.follower = connection;
+    if (order.type === "recover") run.lookedUp = true;
     for (const event of run.state.events()) report(connection, runId, event);
   }
 
@@ -153,11 +177,53 @@ export class HostedAgents {
       const adapter = this.adapter(order.agent);
       run.handle =
         order.type === "start"
-          ? adapter.startRun(order.request, listener)
+          ? adapter.startRun(
+              order.request,
+              listener,
+              order.tools && this.toolsOf(runId, run, order.tools),
+            )
           : adapter.recoverRun(order.request, listener);
     } catch (err) {
       end({ status: "failed", text: "", error: toRunError(err) });
     }
+  }
+
+  /**
+   * Passes tool calls on to the server, but only as this run and while it lasts.
+   * Its ID is not enough for that: a run that found the agent busy is started
+   * again with the same one.
+   */
+  private toolsOf(
+    runId: string,
+    run: HostedRun,
+    definitions: RunTools["definitions"],
+  ): RunTools {
+    const call = (name: string, input: unknown) =>
+      new Promise<string>((resolve, reject) => {
+        if (run.finishedAt || run.lookedUp)
+          throw new Error("This turn cannot use this tool any more.");
+        if (!run.follower.isOpen) throw new Error("Porta is out of reach.");
+        const id = ++this.lastToolCallId;
+        const fail = (reason: string) => this.endToolCall(id, reason, true);
+        const timer = setTimeout(
+          () => fail("Porta timed out. Tool result unknown."),
+          this.toolMs,
+        );
+        this.toolCalls.set(id, { resolve, reject, timer });
+        if (!run.follower.send({ type: "tool", id, runId, name, input }))
+          fail("This is too large to send to Porta.");
+      });
+    return { definitions, call };
+  }
+
+  /** Does nothing when the answer comes too late. */
+  private endToolCall(id: number, text: string, isError?: boolean): void {
+    const call = this.toolCalls.get(id);
+    if (!call) return;
+    this.toolCalls.delete(id);
+    clearTimeout(call.timer);
+    if (isError) call.reject(new Error(text));
+    else call.resolve(text);
   }
 
   private adapter(adapterId: string): AgentAdapter {

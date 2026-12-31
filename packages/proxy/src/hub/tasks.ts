@@ -48,7 +48,10 @@ function relative(path: string): string {
   return name;
 }
 
-function cleanFields(state: ThreadState, fields: TaskFields): TaskFields {
+export function cleanFields(
+  state: ThreadState,
+  fields: TaskFields,
+): TaskFields {
   const title = fields.title.trim();
   if (!title) throw invalid("Give the task a title.");
   const { driverId, reviewerId, parentId } = fields;
@@ -105,58 +108,123 @@ function validate(tasks: Map<string, WorkTask>, active: Map<string, Run>) {
   for (const id of tasks.keys()) visit(id);
 }
 
+export const nextTaskId = (state: ThreadState, offset = 0) =>
+  "T" + (state.lastTaskNumber + offset + 1);
+
+/** A goal integrates its subtasks after they finish. Manual parents just group work. */
+export function waitsFor(state: ThreadState, task: WorkTask) {
+  const dependency = task.dependsOn.find((id) => !state.tasks.get(id)?.done);
+  if (dependency || !task.goalMessageId) return dependency;
+  for (const child of state.tasks.values())
+    if (child.parentId === task.id && !child.done) return child.id;
+}
+
+/** Check the full graph before writing any of it, including forward references. */
+export function newTasks(
+  state: ThreadState,
+  batch: { fields: TaskFields; clientTaskId?: string }[],
+  goalMessageId?: string,
+): Extract<ThreadEventBody, { type: "task.saved" }>[] {
+  const tasks = new Map(state.tasks);
+  if (tasks.size + batch.length > 500)
+    throw invalid("A thread can have up to 500 tasks.");
+  const events = batch.map(({ fields, clientTaskId }, offset) => {
+    const task: WorkTask = {
+      ...cleanFields(state, fields),
+      id: nextTaskId(state, offset),
+      revision: 1,
+      done: false,
+      ...(goalMessageId ? { goalMessageId } : {}),
+    };
+    tasks.set(task.id, task);
+    return {
+      type: "task.saved" as const,
+      task,
+      ...(clientTaskId ? { clientTaskId } : {}),
+    };
+  });
+  validate(tasks, reservations(state));
+  return events;
+}
+
 export function taskChange(
   state: ThreadState,
   request: TaskRequest,
 ): ThreadEventBody {
+  if (request.action === "create") return newTasks(state, [request])[0];
   const tasks = new Map(state.tasks);
   const active = reservations(state);
   let next: WorkTask;
-  if (request.action === "create") {
-    if (tasks.size >= 500) throw invalid("A thread can have up to 500 tasks.");
+  const task = current(state, request);
+  if (active.has(task.id)) busy(task.id);
+  if (request.action === "remove") {
+    for (const other of tasks.values()) {
+      if (other.parentId === task.id || other.dependsOn.includes(task.id))
+        throw conflict(
+          "task_in_use",
+          other.id + " still refers to " + task.id + ".",
+        );
+    }
+    return { type: "task.removed", id: task.id };
+  }
+  if (request.action === "edit") {
     next = {
       ...cleanFields(state, request.fields),
-      id: "T" + (state.lastTaskNumber + 1),
-      revision: 1,
-      done: false,
+      id: task.id,
+      ...(task.goalMessageId ? { goalMessageId: task.goalMessageId } : {}),
+      revision: task.revision + 1,
+      done: task.done,
     };
   } else {
-    const task = current(state, request);
-    if (active.has(task.id)) busy(task.id);
-    if (request.action === "remove") {
-      for (const other of tasks.values()) {
-        if (other.parentId === task.id || other.dependsOn.includes(task.id))
-          throw conflict(
-            "task_in_use",
-            other.id + " still refers to " + task.id + ".",
-          );
-      }
-      return { type: "task.removed", id: task.id };
-    }
-    if (request.action === "edit") {
-      next = {
-        ...cleanFields(state, request.fields),
-        id: task.id,
-        revision: task.revision + 1,
-        done: task.done,
-      };
-    } else {
-      next = {
-        ...task,
-        revision: task.revision + 1,
-        done: request.action === "finish",
-      };
-    }
+    const { reviewOf: _review, ...rest } = task;
+    next = {
+      ...rest,
+      revision: task.revision + 1,
+      done: request.action === "finish",
+    };
   }
   tasks.set(next.id, next);
   validate(tasks, active);
-  return {
-    type: "task.saved",
-    task: next,
-    ...(request.action === "create" && request.clientTaskId
-      ? { clientTaskId: request.clientTaskId }
-      : {}),
-  };
+  return { type: "task.saved", task: next };
+}
+
+/** A revised prerequisite invalidates an integration or review already
+ * reserved, running or submitted. Persist this in the same batch. */
+export function invalidatedAssignments(
+  state: ThreadState,
+  changes: ThreadEventBody[],
+): ThreadEventBody[] {
+  const changed = new Set<string>();
+  const parents = new Set<string>();
+  for (const event of changes) {
+    if (event.type !== "task.saved" && event.type !== "task.removed") continue;
+    const id = event.type === "task.saved" ? event.task.id : event.id;
+    changed.add(id);
+    const previous = state.tasks.get(id)?.parentId;
+    if (previous) parents.add(previous);
+    if (event.type === "task.saved" && event.task.parentId)
+      parents.add(event.task.parentId);
+  }
+  const events: ThreadEventBody[] = [];
+  if (!changed.size) return events;
+  const working = new Set(
+    state
+      .unfinishedRuns()
+      .filter((r) => r.goalMessageId && r.taskId)
+      .map((r) => r.taskId),
+  );
+  for (const task of state.tasks.values()) {
+    if (!(task.reviewOf || working.has(task.id)) || changed.has(task.id))
+      continue;
+    if (parents.has(task.id) || task.dependsOn.some((id) => changed.has(id))) {
+      const { reviewOf, ...rest } = task;
+      events.push({
+        type: "task.saved",
+        task: { ...rest, revision: task.revision + 1 },
+      });
+    }
+  }
+  return events;
 }
 
 /** Compare reservations in the agent's filesystem, not the hub's filesystem. */
@@ -170,7 +238,7 @@ function roots(directory: string | undefined, paths: string[]): string[] {
   );
 }
 
-function overlap(
+export function overlap(
   state: ThreadState,
   current: WorkTask,
   other: WorkTask,
@@ -204,18 +272,31 @@ export function claimTask(state: ThreadState, claim: Claim): WorkTask {
   if (task.done) throw conflict("task_done", "Reopen this task first.");
   const active = reservations(state);
   if (active.has(task.id)) busy(task.id);
-  const waits = task.dependsOn.find((id) => !state.tasks.get(id)?.done);
+  const waits = waitsFor(state, task);
   if (waits)
     throw conflict("task_blocked", task.id + " is waiting for " + waits + ".");
-  if (claim.role === "driver") {
+  // Reviewers can read together, but a goal review must see a stable result.
+  if (claim.role === "driver" || (task.goalMessageId && task.driverId)) {
     for (const [id, run] of active) {
       const other = state.tasks.get(id);
-      if (run.role === "driver" && other && overlap(state, task, other))
+      if (
+        other &&
+        other.driverId &&
+        (run.role === "driver" ||
+          (claim.role === "driver" && other.goalMessageId)) &&
+        overlap(state, task, other)
+      )
         throw conflict(
           "task_overlap",
           id + " already reserves part of this work area.",
         );
     }
   }
-  return { ...task, revision: task.revision + 1 };
+  // A new implementation supersedes the earlier request for review.
+  const { reviewOf, ...rest } = task;
+  return {
+    ...rest,
+    revision: task.revision + 1,
+    ...(claim.role === "reviewer" && reviewOf ? { reviewOf } : {}),
+  };
 }

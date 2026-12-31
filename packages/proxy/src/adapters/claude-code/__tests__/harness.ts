@@ -32,7 +32,14 @@ type LogEntry =
   | { kind: "prompt"; text: string }
   | { kind: "image"; image: Attachment }
   | { kind: "attached"; path: string }
+  | { kind: "tool"; tool: string; result: ToolResult }
   | { kind: "answer"; response: Record<string, unknown> };
+
+/** What an MCP server answered. */
+export interface ToolResult {
+  content: { text: string }[];
+  isError?: boolean;
+}
 
 export interface ClaudeHarnessOptions {
   /** Added to the environment of Porta. */
@@ -146,6 +153,10 @@ export class ClaudeHarness {
   /** Files that Claude Code read because a prompt mentions them. */
   attached(): string[] {
     return this.logged("attached").map(({ path }) => path);
+  }
+
+  toolResults(): ToolResult[] {
+    return this.logged("tool").map(({ result }) => result);
   }
 
   starts(): Extract<LogEntry, { kind: "start" }>[] {
