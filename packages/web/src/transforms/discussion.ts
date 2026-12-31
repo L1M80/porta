@@ -52,6 +52,7 @@ const isStoppedBid = ({ bid, status, steps }: Run): boolean =>
 
 /** An offered turn in which nothing happened that the human should know. */
 export const cameToNothing = (run: Run, approvals: ThreadApproval[]): boolean =>
+  !!run.shelved ||
   (isOffer(run) && isUnsentOffer(run)) ||
   (!!run.roundId &&
     !!run.bid &&

@@ -151,6 +151,8 @@ export interface Run {
   goalStep?: "progress" | "verify";
   /** Nobody asked the agent. It could join in, or say nothing. */
   optional?: boolean;
+  /** An unsent reservation put on hold, not a turn the user stopped. */
+  shelved?: boolean;
   /**
    * Porta only asked how much the agent wants to speak. From 0 to 1, as soon as
    * it has said so.

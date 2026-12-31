@@ -991,30 +991,38 @@ describe("a restart of Porta", () => {
     expect(discussion().resumeOfferId).toBeUndefined();
   });
 
-  it("remembers a winning bid even after an unrelated new ballot", async () => {
-    wants(codex, [0.8], "Use a map.");
-    wants(claude, [0.6]);
-    open();
-    const release = hold(agy);
-    thread.post("What do you say?", { to: [] });
-    await started(3);
-    hub.discuss(thread.id, { action: "pause" });
-    release();
-    await rest();
-    hub.discuss(thread.id, { action: "resume" });
-    // Codex's turn is planned, but Porta stops before it has begun.
-    await restart();
-    expect(discussion()).toMatchObject({
-      status: "active",
-      restart: { offerId: expect.any(String) },
-    });
-    await thread.ask("Does anyone have news?", { to: [] });
-    expect(turns).toEqual([]);
-    hub.discuss(thread.id, { action: "resumePrevious" });
-    await rest();
-    expect(turns[0]).toBe("codex");
-    expect(bidsOf("codex")).toHaveLength(2);
-  });
+  it.each(["restart", "newMessages"])(
+    "remembers a winning bid even after an unrelated new ballot (%s)",
+    async (action) => {
+      wants(codex, [0.8], "Use a map.");
+      wants(claude, [0.6]);
+      open();
+      const release = hold(agy);
+      thread.post("What do you say?", { to: [] });
+      await started(3);
+      hub.discuss(thread.id, { action: "pause" });
+      release();
+      await rest();
+      hub.discuss(thread.id, { action: "resume" });
+      // Codex won, but the queued turn has not yet reached the agent.
+      if (action === "restart") await restart();
+      else {
+        hub.discuss(thread.id, { action: "pause" });
+        hub.discuss(thread.id, { action: "newMessages" });
+        await rest();
+      }
+      expect(discussion()).toMatchObject({
+        status: "active",
+        restart: { offerId: expect.any(String) },
+      });
+      await thread.ask("Does anyone have news?", { to: [] });
+      expect(turns).toEqual([]);
+      hub.discuss(thread.id, { action: "resumePrevious" });
+      await rest();
+      expect(turns[0]).toBe("codex");
+      expect(bidsOf("codex")).toHaveLength(2);
+    },
+  );
 
   it("while they think about it only asks how that ended", async () => {
     wants(codex, [0.4]);

@@ -106,9 +106,14 @@ const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
 /** What an agent has to say at least to speak, unless the human chose a number. */
 export const MIN_CONFIDENCE = 0.3;
 
-/** Porta stopped before it offered this turn, so the agent never had it. */
-export const isUnsentOffer = ({ optional, startedAt, error }: Run): boolean =>
-  !!optional && !startedAt && error?.code === "server_stopped";
+/** A restart or "New messages only" deferred this offer before delivery. */
+export const isUnsentOffer = ({
+  optional,
+  startedAt,
+  shelved,
+  error,
+}: Run): boolean =>
+  !!optional && !startedAt && (!!shelved || error?.code === "server_stopped");
 
 /** Nobody asked the agent, and it had nothing to say. The thread hides that. */
 export const hasOnlyRead = ({

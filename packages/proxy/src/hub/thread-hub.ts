@@ -1573,14 +1573,40 @@ export class ThreadHub {
         },
       });
     }
+    // Retire unsent reservations atomically with the hold. A regular Stop
+    // would consume the winner's bid and could race an immediate resume.
+    const shelved =
+      request.action === "newMessages"
+        ? thread.state
+            .unfinishedRuns()
+            .filter(
+              (run) =>
+                run.automatic &&
+                run.status === "queued" &&
+                run.discussionId === discussion.id,
+            )
+        : [];
+    for (const run of shelved) {
+      events.push({
+        type: "run.saved",
+        run: {
+          ...run,
+          status: "canceled",
+          shelved: true,
+          messageIds: [],
+          finishedAt: now(),
+        },
+      });
+    }
     this.commit(thread, ...events, { type: "discussion.saved", discussion });
-    if (request.action === "stop" || request.action === "newMessages") {
+    for (const { id } of shelved) {
+      const live = thread.live.get(id);
+      if (live) clearTimers(live);
+      thread.live.delete(id);
+    }
+    if (request.action === "stop") {
       for (const run of thread.state.unfinishedRuns()) {
         if (!run.automatic) continue;
-        // Unsent reservations are now on hold. A worker already underway
-        // can finish; its reply cannot dispatch a follow-up.
-        if (request.action === "newMessages" && run.status !== "queued")
-          continue;
         this.stopRun(thread, run.id).catch((err) =>
           console.warn(`[threads] could not stop a run: ${messageOf(err)}`),
         );
