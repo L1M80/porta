@@ -18,9 +18,9 @@ export const hasPassed = ({
 }: Run): boolean =>
   (automatic || !!optional) && status === "completed" && !replyId;
 
-/** Porta has not asked the agent after all. The notice says why. */
-const wasNotNeeded = ({ status, startedAt, notice }: Run): boolean =>
-  status === "canceled" && !startedAt && !!notice;
+/** An unsent turn that was superseded or put on hold. */
+const wasNotNeeded = ({ status, startedAt, notice, shelved }: Run): boolean =>
+  status === "canceled" && !startedAt && (!!notice || !!shelved);
 
 /** The turn that ended last, apart from those that nobody waited for. */
 export function lastEnded(messages: Message[], runs: Run[]): Run | undefined {

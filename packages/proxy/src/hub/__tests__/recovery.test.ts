@@ -438,7 +438,7 @@ describe("restarting Porta", () => {
     expect(codex.started).toHaveLength(1);
   });
 
-  it("pauses a discussion instead of going on by itself", async () => {
+  it("holds a handoff that arrives after restart without switching off the discussion", async () => {
     const before = await startThread();
     const slow = gate();
     codex.script = async () => {
@@ -456,12 +456,12 @@ describe("restarting Porta", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     expect(after.snapshot.thread.discussion).toMatchObject({
-      status: "paused",
-      note: "Porta was restarted.",
-      waiting: [{ participantId: after.participant("claude") }],
+      status: "active",
+      waiting: [],
+      restart: { waiting: [{ participantId: after.participant("claude") }] },
     });
     expect(claude.started).toEqual([]);
-    after.hub.discuss(after.id, { action: "resume" });
+    after.hub.discuss(after.id, { action: "resumePrevious" });
     await after.waitFor(() => expect(claude.started).not.toEqual([]));
   });
 

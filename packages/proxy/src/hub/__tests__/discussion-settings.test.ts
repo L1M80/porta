@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionSettings } from "../../contract/index.js";
 import { gate, HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
 import { isBid, ScriptedAdapter } from "../../testing/scripted-adapter.js";
+import { discussionAfterRestart } from "../discussion.js";
+import { ThreadState } from "../thread-state.js";
 import type { ThreadHub } from "../thread-hub.js";
 
 let lab: HubLab;
@@ -75,6 +77,162 @@ const rest = async () => {
 };
 const working = (agent: ScriptedAdapter) =>
   thread.waitFor(() => expect(agent.started).toHaveLength(1));
+
+describe("discussion mode across restarts", () => {
+  const restart = async () => {
+    hub.stop();
+    ({ hub } = await lab.start({ local: [codex, claude] }));
+    thread = new ThreadUnderTest(hub, thread.id);
+  };
+
+  it("recovers old restart pauses with an outstanding offer, but never manual pauses", async () => {
+    start({ open: true, maxTurns: 6 });
+    hub.discuss(thread.id, { action: "pause" });
+    await thread.ask("Old question", { to: [] });
+    const state = new ThreadState();
+    const snapshot = thread.snapshot;
+    for (const p of snapshot.thread.participants)
+      state.participants.set(p.id, p);
+    const message = snapshot.messages[0];
+    state.apply({
+      type: "message.saved",
+      message,
+      seq: message.seq,
+      at: message.createdAt,
+    });
+    state.discussion = discussion();
+    expect(discussionAfterRestart(state)).toBeUndefined();
+    state.discussion = { ...discussion(), note: "Porta was restarted." };
+    expect(discussionAfterRestart(state)).toMatchObject({
+      status: "active",
+      restart: { offerId: message.id },
+    });
+  });
+
+  it.each([{}, { roundRobin: true }, { open: true }])(
+    "keeps the idle policy %j on without offering the last message after a settings edit",
+    async (policy) => {
+      start({ maxTurns: 6, ...policy });
+      await thread.ask("@codex Earlier.");
+      await restart();
+      expect(discussion()).toMatchObject({
+        status: "active",
+        maxTurns: 6,
+        ...policy,
+      });
+      const count = thread.runs.length;
+      change({ open: true, minConfidence: 0.1, maxTurns: 10 });
+      await rest();
+      expect(thread.runs).toHaveLength(count);
+      says(claude, "Fresh answer.");
+      await thread.ask("New question?", { to: [] });
+      expect(thread.message("New question?").toAnybody).toBe(true);
+      expect(thread.transcript.at(-1)).toBe("Claude Code: Fresh answer.");
+    },
+  );
+
+  it("keeps a goal across settings edits and a fresh conversation until explicit resume", async () => {
+    const goal = "Prior goal";
+    start({ goal, roundRobin: true, maxTurns: 12 });
+    const checkpoint = discussion().goalState;
+    await restart();
+    change({ open: true, goal, maxTurns: 10, minConfidence: 0.1 });
+    await rest();
+    expect(discussion()).toMatchObject({
+      status: "active",
+      open: true,
+      restart: { goal: true },
+      goalState: checkpoint,
+    });
+    expect(turns).toEqual([]);
+    says(codex, "A new answer.");
+    await thread.ask("A different subject?", { to: [] });
+    expect(turns).toEqual(["codex"]);
+    expect(codex.prompts.at(-1)).not.toContain(goal);
+    expect(codex.prompts.at(-1)).not.toContain("Work toward the user's goal");
+    expect(discussion().goalState).toEqual(checkpoint);
+    await restart();
+    change({ goal, roundRobin: true, maxTurns: 10 });
+    expect(turns).toEqual(["codex"]);
+    says(codex, "Done.\nGoal: ready");
+    says(claude, "Verified.\nGoal: verified");
+    hub.discuss(thread.id, { action: "resumePrevious" });
+    await thread.settled();
+    expect(turns).toEqual(["codex", "codex", "claude"]);
+    expect(discussion().endReason).toBe("goal_verified");
+  });
+
+  it("keeps earlier handoffs separate even when the same agent answers a fresh question", async () => {
+    start({ maxTurns: 8 });
+    hub.discuss(thread.id, { action: "pause" });
+    says(codex, "@claude Review the previous patch.");
+    await thread.ask("@codex Earlier request");
+    hub.discuss(thread.id, { action: "resume" });
+    await restart();
+    const held = discussion().restart!.waiting;
+    expect(held).toHaveLength(1);
+    says(claude, "A separate answer.", "Earlier review.");
+    await thread.ask("@claude New topic");
+    expect(claude.prompts[0]).not.toContain("Review the previous patch.");
+    expect(discussion().restart!.waiting).toEqual(held);
+    hub.discuss(thread.id, { action: "pause" });
+    hub.discuss(thread.id, { action: "resume" });
+    await rest();
+    expect(claude.started).toHaveLength(1);
+    hub.discuss(thread.id, { action: "resumePrevious" });
+    await thread.settled();
+    expect(claude.prompts[1]).toContain("Review the previous patch.");
+    expect(claude.started).toHaveLength(2);
+  });
+
+  it("does not bid on edits to a held goal after a new exchange", async () => {
+    const settings = { open: true, maxTurns: 10, tokenBudget: 3000 };
+    start({ ...settings, goal: "Earlier objective" });
+    await restart();
+    await thread.ask("Any news?", { to: [] });
+    const count = thread.runs.length;
+    change({ ...settings, goal: "Revised objective" });
+    await rest();
+    expect(thread.runs).toHaveLength(count);
+    expect(discussion().restart?.goal).toBe(true);
+  });
+
+  it("switches an existing pause to new messages without automatically continuing a blocked goal", async () => {
+    says(codex, "Which branch?\nGoal: blocked");
+    start({ goal: "Previous goal", maxTurns: 8 });
+    await thread.settled();
+    expect(discussion().status).toBe("paused");
+    hub.discuss(thread.id, { action: "newMessages" });
+    await rest();
+    expect(discussion()).toMatchObject({
+      status: "active",
+      restart: { goal: true },
+    });
+    expect(turns).toEqual(["codex"]);
+    says(claude, "New answer.");
+    await thread.ask("@claude Another question");
+    expect(turns).toEqual(["codex", "claude"]);
+    expect(claude.prompts.at(-1)).not.toContain("Previous goal");
+    expect(thread.transcript.at(-1)).toBe("Claude Code: New answer.");
+  });
+
+  it("moves an unsent reservation to the earlier queue when switching on only new messages", async () => {
+    start({ maxTurns: 5 });
+    hub.discuss(thread.id, { action: "pause" });
+    says(codex, "@claude Please check.");
+    await thread.ask("@codex Prepare it.");
+    hub.discuss(thread.id, { action: "resume" });
+    hub.discuss(thread.id, { action: "pause" });
+    hub.discuss(thread.id, { action: "newMessages" });
+    await rest();
+    expect(claude.started).toHaveLength(0);
+    expect(discussion().turnsUsed).toBe(0);
+    expect(discussion().restart?.waiting).toHaveLength(1);
+    hub.discuss(thread.id, { action: "resumePrevious" });
+    await rest();
+    expect(claude.started).toHaveLength(1);
+  });
+});
 
 describe("goals", () => {
   const goal = "Add the cache and test it";

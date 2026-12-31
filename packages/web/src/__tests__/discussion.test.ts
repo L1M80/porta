@@ -108,6 +108,9 @@ describe("cameToNothing", () => {
     // The agent may have had this one, and somebody asked for the other.
     expect(cameToNothing({ ...unsent, startedAt: at(5) }, [])).toBe(false);
     expect(cameToNothing({ ...unsent, optional: undefined }, [])).toBe(false);
+    const held = { ...passed, status: "canceled", shelved: true } as const;
+    expect(cameToNothing(held, [])).toBe(true);
+    expect(cameToNothing({ ...held, optional: undefined }, [])).toBe(true);
   });
 
   it("holds for a number, unless the agent did more or failed", () => {

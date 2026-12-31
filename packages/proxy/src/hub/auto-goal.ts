@@ -9,6 +9,7 @@ function requestFor(state: ThreadState, run: Run) {
   const request = state.messages.filter((m) => m.authorId === HUMAN_ID).at(-1);
   // A one-off ballot must not recruit those who passed into an automatic goal.
   if (!request?.clientMessageId || request.native || request.volunteers) return;
+  if (request.seq <= (state.discussion?.restart?.through ?? 0)) return;
   const steered = run.steers?.some(
     (s) => s.status === "accepted" && s.messageId === request.id,
   );
@@ -36,6 +37,7 @@ function requestFor(state: ThreadState, run: Run) {
 function enabled(d: Discussion | undefined) {
   return (
     d?.status === "active" &&
+    !d.restart?.goal &&
     d.autoGoals !== false &&
     (!d.goal || !!d.goalState?.auto) &&
     !expiredDiscussion(d)

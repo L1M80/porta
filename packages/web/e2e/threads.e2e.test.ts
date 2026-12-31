@@ -261,6 +261,63 @@ describe("a shared thread", () => {
     await phone.waitForText("Codex has no session");
   });
 
+  it("keeps discussion on across a proxy restart and edits it from a phone without resuming the goal", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    const path = "/api/threads/" + thread.id;
+    const read = async () =>
+      (await (
+        await fetch(`http://127.0.0.1:${API_PORT}${path}`)
+      ).json()) as ThreadSnapshot;
+    await post(path + "/discussion", {
+      action: "start",
+      roundRobin: true,
+      maxTurns: 8,
+      goal: "Refactor everything",
+    });
+    await expect
+      .poll(async () => (await read()).runs[0]?.nativeTurnId)
+      .toBeTruthy();
+    await harness.api.restart();
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.waitForText("Resume previous");
+    await phone.clickText(".discussion-bar button", "Settings");
+    await phone.clickText(
+      ".discussion-bar label",
+      "also join in by themselves",
+    );
+    await phone.tap('.discussion-form button[type="submit"]');
+    await phone.waitForText("Resume previous");
+    await phone.select("Who answers", "Whoever wants to");
+    const before = await read();
+    expect(before.thread.discussion).toMatchObject({
+      status: "active",
+      open: true,
+      restart: { goal: true },
+    });
+    expect(before.runs).toHaveLength(1);
+    await send(phone, "@claude-code Checking the cache without the GUI.");
+    await phone.waitForText(
+      "I can check the tests while the patch is in progress.",
+    );
+    const after = await read();
+    expect(after.runs).toHaveLength(2);
+    expect(after.runs[1].goalStep).toBeUndefined();
+    expect(after.thread.discussion?.restart?.goal).toBe(true);
+
+    await post(path + "/discussion", { action: "pause" });
+    await phone.clickText(".discussion-bar button", "New messages only");
+    await phone.waitForText("Resume previous");
+    expect((await read()).runs).toHaveLength(2);
+  });
+
   it("keeps the reader's place while older messages load", async () => {
     const { thread } = await post<CreateThreadResponse>("/api/threads", {
       agents: [

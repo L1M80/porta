@@ -978,28 +978,51 @@ describe("a restart of Porta", () => {
     return next.directory;
   };
 
-  it("before the first one speaks does not need new numbers", async () => {
-    wants(codex, [0.8], "Use a map.");
-    wants(claude, [0.6]);
+  it("does not pin a fresh question to a resumed ballot that nobody won", async () => {
     open();
-    const release = hold(agy);
-    thread.post("What do you say?", { to: [] });
-    await started(3);
-    hub.discuss(thread.id, { action: "pause" });
-    release();
-    await rest();
-    hub.discuss(thread.id, { action: "resume" });
-    // Codex's turn is planned, but Porta stops before it has begun.
+    thread.post("Previous question?", { to: [] });
     await restart();
-    expect(discussion()).toMatchObject({
-      status: "paused",
-      note: "Porta was restarted.",
-    });
-    hub.discuss(thread.id, { action: "resume" });
+    hub.discuss(thread.id, { action: "resumePrevious" });
     await rest();
-    expect(turns[0]).toBe("codex");
-    expect(bidsOf("codex")).toHaveLength(1);
+    expect(turns).toEqual([]);
+    wants(claude, [0.8], "New answer.");
+    await thread.ask("New question?", { to: [] });
+    expect(thread.transcript.at(-1)).toBe("Claude Code: New answer.");
+    expect(discussion().resumeOfferId).toBeUndefined();
   });
+
+  it.each(["restart", "newMessages"])(
+    "remembers a winning bid even after an unrelated new ballot (%s)",
+    async (action) => {
+      wants(codex, [0.8], "Use a map.");
+      wants(claude, [0.6]);
+      open();
+      const release = hold(agy);
+      thread.post("What do you say?", { to: [] });
+      await started(3);
+      hub.discuss(thread.id, { action: "pause" });
+      release();
+      await rest();
+      hub.discuss(thread.id, { action: "resume" });
+      // Codex won, but the queued turn has not yet reached the agent.
+      if (action === "restart") await restart();
+      else {
+        hub.discuss(thread.id, { action: "pause" });
+        hub.discuss(thread.id, { action: "newMessages" });
+        await rest();
+      }
+      expect(discussion()).toMatchObject({
+        status: "active",
+        restart: { offerId: expect.any(String) },
+      });
+      await thread.ask("Does anyone have news?", { to: [] });
+      expect(turns).toEqual([]);
+      hub.discuss(thread.id, { action: "resumePrevious" });
+      await rest();
+      expect(turns[0]).toBe("codex");
+      expect(bidsOf("codex")).toHaveLength(2);
+    },
+  );
 
   it("while they think about it only asks how that ended", async () => {
     wants(codex, [0.4]);
@@ -1015,8 +1038,8 @@ describe("a restart of Porta", () => {
     release.forEach((go) => go());
     await rest();
     expect(numbers()).toEqual(["codex 0.4", "claude 0.7", "agy 0"]);
-    expect(discussion().status).toBe("paused");
-    hub.discuss(thread.id, { action: "resume" });
+    expect(discussion().status).toBe("active");
+    hub.discuss(thread.id, { action: "resumePrevious" });
     await rest();
     expect(turns[0]).toBe("claude");
     expect(claude.started).toHaveLength(2);

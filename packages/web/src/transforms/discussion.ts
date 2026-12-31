@@ -7,6 +7,7 @@
 
 import {
   bidFor,
+  conversation,
   hasOnlyRead,
   highestBid,
   isUnsentOffer,
@@ -51,6 +52,7 @@ const isStoppedBid = ({ bid, status, steps }: Run): boolean =>
 
 /** An offered turn in which nothing happened that the human should know. */
 export const cameToNothing = (run: Run, approvals: ThreadApproval[]): boolean =>
+  !!run.shelved ||
   (isOffer(run) && isUnsentOffer(run)) ||
   (!!run.roundId &&
     !!run.bid &&
@@ -125,23 +127,31 @@ export function goesOn({
   if (limit === "turns" || (limit && (discussion.endsAt || discussion.goal)))
     return false;
   const isUsedUp = limit !== undefined;
-  if (discussion.goal || discussion.waiting.length > 0) return !isUsedUp;
+  if (
+    (discussion.goal && !discussion.restart?.goal) ||
+    discussion.waiting.length > 0
+  )
+    return !isUsedUp;
   if (!discussion.open && !discussion.roundRobin) return false;
   // Older pages come in later, so the runs are not in order.
-  const inOrder = Object.values(runs).sort(byStart);
+  const { messages: current, runs: inOrder } = conversation(
+    discussion,
+    messages,
+    Object.values(runs).sort(byStart),
+  );
   const agents = volunteers(
     discussion,
     activeAgents(participants),
-    messages,
+    current,
     inOrder,
     !!tasks?.some((t) => !t.done && (t.driverId || t.reviewerId)),
   );
   if (discussion.roundRobin)
-    return !isUsedUp && !!nextInRotation(agents, messages, inOrder);
+    return !isUsedUp && !!nextInRotation(agents, current, inOrder);
   // Whoever wants to speak most still does, even when the budget is used up.
   return (
-    highestBid(agents, messages, inOrder, discussion) !== undefined ||
-    (!isUsedUp && listeners(agents, messages, inOrder).length > 0)
+    highestBid(agents, current, inOrder, discussion) !== undefined ||
+    (!isUsedUp && listeners(agents, current, inOrder).length > 0)
   );
 }
 

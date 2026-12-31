@@ -14,6 +14,46 @@ import { hasRead, HUMAN_ID, isOwnMessage } from "./thread-state.js";
 import { taskFor } from "./follow-up.js";
 import { driverOf } from "../access-options.js";
 
+/** A recovered reply can be newer than the first post after startup, but
+ * belongs to the work that was already running before it. */
+export function conversation(
+  discussion: Discussion,
+  messages: Message[],
+  runs: Run[],
+): { messages: Message[]; runs: Run[] } {
+  const { restart, resumeOfferId } = discussion;
+  // Intervening chat must not replace a winning bid from before restart.
+  if (resumeOfferId)
+    return {
+      messages: messages.filter((m) => m.id === resumeOfferId),
+      runs: runs.filter((r) => r.triggerId === resumeOfferId),
+    };
+  if (!restart) return { messages, runs };
+  const old = new Set(
+    runs
+      .filter(
+        (r) => r.startedSeq !== undefined && r.startedSeq <= restart.through,
+      )
+      .map((r) => r.id),
+  );
+  // Saving an edited goal appends a human-authored record, not a chat
+  // message. Never bid on it, even after a real conversation has started.
+  const fresh = messages.filter(
+    (m) =>
+      m.seq > restart.through &&
+      (m.authorId === HUMAN_ID
+        ? !m.native && !!m.clientMessageId
+        : !!m.runId && !old.has(m.runId)),
+  );
+  return {
+    messages: fresh.some((m) => m.authorId === HUMAN_ID) ? fresh : [],
+    runs,
+  };
+}
+
+export const hasHeldWork = ({ restart }: Discussion) =>
+  !!(restart?.goal || restart?.waiting.length || restart?.offerId);
+
 /** A deadline is advisory until it passes. An unknown reset lasts until
  * the user resumes or the participant succeeds on a direct request. */
 export function quotaOf(discussion: Discussion, id: string) {
@@ -66,9 +106,14 @@ const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
 /** What an agent has to say at least to speak, unless the human chose a number. */
 export const MIN_CONFIDENCE = 0.3;
 
-/** Porta stopped before it offered this turn, so the agent never had it. */
-export const isUnsentOffer = ({ optional, startedAt, error }: Run): boolean =>
-  !!optional && !startedAt && error?.code === "server_stopped";
+/** A restart or "New messages only" deferred this offer before delivery. */
+export const isUnsentOffer = ({
+  optional,
+  startedAt,
+  shelved,
+  error,
+}: Run): boolean =>
+  !!optional && !startedAt && (!!shelved || error?.code === "server_stopped");
 
 /** Nobody asked the agent, and it had nothing to say. The thread hides that. */
 export const hasOnlyRead = ({

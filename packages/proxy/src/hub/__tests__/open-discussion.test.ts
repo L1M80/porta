@@ -578,7 +578,7 @@ describe("a restart of Porta", () => {
     expect(claude.started).toHaveLength(2);
   });
 
-  it("pauses one that was still going on", async () => {
+  it("keeps the mode on but holds the interrupted offer", async () => {
     says(codex, "One.");
     claude.script = () => new Promise(() => {});
     open();
@@ -586,8 +586,8 @@ describe("a restart of Porta", () => {
     await thread.waitFor(() => expect(claude.started).toHaveLength(1));
     await restart();
     expect(discussion()).toMatchObject({
-      status: "paused",
-      note: "Porta was restarted.",
+      status: "active",
+      restart: { offerId: expect.any(String) },
     });
   });
 
@@ -619,19 +619,19 @@ describe("a restart of Porta", () => {
       expect(discussion().status).toBe("active");
     });
 
-    it("pauses one that rests, because the answer can still come in", async () => {
+    it("holds an answer that came in after the restart", async () => {
       await restart(link);
       await rest();
       expect(thread.transcript.at(-1)).toBe(
         "Claude Code: It will grow forever.",
       );
       expect(discussion()).toMatchObject({
-        status: "paused",
-        note: "Porta was restarted.",
+        status: "active",
+        restart: { offerId: expect.any(String) },
       });
       expect(turns).toEqual(["codex"]);
       says(claude);
-      hub.discuss(thread.id, { action: "resume" });
+      hub.discuss(thread.id, { action: "resumePrevious" });
       await rest();
       expect(thread.transcript.at(-1)).toBe("Codex: Good point.");
     });
@@ -644,7 +644,7 @@ describe("a restart of Porta", () => {
     });
   });
 
-  it("pauses one that would go on by itself", async () => {
+  it("holds work that would go on by itself", async () => {
     open();
     hub.discuss(thread.id, { action: "pause" });
     says(codex, "One.");
@@ -654,9 +654,12 @@ describe("a restart of Porta", () => {
     await restart();
     await quiet();
     expect(claude.started).toEqual([]);
-    expect(discussion()).toMatchObject({ status: "paused" });
+    expect(discussion()).toMatchObject({
+      status: "active",
+      restart: { offerId: expect.any(String) },
+    });
     // It never heard of that turn, so it is still due.
-    hub.discuss(thread.id, { action: "resume" });
+    hub.discuss(thread.id, { action: "resumePrevious" });
     await rest();
     expect(claude.started).toHaveLength(1);
   });

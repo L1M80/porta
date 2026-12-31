@@ -151,6 +151,8 @@ export interface Run {
   goalStep?: "progress" | "verify";
   /** Nobody asked the agent. It could join in, or say nothing. */
   optional?: boolean;
+  /** An unsent reservation put on hold, not a turn the user stopped. */
+  shelved?: boolean;
   /**
    * Porta only asked how much the agent wants to speak. From 0 to 1, as soon as
    * it has said so.
@@ -323,6 +325,16 @@ export interface Discussion {
   tokensEstimated?: boolean;
   /** Why Porta paused it, when the human did not. */
   note?: string;
+  /** The speaking policy stays on after restart. Only new conversation runs;
+   * the old checkpoint and handoffs require an explicit resume. */
+  restart?: {
+    through: number;
+    goal?: boolean;
+    waiting: { participantId: string; messageId: string }[];
+    offerId?: string;
+  };
+  /** An earlier ballot or rotation explicitly resumed after newer posts. */
+  resumeOfferId?: string;
   /** Automatic turns that wait for their moment, or for a resume. */
   waiting: { participantId: string; messageId: string }[];
 }

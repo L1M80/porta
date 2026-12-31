@@ -40,6 +40,8 @@ import {
   type Status,
 } from "./goal-board.js";
 import {
+  conversation,
+  hasHeldWork,
   highestBid,
   isUnsentOffer,
   listeners,
@@ -72,14 +74,38 @@ export function changeDiscussion(
   switch (request.action) {
     case "pause":
       return { ...current, status: "paused" };
-    case "resume": {
+    case "newMessages":
+      if (current.status !== "paused")
+        throw conflict("no_discussion", "The discussion is not paused.");
+      return keepMode(state, { ...current, status: "active" });
+    case "resume":
+    case "resumePrevious": {
+      if (
+        request.action === "resumePrevious" &&
+        (current.status !== "active" || !hasHeldWork(current))
+      )
+        throw conflict("no_discussion", "There is no previous work to resume.");
       // An explicit resume can retry a provider that gave no reset time.
       const quota =
         current.quota &&
         Object.fromEntries(
           Object.entries(current.quota).filter(([, q]) => q.resetAt),
         );
-      return { ...current, status: "active", ...(quota && { quota }) };
+      const active = {
+        ...current,
+        status: "active" as const,
+        ...(quota && { quota }),
+      };
+      // A manual pause on the new conversation is independent of old work.
+      if (request.action === "resume" || !current.restart) return active;
+      const { restart, ...resumed } = active;
+      return {
+        ...resumed,
+        waiting: [...current.restart.waiting, ...current.waiting],
+        ...(restart?.offerId && (current.open || current.roundRobin)
+          ? { resumeOfferId: restart.offerId }
+          : {}),
+      };
     }
     case "stop":
       return {
@@ -229,17 +255,35 @@ function withSettings(
   const nextGoal =
     settings.goal &&
     (changedGoal ? newGoal(state.agents().map(({ id }) => id)) : goalState);
-  const atWork = state
-    .unfinishedRuns()
-    .filter(({ discussionId }) => discussionId === discussion.id);
+  const unfinished = state.unfinishedRuns();
+  const atWork = unfinished.filter(
+    ({ discussionId }) => discussionId === discussion.id,
+  );
   // A turn counts when it begins, but in an open discussion once it has an answer.
   const begun = atWork.filter(({ bid }) => !bid).length;
   const turnsUsed =
     discussion.turnsUsed + (wasOpen ? begun : 0) - (settings.open ? begun : 0);
+  let restart = discussion.restart;
+  if (restart) {
+    // Saving policy while at rest must not re-open an earlier ballot.
+    if (
+      discussion.status === "active" &&
+      !unfinished.length &&
+      !discussion.waiting.length
+    )
+      restart = { ...restart, through: state.seq };
+    if (changedGoal)
+      restart = {
+        ...restart,
+        goal: !!settings.goal,
+        ...(previousGoal ? { waiting: [], offerId: undefined } : {}),
+      };
+  }
   const next = {
     ...rest,
     ...settings,
     ...deadline(settings, discussion),
+    ...(restart && { restart }),
     ...(nextGoal ? { goalState: nextGoal } : {}),
     // Adding a goal does not discard questions people are already waiting
     // for. A replacement goal, however, must not inherit the old one's work.
@@ -304,12 +348,16 @@ export function nextTurn(
   state: ThreadState,
   working: Run[] = [],
   connected: Connected = () => true,
+  discussion = state.discussion,
 ): NextTurn | undefined {
-  const { discussion } = state;
   if (discussion?.status !== "active") return undefined;
   // A number is not a turn. The limit may have changed since we asked
   // for it, including while the discussion was paused.
   if (expiredDiscussion(discussion)) return undefined;
+  const { messages, runs } = conversation(discussion, state.messages, [
+    ...state.runs.values(),
+  ]);
+  if (discussion.restart && !messages.length) return;
   const busy = new Set(working.map((r) => r.participantId));
   // Open turns are charged on publication. Reserve space for unfinished
   // replies so overlapping work cannot overshoot a turn limit.
@@ -329,7 +377,7 @@ export function nextTurn(
         discussion.waiting.length))
   )
     return undefined;
-  const goal = discussion.goalState;
+  const goal = discussion.restart?.goal ? undefined : discussion.goalState;
   // "Please verify" addressed to the designated verifier is one handoff.
   const forCheck = (t: Discussion["waiting"][number]) =>
     goal?.checking &&
@@ -356,7 +404,7 @@ export function nextTurn(
       turnsUsed: discussion.turnsUsed + (discussion.open ? 0 : 1),
     },
   });
-  const tasks = goalTasks(state, discussion);
+  const tasks = goal ? goalTasks(state, discussion) : [];
   if (goal) {
     // Answer a new human question as a conversation, not as extra context
     // for the next task. A live correction stays with its original worker.
@@ -468,7 +516,7 @@ export function nextTurn(
       asked,
       discussion.waiting.filter((t) => t !== asked),
     );
-  const last = state.messages.at(-1);
+  const last = messages.at(-1);
   // Never recycle a conversation's question, losing bid or reply as a goal
   // prompt. If nobody else was addressed, return to the goal checkpoint.
   if (
@@ -480,8 +528,6 @@ export function nextTurn(
   )
     return checkpoint();
   if (!discussion.open && !discussion.roundRobin) return checkpoint();
-  const { messages } = state;
-  const runs = [...state.runs.values()];
   const eligible = volunteers(
     discussion,
     team,
@@ -620,20 +666,37 @@ export function openQuestion(
 
 /** The discussion after the human wrote something, if that changes it. */
 export function discussionAfterQuestion(
-  discussion: Discussion | undefined,
+  state: ThreadState,
   replacesTurn: boolean,
 ): Discussion | undefined {
-  if (discussion?.goal) return undefined;
-  if (!discussion?.open) {
+  const { discussion } = state;
+  if (!discussion || discussion.status === "ended") return;
+  const { resumeOfferId, restart, ...rest } = discussion;
+  // An idle restart only needs a barrier until the first new post. Keep
+  // it while a late reply could still bring a handoff from before startup.
+  const release =
+    restart &&
+    !hasHeldWork(discussion) &&
+    ![...state.runs.values()].some(
+      (r) =>
+        (r.startedSeq ?? Infinity) <= restart.through &&
+        (isUnfinished(r) || state.canLookUp(r)),
+    );
+  const current = release
+    ? rest
+    : resumeOfferId
+      ? { ...rest, restart }
+      : discussion;
+  const changed = current === discussion ? undefined : current;
+  if (current.goal) return changed;
+  if (!current.open) {
     // A discussion that began after that turn has not counted it.
-    const turnsUsed = Math.max(0, (discussion?.turnsUsed ?? 0) - 1);
-    return discussion && replacesTurn
-      ? { ...discussion, turnsUsed }
-      : undefined;
+    const turnsUsed = Math.max(0, current.turnsUsed - 1);
+    return replacesTurn ? { ...current, turnsUsed } : changed;
   }
-  if (discussion.status === "ended" || discussion.endsAt) return undefined;
-  const { tokensEstimated: _tokensEstimated, ...rest } = discussion;
-  return { ...rest, turnsUsed: 0, tokensUsed: 0 };
+  if (current.endsAt) return changed;
+  const { tokensEstimated: _tokensEstimated, ...reset } = current;
+  return { ...reset, turnsUsed: 0, tokensUsed: 0 };
 }
 
 /**
@@ -671,6 +734,9 @@ export function discussionWithout(
   const waiting = discussion.waiting.filter(
     ({ participantId }) => participantId !== agentId,
   );
+  const held = discussion.restart?.waiting.filter(
+    ({ participantId }) => participantId !== agentId,
+  );
   const others = state.agents().filter(({ id }) => id !== agentId);
   // Else the next agent that the human invites would start to talk at once.
   if (others.length < 2 && discussion.status !== "ended") {
@@ -682,12 +748,19 @@ export function discussionWithout(
       endReason: "too_few_agents",
     };
   }
-  return waiting.length < discussion.waiting.length
-    ? { ...discussion, waiting }
+  return waiting.length < discussion.waiting.length ||
+    held?.length !== discussion.restart?.waiting.length
+    ? {
+        ...discussion,
+        waiting,
+        ...(discussion.restart && {
+          restart: { ...discussion.restart, waiting: held! },
+        }),
+      }
     : undefined;
 }
 
-/** The discussion after a restart. Nothing may go on by itself then. */
+/** Keep the mode, not permission to run yesterday's queue. */
 export function discussionAfterRestart(
   state: ThreadState,
 ): Discussion | undefined {
@@ -695,6 +768,21 @@ export function discussionAfterRestart(
   if (!discussion || discussion.status === "ended") return undefined;
   const over = expiredDiscussion(discussion);
   if (over) return over;
+  const next = keepMode(state, discussion);
+  const previous = discussion.restart;
+  if (
+    previous &&
+    !state.unfinishedRuns().length &&
+    !discussion.waiting.length &&
+    (state.messages.at(-1)?.seq ?? 0) <= previous.through &&
+    !discussion.resumeOfferId
+  )
+    return undefined;
+  return next === discussion ? undefined : next;
+}
+
+/** Restart and "New messages only" use the same transition. */
+function keepMode(state: ThreadState, discussion: Discussion): Discussion {
   const unfinished = state.unfinishedRuns();
   // Non-open policies charge when a turn is queued, including a rotation
   // offer the agent may pass on. Only direct questions need re-queuing.
@@ -725,20 +813,37 @@ export function discussionAfterRestart(
       ...discussion.waiting,
     ],
   };
-  if (discussion.status === "paused")
-    return unsent.length > 0 ? next : undefined;
-  // The answer of a lost run can still come in, and the others would react.
-  const isExpectingNews = [...state.runs.values()].some((run) =>
-    state.canLookUp(run),
-  );
-  const isResting =
-    discussion.open &&
-    unfinished.length === 0 &&
-    !isExpectingNews &&
-    !nextTurn(state);
-  return isResting
-    ? undefined
-    : { ...next, status: "paused", note: "Porta was restarted." };
+  // Older proxies marked their own restart pauses with this exact note.
+  // Never convert a user pause, a blocked goal or a quota pause.
+  if (
+    discussion.status === "paused" &&
+    discussion.note !== "Porta was restarted."
+  )
+    return unsent.length > 0 ? next : discussion;
+  const { note: _note, resumeOfferId, restart, ...active } = next;
+  let offerId = resumeOfferId ?? restart?.offerId;
+  if (!offerId && !next.goal && (next.open || next.roundRobin)) {
+    offerId = unfinished.find((r) => r.automatic && r.optional)?.triggerId;
+    if (!offerId) {
+      // A legacy restart pause may already have closed the queued offer.
+      const pending = nextTurn(state, [], undefined, {
+        ...next,
+        status: "active",
+      });
+      if (pending?.optional) offerId = pending.turns[0]?.messageId;
+    }
+  }
+  return {
+    ...active,
+    status: "active",
+    waiting: [],
+    restart: {
+      through: state.seq,
+      ...(next.goal && { goal: true }),
+      waiting: [...(restart?.waiting ?? []), ...next.waiting],
+      ...(offerId && { offerId }),
+    },
+  };
 }
 
 /**
@@ -831,6 +936,11 @@ export function discussionAfterRun(
       : after.role === "reviewer" && goalStatus === "continue"
         ? task.driverId
         : undefined);
+  const restart = discussion.restart;
+  const recovered =
+    restart &&
+    (state.message(after.triggerId)?.seq ?? Infinity) <= restart.through;
+  const restrictTeam = goal && (!restart?.goal || recovered);
   const asked =
     (!stale || planner) &&
     !superseded &&
@@ -840,11 +950,12 @@ export function discussionAfterRun(
       ? reply.to.filter(
           (id) =>
             id !== counterpart &&
-            (!goal || goal.team.includes(id)) &&
+            (!restrictTeam || goal.team.includes(id)) &&
             !repeatedHandoff(state, after, reply, id),
         )
       : [];
-  const stillOpen = discussion.waiting.filter(
+  const queue = recovered ? restart.waiting : discussion.waiting;
+  const stillOpen = queue.filter(
     ({ participantId, messageId }) =>
       // A newer question replaces an older one to the same agent, and a
       // question the agent has just read along with others is answered, unless
@@ -874,10 +985,32 @@ export function discussionAfterRun(
     counted &&
     (reply !== undefined || (exhausted && !after.bid)) &&
     !before.replyId;
+  const turnsUsed =
+    discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0);
+  if (recovered) {
+    // A recovered result is still visible and charged. Its handoffs, goal
+    // and errors belong to the old work, not to the new conversation.
+    const offerId =
+      reply?.status === "complete" &&
+      !restart.goal &&
+      (discussion.open || discussion.roundRobin) &&
+      !state.message(after.triggerId)?.volunteers
+        ? reply.id
+        : restart.offerId;
+    const saved = counted ?? discussion;
+    return endedAtLimit({
+      ...(exhausted ? recordQuota(saved, after) : saved),
+      turnsUsed,
+      restart: { ...restart, waiting, offerId },
+    });
+  }
   const next: Discussion = {
     ...(counted ?? discussion),
     waiting,
-    turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
+    turnsUsed,
+    ...(!after.bid && discussion.resumeOfferId === after.triggerId
+      ? { resumeOfferId: undefined }
+      : {}),
   };
   // Non-open turns reserve a turn on dispatch. Parallel replies can also
   // exhaust a token budget before another worker records its result.
@@ -941,7 +1074,7 @@ export function discussionAfterRun(
     return unchanged ? undefined : next;
   }
   // Conversations still cost turns and tokens, but cannot certify a goal.
-  if (stale || after.duringGoal) return settle(next);
+  if (stale || after.duringGoal || restart?.goal) return settle(next);
   // No turn was delivered. Return its reservation and select ready work again.
   if (
     after.status === "canceled" &&

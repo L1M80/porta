@@ -289,7 +289,7 @@ describe("the REST API", () => {
       await wrong("POST", `/api/threads/${id}/discussion`, { action: "go" }),
     ).toEqual([
       400,
-      "action must be one of: start, change, pause, resume, stop.",
+      "action must be one of: start, change, pause, newMessages, resume, resumePrevious, stop.",
     ]);
     expect(
       await wrong("POST", `/api/threads/${id}/discussion`, {

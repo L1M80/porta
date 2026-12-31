@@ -931,7 +931,7 @@ describe("a restart of Porta", () => {
     thread = new ThreadUnderTest(hub, thread.id);
   };
 
-  it("refunds a queued rotation offer and waits for Resume before offering it again", async () => {
+  it("refunds a queued rotation offer and waits for Resume previous before offering it again", async () => {
     codex.script = () => "Here is a suggestion.";
     claude.script = () => "[pass]";
     await thread.ask("@codex begin.");
@@ -943,12 +943,13 @@ describe("a restart of Porta", () => {
     expect(discussion().turnsUsed).toBe(1);
     await restart();
     expect(discussion()).toMatchObject({
-      status: "paused",
+      status: "active",
+      restart: { offerId: expect.any(String) },
       turnsUsed: 0,
       waiting: [],
     });
     expect(claude.started).toHaveLength(0);
-    hub.discuss(thread.id, { action: "resume" });
+    hub.discuss(thread.id, { action: "resumePrevious" });
     await ended("turn_limit");
     expect(claude.started).toHaveLength(1);
     expect(thread.runs.at(-1)).toMatchObject({
@@ -971,16 +972,23 @@ describe("a restart of Porta", () => {
       await restart();
 
       const messageId = thread.message("your turn").id;
+      const waiting = [
+        { participantId: thread.participant("claude"), messageId },
+      ];
       expect(discussion()).toMatchObject({
-        status: "paused",
+        status,
         turnsUsed: 0,
-        waiting: [{ participantId: thread.participant("claude"), messageId }],
+        ...(status === "paused"
+          ? { waiting }
+          : { waiting: [], restart: { waiting } }),
       });
       expect(thread.runs.at(-1)).toMatchObject({
         status: "interrupted",
         error: { code: "server_stopped" },
       });
-      hub.discuss(thread.id, { action: "resume" });
+      hub.discuss(thread.id, {
+        action: status === "paused" ? "resume" : "resumePrevious",
+      });
       await ended("turn_limit");
       expect(claude.started).toHaveLength(1);
     },

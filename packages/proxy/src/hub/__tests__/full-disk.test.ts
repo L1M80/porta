@@ -241,7 +241,7 @@ describe("while the disk is full", () => {
       "completed",
       "interrupted",
     ]);
-    expect(after.snapshot.thread.discussion?.status).toBe("paused");
+    expect(after.snapshot.thread.discussion?.status).toBe("active");
     expect(codex.started).toHaveLength(1);
   });
 

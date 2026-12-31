@@ -257,5 +257,9 @@ export type DiscussionRequest =
   /** Goes on with other settings. What was used so far still counts. */
   | ({ action: "change" } & DiscussionSettings)
   | { action: "pause" }
+  /** Switch a paused discussion on without running the old queue. */
+  | { action: "newMessages" }
   | { action: "resume" }
+  /** Resume only the work held across a restart, not a later manual pause. */
+  | { action: "resumePrevious" }
   | { action: "stop" };

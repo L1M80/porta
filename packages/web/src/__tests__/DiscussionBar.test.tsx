@@ -362,6 +362,41 @@ describe("DiscussionBar", () => {
     await click("Turn off");
     expect(threadsApi.discuss).toHaveBeenCalledWith("th_1", { action: "stop" });
   });
+
+  it("edits the live policy separately from resuming previous work", async () => {
+    show({
+      ...active,
+      open: true,
+      goal: "Earlier goal",
+      restart: { through: 20, waiting: [], goal: true },
+    });
+    expect(bar()).toHaveTextContent("Discussion on. Previous work on hold.");
+    expect(bar()).not.toHaveTextContent("Checking the result.");
+    await click("Change the settings");
+    await fill("Turns (optional)", "12");
+    await click("Save");
+    expect(threadsApi.discuss).toHaveBeenCalledTimes(1);
+    expect(threadsApi.discuss).toHaveBeenCalledWith(
+      "th_1",
+      expect.objectContaining({
+        action: "change",
+        goal: "Earlier goal",
+        maxTurns: 12,
+      }),
+    );
+    await click("Resume previous");
+    expect(threadsApi.discuss).toHaveBeenLastCalledWith("th_1", {
+      action: "resumePrevious",
+    });
+  });
+
+  it("can turn a paused policy on for new messages without a resume request", async () => {
+    show({ ...active, status: "paused", goal: "Old work" });
+    await click("New messages only");
+    expect(threadsApi.discuss).toHaveBeenCalledExactlyOnceWith("th_1", {
+      action: "newMessages",
+    });
+  });
 });
 
 describe("the settings of a discussion that goes on", () => {
@@ -379,7 +414,7 @@ describe("the settings of a discussion that goes on", () => {
       "it is paused",
       { ...active, status: "paused" },
       false,
-      ["Resume", "Turn off"],
+      ["New messages only", "Resume", "Turn off"],
     ],
   ] satisfies [string, Discussion, boolean, string[]][])(
     "can be changed while %s",
