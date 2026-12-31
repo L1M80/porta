@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("placeList", () => {
@@ -79,13 +80,43 @@ describe("placeList", () => {
     });
   });
 
-  it("stays above the keyboard of a phone", () => {
-    vi.stubGlobal("visualViewport", { offsetTop: 40, height: 450 });
-    expect(place(at(20, 420, 100, 24))).toMatchObject({
-      side: "above",
-      maxHeight: `${420 - 40 - 8}px`,
-    });
-  });
+  // The keyboard covers the last 400px of the screen, and moves the page up.
+  // Safari then measures from the top of the screen, and Chrome from where the
+  // page began.
+  describe.each(["Safari", "Chrome"])(
+    "with the keyboard of a phone in %s",
+    (browser) => {
+      /** A button so far down the page, which has moved up. */
+      function buttonAt(top: number, moved: number) {
+        const start = browser === "Safari" ? -moved : 0;
+        vi.stubGlobal("visualViewport", {
+          offsetTop: moved,
+          pageTop: moved,
+          height: 844 - 400,
+        });
+        const { documentElement } = document;
+        vi.spyOn(documentElement, "getBoundingClientRect").mockReturnValue({
+          top: start,
+        } as DOMRect);
+        const page = stand(document.body, [0, start, 390, 844], "hidden");
+        return stand(page, [20, start + top, 100, 32]);
+      }
+
+      it("has room for the list of a button at the end of the page", () => {
+        expect(place(buttonAt(791, 400))).toMatchObject({
+          side: "above",
+          maxHeight: `${791 - 400 - 8}px`,
+        });
+      });
+
+      it("ends a list that goes down where the keyboard begins", () => {
+        expect(place(buttonAt(300, 200))).toMatchObject({
+          side: "below",
+          maxHeight: `${200 + 444 - 332 - 8}px`,
+        });
+      });
+    },
+  );
 
   it("stays inside of a window that would cut it off", () => {
     const frame = stand(document.body, [12, 200, 366, 400], "auto");

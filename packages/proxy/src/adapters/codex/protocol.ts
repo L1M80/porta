@@ -34,7 +34,7 @@ export interface Turn {
   rootTurnId?: string | null;
   status: "inProgress" | "completed" | "interrupted" | "failed";
   items: ThreadItem[];
-  error: { message: string } | null;
+  error: { message: string; codexErrorInfo?: unknown } | null;
   startedAt: number | null;
   /** Null for a turn that another process still runs, or that nobody ended. */
   completedAt: number | null;
@@ -186,7 +186,21 @@ export interface TokenCount {
 
 // ── What the server sends ──
 
+interface UsageWindow {
+  usedPercent: number;
+  resetsAt: number | null;
+}
+
 export type Notification =
+  | {
+      method: "account/rateLimits/updated";
+      params: {
+        rateLimits: {
+          primary?: UsageWindow | null;
+          secondary?: UsageWindow | null;
+        };
+      };
+    }
   | {
       method: "item/started" | "item/completed";
       params: { threadId: string; turnId: string; item: ThreadItem };

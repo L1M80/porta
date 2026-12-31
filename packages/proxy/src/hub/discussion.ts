@@ -30,6 +30,7 @@ import type {
 } from "../contract/index.js";
 import { conflict, invalid } from "./errors.js";
 import { afterGoalTurn, newGoal } from "./goal.js";
+import { recordQuota, substitute, type Connected } from "./quota.js";
 import {
   goalTasks,
   goalWorker,
@@ -43,6 +44,8 @@ import {
   listeners,
   MIN_CONFIDENCE,
   nextInRotation,
+  quotaOf,
+  volunteers,
 } from "./listeners.js";
 import { HUMAN_ID, isUnfinished, type ThreadState } from "./thread-state.js";
 
@@ -68,8 +71,15 @@ export function changeDiscussion(
   switch (request.action) {
     case "pause":
       return { ...current, status: "paused" };
-    case "resume":
-      return { ...current, status: "active" };
+    case "resume": {
+      // An explicit resume can retry a provider that gave no reset time.
+      const quota =
+        current.quota &&
+        Object.fromEntries(
+          Object.entries(current.quota).filter(([, q]) => q.resetAt),
+        );
+      return { ...current, status: "active", ...(quota && { quota }) };
+    }
     case "stop":
       return {
         ...current,
@@ -276,6 +286,7 @@ const hasAnswered = (
 
 export interface NextTurn {
   turns: Discussion["waiting"];
+  takeoverOf?: string;
   assignment?: Assignment;
   goalStep?: Run["goalStep"];
   /** Ask for a number rather than an answer. */
@@ -290,6 +301,7 @@ export interface NextTurn {
 export function nextTurn(
   state: ThreadState,
   working: Run[] = [],
+  connected: Connected = () => true,
 ): NextTurn | undefined {
   const { discussion } = state;
   if (discussion?.status !== "active") return undefined;
@@ -327,7 +339,6 @@ export function nextTurn(
   const team = state
     .agents()
     .filter(({ id }) => !goal || goal.team.includes(id));
-  const agents = team.filter(({ id }) => !busy.has(id));
   const driver = driverOf(team);
   const start = (
     turn: Discussion["waiting"][number],
@@ -342,12 +353,19 @@ export function nextTurn(
   });
   const tasks = goalTasks(state, discussion);
   if (goal) {
-    const assignment = nextAssignment(state, discussion, working, tasks);
+    const assignment = nextAssignment(
+      state,
+      discussion,
+      working,
+      tasks,
+      connected,
+    );
     if (assignment && typeof assignment !== "string") {
       const { participantId, messageId, role } = assignment;
       return {
         ...start({ participantId, messageId }, discussion.waiting),
         assignment,
+        takeoverOf: assignment.takeoverOf,
         goalStep: role === "driver" ? "progress" : "verify",
       };
     }
@@ -365,14 +383,49 @@ export function nextTurn(
     const turn = goal.checkpoint;
     if (!turn) return undefined;
     const owner = !goal.checking && driver;
-    const assigned = owner ? { ...turn, participantId: owner.id } : turn;
+    const assigned = substitute(
+      state,
+      discussion,
+      owner ? owner.id : turn.participantId,
+      turn.messageId,
+      goal.checking,
+      connected,
+    );
+    if (typeof assigned === "string")
+      return {
+        turns: [],
+        discussion: { ...discussion, status: "paused", note: assigned },
+      };
+    const checkpoint = { ...turn, participantId: assigned.participantId };
+    const next = start(checkpoint, discussion.waiting);
+    if (assigned.takeoverOf)
+      next.discussion.goalState = { ...goal, checkpoint };
     return {
-      ...start(assigned, discussion.waiting),
+      ...next,
+      takeoverOf: assigned.takeoverOf,
       goalStep: goal.checking ? "verify" : "progress",
     };
   };
-  if (goal && (goal.checking || discussion.roundRobin)) return checkpoint();
-  if (asked && !discussion.roundRobin)
+  if (
+    goal &&
+    (goal.checking ||
+      discussion.roundRobin ||
+      (goal.checkpoint && quotaOf(discussion, goal.checkpoint.participantId)))
+  )
+    return checkpoint();
+  if (asked && quotaOf(discussion, asked.participantId))
+    return {
+      turns: [],
+      discussion: {
+        ...discussion,
+        status: "paused",
+        note: "The requested agent reached its quota.",
+      },
+    };
+  if (
+    asked &&
+    (!discussion.roundRobin || driver || state.message(asked.messageId)?.taskId)
+  )
     return start(
       asked,
       discussion.waiting.filter((t) => t !== asked),
@@ -381,8 +434,45 @@ export function nextTurn(
   if (!discussion.open && !discussion.roundRobin) return checkpoint();
   const { messages } = state;
   const runs = [...state.runs.values()];
+  const eligible = volunteers(
+    discussion,
+    team,
+    messages,
+    runs,
+    state.hasAssignments(),
+  );
+  const agents = eligible.filter(({ id }) => !busy.has(id));
+  if (
+    !eligible.length &&
+    driver &&
+    messages.at(-1)?.toAnybody &&
+    quotaOf(discussion, driver.id)
+  )
+    return {
+      turns: [],
+      discussion: {
+        ...discussion,
+        status: "paused",
+        note:
+          driver.name +
+          " reached its quota. Change the assignment or wait for quota to reset.",
+      },
+    };
+  if (
+    !eligible.length &&
+    team.length &&
+    team.every((p) => quotaOf(discussion, p.id))
+  )
+    return {
+      turns: [],
+      discussion: {
+        ...discussion,
+        status: "paused",
+        note: "The team reached its quota.",
+      },
+    };
   if (discussion.roundRobin) {
-    const turn = nextInRotation(team, messages, runs, busy);
+    const turn = nextInRotation(eligible, messages, runs, busy);
     return turn && { ...start(turn, []), optional: true };
   }
   const speaker = highestBid(agents, messages, runs, discussion);
@@ -390,14 +480,9 @@ export function nextTurn(
   if (limit && !speaker) return undefined;
   const turns = speaker ? [speaker] : listeners(agents, messages, runs);
   if (turns.length === 0) return checkpoint();
-  // The Driver owns the next step. With just one Reviewer there is also
-  // nobody to choose between. They can still pass without posting.
-  if (driver && !speaker) {
-    const assigned =
-      turns.find((t) => t.participantId === driver.id) ??
-      (turns.length === 1 ? turns[0] : undefined);
-    if (assigned) return { turns: [assigned], optional: true, discussion };
-  }
+  // Within an assignment there is nobody to choose between.
+  if (!speaker && turns.length === 1 && (driver || messages.at(-1)?.taskId))
+    return { turns, optional: true, discussion };
   // Only an explicit zero lets a lone listener skip the minimum. A winner
   // has already given its number and a direct question needs no bid.
   const minimum = discussion.minConfidence ?? MIN_CONFIDENCE;
@@ -608,7 +693,7 @@ export function discussionAfterRun(
     !superseded &&
     !pause &&
     !goalWorker(after, discussion) &&
-    !discussion.roundRobin &&
+    (!discussion.roundRobin || !!reply?.taskId || !!driverOf(state.agents())) &&
     reply?.status === "complete"
       ? reply.to.filter((id) => !goal || goal.team.includes(id))
       : [];
@@ -631,12 +716,64 @@ export function discussionAfterRun(
   ];
   const counted = discussionAfterUsage(discussion, before, after);
   // A run that was looked up later may have been counted before.
-  const isNewAnswer = counted && reply !== undefined && !before.replyId;
+  const exhausted =
+    after.status === "failed" &&
+    after.error?.code === "quota_exhausted" &&
+    !pause &&
+    !before.finishedAt &&
+    !after.stopRequestedAt &&
+    (planner || (counted && !stale));
+  const isNewAnswer =
+    counted &&
+    (reply !== undefined || (exhausted && !after.bid)) &&
+    !before.replyId;
   const next: Discussion = {
     ...(counted ?? discussion),
     waiting,
     turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
   };
+  if (exhausted) {
+    const recorded = recordQuota(next, after);
+    // A volunteer can be the first to work on an open goal. Recover its
+    // work, not the checkpoint's nominal owner or the next highest bid.
+    if (
+      goal &&
+      !after.bid &&
+      !after.taskId &&
+      !goal.checking &&
+      after.role !== "reviewer"
+    )
+      recorded.goalState = {
+        ...goal,
+        checkpoint: {
+          participantId: agent.id,
+          messageId: planner ? goal.auto!.requestId : after.triggerId,
+        },
+      };
+    if (!goal && !after.optional)
+      return endedAtLimit({
+        ...recorded,
+        status: "paused",
+        note: agent.name + " reached its quota.",
+      });
+    // Only normal scheduling may start the replacement. It checks the
+    // current graph, reservations, budget, deadline and assignments again.
+    return !next.open &&
+      state
+        .unfinishedRuns()
+        .some((r) => r.id !== after.id && goalWorker(r, next))
+      ? recorded
+      : endedAtLimit(recorded);
+  }
+  if (
+    next.quota?.[agent.id] &&
+    after.status === "completed" &&
+    !after.bid &&
+    !before.finishedAt
+  ) {
+    const { [agent.id]: _recovered, ...quota } = next.quota;
+    next.quota = quota;
+  }
   if (planner && !before.finishedAt && (after.status !== "completed" || pause))
     return endedAtLimit({
       ...next,
@@ -645,7 +782,9 @@ export function discussionAfterRun(
     });
   if (!counted) {
     const unchanged =
-      asked.length === 0 && stillOpen.length === discussion.waiting.length;
+      next.quota === discussion.quota &&
+      asked.length === 0 &&
+      stillOpen.length === discussion.waiting.length;
     return unchanged ? undefined : next;
   }
   // Bids cost tokens, but cannot make progress, certify, or block the goal.

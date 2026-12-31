@@ -60,7 +60,12 @@ export const History = memo(function History({
     messages.map((message) => [message.id, message]),
   );
   const delivery = deliveryNotes(Object.values(runs), people, messagesById);
-  const askedAgain = new Set(Object.values(runs).map(({ retryOf }) => retryOf));
+  const askedAgain = new Set(
+    Object.values(runs).flatMap(({ retryOf, takeoverOf }) => [
+      retryOf,
+      takeoverOf,
+    ]),
+  );
   const allBids = Object.values(runs).filter(({ bid }) => bid);
   const machineOf = ({ agent }: Participant) =>
     agent && otherMachine(environments, agent);

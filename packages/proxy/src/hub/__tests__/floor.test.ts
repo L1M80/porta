@@ -357,7 +357,7 @@ describe("the floor for Everyone", () => {
     expect(thread.snapshot.thread.discussion?.waiting).toEqual([]);
   });
 
-  it("keeps an active open discussion going while the Driver works, reserving the turn limit", async () => {
+  it("does not start bids on Driver progress but still lets the user call a Reviewer", async () => {
     await setup([first, second, third]);
     const done = gate();
     first.script = async ({ activity }) => {
@@ -374,6 +374,11 @@ describe("the floor for Everyone", () => {
     hub.discuss(thread.id, { action: "start", open: true, maxTurns: 2 });
     thread.post("Choose and act", { to: [] });
     await thread.waitFor(() =>
+      expect(thread.transcript).toContain("alpha: I am working."),
+    );
+    expect(thread.runs).toHaveLength(1);
+    thread.post("@beta Check in parallel.");
+    await thread.waitFor(() =>
       expect(thread.transcript).toContain("beta: I checked."),
     );
     expect(second.prompts.some((p) => p.includes("I am working."))).toBe(true);
@@ -381,6 +386,8 @@ describe("the floor for Everyone", () => {
     done.open();
     await thread.settled();
     expect(answers()).toHaveLength(2);
-    expect(thread.snapshot.thread.discussion?.turnsUsed).toBe(2);
+    expect(second.started).toHaveLength(1);
+    expect(third.started).toHaveLength(0);
+    expect(thread.snapshot.thread.discussion?.turnsUsed).toBe(1);
   });
 });

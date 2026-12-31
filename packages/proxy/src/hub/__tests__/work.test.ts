@@ -178,13 +178,14 @@ describe("one Driver and independent Reviewers", () => {
     ]);
   });
 
-  it("skips bids on an assigned handoff and allows a volunteer to pass", async () => {
+  it("answers Whoever without waking an idle Reviewer for a bid or a pass", async () => {
     assign();
     claude.script = () => "[pass]";
     codex.script = () => "Implemented.";
     hub.discuss(thread.id, { action: "start", open: true, maxTurns: 3 });
     await thread.ask("Do it", { to: [] });
-    expect(thread.runs.map((r) => r.role)).toEqual(["driver", "reviewer"]);
+    expect(thread.runs.map((r) => r.role)).toEqual(["driver"]);
+    expect(claude.started).toHaveLength(0);
     expect(thread.runs.filter((r) => r.bid)).toHaveLength(0);
     expect(thread.transcript).toEqual(["You: Do it", "Codex: Implemented."]);
   });

@@ -1,18 +1,28 @@
 /** Delivery belongs to a participant, not to the message as a whole. */
-import type { Run } from "../contract/index.js";
+import type { Message, Run } from "../contract/index.js";
 import { HUMAN_ID, type ThreadState } from "./thread-state.js";
 
 export type Steer = NonNullable<Run["steers"]>[number];
 
-/**
- * Apply the same policy at composition time and again when the post arrives.
- * A newer message must not jump over one already queued for that agent.
- */
-export function followUpTargets(runs: Run[], recipients: string[]) {
+/** A task conversation can continue without taking another reservation.
+ * A whole-goal checkpoint can also follow the last task's answer. */
+export const taskFor = (run: Run, trigger?: Message) =>
+  run.taskId ?? (run.goalStep ? undefined : trigger?.taskId);
+
+/** Use the same policy at composition time and at dispatch. Whoever can
+ * steer a known worker, but must not inject input into unrelated jobs. */
+export function followUpTargets(
+  runs: Run[],
+  messages: readonly Message[],
+  recipients: string[],
+  taskId?: string,
+  anybody?: boolean,
+  driverId?: string,
+) {
   const queued = new Set(
     runs.filter((r) => r.status === "queued").map((r) => r.participantId),
   );
-  return runs
+  const targets = runs
     .filter(
       (r) =>
         recipients.includes(r.participantId) &&
@@ -22,8 +32,18 @@ export function followUpTargets(runs: Run[], recipients: string[]) {
     )
     .map((run) => ({
       run,
+      scope: taskFor(
+        run,
+        messages.find((m) => m.id === run.triggerId),
+      ),
       canSteer: !!run.canSteer && !queued.has(run.participantId),
     }));
+  if (taskId) return targets.filter((t) => t.scope === taskId);
+  if (!anybody) return targets;
+  if (driverId) return targets.filter((t) => t.run.participantId === driverId);
+  const tasks = targets.filter((t) => t.scope);
+  if (!tasks.length) return targets;
+  return new Set(tasks.map((t) => t.scope)).size === 1 ? tasks : [];
 }
 
 /** Recording a refusal and queueing the question must be one transaction. */
@@ -58,6 +78,8 @@ export function missedQuestions(state: ThreadState, run: Run): string[] {
         m.seq > startedSeq &&
         m.authorId === HUMAN_ID &&
         !m.native &&
+        (!m.taskId ||
+          m.taskId === taskFor(run, state.message(run.triggerId))) &&
         (m.to.includes(run.participantId) || m.toAnybody) &&
         m.audience.includes(run.participantId) &&
         !addressed.has(m.id),

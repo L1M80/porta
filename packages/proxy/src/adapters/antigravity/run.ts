@@ -11,6 +11,7 @@ import { conversationSignals } from "../../signals.js";
 import { withTimeout } from "../../with-timeout.js";
 import { keyOfUpdate } from "../live-input.js";
 import { RunEmitter } from "../run-emitter.js";
+import { providerFailure } from "../provider-failure.js";
 import {
   AdapterError,
   stopUnconfirmed,
@@ -502,7 +503,7 @@ export class AntigravityRun implements AdapterRun {
         return {
           status: "failed",
           text,
-          error: { code: "agent_error", message: outcome.message },
+          error: providerFailure(outcome.message),
         };
       case "canceled":
         return {

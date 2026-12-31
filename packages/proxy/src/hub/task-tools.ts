@@ -91,21 +91,35 @@ const claim = {
     "revision",
   ),
 };
+const notes = {
+  type: "array",
+  maxItems: 8,
+  items: { type: "string", maxLength: 500 },
+};
 const report = {
   name: "tasks_report",
   description:
-    "Stage the outcome of the current task. A Driver submits work; the Reviewer accepts it or requests changes. It takes effect only with the successful final answer.",
+    "Stage the task outcome and optional handoff: decisions, artifacts (deliverables or references) and open questions. A Driver submits work; the Reviewer accepts it or requests changes. Only committed with the successful final answer.",
   inputSchema: schema(
     {
       outcome: {
         type: "string",
         enum: ["submitted", "accepted", "changes", "blocked"],
       },
+      decisions: notes,
+      artifacts: notes,
+      openQuestions: notes,
     },
     "outcome",
   ),
 };
-const parseReport = object<{ outcome: TaskVerdict }>({
+const details = optional(list(limitedText(500), 8));
+const parseReport = object<
+  { outcome: TaskVerdict } & NonNullable<Run["handoff"]>
+>({
+  decisions: details,
+  artifacts: details,
+  openQuestions: details,
   outcome: oneOf({
     submitted: true,
     accepted: true,
@@ -277,7 +291,7 @@ export function reportedPlan(
     !mayPlan(state, run) ||
     outdatedAssignment(state, run) ||
     state.discussion?.status !== "active" ||
-    newInput(state, run.startedSeq ?? 0, run.messageIds)
+    newInput(state, run.startedSeq ?? 0, run.messageIds, run.taskId)
   )
     return { events: [], text: evidence };
   try {
@@ -327,7 +341,7 @@ export function boardTools(
   setAuto: AutoGoal | undefined,
   active: () => boolean,
   save: (...events: ThreadEventBody[]) => void,
-  stage: (outcome: TaskVerdict) => void,
+  stage: (outcome: TaskVerdict, handoff?: Run["handoff"]) => void,
 ): RunTools | undefined {
   const { state } = workspace;
   if (started.bid || state.agents().length < 2) return;
@@ -390,7 +404,7 @@ export function boardTools(
       if (
         run.goalMessageId &&
         (name === plan.name || name === claim.name) &&
-        newInput(state, run.startedSeq ?? 0, run.messageIds)
+        newInput(state, run.startedSeq ?? 0, run.messageIds, run.taskId)
       )
         throw invalid(
           "The user has added to the goal since this turn started.",
@@ -422,14 +436,17 @@ export function boardTools(
         return JSON.stringify(result);
       }
       if (name === report.name) {
-        const { outcome } = parseReport(input, "report");
+        const { outcome, ...handoff } = parseReport(input, "report");
         if (!run.taskId || !run.role) throw invalid("Claim a task first.");
         if (
           outcome !== "blocked" &&
           (run.role === "driver") !== (outcome === "submitted")
         )
           throw invalid("This outcome belongs to the other role.");
-        stage(outcome);
+        stage(
+          outcome,
+          Object.values(handoff).some((v) => v?.length) ? handoff : undefined,
+        );
         return JSON.stringify({ id: run.taskId, outcome });
       }
       const task = take(state, run, parseClaim(input, "task"));

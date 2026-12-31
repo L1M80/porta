@@ -13,6 +13,7 @@ import type {
 } from "../../contract/index.js";
 import { MCP_SERVER, ToolServer } from "../mcp.js";
 import { RunEmitter } from "../run-emitter.js";
+import { providerFailure } from "../provider-failure.js";
 import { amountOf } from "../step-words.js";
 import {
   AdapterError,
@@ -88,6 +89,7 @@ export class CodexRun implements AdapterRun {
   private closing?: Promise<void>;
   private toolServer: ToolServer | undefined;
   private threadId = "";
+  private quotaReset?: number;
   /** Not certain to be the run's own turn until the prompt is accepted. */
   private turnId = "";
   /** Codex can have the prompt, and goes on with it when Porta leaves. */
@@ -762,6 +764,17 @@ export class CodexRun implements AdapterRun {
   private async receive(message: Notification | ServerRequest): Promise<void> {
     if ("id" in message) return this.ask(message);
     switch (message.method) {
+      case "account/rateLimits/updated": {
+        const limits = message.params.rateLimits;
+        // A usage sample alone never triggers a transfer.
+        this.quotaReset = Math.max(
+          0,
+          ...[limits?.primary, limits?.secondary].map(
+            (w) => (w && w.usedPercent >= 100 && w.resetsAt) || 0,
+          ),
+        );
+        return;
+      }
       case "item/started":
       case "item/completed": {
         const { item } = message.params;
@@ -928,10 +941,17 @@ export class CodexRun implements AdapterRun {
     );
     if (status === "completed") return { status, text };
     if (status === "failed") {
+      const code = error?.codexErrorInfo;
       return {
         status,
         text,
-        error: { code: "agent_error", message: failureMessage(error) },
+        error: providerFailure(
+          failureMessage(error),
+          code == null || code === "other"
+            ? undefined
+            : code === "usageLimitExceeded",
+          this.quotaReset,
+        ),
       };
     }
     return {

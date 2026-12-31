@@ -77,8 +77,10 @@ export const runError: Parser<RunError> = object({
     server_stopped: true,
     unfinished: true,
     stop_unconfirmed: true,
+    quota_exhausted: true,
     agent_error: true,
   }),
+  resetAt: optional(timestamp),
   message: text,
 });
 

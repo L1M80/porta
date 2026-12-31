@@ -68,6 +68,8 @@ export interface MessageImage {
 
 export interface Message {
   id: string;
+  /** Work this exchange belongs to, independent of who may read it. */
+  taskId?: string;
   /** Position in the shared order. */
   seq: number;
   /** Place in that order at which its text changed last, if it ever did. */
@@ -121,6 +123,14 @@ export type RunStatus =
 /** One turn of one agent. */
 export interface Run {
   id: string;
+  /** Confirmed quota failure that caused this reassignment. */
+  takeoverOf?: string;
+  /** Structured parts of an agent's submitted report. Never a user instruction. */
+  handoff?: {
+    decisions?: string[];
+    artifacts?: string[];
+    openQuestions?: string[];
+  };
   participantId: string;
   status: RunStatus;
   /** The Everyone message whose bids order these replies. Shared by bids and answers. */
@@ -259,6 +269,8 @@ export type DiscussionEndReason =
 /** While active, agents may start each other by mention or quote. */
 export interface Discussion {
   id: string;
+  /** Unavailable participants, by the failed run that reported their limit. */
+  quota?: Record<string, { runId: string; resetAt?: string }>;
   /**
    * Agents also join in when nobody asked them. This goes on until the human
    * ends it or a whole-discussion limit is reached. With just a turn cap

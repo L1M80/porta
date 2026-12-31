@@ -2,6 +2,7 @@
 import type { Run, RunActivity, WorkTask } from "../contract/index.js";
 import { activityCounts } from "../activity-counts.js";
 import { waitsFor } from "./tasks.js";
+import { visibleTask } from "./handoff.js";
 import {
   isLost,
   isUnfinished,
@@ -22,16 +23,17 @@ export interface Workspace {
  * Read at the same boundary as messages, including on an accepted live update.
  * Never use message text, activity details, paths, approvals, drafts or results.
  */
-export function sharedWork({ state, live }: Workspace, run: Run, limit = 6000) {
+export function sharedWork(
+  { state, live }: Workspace,
+  run: Run,
+  limit = 6000,
+  scope?: ReadonlySet<string>,
+) {
   if (run.bid || state.agents().length < 2) return;
   const reader = state.participants.get(run.participantId)!;
   const visible = new Map<string, WorkTask>();
   for (const task of state.tasks.values()) {
-    if (
-      (state.taskSharedAt.get(task.id) ?? 0) >= (reader.joinedSeq ?? 0) &&
-      (!task.goalMessageId ||
-        state.message(task.goalMessageId)?.audience.includes(reader.id))
-    )
+    if ((!scope || scope.has(task.id)) && visibleTask(state, task, reader.id))
       visible.set(task.id, task);
   }
   const handle = (id?: string) =>
@@ -41,6 +43,7 @@ export function sharedWork({ state, live }: Workspace, run: Run, limit = 6000) {
   const latest = new Map<string, Run>();
   for (const turn of state.runs.values()) {
     if (turn.bid || turn.id === run.id) continue;
+    if (scope && (!turn.taskId || !scope.has(turn.taskId))) continue;
     const active = isUnfinished(turn) || isLost(turn);
     if (!active && !turn.taskId) continue;
     const message = state.message(turn.triggerId);
@@ -113,7 +116,8 @@ export function sharedWork({ state, live }: Workspace, run: Run, limit = 6000) {
 export function workContext(
   workspace: Workspace,
   run: Run,
+  scope?: ReadonlySet<string>,
 ): string | undefined {
-  const shared = sharedWork(workspace, run);
+  const shared = sharedWork(workspace, run, undefined, scope);
   return shared && JSON.stringify(shared);
 }

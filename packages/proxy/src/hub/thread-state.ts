@@ -55,9 +55,13 @@ export class ThreadState {
   readonly createdTasks = new Map<string, string>();
   /** A new participant does not acquire the pre-invitation board through a run. */
   readonly taskSharedAt = new Map<string, number>();
+  /** Earlier results cannot certify a rewritten or reopened task. */
+  readonly taskScopeAt = new Map<string, number>();
   /** A change to the goal graph can supersede a final handoff just like new input. */
   goalWorkSeq = 0;
   readonly artifacts = new Map<string, Artifact>();
+  /** Pins can originate outside the task, even before that task existed. */
+  readonly pinnedAt = new Map<string, number>();
   lastTaskNumber = 0;
   /** In the shared order. */
   readonly messages: Message[] = [];
@@ -81,6 +85,7 @@ export class ThreadState {
         this.head = event.thread;
         return;
       case "task.saved":
+        this.trackScope(event.task, event.seq);
         if (
           event.task.goalMessageId &&
           event.task.goalMessageId === this.discussion?.goalState?.messageId
@@ -102,14 +107,17 @@ export class ThreadState {
         )
           this.goalWorkSeq = event.seq;
         this.taskSharedAt.delete(event.id);
+        this.taskScopeAt.delete(event.id);
         this.tasks.delete(event.id);
         this.noteActivity(event.at);
         return;
       case "artifact.saved":
+        this.pinnedAt.set(event.artifact.id, event.seq);
         this.artifacts.set(event.artifact.id, event.artifact);
         this.noteActivity(event.at);
         return;
       case "artifact.removed":
+        this.pinnedAt.delete(event.id);
         this.artifacts.delete(event.id);
         this.noteActivity(event.at);
         return;
@@ -197,6 +205,12 @@ export class ThreadState {
   agents(): Participant[] {
     return [...this.participants.values()].filter(
       (participant) => participant.kind === "agent" && !participant.leftAt,
+    );
+  }
+
+  hasAssignments() {
+    return [...this.tasks.values()].some(
+      (t) => !t.done && (t.driverId || t.reviewerId),
     );
   }
 
@@ -417,6 +431,20 @@ export class ThreadState {
     } else {
       this.messages[position] = message;
     }
+  }
+
+  private trackScope(next: WorkTask, seq: number) {
+    const previous = this.tasks.get(next.id);
+    if (
+      !previous ||
+      (previous.done && !next.done) ||
+      previous.title !== next.title ||
+      previous.description !== next.description ||
+      previous.parentId !== next.parentId ||
+      JSON.stringify(previous.dependsOn) !== JSON.stringify(next.dependsOn) ||
+      JSON.stringify(previous.paths) !== JSON.stringify(next.paths)
+    )
+      this.taskScopeAt.set(next.id, seq);
   }
 }
 

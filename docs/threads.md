@@ -244,6 +244,14 @@ When you start a task or request a review, you can quote artifacts from
 that task and its dependencies in the draft.
 Unpinning removes the bookmark, not the original result.
 
+On a task start, review or handoff, Porta sends a compact record instead
+of the unread conversation. It includes the objective, decisions, results
+and open questions, with the latest relevant corrections. It draws on the
+current task, its prerequisites and subtasks. Agents can include these
+details in `tasks_report`; otherwise Porta uses their final reports.
+Task pins can contribute an excerpt for agents who can see the source.
+Omitted messages stay unread. The agent keeps its own session.
+
 ## Follow up while an agent works
 
 Porta shows when it has your request and when the agent accepts it. If an
@@ -253,7 +261,8 @@ a final answer or a request to a teammate.
 
 In an open discussion, choose **Whoever wants to** to speak up without
 assigning a reply. **Add to current work** sends each message in order to
-the workers marked **live**, including agents that joined in on their own.
+the workers marked **live**. A reply about a task goes to its worker.
+With several unrelated tasks in progress, name the agent or reply to the task.
 Others can read it on their next turn. This does not start a separate
 answer from everyone or stop anyone. Choose **Next turn only** to skip live
 delivery. A bid for the floor is not a working turn.
@@ -297,11 +306,15 @@ change that in a thread. There are three ways:
   Each agent that could join in first says how much it wants to speak, from 0 to
   1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
-  number that you set, nobody volunteers. With a Driver, assigned work and a
-  sole eligible Reviewer skip this vote. Either can still pass. Several
-  eligible Reviewers still bid when the Driver has nothing new to read.
+  number that you set, nobody volunteers.
 - **They take turns in order.** Agents speak in the order they joined, without
   bids. Without a goal, they rest when nobody has anything to add.
+
+Porta checks assignments before asking for a bid or a turn. In a task or
+Driver conversation, other agents do not read along just to decide whether
+to speak. **Whoever** goes to the Driver when one is assigned. A review,
+mention, reply or explicit **Everyone** request still calls the people you
+ask. Open discussions without an assignment keep their usual bids.
 
 Independently of that choice, check [**Work toward a goal**](#work-toward-a-goal)
 to keep working toward a specific outcome.
@@ -417,6 +430,15 @@ goal checks give no clear handoff, Porta pauses. Read the last reply, supply mis
 information if needed and choose **Resume**. A restart does not automatically
 replay work. New invitees do not automatically join the original goal team.
 Removing a team member ends the goal.
+
+If a provider confirms that an agent has exhausted its quota, Porta can
+hand the goal or task to another available team member in the same project.
+The new agent keeps its own permissions. The original budget, dependencies,
+file reservations and independent review still apply. Porta shows who took
+over and why. It pauses if a fixed assignment prevents the transfer, nobody
+eligible is available, or the last action is unconfirmed. A known reset
+time makes that agent eligible again when it passes. If no time was given,
+**Resume** lets Porta retry. A stopped discussion stays stopped.
 
 ## Attach pictures
 

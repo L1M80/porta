@@ -13,6 +13,8 @@ export interface TaskFields {
 
 export interface WorkTask extends TaskFields {
   id: string;
+  /** The human explicitly reassigned this goal task. */
+  fixedAssignment?: boolean;
   /** Set only by the team planning this particular human goal. */
   goalMessageId?: string;
   /** Driver's report awaiting an independent review of this revision. */

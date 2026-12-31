@@ -735,7 +735,11 @@ async function playTurn(session, turn, steps, prepareUntil) {
     failure = err;
     turn.status = err.message === "interrupted" ? "interrupted" : "failed";
   }
-  if (turn.status === "failed") turn.error = { message: failure.message };
+  if (turn.status === "failed")
+    turn.error = {
+      message: failure.message,
+      codexErrorInfo: failure.codexErrorInfo,
+    };
   turn.completedAt = now();
   session.turn = undefined;
   // After a stop, Codex waits until its user goes on.
@@ -828,7 +832,13 @@ async function play(session, turn, steps = []) {
     } else if (step.tool) {
       await orStopped(callSubagents(session, turn, step));
     } else if (step.fail) {
-      throw new Error(step.fail);
+      if (step.rateLimits)
+        tell(session, "account/rateLimits/updated", {
+          rateLimits: step.rateLimits,
+        });
+      throw Object.assign(new Error(step.fail), {
+        codexErrorInfo: step.codexErrorInfo,
+      });
     } else if (step.crash) {
       process.stdout.write("", () => process.exit(1));
       await orStopped(new Promise(() => {}));
