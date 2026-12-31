@@ -107,7 +107,7 @@ describe("a turn that goes on while Porta restarts", () => {
     await thread.settled();
     expect(thread.transcript.at(-1)).toBe("Claude Code: All is well.");
     expect(discussion()).toMatchObject({
-      status: "paused",
+      status: "active",
       tokensUsed: 90_000,
       // Nobody can tell what it used after that.
       tokensEstimated: true,

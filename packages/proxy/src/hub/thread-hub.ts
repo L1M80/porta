@@ -135,7 +135,7 @@ import {
   type CheckedImage,
 } from "./images.js";
 import { voters, waitingForFloor } from "./floor.js";
-import { bidFor, newestFor, volunteers } from "./listeners.js";
+import { bidFor, conversation, newestFor, volunteers } from "./listeners.js";
 import {
   finishedAfterAll,
   importTurns,
@@ -1196,7 +1196,7 @@ export class ThreadHub {
     if (message.toAnybody && pending.length)
       message.liveFor = pending.map(({ runId }) => runId);
     const discussion = discussionAfterQuestion(
-      state.discussion,
+      state,
       runs.some(
         ({ id, automatic }) => !automatic && state.runs.get(id)?.automatic,
       ),
@@ -1574,9 +1574,13 @@ export class ThreadHub {
       });
     }
     this.commit(thread, ...events, { type: "discussion.saved", discussion });
-    if (request.action === "stop") {
+    if (request.action === "stop" || request.action === "newMessages") {
       for (const run of thread.state.unfinishedRuns()) {
         if (!run.automatic) continue;
+        // Unsent reservations are now on hold. A worker already underway
+        // can finish; its reply cannot dispatch a follow-up.
+        if (request.action === "newMessages" && run.status !== "queued")
+          continue;
         this.stopRun(thread, run.id).catch((err) =>
           console.warn(`[threads] could not stop a run: ${messageOf(err)}`),
         );
@@ -1690,8 +1694,13 @@ export class ThreadHub {
     // For goals nextTurn admits only addressed conversation beside work;
     // the floor of a background worker does not block that conversation.
     if (
-      !state.discussion.goalState &&
-      open.some((r) => thread.live.get(r.id)?.released === false)
+      (!state.discussion.goalState || state.discussion.restart?.goal) &&
+      open.some(
+        (r) =>
+          thread.live.get(r.id)?.released === false &&
+          (r.startedSeq ?? Infinity) >
+            (state.discussion?.restart?.through ?? 0),
+      )
     )
       return;
     if (thread.checkingReplacements) return;
@@ -1733,6 +1742,9 @@ export class ThreadHub {
       return;
     }
     const { turns, optional, bid, goalStep, discussion, assignment } = next;
+    const duringGoal =
+      next.duringGoal ??
+      (discussion.restart?.goal ? discussion.goalState?.messageId : undefined);
     this.commit(
       thread,
       ...(discussion !== state.discussion
@@ -1747,8 +1759,8 @@ export class ThreadHub {
           ...newRun(participantId, messageId),
           automatic: true,
           discussionId: discussion.id,
-          ...(next.duringGoal
-            ? { duringGoal: next.duringGoal }
+          ...(duringGoal
+            ? { duringGoal }
             : discussion.goalState?.messageId
               ? { goalMessageId: discussion.goalState.messageId }
               : {}),
@@ -1990,22 +2002,26 @@ export class ThreadHub {
         expiredDiscussion(state.discussion));
     // A user may have scoped the conversation while a volunteer waited
     // for its session. Drop obsolete offers before starting inference.
-    const question =
-      run.duringGoal && run.optional
+    let offTopic = false;
+    if (run.automatic && run.optional && state.discussion) {
+      const discussion = state.discussion;
+      const sideQuestion = run.duringGoal && !discussion.restart?.goal;
+      const question = sideQuestion
         ? openQuestion(state, participant.id)
         : undefined;
-    const offTopic =
-      run.automatic &&
-      run.optional &&
-      state.discussion &&
-      ((run.duringGoal && question?.id !== run.triggerId) ||
+      const current = conversation(discussion, state.messages, [
+        ...state.runs.values(),
+      ]);
+      offTopic =
+        !!(sideQuestion && question?.id !== run.triggerId) ||
         !volunteers(
-          state.discussion,
+          discussion,
           state.agents(),
-          question ? [question] : state.messages,
-          [...state.runs.values()],
+          question ? [question] : current.messages,
+          current.runs,
           state.hasAssignments(),
-        ).some((p) => p.id === participant.id));
+        ).some((p) => p.id === participant.id);
+    }
     if (live.cancelRequested || participant.leftAt || over || offTopic) {
       this.finish(thread, runId, { status: "canceled", text: "" });
       return;
@@ -2066,6 +2082,19 @@ export class ThreadHub {
     const news = new Set(
       state.unreadBy(participant.id, seen?.beside).map(({ id }) => id),
     );
+    // Pending instructions retain their own turn. Reading them in an
+    // unrelated conversation must not answer or execute them.
+    const restart = state.discussion?.restart;
+    if (restart) {
+      for (const turn of restart.waiting) news.delete(turn.messageId);
+      if (restart.offerId) news.delete(restart.offerId);
+      if (restart.goal) {
+        const goal = state.discussion?.goalState;
+        if (goal?.messageId) news.delete(goal.messageId);
+        if (goal?.checkpoint) news.delete(goal.checkpoint.messageId);
+        if (goal?.auto) news.delete(goal.auto.requestId);
+      }
+    }
     // An earlier attempt can have brought more than what the human asks. And an
     // agent that nobody asks can have read the message before.
     const asked = run.messageIds.filter((id) =>
@@ -2100,6 +2129,7 @@ export class ThreadHub {
     // The human can have asked something else since the agent was picked.
     const trigger =
       (isOffer(run) &&
+        !state.discussion?.resumeOfferId &&
         !run.duringGoal &&
         !run.goalMessageId &&
         openQuestion(state, participant.id)) ||
@@ -2118,7 +2148,10 @@ export class ThreadHub {
     const isNewest =
       newestFor(participant.id, state.messages)?.id === triggerId;
     const goal =
-      run.automatic && !run.duringGoal && state.discussion?.goalState
+      run.automatic &&
+      !run.duringGoal &&
+      !state.discussion?.restart?.goal &&
+      state.discussion?.goalState
         ? state.discussion
         : undefined;
     const asksHuman =

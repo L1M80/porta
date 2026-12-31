@@ -978,7 +978,20 @@ describe("a restart of Porta", () => {
     return next.directory;
   };
 
-  it("before the first one speaks does not need new numbers", async () => {
+  it("does not pin a fresh question to a resumed ballot that nobody won", async () => {
+    open();
+    thread.post("Previous question?", { to: [] });
+    await restart();
+    hub.discuss(thread.id, { action: "resumePrevious" });
+    await rest();
+    expect(turns).toEqual([]);
+    wants(claude, [0.8], "New answer.");
+    await thread.ask("New question?", { to: [] });
+    expect(thread.transcript.at(-1)).toBe("Claude Code: New answer.");
+    expect(discussion().resumeOfferId).toBeUndefined();
+  });
+
+  it("remembers a winning bid even after an unrelated new ballot", async () => {
     wants(codex, [0.8], "Use a map.");
     wants(claude, [0.6]);
     open();
@@ -992,13 +1005,15 @@ describe("a restart of Porta", () => {
     // Codex's turn is planned, but Porta stops before it has begun.
     await restart();
     expect(discussion()).toMatchObject({
-      status: "paused",
-      note: "Porta was restarted.",
+      status: "active",
+      restart: { offerId: expect.any(String) },
     });
-    hub.discuss(thread.id, { action: "resume" });
+    await thread.ask("Does anyone have news?", { to: [] });
+    expect(turns).toEqual([]);
+    hub.discuss(thread.id, { action: "resumePrevious" });
     await rest();
     expect(turns[0]).toBe("codex");
-    expect(bidsOf("codex")).toHaveLength(1);
+    expect(bidsOf("codex")).toHaveLength(2);
   });
 
   it("while they think about it only asks how that ended", async () => {
@@ -1015,8 +1030,8 @@ describe("a restart of Porta", () => {
     release.forEach((go) => go());
     await rest();
     expect(numbers()).toEqual(["codex 0.4", "claude 0.7", "agy 0"]);
-    expect(discussion().status).toBe("paused");
-    hub.discuss(thread.id, { action: "resume" });
+    expect(discussion().status).toBe("active");
+    hub.discuss(thread.id, { action: "resumePrevious" });
     await rest();
     expect(turns[0]).toBe("claude");
     expect(claude.started).toHaveLength(2);

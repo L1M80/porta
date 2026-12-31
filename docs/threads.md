@@ -361,13 +361,16 @@ In an open discussion **By turns** without a goal, counts reset with each of
 your messages. A time limit or a goal applies to the whole discussion; new
 messages do not reset its budget or extend the deadline.
 
-To change any of this while it goes on, choose the gear above the message field. What
+To change any of this, choose the gear or **Settings** above the message field. What
 the agents have used so far still counts.
 
 Automatic speakers take turns, but another available agent can speak while
 the previous one works. Goal handoffs and verification still wait for results.
 You can pause, resume or stop the discussion while an agent works, and turn it
 off while nobody does. You can write at any time.
+In a paused discussion choose **New messages only** to turn the speaking
+policy back on without running pending work. **Resume** continues the paused
+conversation immediately. **Settings** alone does neither.
 When agents join in by themselves, stopping a reply with the square button
 does not pause the group, except for a goal with an assigned Driver. Use
 **Pause** or **Stop** in the discussion bar for
@@ -556,8 +559,11 @@ your browser send something to that website.
 - **Porta restarts.** All threads are still there. Porta looks up every turn that
   was running in the agent's own session. It adds what the agent did and its
   answer, or says that there is none. If the agent cannot be asked yet, Porta says
-  so and asks it later. A discussion that was going on stays paused until you
-  resume it.
+  so and asks it later. An enabled discussion keeps its speaking policy. Your
+  next message starts a fresh exchange. Earlier goals, pending questions and
+  offers stay on hold until you choose **Resume previous**. Changing settings
+  does not resume them. A manual pause or stop stays in effect, and deadlines
+  do not move.
 
 Porta never sends a message to an agent a second time by itself. Choose **Ask
 again** if you want that.

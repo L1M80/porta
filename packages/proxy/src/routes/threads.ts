@@ -152,7 +152,9 @@ const discussion = variant<"action", DiscussionRequest>("action", {
   start: discussionSettings,
   change: discussionSettings,
   pause: object({}),
+  newMessages: object({}),
   resume: object({}),
+  resumePrevious: object({}),
   stop: object({}),
 });
 

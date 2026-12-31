@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { MIN_CONFIDENCE } from "../../../../proxy/src/hub/listeners.js";
+import {
+  hasHeldWork,
+  MIN_CONFIDENCE,
+} from "../../../../proxy/src/hub/listeners.js";
 import { threadsApi } from "../../api/threads";
 import type { Discussion, DiscussionRequest } from "../../contract";
 import { useAction } from "../../hooks/useAction";
@@ -53,6 +56,7 @@ export function DiscussionBar({
   const { problem, busy, run } = useAction();
   const isRunning = discussion && discussion.status !== "ended";
   const isPaused = discussion?.status === "paused";
+  const held = discussion && hasHeldWork(discussion);
 
   const act = async (request: DiscussionRequest) => {
     if (await run(() => threadsApi.discuss(threadId, request))) {
@@ -64,7 +68,10 @@ export function DiscussionBar({
         );
     }
   };
-  const button = (label: string, action: "pause" | "resume" | "stop") => (
+  const button = (
+    label: string,
+    action: "pause" | "newMessages" | "resume" | "resumePrevious" | "stop",
+  ) => (
     <button
       type="button"
       className="main-header-btn"
@@ -109,13 +116,17 @@ export function DiscussionBar({
             )}
             {isPaused
               ? `Paused. ${discussion.note ?? ""}`
-              : discussion.goal
-                ? discussion.goalState?.checking
-                  ? "Checking the result."
-                  : workOf(discussion, listeners)
-                : isWorking
-                  ? workOf(discussion, listeners)
-                  : restOf(discussion, belowMinimum)}
+              : held
+                ? "Discussion on. Previous work on hold."
+                : discussion.restart && !isWorking && !discussion.goal
+                  ? "Discussion on. Waiting for your next message."
+                  : discussion.goal
+                    ? discussion.goalState?.checking
+                      ? "Checking the result."
+                      : workOf(discussion, listeners)
+                    : isWorking
+                      ? workOf(discussion, listeners)
+                      : restOf(discussion, belowMinimum)}
             {((isWorking && !isPaused) ||
               discussion.endsAt ||
               discussion.goal) && (
@@ -125,11 +136,24 @@ export function DiscussionBar({
               </>
             )}
           </span>
-          <IconButton
-            icon={<IconGear size={14} />}
-            label="Change the settings"
-            onClick={() => setChoosing(true)}
-          />
+          {isPaused || held ? (
+            <button
+              type="button"
+              className="main-header-btn"
+              aria-label="Change the settings"
+              onClick={() => setChoosing(true)}
+            >
+              Settings
+            </button>
+          ) : (
+            <IconButton
+              icon={<IconGear size={14} />}
+              label="Change the settings"
+              onClick={() => setChoosing(true)}
+            />
+          )}
+          {!isPaused && held && button("Resume previous", "resumePrevious")}
+          {isPaused && button("New messages only", "newMessages")}
           {isPaused && button("Resume", "resume")}
           {isWorking && !isPaused && button("Pause", "pause")}
           {/* While nobody works, there is nothing to stop. */}
