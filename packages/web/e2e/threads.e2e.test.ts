@@ -1035,4 +1035,39 @@ describe("a shared thread", () => {
       ["reviewer", codex.id, "T1", "auto"],
     ]);
   });
+
+  it("resizes and remembers both edges of the conversation independently", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: [
+        { environmentId: "local", adapterId: "codex", cwd: "/work/porta" },
+      ],
+    });
+    const url = harness.url(threadUrl(thread));
+    const widths = () => desktop.evaluate<number[]>(
+      `[".sidebar", ".work-main", ".work-panel"].map(s =>
+        Math.round(document.querySelector(s).getBoundingClientRect().width)
+      )`,
+    );
+    await desktop.resize(1500);
+    await desktop.navigate(url);
+    await desktop.waitFor(`!!document.querySelector(".chat-input")`);
+    if (await desktop.exists('button[aria-label="Work"][aria-expanded="false"]'))
+      await desktop.click('button[aria-label="Work"]');
+    await desktop.waitFor(`!!document.querySelector("aside.work-panel")`);
+    const [left, chat, right] = await widths();
+    await desktop.dragAcross(left, left + 70, 300);
+    await expect.poll(widths).toEqual([left + 70, chat - 70, right]);
+    const edge = 1500 - right;
+    await desktop.dragAcross(edge, edge + 50, 300);
+    const resized = [left + 70, chat - 20, right - 50];
+    await expect.poll(widths).toEqual(resized);
+
+    await desktop.navigate(url);
+    await desktop.waitFor(`!!document.querySelector("aside.work-panel")`);
+    await expect.poll(widths).toEqual(resized);
+    await desktop.resize(1100);
+    await expect.poll(async () => (await widths())[1]).toBeGreaterThanOrEqual(320);
+    await desktop.resize(1500);
+    await expect.poll(widths).toEqual(resized);
+  });
 });
