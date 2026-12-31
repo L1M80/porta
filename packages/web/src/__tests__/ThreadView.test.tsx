@@ -144,7 +144,6 @@ function openThread(
       picker={useImagePicker("th_1")}
       onMenuToggle={() => {}}
       onChanged={() => {}}
-      onDelete={() => {}}
     />
   );
   state(first);

@@ -30,18 +30,15 @@ interface Props {
   environments: EnvironmentInfo[];
   accessChange?: ReturnType<typeof useAction>;
   onInvite: () => void;
-  /** Asks first. */
-  onDelete: () => void;
   onClose: () => void;
 }
 
-/** Name, participants and end of a thread. */
+/** Name, participants and work assignment for a thread. */
 export function ThreadDetails({
   thread,
   environments,
   accessChange,
   onInvite,
-  onDelete,
   onClose,
 }: Props) {
   const [title, setTitle] = useState(thread.title);
@@ -122,13 +119,6 @@ export function ThreadDetails({
       {problem && <Problem>{problem}</Problem>}
       {accessChange?.problem && <Problem>{accessChange.problem}</Problem>}
       <div className="modal-actions">
-        <button
-          type="button"
-          className="modal-btn modal-btn-secondary"
-          onClick={onDelete}
-        >
-          Delete thread
-        </button>
         <button
           type="button"
           className="modal-btn modal-btn-primary"

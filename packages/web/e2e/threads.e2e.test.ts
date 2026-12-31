@@ -1036,6 +1036,34 @@ describe("a shared thread", () => {
     ]);
   });
 
+  it("keeps only Close at the right of the thread settings footer", async () => {
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        environmentId: "local",
+        adapterId,
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    await desktop.navigate(harness.url(threadUrl(thread)));
+    await desktop.waitForText("Let them discuss");
+    await desktop.click('[aria-label="Participants and settings"]');
+    await desktop.waitForText("Work assignment");
+    for (const width of [1280, 390]) {
+      await desktop.resize(width);
+      const footer = await desktop.evaluate(`(() => {
+        const actions = document.querySelector("dialog .modal-actions");
+        const row = actions.getBoundingClientRect();
+        const button = actions.querySelector("button").getBoundingClientRect();
+        return [actions.innerText.trim(), button.width < row.width / 2,
+          Math.abs(button.right - row.right) < 1];
+      })()`);
+      expect(footer).toEqual(["Close", true, true]);
+    }
+    await desktop.clickText("dialog button", "Close");
+    await desktop.waitFor(`!document.querySelector("dialog")`);
+  });
+
   it("resizes and remembers both edges of the conversation independently", async () => {
     const { thread } = await post<CreateThreadResponse>("/api/threads", {
       agents: [

@@ -156,8 +156,6 @@ function useStartPage(projectSlug: string | undefined) {
 
 // ── Main Chat View ──
 
-type Deletable = Pick<SidebarEntry, "kind" | "id" | "title">;
-
 function ChatView() {
   const { projectSlug, chatId, environmentId, adapterId, sessionId } =
     useParams<{
@@ -380,7 +378,7 @@ function ChatView() {
   // ── Delete ──
   const { problem: deleteProblem, run: act } = useAction();
   /** A thread that is about to be deleted. */
-  const [deleting, setDeleting] = useState<Deletable>();
+  const [deleting, setDeleting] = useState<SidebarEntry>();
   // Nothing may cover the page that opens.
   useNotificationClicks(() => {
     if (isMobile()) setSidebarOpen(false);
@@ -395,7 +393,7 @@ function ChatView() {
     addressStore.delete(id);
     if (id === chatId) navigate(newChatUrl, { replace: true });
   };
-  const deleteForGood = async ({ kind, id }: Deletable) => {
+  const deleteForGood = async ({ kind, id }: SidebarEntry) => {
     if (kind === "thread") {
       await threadsApi.remove(id);
       threadOutbox.clear(id);
@@ -518,9 +516,6 @@ function ChatView() {
           startsWithInvite={startsWithInvite}
           onMenuToggle={onMenuToggle}
           onChanged={refreshThreads}
-          onDelete={(title) =>
-            setDeleting({ kind: "thread", id: threadId, title })
-          }
         />
       );
     }

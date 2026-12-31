@@ -159,6 +159,17 @@ const sent = () => {
 const click = async (name: string) =>
   userEvent.click(await screen.findByRole("button", { name }));
 
+async function askToDeleteThread() {
+  const entry = await screen.findByText(thread.title, {
+    selector: ".sidebar-item-title",
+  });
+  const row = entry.closest<HTMLElement>(".sidebar-item")!;
+  await userEvent.click(
+    within(row).getByRole("button", { name: "More options" }),
+  );
+  await click("Delete");
+}
+
 /** Brings the page up to date. */
 const comeBack = () => act(() => void window.dispatchEvent(new Event("focus")));
 
@@ -522,8 +533,7 @@ describe("App", () => {
       clickNotification();
       expect(screen.queryByRole("dialog")).toBeNull();
 
-      await click("Participants and settings");
-      await click("Delete thread");
+      await askToDeleteThread();
       screen.getByRole("dialog", { name: "Delete “Cache”?" });
       clickNotification();
       expect(screen.queryByRole("dialog", { name: /^Delete/ })).toBeNull();
@@ -829,14 +839,7 @@ describe("App", () => {
       userEvent.click(question().getByRole("button", { name: "Delete" }));
 
     it("shows why it did not work, and keeps the thread open", async () => {
-      const entry = await screen.findByText(thread.title, {
-        selector: ".sidebar-item-title",
-      });
-      const row = entry.closest<HTMLElement>(".sidebar-item")!;
-      await userEvent.click(
-        within(row).getByRole("button", { name: "More options" }),
-      );
-      await click("Delete");
+      await askToDeleteThread();
       expect(requests).not.toContain("DELETE /api/threads/th_1");
       await confirm();
       expect(await question().findByRole("alert")).toHaveTextContent(
@@ -846,12 +849,11 @@ describe("App", () => {
       expect(window.location.pathname).toBe("/porta/th_1");
     });
 
-    it("asks the same from its details, and leaves its page", async () => {
+    it("leaves the open thread and clears its draft after confirmation", async () => {
       answers["DELETE /api/threads/th_1"] = [200, {}];
       await userEvent.type(await screen.findByLabelText("Message"), "Why?");
       await choose("Who answers", "claude");
-      await click("Participants and settings");
-      await click("Delete thread");
+      await askToDeleteThread();
       threads = [];
       await confirm();
       await vi.waitFor(() => {

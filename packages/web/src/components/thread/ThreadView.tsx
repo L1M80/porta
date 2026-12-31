@@ -67,8 +67,6 @@ interface Props {
   onMenuToggle: () => void;
   /** The list of threads is out of date. */
   onChanged: () => void;
-  /** Asks first. */
-  onDelete: (title: string) => void;
 }
 
 const NO_MESSAGES: Message[] = [];
@@ -84,7 +82,6 @@ export function ThreadView({
   startsWithInvite = false,
   onMenuToggle,
   onChanged,
-  onDelete,
 }: Props) {
   const { state, problem, ended, loadOlder } = useThread(
     threadId,
@@ -568,7 +565,6 @@ export function ThreadView({
           environments={directory.environments}
           accessChange={accessChange}
           onInvite={() => setDialog("invite")}
-          onDelete={() => onDelete(state.thread.title)}
           onClose={() => setDialog(null)}
         />
       )}

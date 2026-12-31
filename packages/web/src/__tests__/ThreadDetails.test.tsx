@@ -11,7 +11,7 @@ vi.mock("../api/threads");
 
 const update = vi.mocked(threadsApi.updateParticipant);
 const remove = vi.mocked(threadsApi.removeParticipant);
-const onDelete = vi.fn();
+const onClose = vi.fn();
 
 /** An agent that goes on with its session "c1". */
 const continuing = (id: string, environmentId = "local") =>
@@ -37,8 +37,7 @@ it("requires a second choice to delegate Full access and never offers it to a Re
       thread={thread}
       environments={[environment()]}
       onInvite={() => {}}
-      onDelete={onDelete}
-      onClose={() => {}}
+      onClose={onClose}
     />,
     { wrapper: MemoryRouter },
   );
@@ -74,8 +73,7 @@ describe("ThreadDetails", () => {
         }}
         environments={[environment()]}
         onInvite={() => {}}
-        onDelete={onDelete}
-        onClose={() => {}}
+        onClose={onClose}
       />,
       { wrapper: MemoryRouter },
     );
@@ -157,11 +155,10 @@ describe("ThreadDetails", () => {
     expect(screen.queryByRole("dialog", question)).toBeNull();
   });
 
-  it("leaves it to the app to delete the thread", async () => {
-    await userEvent.click(
-      screen.getByRole("button", { name: "Delete thread" }),
-    );
-    expect(onDelete).toHaveBeenCalledOnce();
+  it("closes settings without offering to delete the thread", async () => {
+    expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledOnce();
     expect(threadsApi.remove).not.toHaveBeenCalled();
   });
 });
