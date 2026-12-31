@@ -101,15 +101,29 @@ export function ThreadView({
     startsWithInvite ? "invite" : null,
   );
   const [
-    { reply, chosen, byMention = [], everyone, whoever, parallel },
+    {
+      reply,
+      replySource,
+      chosen,
+      chosenParallel,
+      byMention = [],
+      everyone,
+      whoever,
+      parallel,
+    },
     changeAddress,
   ] = useAddress(threadId, draftText !== "" || picker.images.length > 0);
   const { problem: actionProblem, run: act } = useAction();
   // A permission change can still be in flight after the settings close.
   const accessChange = useAction();
   const area = useRef<ChatAreaHandle>(null);
-  const work = useWorkPanel(area, () =>
-    state ? currentTurn(state) : undefined,
+  const work = useWorkPanel(
+    area,
+    () => (state ? currentTurn(state) : undefined),
+    (tab) =>
+      tab === ACTIVITY ||
+      (tab === "tasks" && !!state?.tasks) ||
+      (tab === "artifacts" && !!state?.artifacts),
   );
   const [goalCommand, setGoalCommand] = useState<string>();
   const [delivery, setDelivery] = useState<{ group: string; mode: Delivery }>();
@@ -143,8 +157,11 @@ export function ThreadView({
   }, [status, onChanged]);
 
   const onReply = useCallback(
-    ({ id }: Message, quote?: string) => {
-      changeAddress({ reply: { messageId: id, ...(quote ? { quote } : {}) } });
+    ({ id, authorId, taskId }: Message, quote?: string) => {
+      changeAddress({
+        reply: { messageId: id, ...(quote ? { quote } : {}) },
+        replySource: { authorId, taskId },
+      });
       input.current?.focus();
     },
     [input, changeAddress],
@@ -181,7 +198,8 @@ export function ThreadView({
     participants.find((person) => person.id === id)?.name ?? "";
   const hasLeft = (id: string) =>
     participants.some((person) => person.id === id && person.leftAt);
-  const repliedTo = messages.find(({ id }) => id === reply?.messageId);
+  const original = messages.find(({ id }) => id === reply?.messageId);
+  const repliedTo = original ?? replySource;
   const { discussion } = state.thread;
   const isOpen = discussion?.open && discussion.status === "active";
   const suggested = suggestRecipients(draftText, agents, messages, {
@@ -200,9 +218,10 @@ export function ThreadView({
     whoever: isOpen && !ids.length ? agents.map(({ id }) => id) : undefined,
     parallel,
   });
-  const members = everyone ?? whoever;
+  // Everyone is a direct request even when discussion is off. Only
+  // Whoever needs an open discussion in order to receive an answer.
+  const members = everyone ?? (isOpen ? whoever : undefined);
   const sameGroup =
-    isOpen &&
     members?.length === agents.length &&
     agents.every(({ id }) => members.includes(id));
   // An explicit empty list can override a mention. Never carry it over
@@ -217,7 +236,7 @@ export function ThreadView({
   const recipients =
     choice.length > 0 || emptyChoice
       ? choice
-      : sameGroup && !repliedTo && !mentions.length
+      : sameGroup && !reply && !mentions.length
         ? (everyone ?? [])
         : isOpen && !suggested.length && directWork.length === 1
           ? [directWork[0].participantId]
@@ -225,7 +244,8 @@ export function ThreadView({
   const independently =
     recipients.length > 1 &&
     recipients.length === agents.length &&
-    (!!parallel || (!choice.length && mentions.length > 1));
+    (chosenParallel ??
+      ((sameGroup && !!parallel) || (!choice.length && mentions.length > 1)));
   const toAnybody = isOpen && !recipients.length;
   const targets = followUpTargets(
     working,
@@ -316,9 +336,9 @@ export function ThreadView({
   const edit = (request: PostMessageRequest) => {
     draft.putBack(request);
     changeAddress({
-      reply: request.replyTo ?? reply,
+      ...(request.replyTo && { reply: request.replyTo }),
       chosen: request.to,
-      parallel: request.parallel,
+      chosenParallel: !!request.parallel,
     });
   };
 
@@ -497,8 +517,7 @@ export function ThreadView({
             author: repliedTo
               ? nameOf(repliedTo.authorId)
               : "An earlier message",
-            preview:
-              reply.quote ?? (repliedTo ? messagePreview(repliedTo) : ""),
+            preview: reply.quote ?? (original ? messagePreview(original) : ""),
           }
         }
         onCancelReply={() => changeAddress({ reply: undefined })}
@@ -548,7 +567,7 @@ export function ThreadView({
               changeAddress({
                 ...groupChoice(ids, parallel),
                 chosen:
-                  isOpen && !ids.length && !repliedTo && !mentions.length
+                  isOpen && !ids.length && !reply && !mentions.length
                     ? undefined
                     : ids,
               })

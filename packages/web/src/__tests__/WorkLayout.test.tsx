@@ -254,6 +254,26 @@ describe("the work panel", () => {
       expect(content()).toHaveTextContent("All about activity");
     });
 
+    it("keeps the selected tab across pages, not a turn or a temporary inspection", async () => {
+      const first = renderPage({ tabs });
+      await userEvent.click(toggle());
+      await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+      await click("Open r1");
+      expect(screen.getByRole("tabpanel")).toHaveAccessibleName("activity");
+      first.close();
+
+      const chat = renderPage({ current: "r2" });
+      expect(screen.getByText("Turn r2")).toBeVisible();
+      chat.close();
+      const next = renderPage({ tabs });
+      expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Tasks");
+      await userEvent.click(screen.getByRole("tab", { name: "activity" }));
+      next.close();
+
+      renderPage({ tabs });
+      expect(screen.getByRole("tabpanel")).toHaveAccessibleName("activity");
+    });
+
     it("can be reached with the arrow keys", async () => {
       renderPage({ tabs });
       await userEvent.click(toggle());

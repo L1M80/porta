@@ -105,10 +105,10 @@ stay in the conversation.
 
 The **Work** button opens and closes this panel independently of the thread
 list. To resize either side panel, drag the edge next to the conversation or
-focus it and use the left and right arrow keys. Porta remembers each width
-and whether Work was open on a wide screen. Double-click an edge or press
-Enter to restore its default. On a phone the panels slide over the conversation
-instead.
+focus it and use the left and right arrow keys. Porta remembers each width,
+your selected Work tab across threads, and whether Work was open on a wide
+screen. Double-click an edge or press Enter to restore its default. On a phone
+the panels slide over the conversation instead.
 
 ## Begin with several agents
 
@@ -174,10 +174,11 @@ Porta suggests the new agent unless you have assigned a Driver.
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
 [join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
-instead. In an open discussion Porta remembers **Whoever wants to** and both
-**Everyone** options on this device for the same group until you choose another
-recipient. A Driver or an agent at work does not replace that choice. Mentions
-and replies can still address just one agent for one message.
+instead. Porta remembers either **Everyone** option on this device for the
+same thread and participants, even when discussion is off. **Whoever wants to**
+is remembered only for open discussions. A Driver or an agent at work does
+not replace your choice. Mentions and replies can still address just one
+agent for one message.
 
 - **Everyone** asks for an answer from each agent. This is also the usual
   order for the first message in a new group. Available agents bid together
@@ -399,6 +400,12 @@ to accept each result and sends changes back to the Driver. A parent runs
 after its subtasks. Independent tasks can run together if their Drivers
 and work areas are separate. With a token budget, tasks run one at a time.
 The final check covers the whole goal.
+
+While a goal is running, a free agent can answer **Whoever** or a teammate's
+mention before picking up another task. A busy Driver keeps its own session;
+other agents do not take over its work just to answer. These conversations
+count toward the discussion limits, but do not submit or verify work. A live
+update to a running task stays with that task.
 
 Use **Pause** to edit the plan between turns, then **Resume**. Only tasks
 created by agents for this goal run automatically. They use the discussion's

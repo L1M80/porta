@@ -143,6 +143,8 @@ export interface Run {
   discussionId?: string;
   /** Identifies the exact goal this turn received, even if edited mid-turn. */
   goalMessageId?: string;
+  /** A conversation beside this goal, not an assignment or a verdict on it. */
+  duringGoal?: string;
   /** Missing for ordinary discussion turns and bids. */
   goalStep?: "progress" | "verify";
   /** Nobody asked the agent. It could join in, or say nothing. */

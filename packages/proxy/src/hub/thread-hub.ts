@@ -90,7 +90,6 @@ import {
   reportedPlan,
 } from "./task-tools.js";
 import {
-  goalWorker,
   outdatedAssignment,
   taskAfterRun,
   taskStatus,
@@ -1673,12 +1672,11 @@ export class ThreadHub {
     // A queued correction follows its own worker, not every other speaker.
     if (state.discussion?.status !== "active") return;
     const open = state.unfinishedRuns();
+    // For goals nextTurn admits only addressed conversation beside work;
+    // the floor of a background worker does not block that conversation.
     if (
-      open.some(
-        (r) =>
-          thread.live.get(r.id)?.released === false &&
-          !goalWorker(r, state.discussion!),
-      )
+      !state.discussion.goalState &&
+      open.some((r) => thread.live.get(r.id)?.released === false)
     )
       return;
     if (thread.checkingReplacements) return;
@@ -1734,9 +1732,11 @@ export class ThreadHub {
           ...newRun(participantId, messageId),
           automatic: true,
           discussionId: discussion.id,
-          ...(discussion.goalState?.messageId
-            ? { goalMessageId: discussion.goalState.messageId }
-            : {}),
+          ...(next.duringGoal
+            ? { duringGoal: next.duringGoal }
+            : discussion.goalState?.messageId
+              ? { goalMessageId: discussion.goalState.messageId }
+              : {}),
           ...(goalStep ? { goalStep } : {}),
           ...(next.takeoverOf ? { takeoverOf: next.takeoverOf } : {}),
           ...(assignment
@@ -1964,22 +1964,31 @@ export class ThreadHub {
     const over =
       run.automatic &&
       (state.discussion?.id !== run.discussionId ||
-        state.discussion?.goalState?.messageId !== run.goalMessageId ||
+        state.discussion?.goalState?.messageId !==
+          (run.duringGoal ?? run.goalMessageId) ||
         state.discussion?.status === "ended" ||
+        (state.discussion?.goalState &&
+          state.discussion.tokensUsed >=
+            (state.discussion.tokenBudget ?? Infinity)) ||
         expiredDiscussion(state.discussion));
     // A user may have scoped the conversation while a volunteer waited
     // for its session. Drop obsolete offers before starting inference.
+    const question =
+      run.duringGoal && run.optional
+        ? openQuestion(state, participant.id)
+        : undefined;
     const offTopic =
       run.automatic &&
       run.optional &&
       state.discussion &&
-      !volunteers(
-        state.discussion,
-        state.agents(),
-        state.messages,
-        [...state.runs.values()],
-        state.hasAssignments(),
-      ).some((p) => p.id === participant.id);
+      ((run.duringGoal && question?.id !== run.triggerId) ||
+        !volunteers(
+          state.discussion,
+          state.agents(),
+          question ? [question] : state.messages,
+          [...state.runs.values()],
+          state.hasAssignments(),
+        ).some((p) => p.id === participant.id));
     if (live.cancelRequested || participant.leftAt || over || offTopic) {
       this.finish(thread, runId, { status: "canceled", text: "" });
       return;
@@ -2073,7 +2082,10 @@ export class ThreadHub {
     );
     // The human can have asked something else since the agent was picked.
     const trigger =
-      (isOffer(run) && openQuestion(state, participant.id)) ||
+      (isOffer(run) &&
+        !run.duringGoal &&
+        !run.goalMessageId &&
+        openQuestion(state, participant.id)) ||
       state.message(run.triggerId)!;
     const triggerId = trigger.id;
     const bid =
@@ -2089,11 +2101,14 @@ export class ThreadHub {
     const isNewest =
       newestFor(participant.id, state.messages)?.id === triggerId;
     const goal =
-      run.automatic && state.discussion?.goalState
+      run.automatic && !run.duringGoal && state.discussion?.goalState
         ? state.discussion
         : undefined;
     const asksHuman =
-      run.bid || goal || (run.automatic && state.discussion?.roundRobin)
+      run.bid ||
+      goal ||
+      run.duringGoal ||
+      (run.automatic && state.discussion?.roundRobin)
         ? false
         : run.optional
           ? !!trigger.toAnybody && isNewest
@@ -2180,9 +2195,10 @@ export class ThreadHub {
     live.promptChars =
       (context?.length ?? 0) + text.length + images.length * CHARS_PER_IMAGE;
     const started = state.runs.get(runId)!;
-    live.autoGoal = mayPlan(state, started)
-      ? autoGoalFor(state, started)
-      : undefined;
+    live.autoGoal =
+      !started.duringGoal && mayPlan(state, started)
+        ? autoGoalFor(state, started)
+        : undefined;
     const tools = boardTools(
       thread,
       started,

@@ -604,6 +604,51 @@ describe("a shared thread", () => {
     ]);
   });
 
+  it("keeps the Work tab across threads, and Everyone only in its own thread", async () => {
+    const create = (title: string) =>
+      post<CreateThreadResponse>("/api/threads", {
+        title,
+        project: { name: "porta", path: "/work/porta" },
+        agents: ["codex", "claude-code"].map((adapterId) => ({
+          adapterId,
+          environmentId: "local",
+          cwd: "/work/porta",
+          driver: adapterId === "codex",
+        })),
+      });
+    const { thread: first } = await create("Cache design");
+    const { thread: other } = await create("Cache benchmarks");
+    const page = await harness.newPage();
+    const check = async (who: string) => {
+      await page.waitFor(
+        `document.querySelector('[aria-label="Who answers"] .model-selector-label')?.textContent.trim() === "${who}"`,
+      );
+      await page.waitFor(
+        `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === "Tasks"`,
+      );
+    };
+    try {
+      await page.resize(1280);
+      await page.navigate(harness.url(threadUrl(first)));
+      await page.waitForText("Let them discuss");
+      if (await page.exists('button[aria-label="Work"][aria-expanded="false"]'))
+        await page.click('button[aria-label="Work"]');
+      await page.clickText('[role="tab"]', "Tasks");
+      await page.select("Who answers", "Everyone");
+      await check("Everyone");
+      await page.clickText(".sidebar-item-title", other.title);
+      await page.waitForPath(threadUrl(other));
+      await check("Codex");
+      await page.clickText(".sidebar-item-title", first.title);
+      await page.waitForPath(threadUrl(first));
+      await check("Everyone");
+      await page.clickText('[role="tab"]', "Activity");
+      await page.click('button[aria-label="Close work"]');
+    } finally {
+      await page.close();
+    }
+  });
+
   it("keeps both phone messages open when Codex is the Driver", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {

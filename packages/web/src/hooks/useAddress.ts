@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import type { MessageReply } from "../contract";
+import type { Message, MessageReply } from "../contract";
 
 /** Where the message goes that somebody is writing in a thread. */
 export interface Address {
   reply?: MessageReply;
+  /** A draft can outlive the loaded page with the original message. */
+  replySource?: Pick<Message, "authorId" | "taskId">;
   /** Undefined while the suggestion is good enough. */
   chosen?: string[];
+  /** A failed send can have different delivery from the group default. */
+  chosenParallel?: boolean;
   /** Mentions added after a manual choice. Unlike the choice, these follow edits. */
   byMention?: string[];
-  /** The group for which Everyone or Whoever is the default, in an open discussion. */
+  /** Remember a group choice only for the same participants. */
   everyone?: string[];
+  /** Applies only in an open discussion. */
   whoever?: string[];
   parallel?: boolean;
 }
@@ -62,7 +67,11 @@ export function useAddress(
     (changes: Partial<Address>) =>
       setAddress((before) => ({
         ...before,
-        ...("chosen" in changes && { byMention: undefined }),
+        ...("reply" in changes && { replySource: undefined }),
+        ...("chosen" in changes && {
+          byMention: undefined,
+          chosenParallel: undefined,
+        }),
         ...changes,
       })),
     [],

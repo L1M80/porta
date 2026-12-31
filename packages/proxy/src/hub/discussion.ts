@@ -41,6 +41,7 @@ import {
 } from "./goal-board.js";
 import {
   highestBid,
+  isUnsentOffer,
   listeners,
   MIN_CONFIDENCE,
   nextInRotation,
@@ -286,6 +287,7 @@ const hasAnswered = (
 
 export interface NextTurn {
   turns: Discussion["waiting"];
+  duringGoal?: string;
   takeoverOf?: string;
   assignment?: Assignment;
   goalStep?: Run["goalStep"];
@@ -308,13 +310,6 @@ export function nextTurn(
   // A number is not a turn. The limit may have changed since we asked
   // for it, including while the discussion was paused.
   if (expiredDiscussion(discussion)) return undefined;
-  // A goal checkpoint/verification depends on the completed work.
-  if (
-    discussion.goalState &&
-    working.length &&
-    (discussion.tokenBudget || working.some((r) => !goalWorker(r, discussion)))
-  )
-    return undefined;
   const busy = new Set(working.map((r) => r.participantId));
   // Open turns are charged on publication. Reserve space for unfinished
   // replies so overlapping work cannot overshoot a turn limit.
@@ -335,7 +330,17 @@ export function nextTurn(
   )
     return undefined;
   const goal = discussion.goalState;
-  const asked = discussion.waiting.find((t) => !busy.has(t.participantId));
+  // "Please verify" addressed to the designated verifier is one handoff.
+  const forCheck = (t: Discussion["waiting"][number]) =>
+    goal?.checking &&
+    goal.checkpoint?.messageId === t.messageId &&
+    goal.checkpoint.participantId === t.participantId;
+  const available = discussion.waiting.filter(
+    (t) => !busy.has(t.participantId) && !forCheck(t),
+  );
+  const asked =
+    (goal && available.find((t) => !quotaOf(discussion, t.participantId))) ??
+    available[0];
   const team = state
     .agents()
     .filter(({ id }) => !goal || goal.team.includes(id));
@@ -353,6 +358,36 @@ export function nextTurn(
   });
   const tasks = goalTasks(state, discussion);
   if (goal) {
+    // Answer a new human question as a conversation, not as extra context
+    // for the next task. A live correction stays with its original worker.
+    const answer = answerDuringGoal(state, discussion, team, busy);
+    if (answer) return { ...answer, duringGoal: goal.messageId };
+    // A handoff outside the goal need not wait for unrelated sessions,
+    // and must not replace the planned checkpoint or the independent check.
+    if (asked && goal.messageId && !quotaOf(discussion, asked.participantId)) {
+      const message = state.message(asked.messageId);
+      const source = message?.runId && state.runs.get(message.runId);
+      const fromChat =
+        source &&
+        !source.goalMessageId &&
+        source.id !== goal.auto?.runId &&
+        message.seq > (state.message(goal.messageId)?.seq ?? Infinity);
+      if (working.length || tasks.length || goal.checking || fromChat)
+        return {
+          ...start(
+            asked,
+            discussion.waiting.filter((t) => t !== asked),
+          ),
+          duringGoal: goal.messageId,
+        };
+    }
+    // Only disjoint task branches can advance the goal in parallel.
+    if (
+      working.length &&
+      (discussion.tokenBudget ||
+        working.some((r) => !goalWorker(r, discussion)))
+    )
+      return;
     const assignment = nextAssignment(
       state,
       discussion,
@@ -397,7 +432,10 @@ export function nextTurn(
         discussion: { ...discussion, status: "paused", note: assigned },
       };
     const checkpoint = { ...turn, participantId: assigned.participantId };
-    const next = start(checkpoint, discussion.waiting);
+    const next = start(
+      checkpoint,
+      discussion.waiting.filter((t) => !forCheck(t)),
+    );
     if (assigned.takeoverOf)
       next.discussion.goalState = { ...goal, checkpoint };
     return {
@@ -430,7 +468,17 @@ export function nextTurn(
       asked,
       discussion.waiting.filter((t) => t !== asked),
     );
-  if (goal && (driver || tasks.length)) return checkpoint();
+  const last = state.messages.at(-1);
+  // Never recycle a conversation's question, losing bid or reply as a goal
+  // prompt. If nobody else was addressed, return to the goal checkpoint.
+  if (
+    goal &&
+    (driver ||
+      tasks.length ||
+      (last?.toAnybody && last.id !== goal.messageId) ||
+      (last?.runId && state.runs.get(last.runId)?.duringGoal))
+  )
+    return checkpoint();
   if (!discussion.open && !discussion.roundRobin) return checkpoint();
   const { messages } = state;
   const runs = [...state.runs.values()];
@@ -475,13 +523,71 @@ export function nextTurn(
     const turn = nextInRotation(eligible, messages, runs, busy);
     return turn && { ...start(turn, []), optional: true };
   }
+  return (
+    openSpeaker(discussion, agents, messages, runs, !!driver, !!limit) ??
+    checkpoint()
+  );
+}
+
+const lastHuman = (state: ThreadState) =>
+  state.messages.filter(({ authorId }) => authorId === HUMAN_ID).at(-1);
+
+/** Keep bids tied to the question even if a background worker posts meanwhile. */
+function answerDuringGoal(
+  state: ThreadState,
+  discussion: Discussion,
+  team: Participant[],
+  busy: Set<string>,
+): NextTurn | undefined {
+  const goal = discussion.goalState;
+  if (!discussion.open || !goal?.messageId) return;
+  const question = lastHuman(state);
+  if (
+    !question?.toAnybody ||
+    question.id === goal.messageId ||
+    question.id === goal.auto?.requestId ||
+    question.taskId ||
+    question.liveFor?.length
+  )
+    return;
+  const runs = [...state.runs.values()];
+  // Wait for the whole round. Do not offer a second reply to another agent
+  // when a speaker gives up the floor, passes, or is stopped.
+  if (
+    runs.some(
+      (r) =>
+        r.triggerId === question.id &&
+        (isUnfinished(r) || (!r.bid && !isUnsentOffer(r))),
+    )
+  )
+    return;
+  const messages = [question];
+  const agents = volunteers(
+    discussion,
+    team,
+    messages,
+    runs,
+    state.hasAssignments(),
+  ).filter(({ id }) => !busy.has(id) && question.audience.includes(id));
+  if (!agents.length) return;
+  return openSpeaker(discussion, agents, messages, runs, !!driverOf(team));
+}
+
+function openSpeaker(
+  discussion: Discussion,
+  agents: Participant[],
+  messages: Message[],
+  runs: Run[],
+  assigned: boolean,
+  atLimit = false,
+): NextTurn | undefined {
   const speaker = highestBid(agents, messages, runs, discussion);
   // Else the numbers could use up the whole budget, and nobody would speak.
-  if (limit && !speaker) return undefined;
+  if (atLimit && !speaker) return undefined;
   const turns = speaker ? [speaker] : listeners(agents, messages, runs);
-  if (turns.length === 0) return checkpoint();
+  if (turns.length === 0) return;
   // Within an assignment there is nobody to choose between.
-  if (!speaker && turns.length === 1 && (driver || messages.at(-1)?.taskId))
+  if (!speaker && turns.length === 1 && (assigned || messages.at(-1)?.taskId))
     return { turns, optional: true, discussion };
   // Only an explicit zero lets a lone listener skip the minimum. A winner
   // has already given its number and a direct question needs no bid.
@@ -500,9 +606,7 @@ export function openQuestion(
   state: ThreadState,
   participantId: string,
 ): Message | undefined {
-  const last = state.messages
-    .filter(({ authorId }) => authorId === HUMAN_ID)
-    .at(-1);
+  const last = lastHuman(state);
   if (!last?.toAnybody || !last.audience.includes(participantId))
     return undefined;
   const isAnswered = [...state.runs.values()].some(
@@ -611,7 +715,8 @@ export function discussionAfterRestart(
             !run.optional &&
             !run.goalStep &&
             !discussion.roundRobin &&
-            run.goalMessageId === discussion.goalState?.messageId,
+            (run.duringGoal ?? run.goalMessageId) ===
+              discussion.goalState?.messageId,
         )
         .map(({ participantId, triggerId }) => ({
           participantId,
@@ -656,6 +761,32 @@ export function discussionAfterUsage(
   };
 }
 
+/** A conversation has priority over tasks, so a pair repeating the same
+ * request must not keep a goal without a turn limit busy forever. */
+function repeatedHandoff(
+  state: ThreadState,
+  run: Run,
+  reply: Message,
+  to: string,
+) {
+  if (!run.duringGoal) return false;
+  for (let i = state.messages.length - 1; i >= 0; --i) {
+    const earlier = state.messages[i];
+    if (earlier.authorId === HUMAN_ID) break;
+    if (
+      earlier.authorId === run.participantId &&
+      earlier.taskId === reply.taskId &&
+      earlier.runId &&
+      earlier.runId !== run.id &&
+      state.runs.get(earlier.runId)?.duringGoal === run.duringGoal &&
+      earlier.to.includes(to) &&
+      earlier.text.trim() === reply.text.trim()
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * The discussion after a run ended, or undefined when nothing changes.
  * `before` is the run as it was, `after` as it will be saved.
@@ -675,7 +806,9 @@ export function discussionAfterRun(
   const goal = discussion.goalState;
   // Changing a goal while an agent works must not let its old handoff
   // control the new goal. Still account for what the turn used.
-  const stale = after.automatic && after.goalMessageId !== goal?.messageId;
+  const stale =
+    after.automatic &&
+    (after.duringGoal ?? after.goalMessageId) !== goal?.messageId;
   // A Whoever speaker that started this goal can still ask a teammate,
   // but it has not been asked for a goal verdict yet.
   const planner = !after.goalMessageId && goal?.auto?.runId === after.id;
@@ -688,14 +821,28 @@ export function discussionAfterRun(
       message?.liveFor?.includes(after.id)
     );
   });
+  // The board already delivers submissions and change requests to the
+  // assigned counterpart. Other questions on a task are ordinary handoffs.
+  const task = goalWorker(after, discussion) && state.tasks.get(after.taskId!);
+  const counterpart =
+    task &&
+    (after.role === "driver" && goalStatus === "ready"
+      ? task.reviewerId
+      : after.role === "reviewer" && goalStatus === "continue"
+        ? task.driverId
+        : undefined);
   const asked =
     (!stale || planner) &&
     !superseded &&
     !pause &&
-    !goalWorker(after, discussion) &&
     (!discussion.roundRobin || !!reply?.taskId || !!driverOf(state.agents())) &&
     reply?.status === "complete"
-      ? reply.to.filter((id) => !goal || goal.team.includes(id))
+      ? reply.to.filter(
+          (id) =>
+            id !== counterpart &&
+            (!goal || goal.team.includes(id)) &&
+            !repeatedHandoff(state, after, reply, id),
+        )
       : [];
   const stillOpen = discussion.waiting.filter(
     ({ participantId, messageId }) =>
@@ -732,12 +879,23 @@ export function discussionAfterRun(
     waiting,
     turnsUsed: discussion.turnsUsed + (discussion.open && isNewAnswer ? 1 : 0),
   };
+  // Non-open turns reserve a turn on dispatch. Parallel replies can also
+  // exhaust a token budget before another worker records its result.
+  const settle = (updated: Discussion) =>
+    goal &&
+    (!next.open || next.tokenBudget) &&
+    state
+      .unfinishedRuns()
+      .some((r) => r.id !== after.id && r.discussionId === next.id)
+      ? (expiredDiscussion(updated) ?? updated)
+      : endedAtLimit(updated);
   if (exhausted) {
     const recorded = recordQuota(next, after);
     // A volunteer can be the first to work on an open goal. Recover its
     // work, not the checkpoint's nominal owner or the next highest bid.
     if (
       goal &&
+      !after.duringGoal &&
       !after.bid &&
       !after.taskId &&
       !goal.checking &&
@@ -758,12 +916,7 @@ export function discussionAfterRun(
       });
     // Only normal scheduling may start the replacement. It checks the
     // current graph, reservations, budget, deadline and assignments again.
-    return !next.open &&
-      state
-        .unfinishedRuns()
-        .some((r) => r.id !== after.id && goalWorker(r, next))
-      ? recorded
-      : endedAtLimit(recorded);
+    return settle(recorded);
   }
   if (
     next.quota?.[agent.id] &&
@@ -787,16 +940,8 @@ export function discussionAfterRun(
       stillOpen.length === discussion.waiting.length;
     return unchanged ? undefined : next;
   }
-  // Bids cost tokens, but cannot make progress, certify, or block the goal.
-  if (stale) return endedAtLimit(next);
-  // Non-open turns are charged on reservation. Even when one worker has
-  // paused the goal, the others still get their already charged turn.
-  const settle = (updated: Discussion) =>
-    !next.open &&
-    goalWorker(after, next) &&
-    state.unfinishedRuns().some((r) => r.id !== after.id && goalWorker(r, next))
-      ? (expiredDiscussion(updated) ?? updated)
-      : endedAtLimit(updated);
+  // Conversations still cost turns and tokens, but cannot certify a goal.
+  if (stale || after.duringGoal) return settle(next);
   // No turn was delivered. Return its reservation and select ready work again.
   if (
     after.status === "canceled" &&
