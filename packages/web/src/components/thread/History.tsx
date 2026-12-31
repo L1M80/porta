@@ -170,9 +170,10 @@ export const History = memo(function History({
 });
 
 function askedAgents(
-  { to, toAnybody, native }: Message,
+  { to, toAnybody, volunteers, native }: Message,
   people: Map<string, Participant>,
 ): string {
+  if (volunteers) return "To volunteers";
   // A message written in the agent's own client went to that agent.
   const asked = native ? [native.participantId] : to;
   if (asked.length > 0)

@@ -1,6 +1,7 @@
-/** Everyone asks for one answer each. The bids decide only when to start it. */
+/** One ballot per ordered group request, separate from automatic discussion. */
 import type { Message, PostMessageRequest, Run } from "../contract/index.js";
 import { findMentions } from "./addressing.js";
+import { quotaOf } from "./listeners.js";
 import type { ThreadState } from "./thread-state.js";
 
 /** Never put a vote in front of a correction, or wait for a busy session to vote. */
@@ -13,19 +14,24 @@ export function voters(
   if (request.parallel || request.followUp || to.length < 2) return new Set();
   const agents = state.agents();
   if (
-    to.length !== agents.length ||
-    (!request.to && findMentions(request.text, agents).length)
+    !message.volunteers &&
+    (to.length !== agents.length ||
+      (!request.to && findMentions(request.text, agents).length))
   )
     return new Set();
   const busy = new Set(state.unfinishedRuns().map((r) => r.participantId));
   const ready = to.filter((id) => !busy.has(id));
+  // Even the last free agent must opt in.
+  if (message.volunteers)
+    return new Set(
+      ready.filter((id) => !state.discussion || !quotaOf(state.discussion, id)),
+    );
   return new Set(ready.length > 1 ? ready : []);
 }
 
 /**
- * Each round has one floor, not one job slot. Once given up, a speaker may
- * keep working. Use creation order for ties, and put missing scores last.
- * Never use the minimum for volunteering: the human asked everyone.
+ * An Everyone speaker can give up the floor and keep working. Volunteers
+ * hold it until they finish. Missing scores go last for Everyone only.
  */
 export function waitingForFloor(
   state: ThreadState,
@@ -62,11 +68,14 @@ export function waitingForFloor(
       continue;
     let winner: Run | undefined;
     let best = -Infinity;
-    for (const answer of answers) {
-      const vote = round.get(answer.participantId)!;
+    // Ballots are created in recipient order. Optional answers, on the
+    // other hand, are queued in the order the ballots come back.
+    const candidates = new Map(answers.map((r) => [r.participantId, r]));
+    for (const vote of round.values()) {
+      const answer = candidates.get(vote.participantId);
       // We can move on while a timed-out vote is stopping. Its own
       // session must still be free before it takes another request.
-      if (!vote.finishedAt) continue;
+      if (!answer || !vote.finishedAt) continue;
       const score = vote.bid?.confidence ?? -1;
       if (score > best) {
         winner = answer;

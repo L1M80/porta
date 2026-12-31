@@ -174,12 +174,18 @@ Porta suggests the new agent unless you have assigned a Driver.
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents
 [join in by themselves](#let-agents-answer-each-other), there is **Whoever wants to**
-instead. Porta remembers either **Everyone** option on this device for the
+instead. Porta remembers **Volunteers** or either **Everyone** option on this device for the
 same thread and participants, even when discussion is off. **Whoever wants to**
 is remembered only for open discussions. A Driver or an agent at work does
 not replace your choice. Mentions and replies can still address just one
 agent for one message.
 
+- **Volunteers** asks available agents once for a confidence score. Every
+  agent that bids above zero gets a turn, highest first. Ties follow recipient
+  order. Each speaker reads the previous answers and can pass if the point
+  has been covered. A zero, missing or late bid means no turn. If nobody
+  volunteers, nobody answers. This works even with discussion off and does
+  not start another round of bids.
 - **Everyone** asks for an answer from each agent. This is also the usual
   order for the first message in a new group. Available agents bid together
   once, using the same confidence scores as in an open discussion. The highest
@@ -189,10 +195,11 @@ agent for one message.
 - **Everyone (parallel)** starts independent answers without bids. Use it for
   separate opinions. Multiple explicit mentions also skip the vote.
 
-The next agent can read the first speaker's public update or final answer.
+With **Everyone**, the next agent can read the first speaker's public update or final answer.
 If the speaker delegates to a subagent, needs approval or stays silent for
 eight seconds, the next agent can start without waiting for a message.
-The first agent keeps working. Drafts and tool details are not passed along.
+The first agent keeps working. With **Volunteers**, the next agent always
+waits for the previous turn to end. Drafts and tool details are not passed along.
 Porta never requires a subagent. You can still [send a correction](#follow-up-while-an-agent-works)
 to the agent at work.
 

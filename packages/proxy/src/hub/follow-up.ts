@@ -78,6 +78,7 @@ export function missedQuestions(state: ThreadState, run: Run): string[] {
         m.seq > startedSeq &&
         m.authorId === HUMAN_ID &&
         !m.native &&
+        !m.volunteers &&
         (!m.taskId ||
           m.taskId === taskFor(run, state.message(run.triggerId))) &&
         (m.to.includes(run.participantId) || m.toAnybody) &&

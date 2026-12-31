@@ -35,6 +35,10 @@ export function volunteers(
   const available = team.filter((p) => !quotaOf(discussion, p.id));
   const last = messages.at(-1);
   if (!last) return [];
+  // The explicit ballot already invited everyone. Do not start another
+  // ballot (or a rotation) on the replies or when everyone passes.
+  const request = messages.filter((m) => m.authorId === HUMAN_ID).at(-1);
+  if (request?.volunteers) return [];
   const driver = driverOf(team);
   if (last.taskId) {
     if (!last.toAnybody) return [];
@@ -49,7 +53,6 @@ export function volunteers(
   if (!driver && !assigned) return available;
   // A directed conversation already has its speakers. Merely seeing
   // their progress does not constitute a request to review it.
-  const request = messages.filter((m) => m.authorId === HUMAN_ID).at(-1);
   if (request?.to.length || request?.taskId) return [];
   if (!driver) return available;
   return available.filter((p) => p.id === driver.id);
@@ -70,12 +73,17 @@ export const isUnsentOffer = ({ optional, startedAt, error }: Run): boolean =>
 /** Nobody asked the agent, and it had nothing to say. The thread hides that. */
 export const hasOnlyRead = ({
   automatic,
+  roundId,
   optional,
   status,
   replyId,
   steps,
 }: Run): boolean =>
-  automatic && !!optional && status === "completed" && !replyId && !steps;
+  (automatic || !!roundId) &&
+  !!optional &&
+  status === "completed" &&
+  !replyId &&
+  !steps;
 
 /** Whether an agent has said that it wants to speak. */
 const wantsToSpeak = (

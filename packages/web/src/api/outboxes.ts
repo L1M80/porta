@@ -8,6 +8,7 @@ import type {
   PostMessageRequest,
 } from "../contract";
 import type { ProjectFolder } from "../transforms/projectFolders";
+import type { GroupDelivery } from "../transforms/recipients";
 import type { PlannerType } from "../types";
 import { isSameAgent, LOCAL_ANTIGRAVITY } from "../utils/agents";
 import { threadUrl } from "../utils/threadUrl";
@@ -69,11 +70,10 @@ export const chatOutbox = new Outbox<ChatRequest, true>(
 /** All new chats stand under this name. None has an ID so far. */
 export const NEW_CHAT = "new";
 
-export interface NewChatRequest extends ChatRequest {
+export interface NewChatRequest extends ChatRequest, GroupDelivery {
   agent: AgentRef;
   effort?: string;
   driverIndex?: number;
-  parallel?: boolean;
   /** Where the agent works. Without a name, Porta makes one from the path. */
   folder?: Partial<ProjectFolder>;
   access: AccessLevel;
@@ -86,6 +86,8 @@ export interface NewChatRequest extends ChatRequest {
 /** A chat that did not exist when its first message was written. */
 export interface StartedChat {
   id: string;
+  /** Keep an explicit group choice for these participants only. */
+  group?: string[];
   /** The address of its page. */
   url: string;
 }
@@ -123,9 +125,21 @@ export const newChatOutbox = new Outbox<NewChatRequest, StartedChat>(
           text,
           ...(images ? { images } : {}),
           ...(request.parallel ? { parallel: true } : {}),
+          ...(request.volunteers ? { volunteers: true } : {}),
         },
       });
-      return { id: thread.id, url: threadUrl(thread) };
+      // A retry may find an existing thread. Only persist the original
+      // group; removed participants stay in the thread's history.
+      const group = thread.participants.filter((p) => p.kind === "agent");
+      return {
+        id: thread.id,
+        url: threadUrl(thread),
+        ...(request.volunteers &&
+        group.length === others.length + 1 &&
+        !group.some((p) => p.leftAt)
+          ? { group: group.map(({ id }) => id) }
+          : {}),
+      };
     }
     const { cascadeId } = await api.startConversation(folder.uri, true);
     // From here on, the message belongs to the chat, whatever becomes of it.

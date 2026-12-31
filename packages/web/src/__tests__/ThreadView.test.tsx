@@ -796,7 +796,7 @@ describe("ThreadView", () => {
       expect(receiver()).toBe("codex");
     });
 
-    it.each(["Everyone", "Everyone (parallel)"])(
+    it.each(["Volunteers", "Everyone", "Everyone (parallel)"])(
       "keeps %s over the Driver when returning without an active discussion",
       async (label) => {
         const thread = { ...withDriver, discussion: undefined };
@@ -808,7 +808,12 @@ describe("ThreadView", () => {
         await write("Check the cache");
         await click("Send");
         expect(post.mock.lastCall![1].to).toEqual(["codex", "claude"]);
-        expect(!!post.mock.lastCall![1].parallel).toBe(label !== "Everyone");
+        expect(!!post.mock.lastCall![1].parallel).toBe(
+          label === "Everyone (parallel)",
+        );
+        expect(!!post.mock.lastCall![1].volunteers).toBe(
+          label === "Volunteers",
+        );
         change({ thread: withDriver });
         change({ thread: { ...withDriver, discussion: paused.discussion } });
         expect(receiver()).toBe(label);
@@ -816,6 +821,7 @@ describe("ThreadView", () => {
         await write("@claude What do you think?");
         expect(receiver()).toBe("claude");
         await click("Send");
+        expect(post.mock.lastCall![1].volunteers).toBeUndefined();
         expect(receiver()).toBe(label);
         await replyTo("m2");
         expect(receiver()).toBe("codex");

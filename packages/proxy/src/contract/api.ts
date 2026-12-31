@@ -183,6 +183,8 @@ export interface PostMessageRequest {
   to?: string[];
   /** Ask Everyone independently instead of ordering their replies. */
   parallel?: boolean;
+  /** Invite willing agents to answer in order, waiting for each final reply. */
+  volunteers?: boolean;
   replyTo?: MessageReply;
   /** Only affect runs the user actually saw. Otherwise enqueue as usual. */
   followUp?: { mode: "steer" | "interrupt"; runIds: string[] };
