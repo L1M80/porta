@@ -241,6 +241,7 @@ export type DiscussionSettings = Pick<
   Discussion,
   | "open"
   | "roundRobin"
+  | "autoGoals"
   | "goal"
   | "maxTurns"
   | "durationMinutes"

@@ -145,7 +145,9 @@ export function TaskDetail({
         {task.title}
       </TaskHeading>
       {inGoal && discussion?.goal && (
-        <p className="hint">Goal: {discussion.goal}</p>
+        <p className="hint">
+          {discussion.goalState?.auto ? "Auto goal" : "Goal"}: {discussion.goal}
+        </p>
       )}
       {task.description && (
         <p className="task-description as-typed">{task.description}</p>

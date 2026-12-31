@@ -272,13 +272,17 @@ export interface Discussion {
   startedAt: string;
   endedAt?: string;
   endReason?: DiscussionEndReason;
-  /** A user-set goal is pursued until a second agent verifies it. */
+  /** The team may set a goal from a human request unless this is false. */
+  autoGoals?: boolean;
+  /** A shared goal is pursued until a second agent verifies it. */
   goal?: string;
   /** Only the original team may receive the goal in an automatic prompt. */
   goalState?: {
     team: string[];
-    /** The human message that set this goal. Absent on v1.0.0 logs. */
+    /** The original human request. Stable across refinements of an auto goal. */
     messageId?: string;
+    /** An agent summarized this request; it is not a new human message. */
+    auto?: { runId: string; agentId: string; requestId: string };
     /** A fallback or verifier, independent of the queue of direct questions. */
     checkpoint?: { participantId: string; messageId: string };
     checking: boolean;

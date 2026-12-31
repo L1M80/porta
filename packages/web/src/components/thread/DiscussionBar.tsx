@@ -103,7 +103,8 @@ export function DiscussionBar({
             {driver && <strong>Driver: {driver} · </strong>}
             {discussion.goal && (
               <strong className="discussion-goal-title" title={discussion.goal}>
-                Goal: {discussion.goal}
+                {discussion.goalState?.auto ? "Auto goal: " : "Goal: "}
+                {discussion.goal}
               </strong>
             )}
             {isPaused

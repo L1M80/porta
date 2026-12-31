@@ -213,8 +213,9 @@ before marking their parent done.
 
 Choose a Driver and, optionally, a different Reviewer per task. Those roles
 apply to that task's turns instead of the thread defaults. Check the message
-and send it to start work or request review. Tasks added by hand or in
-ordinary chat do not start agents automatically.
+and send it to start work or request review. Tasks added by hand never
+start agents automatically. An agent's plan can run automatically only
+as part of a [goal in an active discussion](#work-toward-a-goal).
 Each agent keeps its own model, effort and permission settings.
 
 Porta reserves the task when the message is sent, including while it waits
@@ -349,7 +350,21 @@ discussion. If you remove all agents but one, the discussion ends.
 
 ## Work toward a goal
 
-In a shared thread with at least two agents, type, for example:
+With **Let them discuss** on, send a request as usual. The Driver (or a
+participant doing the work if there is no Driver) can set an **Auto goal**
+or refine it when you change the request. This also works in existing
+threads and with **Whoever**. A shared task plan or a completed file
+change in response to your request can start the goal using your own
+words if the agent did not summarize it. A reply or a command alone
+does not start a goal.
+
+Follow the goal in the discussion bar or **Work → Tasks**. Refinements
+keep the task graph, deadline and remaining budget. Edit the goal yourself
+to take control. To keep discussing without a goal, open the gear and
+uncheck **Work toward a goal** if selected. Leave **Let agents set goals**
+off and save. With discussion off, no goal starts or continues on its own.
+
+To set a goal yourself in a shared thread with at least two agents, type:
 
 ```text
 /goal Fix the failing cache tests. Check the full suite and report any remaining failures.

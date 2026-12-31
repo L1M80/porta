@@ -210,6 +210,384 @@ it("does not start work on an ordinary tool call or interpret plan text outside 
   expect(a.started[0].finalOnly).toBeUndefined();
 });
 
+it("makes a driver's plan the goal of the same discussion, not another human post", async () => {
+  hub.discuss(thread.id, { action: "start", open: true, maxTurns: 9 });
+  const id = discussion().id;
+  const request = thread.post("@alpha Implement the cache and test it.");
+  await thread.settled();
+  expect(discussion()).toMatchObject({
+    id,
+    open: true,
+    maxTurns: 9,
+    goal: request.text,
+    goalState: {
+      messageId: request.id,
+      auto: { requestId: request.id, agentId: thread.participant("alpha") },
+    },
+    endReason: "goal_verified",
+  });
+  expect(
+    thread.snapshot.messages.filter((m) => m.authorId === request.authorId),
+  ).toEqual([request]);
+  expect(tasks().map((t) => [t.goalMessageId, t.done])).toEqual([
+    [request.id, true],
+    [request.id, true],
+  ]);
+  expect(a.prompts[0]).not.toContain("tasks_plan");
+  expect(thread.runs[0]).toMatchObject({ automatic: false, access: "full" });
+  expect(
+    thread.runs.slice(1).every((r) => r.automatic && r.access !== "full"),
+  ).toBe(true);
+});
+
+it("keeps a Whoever planner's mention without treating its reply as a goal verdict", async () => {
+  a.script = async ({ tools }) => {
+    if (!tools) return "[pass]";
+    if (a.started.length === 1) {
+      await tools.call("goal_set", { goal });
+      return "@beta Which tests should we run?\nGoal: ready";
+    }
+    return whole;
+  };
+  hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
+  await thread.ask("Add a cache and exercise it.", { to: [] });
+  expect(discussion()).toMatchObject({
+    goal,
+    turnsUsed: 4,
+    endReason: "goal_verified",
+  });
+  expect(thread.runs[1].participantId).toBe(thread.participant("beta"));
+  expect(thread.runs[1].goalStep).toBeUndefined();
+  expect(b.prompts.at(-1)).toContain("Goal summary by Alpha");
+  expect(b.prompts.at(-1)).not.toContain("goal set by the user");
+});
+
+it.each(["mention", "checkpoint", "direct"])(
+  "keeps the original request when planning after a human steer in a %s turn",
+  async (kind) => {
+    const hold = gate();
+    let live: RunTools | undefined;
+    const work = a.script;
+    a.steer = async () => true;
+    a.script = async (turn) => {
+      if (live) return work(turn);
+      if (kind === "checkpoint" && a.started.length === 1) {
+        await turn.tools!.call("goal_set", { goal });
+        return "Starting.";
+      }
+      live = turn.tools;
+      await hold.opened;
+      return planned;
+    };
+    b.script = () =>
+      kind === "mention" && b.started.length === 1
+        ? "@alpha Take a look."
+        : review;
+    hub.discuss(thread.id, { action: "start", maxTurns: 12 });
+    const first = thread.post(
+      kind === "mention"
+        ? "@beta What do you think?"
+        : "@alpha Implement eviction.",
+    );
+    await thread.waitFor(() => expect(live).toBeDefined());
+    if (kind !== "direct")
+      await expect(
+        live!.call("goal_set", { goal: "Not requested." }),
+      ).rejects.toThrow();
+    const index = kind === "direct" ? 0 : 1;
+    const run = thread.runs[index];
+    expect(run.automatic).toBe(kind !== "direct");
+    const update = thread.post("@alpha Add TTL tests.", {
+      followUp: { mode: "steer", runIds: [run.id] },
+    });
+    await thread.waitFor(() =>
+      expect(thread.runs[index].steers?.[0].status).toBe("accepted"),
+    );
+    await live!.call("tasks_plan", plan);
+    hold.open();
+    await thread.settled();
+    expect(discussion()).toMatchObject({
+      goal:
+        kind === "mention"
+          ? update.text
+          : (kind === "direct" ? first.text : goal) + "\n" + update.text,
+      goalState: {
+        messageId: kind === "mention" ? update.id : first.id,
+        auto: { requestId: update.id },
+      },
+      endReason: "goal_verified",
+    });
+    expect(
+      tasks().every(
+        (task) => task.goalMessageId === discussion().goalState?.messageId,
+      ),
+    ).toBe(true);
+  },
+);
+
+it("accepts a live correction without replacing the auto goal's task IDs or deadline", async () => {
+  const hold = gate();
+  let live: RunTools | undefined;
+  const worker = a.script;
+  a.steer = async () => true;
+  a.script = async (turn) => {
+    if (live) return worker(turn);
+    live = turn.tools;
+    await live!.call("goal_set", { goal });
+    await live!.call("tasks_plan", plan);
+    await hold.opened;
+    return "Planned.";
+  };
+  hub.discuss(thread.id, {
+    action: "start",
+    durationMinutes: 30,
+    tokenBudget: 500000,
+  });
+  const { id, endsAt } = discussion();
+  const first = thread.post("@alpha Implement the cache.");
+  await thread.waitFor(() => expect(tasks()).toHaveLength(2));
+  const updated = thread.post("@alpha Cover TTL too.", {
+    followUp: { mode: "steer", runIds: [thread.runs[0].id] },
+  });
+  await thread.waitFor(() =>
+    expect(thread.runs[0].steers?.[0].status).toBe("accepted"),
+  );
+  const revised = "Add the cache and test TTL";
+  await live!.call("goal_set", { goal: revised });
+  await live!.call("tasks_plan", plan);
+  expect((await graph(live!)).goal).toBe(revised);
+  hold.open();
+  await thread.settled();
+  expect(discussion()).toMatchObject({
+    id,
+    endsAt,
+    tokenBudget: 500000,
+    goal: revised,
+    goalState: { messageId: first.id, auto: { requestId: updated.id } },
+    endReason: "goal_verified",
+  });
+  expect(tasks().map((t) => t.id)).toEqual(["T1", "T2"]);
+});
+
+it("leaves a normal reply alone and only lends the goal tool to a planner", async () => {
+  const toolsOf = (agent: ScriptedAdapter) => {
+    const tools: string[][] = [];
+    agent.script = ({ tools: available }) => {
+      tools.push(available?.definitions.map((t) => t.name) ?? []);
+      return "A reply.";
+    };
+    return tools;
+  };
+  const alpha = toolsOf(a);
+  const beta = toolsOf(b);
+  await thread.ask("@alpha Hi.");
+  hub.discuss(thread.id, { action: "start", maxTurns: 3 });
+  await thread.ask("@alpha Why?");
+  await thread.ask("@beta Why?");
+  expect(discussion().goal).toBeUndefined();
+  hub.discuss(thread.id, { action: "change", maxTurns: 3, autoGoals: false });
+  await thread.ask("@alpha Hi.");
+  expect(alpha.map((tools) => tools.includes("goal_set"))).toEqual([
+    false,
+    true,
+    false,
+  ]);
+  expect(beta).toEqual([["tasks_read"]]);
+});
+
+it("uses the request, not activity text, when a client starts work without board tools", async () => {
+  const first = "@alpha Implement eviction.";
+  const second = "@alpha Cover TTL as well.";
+  const hold = gate();
+  a.script = async ({ activity }) => {
+    if (a.started.length === 1) {
+      activity("read", { kind: "command", command: "pwd", status: "done" });
+      activity("edit", {
+        kind: "file_change",
+        description: "Failed",
+        status: "failed",
+      });
+      activity("think", {
+        kind: "agent_message",
+        text: "",
+        reasoning: "private",
+        plan: "private",
+        status: "done",
+      });
+      return "Just a reply.";
+    }
+    if (a.started.length === 2) {
+      activity("change", {
+        kind: "file_change",
+        description: "Private edit contents",
+        status: "done",
+      });
+      await hold.opened;
+      return "Added eviction.";
+    }
+    if (a.started.length === 3) {
+      activity("one", {
+        kind: "file_change",
+        description: "Private contents",
+        status: "done",
+      });
+      activity("two", {
+        kind: "file_change",
+        description: "Another change",
+        status: "done",
+      });
+      return "Changed it.";
+    }
+    return whole;
+  };
+  hub.discuss(thread.id, { action: "start", maxTurns: 5 });
+  await thread.ask("@alpha How does it work?");
+  expect(discussion().goal).toBeUndefined();
+  const request = thread.post(first);
+  await thread.waitFor(() => expect(discussion().goal).toBe(first));
+  const update = thread.post(second);
+  hold.open();
+  await thread.settled();
+  expect(discussion()).toMatchObject({
+    goal: first + "\n" + second,
+    goalState: { messageId: request.id, auto: { requestId: update.id } },
+    endReason: "goal_verified",
+    turnsUsed: 2,
+  });
+});
+
+it("does not infer goals from edits with discussion off, paused, opted out or stopped", async () => {
+  a.script = ({ activity }) => {
+    activity("one", {
+      kind: "file_change",
+      description: "Changed it",
+      status: "done",
+    });
+    return "Done.";
+  };
+  await thread.ask("@alpha Edit.");
+  expect(discussion()).toBeUndefined();
+  hub.discuss(thread.id, { action: "start", maxTurns: 4, autoGoals: false });
+  await thread.ask("@alpha Another edit.");
+  expect(discussion().goal).toBeUndefined();
+  hub.discuss(thread.id, { action: "change", maxTurns: 4 });
+  hub.discuss(thread.id, { action: "pause" });
+  await thread.ask("@alpha Edit again.");
+  hub.discuss(thread.id, { action: "stop" });
+  await thread.ask("@alpha Last edit.");
+  expect(discussion().goal).toBeUndefined();
+  expect(thread.runs.every((r) => !r.automatic)).toBe(true);
+});
+
+it("keeps manual edits in charge even when the original planner is still running", async () => {
+  const hold = gate();
+  let live: RunTools | undefined;
+  a.script = async ({ tools }) => {
+    if (live) return whole;
+    live = tools;
+    await live!.call("goal_set", { goal });
+    await hold.opened;
+    return "Planned.";
+  };
+  hub.discuss(thread.id, { action: "start", maxTurns: 4 });
+  thread.post("@alpha Add eviction.");
+  await thread.waitFor(() => expect(discussion().goal).toBe(goal));
+  hub.discuss(thread.id, { action: "change", goal, maxTurns: 5 });
+  expect(discussion().goalState?.auto).toBeDefined();
+  hub.discuss(thread.id, {
+    action: "change",
+    goal: "Only measure latency.",
+    maxTurns: 5,
+  });
+  await expect(live!.call("goal_set", { goal })).rejects.toThrow();
+  hold.open();
+  await thread.settled();
+  expect(discussion().goal).toBe("Only measure latency.");
+  expect(discussion().goalState?.auto).toBeUndefined();
+  expect(b.prompts.at(-1)).toContain("goal set by the user:");
+});
+
+it.each(["pause", "stop", "replace", "newer", "disable"] as const)(
+  "will not let an old turn set a goal after %s",
+  async (change) => {
+    const hold = gate();
+    let live: RunTools | undefined;
+    a.script = async ({ tools }) => {
+      live = tools;
+      await hold.opened;
+      return "Okay.";
+    };
+    hub.discuss(thread.id, { action: "start", maxTurns: 4 });
+    thread.post("@alpha First request");
+    await thread.waitFor(() => expect(live).toBeDefined());
+    if (change === "newer") thread.post("Actually wait.", { to: [] });
+    else if (change === "replace")
+      hub.discuss(thread.id, { action: "change", goal: "Manual", maxTurns: 4 });
+    else if (change === "disable")
+      hub.discuss(thread.id, {
+        action: "change",
+        autoGoals: false,
+        maxTurns: 4,
+      });
+    else hub.discuss(thread.id, { action: change });
+    await expect(live!.call("goal_set", { goal })).rejects.toThrow();
+    await expect(live!.call("tasks_plan", plan)).rejects.toThrow();
+    expect(discussion().goal).toBe(change === "replace" ? "Manual" : undefined);
+    expect(tasks()).toHaveLength(0);
+    hold.open();
+  },
+);
+
+it("does not launch a team for an invalid plan or when the planner is stopped", async () => {
+  const hold = gate();
+  let live: RunTools | undefined;
+  a.script = async ({ tools }) => {
+    live = tools;
+    await hold.opened;
+    return "Planned.";
+  };
+  hub.discuss(thread.id, { action: "start", open: true, maxTurns: 6 });
+  thread.post("@alpha Add a cache.");
+  await thread.waitFor(() => expect(live).toBeDefined());
+  await expect(
+    live!.call("tasks_plan", { tasks: [plan.tasks[0]] }),
+  ).rejects.toThrow();
+  expect(discussion().goal).toBeUndefined();
+  await live!.call("goal_set", { goal });
+  await hub.cancelRun(thread.id, thread.runs[0].id);
+  hold.open();
+  await thread.settled();
+  expect(discussion().status).toBe("paused");
+  expect(thread.runs).toHaveLength(1);
+});
+
+it("cannot fall back to an edit after a declined goal operation", async () => {
+  a.script = async ({ ask, activity }) => {
+    await ask({
+      kind: "tool",
+      id: "board",
+      title: "Allow tool?",
+      subject: "goal_set",
+      options: [{ id: "no", label: "No", intent: "deny" }],
+    });
+    activity("edit", {
+      kind: "file_change",
+      description: "Changed it",
+      status: "done",
+    });
+    return "Changed it.";
+  };
+  hub.discuss(thread.id, { action: "start", maxTurns: 3 });
+  thread.post("@alpha Add eviction.");
+  await thread.waitFor(() => expect(thread.snapshot.approvals).toHaveLength(1));
+  await hub.respond(thread.id, thread.snapshot.approvals[0].id, {
+    optionId: "no",
+  });
+  await thread.settled();
+  expect(discussion().goal).toBeUndefined();
+  expect(thread.runs).toHaveLength(1);
+});
+
 it("does not promote an earlier status to a final verdict after hiding a plan", async () => {
   a.script = () =>
     a.started.length === 1 ? whole : "Need clarification.\nGoal: blocked";

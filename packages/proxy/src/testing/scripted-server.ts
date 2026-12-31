@@ -30,6 +30,14 @@ const codexScript: AgentScript = async ({
   signal,
 }) => {
   const says = (text: string) => prompt.includes(text);
+  if (
+    says("Build an eviction policy") &&
+    !says("Design and test eviction") &&
+    tools
+  ) {
+    await tools.call("goal_set", { goal: "Design and test eviction" });
+    return "I will check the policy and its tests.";
+  }
   if (says("Design and test eviction") && tools) {
     const { tasks, currentTask } = JSON.parse(
       await tools.call("tasks_read", {}),
