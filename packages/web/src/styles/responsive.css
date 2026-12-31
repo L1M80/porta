@@ -72,6 +72,11 @@
     font-size: 13px;
   }
 
+  /* New Chat already shows the folder alongside the agent. */
+  .main-header-actions:has(.model-selector) .main-header-project {
+    display: none;
+  }
+
   /* ── Chat area: reduced padding ── */
 
   .chat-area {
@@ -185,6 +190,29 @@
     max-width: 140px;
     padding: 5px 8px 5px 10px;
     font-size: 11px;
+  }
+
+  .main-header-actions .main-header-btn,
+  .main-header-actions .model-selector-btn,
+  .chat-input-bottom-right .model-selector-btn {
+    min-height: 32px;
+  }
+
+  .chat-input-bottom-right .model-selector {
+    max-width: 140px;
+  }
+
+  .chat-input-bottom-right .model-selector:has(.effort-prefix) {
+    flex-shrink: 0;
+    max-width: 120px;
+  }
+
+  .chat-input-bottom-right:has(.chat-stop-btn) .effort-prefix {
+    display: none;
+  }
+
+  .chat-input-bottom-right .model-selector-label {
+    display: block;
   }
 
   .chat-input-wrap {
@@ -368,5 +396,11 @@
 
   .attachment-remove {
     opacity: 1; /* always visible on touch */
+  }
+}
+
+@media (max-width: 360px) {
+  .chat-input-bottom-right .effort-prefix {
+    display: none;
   }
 }

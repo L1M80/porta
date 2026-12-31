@@ -61,9 +61,11 @@ project** forgets the shortcut without deleting any files or chats.
 
 ## Talk to one agent
 
-Start a new chat, choose the agent and the project folder, and write. The message
-field has the models and the [permissions](#permissions) of the agent, and you can
-change both at any time. With one agent, ordinary messages go through as written.
+Start a new chat, choose the agent and the project folder, and write. Choose the
+model and effort in the message field. On a phone, change [permissions](#permissions)
+at the top: use the lock in a new chat or **Participants and settings** in a
+thread. On a computer the message field also has the permissions.
+With one agent, ordinary messages go through as written.
 When you stop and continue, Porta also asks it to check what it has already done.
 
 The sidebar also lists the sessions that you have had with Codex and Claude Code
@@ -420,9 +422,11 @@ Each agent has the levels it offers in its own app. Porta calls automatic review
 | Codex       | **Ask for approval**, **Auto**, **Full access**, **Read Only** |
 | Claude Code | **Manual**, **Accept edits**, **Plan**, **Auto**               |
 
-The list says what each of them means. The first one applies until you choose another
-one. With **Full access**, Codex can do everything on its computer without asking, so
-Porta asks you before it turns that on. A double tap can answer only one request.
+On a phone, new chats and invitations start with **Auto** when available.
+Otherwise the first regular level applies. Opening a thread on another device
+does not change its permissions. With **Full access**, Codex can do everything
+on its computer without asking, so Porta asks you before it turns that on.
+A double tap can answer only one request.
 What you have allowed or forbidden in the settings of an agent itself stays that
 way.
 

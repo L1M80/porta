@@ -28,6 +28,7 @@ import { Problem } from "../ui/Problem";
 interface Props {
   thread: Thread;
   environments: EnvironmentInfo[];
+  accessChange?: ReturnType<typeof useAction>;
   onInvite: () => void;
   /** Asks first. */
   onDelete: () => void;
@@ -38,6 +39,7 @@ interface Props {
 export function ThreadDetails({
   thread,
   environments,
+  accessChange,
   onInvite,
   onDelete,
   onClose,
@@ -110,6 +112,7 @@ export function ThreadDetails({
             thread={thread}
             participant={participant}
             environments={environments}
+            accessChange={accessChange}
           />
         ))}
         <button type="button" className="main-header-btn" onClick={onInvite}>
@@ -117,6 +120,7 @@ export function ThreadDetails({
         </button>
       </Field>
       {problem && <Problem>{problem}</Problem>}
+      {accessChange?.problem && <Problem>{accessChange.problem}</Problem>}
       <div className="modal-actions">
         <button
           type="button"
@@ -141,12 +145,14 @@ interface AgentSettingsProps {
   thread: Thread;
   participant: Participant;
   environments: EnvironmentInfo[];
+  accessChange?: Props["accessChange"];
 }
 
 function AgentSettings({
   thread,
   participant,
   environments,
+  accessChange,
 }: AgentSettingsProps) {
   const { id: threadId } = thread;
   const { access, cwd, joinedAfterTurn, model, effort } = participant.agent!;
@@ -164,8 +170,8 @@ function AgentSettings({
   const unavailable = whyUnavailable(environments, participant.agent!);
   const ownChat = ownChatUrl(thread, participant.agent!);
 
-  const update = (change: UpdateParticipantRequest) =>
-    void run(() =>
+  const update = (change: UpdateParticipantRequest, act = run) =>
+    void act(() =>
       threadsApi.updateParticipant(threadId, participant.id, change),
     );
 
@@ -207,7 +213,8 @@ function AgentSettings({
         <AccessSelect
           agent={found?.agent}
           value={access}
-          onChange={(access) => update({ access })}
+          disabled={accessChange?.busy}
+          onChange={(access) => update({ access }, accessChange?.run)}
         />
       </div>
       {reviewer ? (

@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { Draft } from "../hooks/useDraft";
 import type { ImagePicker } from "../hooks/useImagePicker";
+import { isMobile } from "../hooks/useViewport";
 import { IMAGE_TYPES } from "../utils/imageAttachments";
 import { IconPaperclip, IconReply, IconX } from "./Icons";
 import { IconButton } from "./ui/IconButton";
@@ -86,7 +87,7 @@ export function Composer({
   const onKeyDown = (event: KeyboardEvent) => {
     // On a phone, Enter starts a new line. With an input method, it confirms.
     if (event.key !== "Enter" || event.shiftKey) return;
-    if (isComposing(event) || window.innerWidth <= 480) return;
+    if (isComposing(event) || isMobile()) return;
     event.preventDefault();
     if (canSend) onSend();
   };

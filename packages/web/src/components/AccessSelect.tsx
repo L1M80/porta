@@ -10,11 +10,12 @@ interface Props {
   agent: AgentInfo | undefined;
   /** Missing while the human has not chosen. */
   value?: AccessLevel;
+  disabled?: boolean;
   onChange: (access: AccessLevel) => void;
 }
 
 /** What an agent may do on its own. */
-export function AccessSelect({ agent, value, onChange }: Props) {
+export function AccessSelect({ agent, value, disabled, onChange }: Props) {
   const [asking, setAsking] = useState(false);
   const levels = accessChoices(agent);
   const isFixed = agent && levels.length === 0;
@@ -30,7 +31,7 @@ export function AccessSelect({ agent, value, onChange }: Props) {
         }))}
         value={accessFor(agent, value)}
         placeholder={isFixed ? `As set in ${agent.name}` : "Access"}
-        disabled={isFixed}
+        disabled={disabled || isFixed}
         title={
           isFixed
             ? `The settings of ${agent.name} decide when it asks you.`

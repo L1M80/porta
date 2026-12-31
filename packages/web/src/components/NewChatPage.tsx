@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   NEW_CHAT,
   newChatOutbox,
@@ -10,7 +10,9 @@ import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useDraft } from "../hooks/useDraft";
 import type { ImagePicker } from "../hooks/useImagePicker";
 import type { ModelChoice } from "../hooks/useModelChoice";
+import { useNewAccess } from "../hooks/useNewAccess";
 import { useOutbox } from "../hooks/useOutbox";
+import { isMobile, useViewport } from "../hooks/useViewport";
 import {
   folderOf,
   foldersInAntigravity,
@@ -20,7 +22,6 @@ import {
 } from "../transforms/projectFolders";
 import {
   accessChoices,
-  accessFor,
   agentLabel,
   ANTIGRAVITY,
   findAgent,
@@ -135,6 +136,10 @@ export function NewChatPage({
       ? ANTIGRAVITY
       : agentLabel(environments, ref);
   const infoOf = (ref: AgentRef) => findAgent(environments, ref)?.agent;
+  const info = infoOf(agent);
+  const hasDraft = text.trim() !== "" || picker.images.length > 0;
+  const access = useNewAccess(info, choice.access, hasDraft);
+  const accessInHeader = useViewport(isMobile) && others.length === 0;
   const unavailable = isAntigravity
     ? antigravityProblem
     : whyUnavailable(environments, agent);
@@ -175,7 +180,13 @@ export function NewChatPage({
   };
 
   const draft = useDraft(text, onTextChange, picker);
-  const hasDraft = text.trim() !== "" || picker.images.length > 0;
+  // Keep the default with the draft (including a picture without text)
+  // across navigation. The draft store strips Auto on a full reload.
+  useEffect(() => {
+    if (hasDraft && access === "auto" && !choice.access)
+      onChoose({ ...choice, agent, access });
+  }, [access, agent, choice, hasDraft, onChoose]);
+
   const write = (next: string) => {
     if (folderId && !environments.length) return onTextChange(next);
     // The text is for what the human sees. What is usual can change meanwhile:
@@ -231,7 +242,7 @@ export function NewChatPage({
           ...message,
           agent,
           folder,
-          access: accessFor(infoOf(agent), choice.access),
+          access,
           ...(others.length && choice.parallel ? { parallel: true } : {}),
           ...(others.length && choice.driverIndex !== undefined
             ? { driverIndex: choice.driverIndex }
@@ -281,6 +292,13 @@ export function NewChatPage({
   const canChooseFolder =
     !isAntigravity ||
     (folders.length > 0 && (isShared || mustChoose || !!folder));
+  const accessControl = !isAntigravity && (
+    <AccessSelect
+      agent={info}
+      value={access}
+      onChange={(access) => onChoose({ ...choice, agent, access })}
+    />
+  );
   const controls = isShared ? (
     <>
       <AgentModelSelect
@@ -290,13 +308,7 @@ export function NewChatPage({
         effort={choice.effort}
         onEffortChange={(effort) => onChoose({ ...choice, effort })}
       />
-      {!isAntigravity && (
-        <AccessSelect
-          agent={infoOf(agent)}
-          value={choice.access}
-          onChange={(access) => onChoose({ ...choice, access })}
-        />
-      )}
+      {!accessInHeader && accessControl}
     </>
   ) : (
     <ModelControls choice={modelChoice} />
@@ -351,6 +363,7 @@ export function NewChatPage({
             <IconPlus size={12} /> Invite
           </button>
         )}
+        {accessInHeader && accessControl}
       </PageHeader>
       <div className="chat-area" onTouchMove={hideKeyboard}>
         <div className="chat-area-inner">
@@ -379,7 +392,11 @@ export function NewChatPage({
                   environments={environments}
                   value={agent}
                   onChange={(next) =>
-                    onChoose({ agent: next, folder: choice.folder, others })
+                    onChoose(
+                      isSameAgent(agent, next)
+                        ? { ...choice, agent: next }
+                        : { agent: next, folder: choice.folder, others },
+                    )
                   }
                 />
               )}

@@ -842,6 +842,32 @@ describe("ThreadView", () => {
     expect(controls()).toEqual(["Who answers"]);
   });
 
+  it("keeps a pending permission change and its error when the phone dialog closes", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    try {
+      let fail!: () => void;
+      vi.mocked(threadsApi.updateParticipant).mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = () => reject(new Error("Access update failed."));
+        }),
+      );
+      openThread({ thread: participants("codex") });
+      await write("Test it");
+      await click("Participants and settings");
+      await choose("Access", "Edit files");
+      await click("Close");
+      const send = screen.getByRole("button", { name: "Send" });
+      expect(send).toBeDisabled();
+      fail();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Access update failed.",
+      );
+      expect(send).toBeEnabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not say which model an agent has that goes on with its own session", async () => {
     const goingOn = agent("codex", {
       agent: { ...agent("codex").agent!, joinedAfterTurn: "t1" },

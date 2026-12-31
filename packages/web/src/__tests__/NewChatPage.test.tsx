@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { chatOutbox, NEW_CHAT, newChatOutbox } from "../api/outboxes";
 import { agentsApi, threadsApi } from "../api/threads";
@@ -133,6 +133,55 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+  describe("access on a phone", () => {
+    const codex = {
+      ...codexInfo,
+      capabilities: {
+        ...codexInfo.capabilities,
+        accessLevels: [
+          ...codexInfo.capabilities.accessLevels,
+          { level: "auto" as const, name: "Approve for me", description: "" },
+        ],
+      },
+    };
+    const resize = (width: number) => {
+      vi.stubGlobal("innerWidth", width);
+      act(() => void window.dispatchEvent(new Event("resize")));
+    };
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("moves the control without changing a draft's permissions", async () => {
+      resize(390);
+      render(<Page agents={[codex, claudeInfo]} />);
+      expect(listsIn("header")).toEqual(["Access"]);
+      expect(listsIn(".chat-input-wrap")).toEqual(["Model"]);
+      expect(list("Access")).toHaveTextContent("Auto");
+      resize(900);
+      expect(listsIn(".chat-input-wrap")).toEqual(["Model", "Access"]);
+      expect(list("Access")).toHaveTextContent("Auto");
+      await choose("Access", "Ask first");
+      resize(360);
+      await choose("Agent", "codex");
+      expect(list("Access")).toHaveTextContent("Ask first");
+      await choose("Access", "Full access");
+      await click("Cancel");
+      expect(list("Access")).toHaveTextContent("Ask first");
+      await choose("Agent", "claude");
+      expect(list("Access")).toHaveTextContent("Ask first");
+    });
+
+    it("does not opt a desktop draft into Auto by narrowing the window", () => {
+      resize(1024);
+      render(<Page agents={[codex]} />);
+      expect(list("Access")).toHaveTextContent("Ask first");
+      resize(390);
+      expect(listsIn("header")).toEqual(["Access"]);
+      expect(list("Access")).toHaveTextContent("Ask first");
+    });
+  });
+
   it("looks the same for every agent", async () => {
     render(<Page />);
     for (const { name, adapterId } of all) {

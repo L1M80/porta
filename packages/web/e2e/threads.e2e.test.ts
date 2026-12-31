@@ -297,6 +297,59 @@ describe("a shared thread", () => {
     await phone.fill(".chat-input", "");
   });
 
+  it("starts with Auto on a phone and changes access from the top without crowding the composer", async () => {
+    await phone.becomePhone();
+    await phone.resize(320);
+    await phone.navigate(harness.url("/porta"));
+    await phone.waitFor(
+      `document.querySelector('header [aria-label="Access"]')?.textContent.includes("Auto")`,
+    );
+    await phone.tap('header [aria-label="Access"]');
+    await phone.waitFor(`!!document.querySelector('header [role="listbox"]')`);
+    await phone.tap('header [role="combobox"][aria-label="Access"]');
+    const controls = () =>
+      phone.evaluate(
+        `[...document.querySelectorAll('.chat-input-wrap [role="combobox"]')].map(b => b.ariaLabel)`,
+      );
+    await phone.waitFor(`!!document.querySelector('[aria-label="Effort"]')`);
+    expect(await controls()).toEqual(["Model", "Effort"]);
+    await send(phone, "Start the cache patch");
+    await phone.waitForText("Checking the cache without the GUI.");
+    await phone.waitFor(`!!document.querySelector('[aria-label="Effort"]')`);
+    expect(await controls()).toEqual(["Model", "Effort"]);
+    const buttons = await phone.evaluate<{ left: number; right: number }[]>(
+      `[...document.querySelectorAll(".chat-input-bottom button")].map(
+        b => b.getBoundingClientRect().toJSON()
+      )`,
+    );
+    expect(buttons).toHaveLength(5); // Attach, Model, Effort, Stop, Send
+    let end = 0;
+    for (const { left, right } of buttons) {
+      expect(left).toBeGreaterThanOrEqual(end);
+      expect(right).toBeGreaterThan(left);
+      end = right;
+    }
+    expect(end).toBeLessThanOrEqual(320);
+    await send(phone, "Test eviction too");
+    await phone.waitForText("Added the patch and an eviction test.");
+    await phone.tap('[aria-label="Participants and settings"]');
+    await phone.waitFor(
+      `document.querySelector('dialog [aria-label="Access"]')?.textContent.includes("Auto")`,
+    );
+    await phone.select("Access", "Careful", "dialog");
+    await phone.waitFor(
+      `document.querySelector('dialog [aria-label="Access"]')?.textContent.includes("Careful")`,
+    );
+    await phone.clickText("dialog button", "Close");
+    const id = (await phone.path()).split("/").at(-1);
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${id}`,
+    );
+    const { thread, runs } = (await response.json()) as ThreadSnapshot;
+    expect(runs).toMatchObject([{ access: "auto" }]);
+    expect(thread.participants.find((p) => p.agent)?.agent?.access).toBe("ask");
+  });
+
   it("invites an agent to the open thread on a phone without choosing a session or history", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {
@@ -328,12 +381,14 @@ describe("a shared thread", () => {
     )!;
     expect(invited.agent?.nativeSessionId).toBeUndefined();
     expect(invited.agent?.cwd).toBe("/work/porta");
+    expect(invited.agent?.access).toBe("auto");
     expect(snapshot.messages).toHaveLength(2);
     for (const message of snapshot.messages)
       expect(message.audience).toContain(invited.id);
   });
 
   it("begins with several agents and updates each agent's effort independently", async () => {
+    await phone.becomePhone();
     await phone.navigate(harness.url("/porta"));
     await phone.clickText(".main-header button", "Invite");
     await phone.select("Agent", "Claude Code", "dialog");
@@ -362,7 +417,7 @@ describe("a shared thread", () => {
       }),
       expect.objectContaining({
         adapterId: "claude-code",
-        access: "ask",
+        access: "auto",
         model: "large",
         effort: "high",
         cwd: "/work/porta",

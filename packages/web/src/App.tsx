@@ -23,6 +23,7 @@ import { addressStore } from "./hooks/useAddress";
 import { useAgentDirectory } from "./hooks/useAgentDirectory";
 import { useConversations } from "./hooks/useConversations";
 import { usePolling } from "./hooks/usePolling";
+import { isMobile } from "./hooks/useViewport";
 import { useWorkspaces, slugFromUri } from "./hooks/useWorkspaces";
 import { draftStore, placeStore, useDraftText } from "./hooks/useDraftText";
 import { useImagePicker } from "./hooks/useImagePicker";
@@ -154,8 +155,6 @@ function useStartPage(projectSlug: string | undefined) {
 
 // ── Main Chat View ──
 
-const isMobile = () => window.innerWidth <= 480;
-
 type Deletable = Pick<SidebarEntry, "kind" | "id" | "title">;
 
 function ChatView() {
@@ -175,7 +174,7 @@ function ChatView() {
   const threadId = chatId?.startsWith("th_") ? chatId : null;
   /** The open conversation with Antigravity. */
   const activeId = threadId ? null : (chatId ?? null);
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 480);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobile());
   const [isSearching, setSearching] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
   const [removingProject, setRemovingProject] = useState<FolderProject>();
