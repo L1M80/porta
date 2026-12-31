@@ -172,6 +172,26 @@ describe("bidsOn", () => {
       "claude 0.5 · codex 0.1",
     );
   });
+
+  it("does not round distinct scores into a tie or a small positive vote down to zero", () => {
+    expect(shown(codex(0.951), claude(0.952), agy(0.001))).toBe(
+      "claude 0.952 · codex 0.951 · agy 0.001",
+    );
+  });
+
+  it("keeps valid ties in order and marks ignored and older stopped votes separately", () => {
+    const late = {
+      ...agy(0.95),
+      roundId: "m1",
+      bid: { confidence: 0.95, ignored: true as const },
+    };
+    const old = { ...agy(0.95), roundId: "m1", stopRequestedAt: at(4) };
+    for (const last of [late, old]) {
+      expect(shown(last, claude(0.95), codex(0.95))).toBe(
+        "claude 0.95 · codex 0.95 · agy 0.95 (not counted)",
+      );
+    }
+  });
 });
 
 describe("goesOn", () => {

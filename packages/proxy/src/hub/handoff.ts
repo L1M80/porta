@@ -273,7 +273,26 @@ export function handoffFor(
   }
   return {
     ids,
-    text: JSON.stringify({ objective, decisions, artifacts, openQuestions }),
+    text(board?: Pick<WorkTask, "id" | "title" | "revision">[]) {
+      // Only reference a task when its exact revision made the prompt cut.
+      const listed =
+        task &&
+        board?.some(
+          (t) =>
+            t.id === task.id &&
+            t.revision === task.revision &&
+            t.title === task.title,
+        );
+      const details = {
+        ...(Object.keys(objective).length && {
+          objective: task && listed ? { task: task.id } : objective,
+        }),
+        ...(decisions.length && { decisions }),
+        ...(artifacts.length && { artifacts }),
+        ...(openQuestions.length && { openQuestions }),
+      };
+      return Object.keys(details).length ? JSON.stringify(details) : undefined;
+    },
     include: (m: Message) =>
       recent.has(m.id) ||
       (m.id === trigger.id && !run.goalStep && visible(m)) ||

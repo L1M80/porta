@@ -115,8 +115,58 @@ describe("the floor for Volunteers", () => {
     expect(thread.snapshot.thread.discussion?.waiting).toEqual([]);
   });
 
+  it("gives every tied volunteer one turn, even if the first vote takes longer than Everyone allows", async () => {
+    await setup([first, second, third], { bidMs: 40, volunteerBidMs: 2000 });
+    const vote = gate();
+    first.script = async ({ prompt }) => {
+      if (!isBid(prompt)) return "First reply";
+      await vote.opened;
+      return "Confidence: 0.95";
+    };
+    second.script = withBid(0.95, () => "Second reply");
+    third.script = withBid(0.8, () => "Third reply");
+    thread.post("Any ideas?", { to, volunteers: true });
+    await thread.waitFor(() => expect(answers()).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(second.started).toHaveLength(1);
+    vote.open();
+    await thread.settled();
+    expect(thread.transcript).toEqual([
+      "You: Any ideas?",
+      "alpha: First reply",
+      "beta: Second reply",
+      "gamma: Third reply",
+    ]);
+    expect(second.prompts[1]).toContain("First reply");
+    expect(third.prompts[1]).toContain("Second reply");
+    expect(thread.runs).toHaveLength(6);
+  });
+
+  it("keeps a late score distinct when a provider finishes despite cancellation", async () => {
+    await setup([first, second], { volunteerBidMs: 120 });
+    const late = gate();
+    first.script = withBid(0.95, () => "On time");
+    second.script = async () => {
+      await late.opened;
+      return "Confidence: 0.95";
+    };
+    const start = second.startRun.bind(second);
+    vi.spyOn(second, "startRun").mockImplementation((...args) => ({
+      ...start(...args),
+      cancel: async () => late.open(),
+    }));
+    thread.post("Any ideas?", { to, volunteers: true });
+    await thread.settled();
+    expect(thread.runs.filter((r) => r.bid).map((r) => r.bid)).toEqual([
+      { confidence: 0.95 },
+      { confidence: 0.95, ignored: true },
+    ]);
+    expect(thread.transcript).toEqual(["You: Any ideas?", "alpha: On time"]);
+    expect(answers()).toHaveLength(1);
+  });
+
   it("can finish without any answers, including missing and invalid bids", async () => {
-    await setup([first, second, third], { bidMs: 80 });
+    await setup([first, second, third], { volunteerBidMs: 80 });
     first.script = () => "Confidence: 0";
     second.script = () => "No score";
     third.script = async ({ signal }) => {

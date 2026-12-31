@@ -274,7 +274,7 @@ describe("an answer that was cut off and completed later", () => {
     const complete = await cutOff(thread);
     await thread.ask("@codex what did Claude say?");
     expect(codex.prompts[0]).toMatch(
-      /Message 2 from Claude Code .*, unfinished:\nDrop the table, \n/,
+      /Message 2 from agent @claude.*, unfinished:\nDrop the table, \n/,
     );
 
     await complete();

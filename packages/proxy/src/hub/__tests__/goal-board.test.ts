@@ -258,7 +258,8 @@ it("keeps a Whoever planner's mention without treating its reply as a goal verdi
   });
   expect(thread.runs[1].participantId).toBe(thread.participant("beta"));
   expect(thread.runs[1].goalStep).toBeUndefined();
-  expect(b.prompts.at(-1)).toContain("Goal summary by Alpha");
+  expect(b.prompts.at(-1)).toContain("Alpha (@alpha)");
+  expect(b.prompts.at(-1)).toContain("Goal summary by agent @alpha");
   expect(b.prompts.at(-1)).not.toContain("goal set by the user");
 });
 

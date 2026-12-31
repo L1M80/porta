@@ -151,7 +151,7 @@ describe("pictures among several agents", () => {
     await thread.ask("@claude And what do you think?");
     expect(claude.started.map(seen)).toEqual([[picture("plan")]]);
     expect(claude.prompts[0]).toMatch(
-      /Message 1 from the user to Codex \(agent, @codex\), with picture 1:\n@codex What is this\?/,
+      /Message 1 from the user to agent @codex, with picture 1:\n@codex What is this\?/,
     );
     // Once is enough.
     await thread.ask("@claude Anything else?");
@@ -406,7 +406,7 @@ describe("a session that has pictures", () => {
     await thread.ask("@claude Do you agree?");
     expect(claude.started.map(seen)).toEqual([[picture("plan")]]);
     expect(claude.prompts[0]).toMatch(
-      /Message 1 from the user to Codex \(agent, @codex\), with picture 1, and 2 pictures that Porta does not have:\nCompare them\./,
+      /Message 1 from the user to agent @codex, with picture 1, and 2 pictures that Porta does not have:\nCompare them\./,
     );
   });
 

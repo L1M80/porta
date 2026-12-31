@@ -113,11 +113,38 @@ export function sharedWork(
   };
 }
 
-export function workContext(
-  workspace: Workspace,
-  run: Run,
-  scope?: ReadonlySet<string>,
-): string | undefined {
-  const shared = sharedWork(workspace, run, undefined, scope);
-  return shared && JSON.stringify(shared);
+/** Prompt only. Keep the public tasks_read response and the selection budget
+ * unchanged. Missing optional cells become null, never false, zero or []. */
+function compact<T extends object>(records: T[], original: object[] = records) {
+  if (records.length < 2) return original;
+  const keys = new Set<keyof T>();
+  for (const record of records)
+    for (const key of Object.keys(record) as (keyof T)[])
+      if (record[key] !== undefined) keys.add(key);
+  const columns = [...keys];
+  const rows = records.map((record) => columns.map((key) => record[key]));
+  const table = { columns, rows };
+  // Sparse rows pad missing cells with null. A small character saving can
+  // cost more tokens, so require at least a header's worth of savings.
+  const saved = JSON.stringify(original).length - JSON.stringify(table).length;
+  return saved >= JSON.stringify(columns).length ? table : original;
+}
+
+export function workContext(shared: ReturnType<typeof sharedWork>) {
+  if (!shared) return;
+  const { tasks } = shared;
+  return JSON.stringify({
+    ...shared,
+    active: compact(shared.active),
+    tasks:
+      tasks &&
+      compact(
+        tasks.map(({ lastRun, ...task }) => ({
+          ...task,
+          "lastRun.role": lastRun?.role,
+          "lastRun.status": lastRun?.status,
+        })),
+        tasks,
+      ),
+  });
 }

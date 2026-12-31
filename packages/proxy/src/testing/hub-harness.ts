@@ -44,6 +44,7 @@ const FAST: HubTiming = {
   usageMs: 60_000,
   busyMs: 10,
   bidMs: 3_000,
+  volunteerBidMs: 3_000,
   floorMs: 2_000,
 };
 

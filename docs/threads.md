@@ -183,7 +183,9 @@ agent for one message.
 - **Volunteers** asks available agents once for a confidence score. Every
   agent that bids above zero gets a turn, highest first. Ties follow recipient
   order. Each speaker reads the previous answers and can pass if the point
-  has been covered. A zero, missing or late bid means no turn. If nobody
+  has been covered. Voting ends as soon as everyone responds, or after
+  60 seconds. A zero, missing or late bid means no turn. Scores that
+  arrive after the vote was stopped are marked **not counted**. If nobody
   volunteers, nobody answers. This works even with discussion off and does
   not start another round of bids.
 - **Everyone** asks for an answer from each agent. This is also the usual
@@ -240,8 +242,10 @@ done when you accept the result. This unblocks dependent tasks.
 
 In a group, the context for a turn or live follow-up includes a snapshot
 of shared task titles, roles, dependencies, status and other agents' active
-requests. The snapshot counts commands, file changes and delegations without
-including their contents. A task description goes out only in the message
+requests. A live follow-up in the same turn refers to the previous snapshot
+if it is identical. A new turn gets its own snapshot. The snapshot counts
+commands, file changes and delegations without including their contents.
+A task description goes out only in the message
 you send. Agents joining later do not get earlier task titles unless you
 rename the task. An agent's ordinary one-on-one messages stay unchanged.
 

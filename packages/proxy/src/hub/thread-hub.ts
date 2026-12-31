@@ -97,7 +97,7 @@ import {
 } from "./goal-board.js";
 import { report } from "./goal.js";
 import { unsafeActions } from "./quota.js";
-import { workContext } from "./work-context.js";
+import { sharedWork, workContext } from "./work-context.js";
 import { handoffFor, handoffScope } from "./handoff.js";
 import {
   followUpTargets,
@@ -135,7 +135,13 @@ import {
   type CheckedImage,
 } from "./images.js";
 import { voters, waitingForFloor } from "./floor.js";
-import { bidFor, conversation, newestFor, volunteers } from "./listeners.js";
+import {
+  bidFor,
+  conversation,
+  countedConfidence,
+  newestFor,
+  volunteers,
+} from "./listeners.js";
 import {
   finishedAfterAll,
   importTurns,
@@ -201,6 +207,8 @@ export interface HubTiming {
   busyMs: number;
   /** Time allowed for a group vote, not for the actual work. */
   bidMs: number;
+  /** Unlike Everyone, a missing Volunteers vote costs the speaker its turn. */
+  volunteerBidMs: number;
   /** Do not hold the conversation for a silent speaker indefinitely. */
   floorMs: number;
 }
@@ -215,6 +223,7 @@ const DEFAULT_TIMING: HubTiming = {
   usageMs: 60_000,
   busyMs: 2_000,
   bidMs: 15_000,
+  volunteerBidMs: 60_000,
   floorMs: 8_000,
 };
 /** Asking the agent itself takes more, so that is done less and less often. */
@@ -251,6 +260,8 @@ interface LiveRun {
   };
   /** Ordered delivery. Even a very fast finish waits for pending receipts. */
   steering?: Promise<void>;
+  /** Last board snapshot delivered to this live turn, never another session. */
+  lastWork?: string;
   /** The reader knows that it goes out as soon as the session is free. */
   hasWaited?: boolean;
   /** The last look has found another client at work in the session. */
@@ -1241,6 +1252,9 @@ export class ThreadHub {
     const { state } = thread;
     const participant = state.participants.get(run.participantId)!;
     if (participant.leftAt) return false;
+    const work = workContext(
+      sharedWork(thread, run, undefined, handoffScope(state, run)),
+    );
     const { context, text, images } = buildPrompt({
       state,
       participant,
@@ -1248,7 +1262,8 @@ export class ThreadHub {
       triggerId: message.id,
       steering: true,
       taskId: run.taskId,
-      work: workContext(thread, run, handoffScope(state, run)),
+      work,
+      previousWork: live.lastWork,
       role: run.role,
       access: run.access,
     });
@@ -1277,13 +1292,16 @@ export class ThreadHub {
         this.timing.readMs,
         participant.name,
       );
-      if (received)
+      if (received) {
+        live.lastWork = work;
         live.promptChars +=
           prompt.length +
           (context?.length ?? 0) +
           images.length * CHARS_PER_IMAGE;
+      }
       return received;
     } catch {
+      live.lastWork = undefined;
       return undefined;
     }
   }
@@ -1812,6 +1830,8 @@ export class ThreadHub {
     if (run.bid && !run.roundId) return;
     // Optional group answers hold the floor until the final reply or pass.
     if (run.roundId && run.optional && !run.bid) return;
+    const voluntary =
+      run.roundId && thread.state.message(run.roundId)?.volunteers;
     live.floorTimer = setTimeout(
       () => {
         if (thread.live.get(run.id) !== live || this.stopped || live.result)
@@ -1822,7 +1842,11 @@ export class ThreadHub {
             console.warn(`[threads] could not stop a vote: ${messageOf(err)}`),
           );
       },
-      run.bid ? this.timing.bidMs : this.timing.floorMs,
+      !run.bid
+        ? this.timing.floorMs
+        : voluntary
+          ? this.timing.volunteerBidMs
+          : this.timing.bidMs,
     );
     live.floorTimer.unref();
   }
@@ -2206,13 +2230,15 @@ export class ThreadHub {
       bid: !!run.bid,
       direct: asksHuman,
     });
+    const shared = sharedWork(thread, run, undefined, handoff?.ids);
+    const work = workContext(shared);
     const { context, text, messageIds, ...prompt } = buildPrompt({
       access,
       role,
       questions: asked,
       taskId: run.taskId,
-      work: workContext(thread, run, handoff?.ids),
-      handoff: handoff?.text,
+      work,
+      handoff: handoff?.text(shared?.tasks),
       continuing: !!run.continueAfter,
       goal,
       goalStep: run.goalStep,
@@ -2268,6 +2294,7 @@ export class ThreadHub {
         unseen.map(({ id }) => id),
       ),
     );
+    live.lastWork = work;
     live.promptChars =
       (context?.length ?? 0) + text.length + images.length * CHARS_PER_IMAGE;
     const started = state.runs.get(runId)!;
@@ -2892,6 +2919,15 @@ export class ThreadHub {
       run.roundId &&
       state.message(run.roundId)?.volunteers
     );
+    // Preserve the reported score for history, but never count a vote that
+    // finishes after its deadline, cancellation or recovery.
+    const ignored =
+      run.roundId &&
+      run.bid &&
+      (!live ||
+        live.released ||
+        !isUnfinished(run) ||
+        !this.currentTurn(thread, live, run));
     const ended: Run = {
       ...rest,
       status: result.status,
@@ -2908,21 +2944,21 @@ export class ThreadHub {
         : {}),
       ...(reply ? { replyId: reply.id } : {}),
       ...(run.bid && result.status === "completed"
-        ? { bid: { confidence: confidenceIn(result.text, optIn) } }
+        ? {
+            bid: {
+              confidence: confidenceIn(result.text, optIn),
+              ...(ignored && { ignored: true as const }),
+            },
+          }
         : {}),
       ...(result.error ? { error: result.error } : {}),
       ...(notice ? { notice } : {}),
     };
     const isOldNews = live !== undefined && wasOver(run, live);
-    // Do not let a late vote revive a stopped, timed-out or recovered turn.
     const speaker =
       optIn &&
       ended.status === "completed" &&
-      (ended.bid?.confidence ?? 0) > 0 &&
-      live &&
-      !live.released &&
-      isUnfinished(run) &&
-      this.currentTurn(thread, live, run)
+      (countedConfidence(ended) ?? 0) > 0
         ? {
             ...newRun(run.participantId, run.triggerId),
             roundId: run.roundId,

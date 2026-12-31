@@ -564,7 +564,10 @@ it("passes a submitted report and its sources to the reviewer and only its depen
     const handoff = JSON.parse(
       prompt.split("Task handoff:\n")[1].split("\n")[0],
     );
-    expect(handoff.objective.title).toMatch(/Parser API|Test parser/);
+    const work = JSON.parse(prompt.split("Shared work:\n")[1].split("\n")[0]);
+    expect(handoff.objective).toEqual({ task: work.currentTask });
+    const title = work.currentTask === "T1" ? "Parser API" : "Test parser";
+    expect(prompt.split(title)).toHaveLength(2);
     expect(handoff.decisions).toContainEqual(
       expect.objectContaining({
         by: "alpha",
