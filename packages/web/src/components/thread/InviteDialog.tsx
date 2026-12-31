@@ -9,15 +9,11 @@ import type {
 import { useAction } from "../../hooks/useAction";
 import type { AgentDirectory } from "../../hooks/useAgentDirectory";
 import { useIsMounted } from "../../hooks/useIsMounted";
+import { useNewAccess } from "../../hooks/useNewAccess";
 import { foldersOn } from "../../transforms/projectFolders";
 import { NO_PROJECT } from "../../transforms/sidebarEntries";
 import type { ThreadState } from "../../transforms/threadState";
-import {
-  accessFor,
-  findAgent,
-  isSameAgent,
-  sessionKey,
-} from "../../utils/agents";
+import { findAgent, isSameAgent, sessionKey } from "../../utils/agents";
 import { AccessSelect } from "../AccessSelect";
 import { AgentSelect } from "../AgentSelect";
 import { FolderSelect } from "../FolderSelect";
@@ -53,7 +49,7 @@ export function InviteDialog({
   const [agent, setAgent] = useState<AgentRef>();
   const [session, setSession] = useState<NativeSession>();
   const [folder, setFolder] = useState("");
-  const [access, setAccess] = useState<AccessLevel>();
+  const [chosenAccess, setAccess] = useState<AccessLevel>();
   const [model, setModel] = useState<string>();
   const [effort, setEffort] = useState<string>();
   const [share, setShare] = useState<ShareSelection>({
@@ -105,6 +101,7 @@ export function InviteDialog({
     );
   };
   const info = agent && findAgent(environments, agent)?.agent;
+  const access = useNewAccess(info, chosenAccess);
 
   const invite = (event: FormEvent) => {
     event.preventDefault();
@@ -118,7 +115,7 @@ export function InviteDialog({
             : { cwd: folder }),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
-          access: accessFor(info, access),
+          access,
         },
         share,
       );

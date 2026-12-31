@@ -4,13 +4,9 @@
  * it covers the conversation, so it never opens by itself.
  */
 
-import {
-  useCallback,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useCallback, useState, type RefObject } from "react";
 import type { ChatAreaHandle } from "../components/ChatArea";
+import { useViewport } from "./useViewport";
 
 /** The tab with the steps of a turn. */
 export const ACTIVITY = "activity";
@@ -19,10 +15,6 @@ const STORAGE_KEY = "porta:work";
 /** From this width on, a chat has enough room between the list and the panel. */
 const WIDE = 1100;
 
-const onResize = (notify: () => void) => {
-  window.addEventListener("resize", notify);
-  return () => window.removeEventListener("resize", notify);
-};
 const hasRoom = () => window.innerWidth >= WIDE;
 
 function wasDocked(): boolean {
@@ -66,7 +58,7 @@ export function useWorkPanel(
   area: RefObject<ChatAreaHandle | null>,
   findTurn: () => string | undefined,
 ): WorkPanel {
-  const isWide = useSyncExternalStore(onResize, hasRoom);
+  const isWide = useViewport(hasRoom);
   const [isDocked, setDocked] = useState(wasDocked);
   const [isAbove, setAbove] = useState(false);
   const isOpen = isAbove || (isWide && isDocked);

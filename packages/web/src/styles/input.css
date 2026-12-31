@@ -61,6 +61,11 @@
   min-width: 0;
 }
 
+/* The selector can shrink next to Send. Its button must shrink with it. */
+.chat-input-bottom-right .model-selector-btn {
+  max-width: 100%;
+}
+
 .chat-input {
   width: 100%;
   background: transparent;

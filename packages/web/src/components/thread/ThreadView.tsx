@@ -22,6 +22,7 @@ import { useDraftText } from "../../hooks/useDraftText";
 import type { ImagePicker } from "../../hooks/useImagePicker";
 import { useOutbox } from "../../hooks/useOutbox";
 import { useThread } from "../../hooks/useThread";
+import { isMobile, useViewport } from "../../hooks/useViewport";
 import { ACTIVITY, useWorkPanel } from "../../hooks/useWorkPanel";
 import { stateOfRun } from "../../transforms/agentState";
 import { newsOfThread } from "../../transforms/chatNews";
@@ -98,12 +99,15 @@ export function ThreadView({
   const { draftText, handleDraftChange } = useDraftText(threadId);
   const draft = useDraft(draftText, handleDraftChange, picker);
   const { input } = draft;
+  const mobile = useViewport(isMobile);
   const [dialog, setDialog] = useState<"invite" | "details" | null>(
     startsWithInvite ? "invite" : null,
   );
   const [{ reply, chosen, everyone, whoever, parallel }, changeAddress] =
     useAddress(threadId, draftText !== "" || picker.images.length > 0);
   const { problem: actionProblem, run: act } = useAction();
+  // A permission change can still be in flight after the settings close.
+  const accessChange = useAction();
   const area = useRef<ChatAreaHandle>(null);
   const work = useWorkPanel(area, () =>
     state ? currentTurn(state) : undefined,
@@ -308,8 +312,10 @@ export function ThreadView({
   };
 
   const only = agents.length === 1 ? agents[0] : undefined;
-  const change = (request: UpdateParticipantRequest) =>
-    void act(() => threadsApi.updateParticipant(threadId, only!.id, request));
+  const change = (request: UpdateParticipantRequest, update = act) =>
+    void update(() =>
+      threadsApi.updateParticipant(threadId, only!.id, request),
+    );
 
   const warning = problem ?? actionProblem ?? goalProblem;
   return (
@@ -382,6 +388,7 @@ export function ThreadView({
       </ChatArea>
       <Composer
         draft={{ ...draft, setText: write }}
+        isWaiting={accessChange.busy}
         onSend={send}
         placeholder={
           agents.length === 0
@@ -391,6 +398,9 @@ export function ThreadView({
         above={
           <>
             {warning && <Problem>{warning}</Problem>}
+            {dialog !== "details" && accessChange.problem && (
+              <Problem>{accessChange.problem}</Problem>
+            )}
             {agents.length > 1 && (
               <DiscussionBar
                 threadId={threadId}
@@ -508,11 +518,14 @@ export function ThreadView({
               onEffortChange={(effort) => change({ effort: effort ?? null })}
               isGoingOn={!!only.agent!.joinedAfterTurn}
             />
-            <AccessSelect
-              agent={findAgent(directory.environments, only.agent!)?.agent}
-              value={only.agent!.access}
-              onChange={(access) => change({ access })}
-            />
+            {!mobile && (
+              <AccessSelect
+                agent={findAgent(directory.environments, only.agent!)?.agent}
+                value={only.agent!.access}
+                disabled={accessChange.busy}
+                onChange={(access) => change({ access }, accessChange.run)}
+              />
+            )}
           </>
         ) : (
           <Recipients
@@ -553,6 +566,7 @@ export function ThreadView({
         <ThreadDetails
           thread={state.thread}
           environments={directory.environments}
+          accessChange={accessChange}
           onInvite={() => setDialog("invite")}
           onDelete={() => onDelete(state.thread.title)}
           onClose={() => setDialog(null)}

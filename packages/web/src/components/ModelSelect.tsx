@@ -100,7 +100,7 @@ export function AgentModelSelect({
       {(!!levels.length || effort || needsModel) && (
         <Select
           label="Effort"
-          icon="Effort:"
+          icon={<span className="effort-prefix">Effort:</span>}
           disabled={chooseFirst}
           title={
             chooseFirst

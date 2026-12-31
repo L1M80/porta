@@ -601,6 +601,56 @@ describe("App", () => {
       },
     );
 
+    it.each(["desktop", "phone", "picture"])(
+      "keeps the %s draft's access across navigation without authorizing a restored draft",
+      async (kind) => {
+        const width = kind === "desktop" ? 1024 : 390;
+        vi.stubGlobal("innerWidth", width);
+        const capabilities = {
+          ...codex.capabilities,
+          accessLevels: [
+            ...codex.capabilities.accessLevels,
+            { level: "auto" as const, name: "Auto", description: "" },
+          ],
+        };
+        offer({ ...codex, capabilities });
+        open();
+        await agents();
+        expect(list("Access")).toHaveTextContent(
+          width === 390 ? "Auto" : "Ask first",
+        );
+        if (kind === "picture") await pick(image("a"));
+        else await userEvent.type(input(), "A draft");
+        vi.stubGlobal("innerWidth", 390);
+        act(() => void window.dispatchEvent(new Event("resize")));
+        await click("Settings");
+        await click("Back to chat");
+        expect(list("Access")).toHaveTextContent(
+          width === 390 ? "Auto" : "Ask first",
+        );
+        if (kind === "picture") return;
+        loadAnew("/porta");
+        await agents();
+        expect(input()).toHaveValue("A draft");
+        expect(list("Access")).toHaveTextContent("Ask first");
+        await click("Send");
+        expect(sent().agents[0].access).toBe("ask");
+      },
+    );
+
+    it("keeps the selected agent when the default changes before typing", async () => {
+      vi.stubGlobal("innerWidth", 390);
+      offer(codex);
+      open();
+      await agents();
+      await choose("Agent", "codex");
+      offer(antigravity, codex);
+      comeBack();
+      await userEvent.click(list("Agent"));
+      await screen.findByRole("option", { name: "Antigravity" });
+      expect(list("Agent")).toHaveTextContent("codex");
+    });
+
     it("reloads the draft with its agent and folder, not Full access", async () => {
       open();
       await agents();
