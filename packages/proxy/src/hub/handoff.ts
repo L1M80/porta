@@ -104,7 +104,10 @@ export function handoffFor(
     : goal && visible(goal)
       ? { goalMessage: state.messageNumber(goal.id) }
       : visible(root) && root.authorId === HUMAN_ID
-        ? { ...source(root), text: clip(root.text) }
+        ? {
+            ...source(root),
+            ...(!wanted.has(root.id) && { text: clip(root.text) }),
+          }
         : {};
 
   const decisions: object[] = [];
@@ -260,6 +263,8 @@ export function handoffFor(
   // Keep the actual human requests in the normal channel, with their images.
   // Already delivered requests need only a short reference.
   const recent = new Set(corrections.map((m) => m.id));
+  if (!taskId && !run.goalStep && visible(root) && root.authorId === HUMAN_ID)
+    recent.add(root.id);
   // An agent's summary cannot replace the original requirements or images.
   const auto = state.discussion?.goalState?.auto;
   if (goal && auto) {

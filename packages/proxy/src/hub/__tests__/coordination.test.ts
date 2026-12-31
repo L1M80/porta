@@ -8,6 +8,7 @@ import {
 } from "../../adapters/types.js";
 import type { WorkTask } from "../../contract/index.js";
 import { gate, HubLab, ThreadUnderTest } from "../../testing/hub-harness.js";
+import { picture, upload } from "../../testing/pictures.js";
 import { ScriptedAdapter, isBid } from "../../testing/scripted-adapter.js";
 import type { ThreadHub } from "../thread-hub.js";
 import { quotaOf } from "../listeners.js";
@@ -652,6 +653,23 @@ it.each([undefined, "running", "done"] as const)(
     expect(discussion().status).toBe("paused");
   },
 );
+
+it("keeps the full original question and its picture in a direct agent handoff", async () => {
+  await thread.ask("@gamma Unrelated discussion.", {
+    images: upload(picture("old")),
+  });
+  a.script = () => "@beta Can you check the diagram?";
+  hub.discuss(thread.id, { action: "start", maxTurns: 5 });
+  const text =
+    "@alpha Review this. " + "Details. ".repeat(95) + "Keep the final label.";
+  await thread.ask(text, { images: upload(picture("diagram")) });
+  expect(b.started).toHaveLength(1);
+  expect(b.prompts[0]).toContain(text);
+  expect(b.prompts[0]).not.toContain("Unrelated discussion.");
+  expect(b.started[0].images?.map((i) => i.data)).toEqual([
+    picture("diagram").toString("base64"),
+  ]);
+});
 
 it("keeps the actual human requirements when an agent summarizes an auto goal", async () => {
   hub.updateParticipant(thread.id, alpha, { driver: true });
