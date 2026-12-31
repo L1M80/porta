@@ -199,7 +199,7 @@ export interface HubTiming {
   usageMs: number;
   /** How often to look whether a session is free that another client uses. */
   busyMs: number;
-  /** Time allowed for an Everyone vote, not for the actual work. */
+  /** Time allowed for a group vote, not for the actual work. */
   bidMs: number;
   /** Do not hold the conversation for a silent speaker indefinitely. */
   floorMs: number;
@@ -1062,6 +1062,13 @@ export class ThreadHub {
       throw notFound("message you reply to");
     }
     const to = recipientsOf(state, request);
+    if (request.volunteers && request.to && to.length < 2)
+      throw invalid("Choose a group for Volunteers.");
+    // As with Everyone, explicit mentions on the first post take precedence.
+    const voluntary =
+      request.volunteers &&
+      to.length > 1 &&
+      (request.to || !findMentions(request.text, state.agents()).length);
     const task = start && claimTask(state, start);
     const linked =
       task?.id ??
@@ -1078,6 +1085,7 @@ export class ThreadHub {
       createdAt: now(),
       to,
       ...(to.length === 0 && canAnybodyAnswer ? { toAnybody: true } : {}),
+      ...(voluntary ? { volunteers: true } : {}),
       audience: state.agents().map((agent) => agent.id),
       ...(request.replyTo ? { replyTo: request.replyTo } : {}),
       ...(linked ? { taskId: linked } : {}),
@@ -1102,9 +1110,11 @@ export class ThreadHub {
           driverOf(state.agents())?.id,
         ).filter(({ run }) => followUp.runIds.includes(run.id))
       : [];
-    const readers = message.toAnybody
-      ? targets.map((t) => t.run.participantId)
-      : message.to;
+    const readers = message.volunteers
+      ? []
+      : message.toAnybody
+        ? targets.map((t) => t.run.participantId)
+        : message.to;
     if (
       !linked &&
       targets[0]?.scope &&
@@ -1114,8 +1124,8 @@ export class ThreadHub {
     const pending: { runId: string; update: Steer }[] = [];
     const interrupt: Run[] = [];
     const round = voters(state, message, request);
-    // Save votes and the actual direct requests together. A slow/bad bid
-    // must never lose a request or turn it into an automatic discussion.
+    // Everyone reserves an answer even for a missing vote. Volunteers
+    // reserve theirs only when their positive vote is saved.
     const runs: Run[] = [...round].map((id) => ({
       ...newRun(id, message.id),
       roundId: message.id,
@@ -1369,15 +1379,15 @@ export class ThreadHub {
         }),
       );
     }
-    if (!isUnfinished(run)) return;
-    // In the UI, an Everyone vote and the pending reply belong to one
-    // speaker. Remove the reply first: finishing a vote can start it.
+    // Stop can cross a positive vote in flight. Even a finished ballot
+    // may now have a queued or speaking partner. Stop the answer first.
     const pair = run.roundId
       ? thread.state
           .runsOf(run.participantId)
           .find(
             (r) =>
               r.roundId === run.roundId &&
+              !r.retryOf &&
               !!r.bid !== !!run.bid &&
               isUnfinished(r),
           )
@@ -1482,6 +1492,7 @@ export class ThreadHub {
         ? { taskId: task.id, taskRevision: task.revision, role: run.role }
         : {}),
       ...(run.optional ? { optional: true } : {}),
+      ...(run.optional && run.roundId ? { roundId: run.roundId } : {}),
       messageIds: run.messageIds,
       retryOf: run.id,
     };
@@ -1642,7 +1653,11 @@ export class ThreadHub {
     const held = new Set<string>();
     for (const run of pending) {
       if (run.status !== "queued" || thread.live.has(run.id)) continue;
-      if (waiting.has(run.id)) held.add(run.participantId);
+      if (waiting.has(run.id)) {
+        // An optional speaking slot must not block a new direct request.
+        if (!run.optional) held.add(run.participantId);
+        continue;
+      }
       if (held.has(run.participantId) || this.isBehind(thread, run)) continue;
       if (run.continueAfter) {
         const previous = state.runs.get(run.continueAfter);
@@ -1757,6 +1772,8 @@ export class ThreadHub {
   /** Only the floor expires. Never interrupt a real answer or its tools. */
   private watchFloor(thread: LiveThread, run: Run, live: LiveRun): void {
     if (run.bid && !run.roundId) return;
+    // Optional group answers hold the floor until the final reply or pass.
+    if (run.roundId && run.optional && !run.bid) return;
     live.floorTimer = setTimeout(
       () => {
         if (thread.live.get(run.id) !== live || this.stopped || live.result)
@@ -1773,7 +1790,7 @@ export class ThreadHub {
   }
 
   private releaseFloor(thread: LiveThread, live: LiveRun): void {
-    if (live.released) return;
+    if (!live.floorTimer || live.released) return;
     clearTimeout(live.floorTimer);
     live.released = true;
     this.advance(thread);
@@ -1818,7 +1835,7 @@ export class ThreadHub {
       .filter(
         (run) =>
           run.status === "queued" &&
-          !(run.bid && run.roundId) &&
+          !(run.optional && run.roundId) &&
           !(run.automatic && (run.goalMessageId || state.discussion?.goal)) &&
           !run.retryOf &&
           !thread.live.get(run.id)?.cancelRequested,
@@ -2111,7 +2128,7 @@ export class ThreadHub {
       (run.automatic && state.discussion?.roundRobin)
         ? false
         : run.optional
-          ? !!trigger.toAnybody && isNewest
+          ? !!trigger.volunteers || (!!trigger.toAnybody && isNewest)
           : trigger.authorId === HUMAN_ID;
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
@@ -2525,6 +2542,7 @@ export class ThreadHub {
         }
         if (
           !run.bid &&
+          !(run.roundId && run.optional) &&
           !run.acknowledgement &&
           !live.cancelRequested &&
           item.kind === "agent_message" &&
@@ -2810,6 +2828,11 @@ export class ThreadHub {
       facts.usage && isLost(result)
         ? { ...facts.usage, estimated: true }
         : facts.usage;
+    const optIn = !!(
+      run.bid &&
+      run.roundId &&
+      state.message(run.roundId)?.volunteers
+    );
     const ended: Run = {
       ...rest,
       status: result.status,
@@ -2826,12 +2849,27 @@ export class ThreadHub {
         : {}),
       ...(reply ? { replyId: reply.id } : {}),
       ...(run.bid && result.status === "completed"
-        ? { bid: { confidence: confidenceIn(result.text) } }
+        ? { bid: { confidence: confidenceIn(result.text, optIn) } }
         : {}),
       ...(result.error ? { error: result.error } : {}),
       ...(notice ? { notice } : {}),
     };
     const isOldNews = live !== undefined && wasOver(run, live);
+    // Do not let a late vote revive a stopped, timed-out or recovered turn.
+    const speaker =
+      optIn &&
+      ended.status === "completed" &&
+      (ended.bid?.confidence ?? 0) > 0 &&
+      live &&
+      !live.released &&
+      isUnfinished(run) &&
+      this.currentTurn(thread, live, run)
+        ? {
+            ...newRun(run.participantId, run.triggerId),
+            roundId: run.roundId,
+            optional: true,
+          }
+        : undefined;
     // Nothing has happened since Porta lost it, so the thread must not look
     // like it.
     const isUnchanged = isOldNews && ended.status === "interrupted";
@@ -2884,6 +2922,7 @@ export class ThreadHub {
       })),
       ...(reply ? [{ type: "message.saved" as const, message: reply }] : []),
       { type: "run.saved", run: ended },
+      ...(speaker ? [{ type: "run.saved" as const, run: speaker }] : []),
       ...(plan?.events ?? []),
       ...(task ? [{ type: "task.saved" as const, task }] : []),
       ...(discussion
@@ -3492,7 +3531,15 @@ const nameOf = (state: ThreadState, run: Run) =>
 // ── Messages ──
 
 /** Returns the pictures of a message that Porta can take as it is. */
-function checkMessage({ text, images }: PostMessageRequest): CheckedImage[] {
+function checkMessage({
+  text,
+  images,
+  volunteers,
+  parallel,
+  followUp,
+}: PostMessageRequest): CheckedImage[] {
+  if (volunteers && (parallel || followUp))
+    throw invalid("Volunteers cannot run in parallel or interrupt a turn.");
   if (!text.trim() && !images?.length) throw invalid("Write a message first.");
   if (text.length > MAX_MESSAGE_CHARS) {
     throw invalid(
@@ -3520,6 +3567,7 @@ function recipientsOf(
   const repliedTo =
     request.replyTo && state.message(request.replyTo.messageId)?.authorId;
   if (agents.some((agent) => agent.id === repliedTo)) return [repliedTo!];
+  if (request.volunteers) return agents.map(({ id }) => id);
   // Whoever brings several agents into a new thread wants to hear all of them.
   const isFirst = state.messages.length === 0;
   const driver = driverOf(agents);
@@ -3626,7 +3674,8 @@ function replyOf(
     authorId,
     text,
     createdAt: earlier?.createdAt ?? now(),
-    to,
+    // A mention in this round is not a second invitation to speak.
+    to: run.roundId && run.optional ? [] : to,
     audience: others.map((agent) => agent.id),
     replyTo: quoted ?? { messageId: run.triggerId },
     ...(taskId ? { taskId } : {}),

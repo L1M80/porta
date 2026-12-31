@@ -7,6 +7,7 @@ import { chatOutbox, NEW_CHAT, newChatOutbox } from "../api/outboxes";
 import { agentsApi, threadsApi } from "../api/threads";
 import { NewChatPage, type NewChatChoice } from "../components/NewChatPage";
 import type { AgentInfo, AgentRef, ThreadSummary } from "../contract";
+import { addressStore } from "../hooks/useAddress";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { image, pick, previews, uploaded } from "../test/images";
@@ -382,6 +383,24 @@ describe("NewChatPage", () => {
       ["claude", true],
     ]);
   });
+
+  it.each([true, false])(
+    "remembers Volunteers from a new group, including after a retry (created: %s)",
+    async (fresh) => {
+      create.mockResolvedValue({ ...created, created: fresh });
+      render(<Page />);
+      await bringIn("claude");
+      await choose("Reply order", "Everyone (parallel)");
+      await choose("Reply order", "Volunteers");
+      await say("Who has an idea?");
+      expect(create.mock.calls[0][0].message?.volunteers).toBe(true);
+      expect(create.mock.calls[0][0].message?.parallel).toBeUndefined();
+      expect(addressStore.get(created.thread.id)).toEqual({
+        everyone: ["codex", "claude"],
+        volunteers: true,
+      });
+    },
+  );
 
   it("lets a new group give independent answers instead of choosing an order", async () => {
     create.mockResolvedValue(created);

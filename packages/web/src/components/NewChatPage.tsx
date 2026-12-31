@@ -7,6 +7,7 @@ import {
   type StartedChat,
 } from "../api/outboxes";
 import type { AccessLevel, AgentInvite, AgentRef } from "../contract";
+import { addressStore } from "../hooks/useAddress";
 import type { AgentDirectory } from "../hooks/useAgentDirectory";
 import { useDraft } from "../hooks/useDraft";
 import type { ImagePicker } from "../hooks/useImagePicker";
@@ -50,13 +51,18 @@ import { Typing } from "./ui/Busy";
 import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
 import { Select } from "./ui/Select";
-import { everyoneOptions, invitedAgents } from "../transforms/recipients";
+import {
+  deliveryFor,
+  groupModeOf,
+  groupOptions,
+  invitedAgents,
+  type GroupDelivery,
+} from "../transforms/recipients";
 
 /** What the human has chosen for the next chat. Else it is what is usual. */
-export interface NewChatChoice {
+export interface NewChatChoice extends GroupDelivery {
   agent?: AgentRef;
   driverIndex?: number;
-  parallel?: boolean;
   /** Counts on one machine, and as long as its project is open. */
   folder?: { path: string; on: string; project?: string };
   access?: AccessLevel;
@@ -247,6 +253,11 @@ export function NewChatPage({
       onChoose({});
     const chat = await newChatOutbox.send(NEW_CHAT, request);
     if (!chat) return;
+    if (chat.group && !Object.keys(addressStore.get(chat.id)).length)
+      addressStore.set(chat.id, {
+        everyone: chat.group,
+        ...deliveryFor(groupModeOf(request)),
+      });
     onStarted(chat, draft.input.current?.value, isForNext);
     newChatOutbox.discard(NEW_CHAT, request.clientMessageId);
   };
@@ -258,7 +269,7 @@ export function NewChatPage({
           agent,
           folder,
           access,
-          ...(others.length && choice.parallel ? { parallel: true } : {}),
+          ...(others.length ? deliveryFor(groupModeOf(choice)) : {}),
           ...(others.length && choice.driverIndex !== undefined
             ? { driverIndex: choice.driverIndex }
             : {}),
@@ -288,7 +299,7 @@ export function NewChatPage({
       effort,
       others,
       driverIndex: request.driverIndex,
-      parallel: request.parallel,
+      ...deliveryFor(groupModeOf(request)),
     });
     draft.putBack(request);
   };
@@ -433,10 +444,10 @@ export function NewChatPage({
               {others.length > 0 && (
                 <Select
                   label="Reply order"
-                  options={everyoneOptions}
-                  value={choice.parallel ? "parallel" : "everyone"}
+                  options={groupOptions}
+                  value={groupModeOf(choice)}
                   onChange={(order) =>
-                    onChoose({ ...choice, parallel: order === "parallel" })
+                    onChoose({ ...choice, ...deliveryFor(order) })
                   }
                 />
               )}

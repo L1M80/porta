@@ -7,7 +7,8 @@ import { HUMAN_ID, type ThreadState } from "./thread-state.js";
 
 function requestFor(state: ThreadState, run: Run) {
   const request = state.messages.filter((m) => m.authorId === HUMAN_ID).at(-1);
-  if (!request?.clientMessageId || request.native) return;
+  // A one-off ballot must not recruit those who passed into an automatic goal.
+  if (!request?.clientMessageId || request.native || request.volunteers) return;
   const steered = run.steers?.some(
     (s) => s.status === "accepted" && s.messageId === request.id,
   );

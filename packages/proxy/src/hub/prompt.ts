@@ -255,7 +255,8 @@ export function buildPrompt(input: PromptInput): Prompt {
     direct.length > 1
       ? `Address every request in messages ${inWords(direct.map((m) => state.messageNumber(m.id)))}. Apply corrections in order; the latest instruction wins if they conflict.`
       : `Answer ${question}.`;
-  const isForAnybody = !!state.message(triggerId)?.toAnybody;
+  const trigger = state.message(triggerId);
+  const isForAnybody = !!(trigger?.toAnybody || trigger?.volunteers);
   const request = input.isBid
     ? [...BID_REQUEST]
     : input.goal?.goalState
@@ -426,19 +427,20 @@ export function isPass(
 
 /** Also with markup, a comma, or a reason behind it. */
 const LABELED_NUMBER =
-  /(?<![\p{L}\p{N}])confidence[^\p{L}\p{N}\n]{0,9}(0(?:[.,]\d+)?|1(?:[.,]0+)?)(?![.,]?\d)/iu;
+  /(?<![\p{L}\p{N}])confidence[^\p{L}\p{N}\n−-]{0,9}(0(?:[.,]\d+)?|1(?:[.,]0+)?)(?![.,]?\d|[%\p{L}])/iu;
 /** A whole one has the line for itself. Else it would be "1. First" or "0 of 3". */
 const BARE_NUMBER =
-  /^[^\p{L}\p{N}]{0,9}(?:([01])(?=[^\p{L}\p{N}\n]{0,9}(?:\n|$))|(0[.,]\d+|1[.,]0+)(?![.,]?\d| *[\p{L}\p{N}%]))/u;
+  /^[^\p{L}\p{N}−-]{0,9}(?:([01])(?=[^\p{L}\p{N}\n%]{0,9}(?:\n|$))|(0[.,]\d+|1[.,]0+)(?![.,]?\d| *[\p{L}\p{N}%]))/u;
 
 /** How much an agent wants to speak, from 0 to 1. */
-export function confidenceIn(reply: string): number {
+export function confidenceIn(reply: string, requireScore = false): number {
+  if (requireScore && isPass(reply, true)) return 0;
   const number =
     LABELED_NUMBER.exec(reply)?.[1] ??
     BARE_NUMBER.exec(reply)?.slice(1).find(Boolean);
   if (number) return Number(number.replace(",", "."));
-  // Whoever writes anything else has something to say.
-  return isPass(reply, true) ? 0 : 0.5;
+  // In an open discussion, prose also counts. An opt-in needs a score.
+  return requireScore || isPass(reply, true) ? 0 : 0.5;
 }
 
 /** What everybody may see of a reply while the agent still writes it. */

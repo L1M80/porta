@@ -556,6 +556,16 @@ describe("isPass", () => {
 
 describe("confidenceIn", () => {
   it.each([
+    "-1",
+    "Confidence: -0.9",
+    "Confidence: 1.4",
+    "Confidence: 0.8\n[pass]",
+    "Maybe.",
+  ])("does not treat %j as opting in", (reply) =>
+    expect(confidenceIn(reply, true)).toBe(0),
+  );
+
+  it.each([
     ["Confidence: 0.8", 0.8],
     ["confidence 0.85.", 0.85],
     ["Confidence: 1", 1],

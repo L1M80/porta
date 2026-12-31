@@ -275,6 +275,11 @@ export function handoffFor(
     ids,
     text: JSON.stringify({ objective, decisions, artifacts, openQuestions }),
     include: (m: Message) =>
-      recent.has(m.id) || (m.id === trigger.id && !run.goalStep && visible(m)),
+      recent.has(m.id) ||
+      (m.id === trigger.id && !run.goalStep && visible(m)) ||
+      (!!trigger.volunteers &&
+        !!m.runId &&
+        state.runs.get(m.runId)?.roundId === trigger.id &&
+        visible(m)),
   };
 }

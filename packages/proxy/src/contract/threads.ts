@@ -85,6 +85,8 @@ export interface Message {
   to: string[];
   /** The human asked whichever agent has something to say. Then `to` is empty. */
   toAnybody?: boolean;
+  /** A single round of optional replies, not a request for every recipient. */
+  volunteers?: boolean;
   /** Runs this open message was meant to update, without assigning a reply. */
   liveFor?: string[];
   /**
@@ -133,7 +135,7 @@ export interface Run {
   };
   participantId: string;
   status: RunStatus;
-  /** The Everyone message whose bids order these replies. Shared by bids and answers. */
+  /** The group message whose bids order these replies. Shared by bids and answers. */
   roundId?: string;
   /** The message this run answers. */
   triggerId: string;

@@ -1,33 +1,25 @@
 import type { Participant } from "../../contract";
 import { driverOf, roleOf } from "../../../../proxy/src/access-options.js";
-import { everyoneOptions } from "../../transforms/recipients";
+import { groupOptions, type GroupMode } from "../../transforms/recipients";
 import { joinNames } from "../../utils/agents";
 import { IconUsers } from "../Icons";
 import { AgentDot } from "../ui/AgentName";
 import { Select } from "../ui/Select";
 
 const NOBODY = "nobody";
-const EVERYONE = "everyone";
-const PARALLEL = "parallel";
 
 interface Props {
   agents: Participant[];
   /** IDs of the agents that will answer. */
   value: string[];
-  parallel?: boolean;
-  onChange: (ids: string[], parallel?: boolean) => void;
+  mode: GroupMode;
+  onChange: (ids: string[], mode?: GroupMode) => void;
   /** Agents join in by themselves. */
   isOpen?: boolean;
 }
 
 /** Shows who answers the next message. A single agent leaves no choice. */
-export function Recipients({
-  agents,
-  value,
-  onChange,
-  isOpen,
-  parallel,
-}: Props) {
+export function Recipients({ agents, value, onChange, isOpen, mode }: Props) {
   if (agents.length < 2) return null;
   const chosen = agents.filter(({ id }) => value.includes(id));
   const only = chosen.length === 1 ? chosen[0] : undefined;
@@ -58,26 +50,25 @@ export function Recipients({
           note:
             driver && (roleOf(id, driver) === "driver" ? "Driver" : "Reviewer"),
         })),
-        ...everyoneOptions,
+        ...groupOptions,
         ...(isOpen ? [] : [nobody]),
       ]}
       value={
         chosen.length === 0
           ? NOBODY
           : chosen.length === agents.length
-            ? parallel
-              ? PARALLEL
-              : EVERYONE
+            ? mode
             : (only?.id ?? "")
       }
       // Some of them, by "@name" in the text.
       placeholder={joinNames(chosen.map(({ name }) => name))}
       onChange={(choice) => {
+        const group = groupOptions.find(({ value }) => value === choice);
         if (choice === NOBODY) onChange([]);
-        else if (choice === EVERYONE || choice === PARALLEL)
+        else if (group)
           onChange(
             agents.map(({ id }) => id),
-            choice === PARALLEL,
+            group.value,
           );
         else onChange([choice]);
       }}

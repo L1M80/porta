@@ -47,6 +47,200 @@ const withBid =
 
 const answers = () => thread.runs.filter((r) => !r.bid);
 
+describe("the floor for Volunteers", () => {
+  it("takes one ballot and waits for each final answer, not an update, delegation or timer", async () => {
+    await setup([first, second, third], { floorMs: 20 });
+    const finish = gate();
+    first.script = withBid(0.1, () => "One more thing");
+    second.script = withBid(0, () => "Not invited");
+    third.script = withBid(0.9, async ({ activity }) => {
+      activity("intro", {
+        kind: "agent_message",
+        text: "Looking",
+        status: "done",
+      });
+      activity("delegate", {
+        kind: "subagent",
+        action: "invoke",
+        title: "Check",
+        agents: [],
+      });
+      await finish.opened;
+      return "The result";
+    });
+    const question = thread.post("Any ideas?", { to, volunteers: true });
+    await thread.waitFor(() => expect(third.started).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(first.started).toHaveLength(1);
+    expect(first.started[0].access).toBe("ask");
+    finish.open();
+    await thread.settled();
+    expect(second.started).toHaveLength(1);
+    expect(first.started[1].access).toBe("edit");
+    expect(third.started[1].access).toBe("ask");
+    expect(first.prompts[1]).toContain("The result");
+    expect(first.prompts[1]).toContain("Any ideas?");
+    expect(first.prompts[1]).not.toMatch(/could not deliver|Nobody asked/);
+    expect(
+      thread.runs.every((r) => r.roundId === question.id && r.optional),
+    ).toBe(true);
+    expect(thread.transcript).toEqual([
+      "You: Any ideas?",
+      "gamma: The result",
+      "alpha: One more thing",
+    ]);
+  });
+
+  it("breaks ties by recipient order and lets a later speaker pass without restarting open discussion", async () => {
+    await setup([second, third]);
+    const vote = gate();
+    second.script = async ({ prompt }) => {
+      if (!isBid(prompt)) return "Covered, @gamma.";
+      await vote.opened;
+      return "Confidence: 0.7";
+    };
+    third.script = withBid(0.7, () => "[pass]");
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
+    thread.post("What changed?", { to, volunteers: true });
+    await thread.waitFor(() => expect(answers()).toHaveLength(1));
+    expect(third.started).toHaveLength(1);
+    vote.open();
+    await thread.settled();
+    expect(third.prompts[1]).toContain("Covered, @gamma.");
+    expect(thread.transcript).toEqual([
+      "You: What changed?",
+      "beta: Covered, @gamma.",
+    ]);
+    expect(thread.runs).toHaveLength(4);
+    expect(thread.snapshot.thread.discussion?.waiting).toEqual([]);
+  });
+
+  it("can finish without any answers, including missing and invalid bids", async () => {
+    await setup([first, second, third], { bidMs: 80 });
+    first.script = () => "Confidence: 0";
+    second.script = () => "No score";
+    third.script = async ({ signal }) => {
+      await new Promise((resolve) =>
+        signal.addEventListener("abort", resolve, { once: true }),
+      );
+      return "Confidence: 1";
+    };
+    thread.post("Any objections?", { to, volunteers: true });
+    await thread.settled();
+    expect(answers()).toEqual([]);
+    expect(thread.runs).toHaveLength(3);
+    expect(thread.transcript).toEqual(["You: Any objections?"]);
+  });
+
+  it("does not recruit agents who declined into an automatic goal after an edit", async () => {
+    await setup();
+    first.script = withBid(0.9, ({ activity }) => {
+      activity("patch", {
+        kind: "file_change",
+        status: "done",
+        description: "Edited",
+      });
+      return "Updated.";
+    });
+    second.script = withBid(0, () => "Not invited");
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
+    await thread.ask("Fix it if you can", { to, volunteers: true });
+    expect(thread.snapshot.thread.discussion?.goal).toBeUndefined();
+    expect(thread.transcript).toEqual([
+      "You: Fix it if you can",
+      "alpha: Updated.",
+    ]);
+    expect(second.started).toHaveLength(1);
+  });
+
+  it("stops a queued volunteer even if Stop crossed their vote", async () => {
+    await setup();
+    const finish = gate();
+    first.script = withBid(1, async () => {
+      await finish.opened;
+      return "First";
+    });
+    second.script = withBid(0.6, () => "Not after Stop");
+    thread.post("Who knows?", { to, volunteers: true });
+    const vote = thread.runs.find((r) => r.bid && r.participantId === to[0])!;
+    await thread.waitFor(() => expect(first.started).toHaveLength(2));
+    await hub.cancelRun(thread.id, vote.id);
+    finish.open();
+    await thread.settled();
+    expect(second.started).toHaveLength(1);
+    expect(answers().find((r) => r.participantId === to[0])?.status).toBe(
+      "canceled",
+    );
+  });
+
+  it("keeps a retry behind the current volunteer and reuses its original bid", async () => {
+    await setup();
+    const finish = gate();
+    first.script = withBid(1, () => {
+      throw new Error("Connection lost");
+    });
+    second.script = withBid(0.6, async () => {
+      await finish.opened;
+      return "Other answer";
+    });
+    const question = thread.post("Who knows?", { to, volunteers: true });
+    await thread.waitFor(() => expect(second.started).toHaveLength(2));
+    first.script = () => "[pass]";
+    const retry = hub.retryRun(
+      thread.id,
+      answers().find((r) => r.status === "failed")!.id,
+    );
+    expect(retry.roundId).toBe(question.id);
+    finish.open();
+    await thread.settled();
+    expect(first.prompts[2]).toContain("Other answer");
+    expect(thread.transcript.at(-1)).toBe("beta: Other answer");
+  });
+
+  it("keeps a direct question independent of a later volunteer's place in line", async () => {
+    await setup();
+    const finish = gate();
+    first.script = withBid(1, async () => {
+      await finish.opened;
+      return "First answer";
+    });
+    second.script = withBid(0.6, ({ request }) =>
+      request.optional ? "Second answer" : "Here",
+    );
+    thread.post("Who knows?", { to, volunteers: true });
+    await thread.waitFor(() => expect(first.started).toHaveLength(2));
+    thread.post("@beta Still there?");
+    await thread.waitFor(() =>
+      expect(thread.transcript).toContain("beta: Here"),
+    );
+    finish.open();
+    await thread.settled();
+    expect(second.prompts[2]).toContain("First answer");
+    expect(thread.transcript.at(-1)).toBe("beta: Second answer");
+  });
+
+  it("asks even a lone free agent to opt in, without steering or queueing for a busy one", async () => {
+    await setup();
+    const finish = gate();
+    first.script = async () => {
+      await finish.opened;
+      return "Done";
+    };
+    second.script = withBid(0.8, () => "An idea");
+    thread.post("@alpha Original");
+    await thread.waitFor(() => expect(first.started).toHaveLength(1));
+    thread.post("Opinions?", { to, volunteers: true });
+    await thread.waitFor(() =>
+      expect(thread.transcript).toContain("beta: An idea"),
+    );
+    finish.open();
+    await thread.settled();
+    expect(first.started).toHaveLength(1);
+    expect(second.started).toHaveLength(2);
+    expect(answers()[0].missedMessageIds).toBeUndefined();
+  });
+});
+
 describe("the floor for Everyone", () => {
   it("bids concurrently once, then lets every recipient speak, even below the volunteer threshold", async () => {
     await setup([first, second, third]);

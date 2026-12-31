@@ -49,6 +49,7 @@ function recipients(choice: NewChatChoice): NewChatChoice {
     agent,
     folder,
     ...(choice.parallel === true ? { parallel: true } : {}),
+    ...(choice.volunteers === true ? { volunteers: true } : {}),
     ...(choice.driverIndex !== undefined
       ? { driverIndex: choice.driverIndex }
       : {}),

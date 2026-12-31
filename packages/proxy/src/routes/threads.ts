@@ -108,6 +108,7 @@ const postMessage = object<PostMessageRequest>({
   clientMessageId: identifier,
   to: optional(list(identifier)),
   parallel: optional(flag),
+  volunteers: optional(flag),
   followUp: optional(
     object<NonNullable<PostMessageRequest["followUp"]>>({
       mode: oneOf({ steer: true, interrupt: true }),

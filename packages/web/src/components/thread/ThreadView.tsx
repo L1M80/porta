@@ -32,7 +32,13 @@ import {
   isReadingAlong,
   openQuestion,
 } from "../../transforms/discussion";
-import { mentionedIn, suggestRecipients } from "../../transforms/recipients";
+import {
+  deliveryFor,
+  groupModeOf,
+  mentionedIn,
+  suggestRecipients,
+  type GroupMode,
+} from "../../transforms/recipients";
 import { activeAgents, liveRuns } from "../../transforms/threadTimeline";
 import { currentTurn } from "../../transforms/threadWork";
 import { findAgent, LOCAL_ANTIGRAVITY } from "../../utils/agents";
@@ -105,11 +111,12 @@ export function ThreadView({
       reply,
       replySource,
       chosen,
-      chosenParallel,
+      chosenMode,
       byMention = [],
       everyone,
       whoever,
       parallel,
+      volunteers,
     },
     changeAddress,
   ] = useAddress(threadId, draftText !== "" || picker.images.length > 0);
@@ -206,17 +213,17 @@ export function ThreadView({
     repliedTo,
     openSince: isOpen ? discussion.startedAt : undefined,
   });
-  // Both group choices outrank the Driver and live-work suggestions. A
+  // Group choices outrank the Driver and live-work suggestions. A
   // mention or reply addresses just that message, not the next one.
   const mentions = mentionedIn(draftText, agents);
   const choice = [
     ...(chosen?.filter((id) => !hasLeft(id)) ?? []),
     ...byMention.filter((id) => mentions.includes(id)),
   ];
-  const groupChoice = (ids: string[], parallel?: boolean) => ({
+  const groupChoice = (ids: string[], mode: GroupMode = "everyone") => ({
     everyone: ids.length > 1 && ids.length === agents.length ? ids : undefined,
     whoever: isOpen && !ids.length ? agents.map(({ id }) => id) : undefined,
-    parallel,
+    ...deliveryFor(mode),
   });
   // Everyone is a direct request even when discussion is off. Only
   // Whoever needs an open discussion in order to receive an answer.
@@ -241,20 +248,26 @@ export function ThreadView({
         : isOpen && !suggested.length && directWork.length === 1
           ? [directWork[0].participantId]
           : suggested;
-  const independently =
-    recipients.length > 1 &&
-    recipients.length === agents.length &&
-    (chosenParallel ??
-      ((sameGroup && !!parallel) || (!choice.length && mentions.length > 1)));
+  const defaultMode = sameGroup
+    ? groupModeOf({ parallel, volunteers })
+    : "everyone";
+  const groupMode =
+    recipients.length > 1 && recipients.length === agents.length
+      ? (chosenMode ??
+        (!choice.length && mentions.length > 1 ? "parallel" : defaultMode))
+      : "everyone";
   const toAnybody = isOpen && !recipients.length;
-  const targets = followUpTargets(
-    working,
-    messages,
-    toAnybody ? agents.map(({ id }) => id) : recipients,
-    repliedTo?.taskId,
-    toAnybody,
-    driver?.id,
-  );
+  const targets =
+    groupMode === "volunteers"
+      ? []
+      : followUpTargets(
+          working,
+          messages,
+          toAnybody ? agents.map(({ id }) => id) : recipients,
+          repliedTo?.taskId,
+          toAnybody,
+          driver?.id,
+        );
   const runIds = targets.map(({ run }) => run.id);
   const group = (toAnybody ? "open:" : "") + runIds.join(",");
   const liveIds = targets.filter((t) => t.canSteer).map(({ run }) => run.id);
@@ -312,7 +325,7 @@ export function ThreadView({
         void threadOutbox.send(threadId, {
           ...message,
           to: recipients,
-          ...(independently ? { parallel: true } : {}),
+          ...deliveryFor(groupMode),
           ...(runIds.length > 0 && mode !== "queue"
             ? {
                 followUp: { mode, runIds: mode === "steer" ? liveIds : runIds },
@@ -338,7 +351,7 @@ export function ThreadView({
     changeAddress({
       ...(request.replyTo && { reply: request.replyTo }),
       chosen: request.to,
-      chosenParallel: !!request.parallel,
+      chosenMode: groupModeOf(request),
     });
   };
 
@@ -562,12 +575,14 @@ export function ThreadView({
           <Recipients
             agents={agents}
             value={recipients}
-            parallel={independently}
-            onChange={(ids, parallel) =>
+            mode={groupMode}
+            onChange={(ids, mode) =>
               changeAddress({
-                ...groupChoice(ids, parallel),
+                ...groupChoice(ids, mode),
                 chosen:
-                  isOpen && !ids.length && !reply && !mentions.length
+                  ((isOpen && !ids.length) || mode === "volunteers") &&
+                  !reply &&
+                  !mentions.length
                     ? undefined
                     : ids,
               })

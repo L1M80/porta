@@ -6,16 +6,41 @@ import {
 } from "../../../proxy/src/hub/addressing.js";
 import { driverOf } from "../../../proxy/src/access-options.js";
 import { HUMAN_ID } from "../../../proxy/src/hub/thread-state.js";
-import type { AgentInfo, Message, Participant } from "../contract";
+import type {
+  AgentInfo,
+  Message,
+  Participant,
+  PostMessageRequest,
+} from "../contract";
 
-export const everyoneOptions = [
-  { value: "everyone", label: "Everyone", note: "Highest confidence first" },
-  {
-    value: "parallel",
-    label: "Everyone (parallel)",
-    note: "Independent answers",
-  },
-];
+export type GroupMode = "everyone" | "parallel" | "volunteers";
+export type GroupDelivery = Pick<PostMessageRequest, "parallel" | "volunteers">;
+
+export const groupOptions: { value: GroupMode; label: string; note: string }[] =
+  [
+    {
+      value: "volunteers",
+      label: "Volunteers",
+      note: "All willing, one at a time",
+    },
+    { value: "everyone", label: "Everyone", note: "Highest confidence first" },
+    {
+      value: "parallel",
+      label: "Everyone (parallel)",
+      note: "Independent answers",
+    },
+  ];
+
+export const groupModeOf = ({
+  parallel,
+  volunteers,
+}: GroupDelivery): GroupMode =>
+  volunteers ? "volunteers" : parallel ? "parallel" : "everyone";
+
+export const deliveryFor = (mode: string): GroupDelivery => ({
+  parallel: mode === "parallel" || undefined,
+  volunteers: mode === "volunteers" || undefined,
+});
 
 export interface MentionTarget {
   name: string;

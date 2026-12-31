@@ -513,6 +513,49 @@ describe("a shared thread", () => {
     ]);
   });
 
+  it("Volunteers read the higher bid's answer before passing silently", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["codex", "claude-code"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+        driver: adapterId === "codex",
+      })),
+    });
+    const url = harness.url(threadUrl(thread));
+    await desktop.navigate(url);
+    await phone.navigate(url);
+    await phone.waitForText("Let them discuss");
+    await phone.select("Who answers", "Volunteers");
+    await send(phone, "We have two tests. What is missing?");
+    const snapshot = async () =>
+      (await (
+        await fetch(`http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`)
+      ).json()) as ThreadSnapshot;
+    await expect
+      .poll(
+        async () => (await snapshot()).runs.filter((r) => r.finishedAt).length,
+      )
+      .toBe(4);
+    const { messages, runs } = await snapshot();
+    expect(messages[0].volunteers).toBe(true);
+    expect(
+      runs.find((r) => r.role === "driver" && !r.bid)?.messageIds,
+    ).toContain(messages[1].id);
+    await expectTranscript([
+      "You: We have two tests. What is missing?",
+      "Claude Code: Neither of them covers a full cache.",
+    ]);
+    for (const page of [desktop, phone]) {
+      await page.waitForText("To volunteers");
+      await page.waitForText("Claude Code 0.9 · Codex 0.2");
+      expect(await page.evaluate("document.body.innerText")).not.toMatch(
+        /\[pass\]|had nothing to add/,
+      );
+    }
+  });
+
   it("Everyone hands off a public update while the phone can still steer the Driver", async () => {
     await phone.becomePhone();
     const { thread } = await post<CreateThreadResponse>("/api/threads", {
