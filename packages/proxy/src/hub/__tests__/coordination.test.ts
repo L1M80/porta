@@ -354,6 +354,22 @@ it("does not use a losing bid as an offer to take over the goal", async () => {
   expect(b.started).toHaveLength(1);
 });
 
+it("returns to the task when teammates repeat the same handoff", async () => {
+  hub.updateParticipant(thread.id, alpha, { driver: true });
+  a.script = async ({ tools }) => {
+    if (a.started.length > 1) return ready;
+    await plan(tools!);
+    return "@beta Which format?\nGoal: continue";
+  };
+  b.script = ({ request }) =>
+    request.finalOnly ? verified : "@gamma Which format?";
+  c.script = () => "@beta Which format?";
+  start(8);
+  await thread.settled();
+  expect(board()[0].done).toBe(true);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
 it("uses an explicit request to the goal verifier only once", async () => {
   hub.updateParticipant(thread.id, alpha, { driver: true });
   a.script = () =>

@@ -761,6 +761,32 @@ export function discussionAfterUsage(
   };
 }
 
+/** A conversation has priority over tasks, so a pair repeating the same
+ * request must not keep a goal without a turn limit busy forever. */
+function repeatedHandoff(
+  state: ThreadState,
+  run: Run,
+  reply: Message,
+  to: string,
+) {
+  if (!run.duringGoal) return false;
+  for (let i = state.messages.length - 1; i >= 0; --i) {
+    const earlier = state.messages[i];
+    if (earlier.authorId === HUMAN_ID) break;
+    if (
+      earlier.authorId === run.participantId &&
+      earlier.taskId === reply.taskId &&
+      earlier.runId &&
+      earlier.runId !== run.id &&
+      state.runs.get(earlier.runId)?.duringGoal === run.duringGoal &&
+      earlier.to.includes(to) &&
+      earlier.text.trim() === reply.text.trim()
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * The discussion after a run ended, or undefined when nothing changes.
  * `before` is the run as it was, `after` as it will be saved.
@@ -812,7 +838,10 @@ export function discussionAfterRun(
     (!discussion.roundRobin || !!reply?.taskId || !!driverOf(state.agents())) &&
     reply?.status === "complete"
       ? reply.to.filter(
-          (id) => id !== counterpart && (!goal || goal.team.includes(id)),
+          (id) =>
+            id !== counterpart &&
+            (!goal || goal.team.includes(id)) &&
+            !repeatedHandoff(state, after, reply, id),
         )
       : [];
   const stillOpen = discussion.waiting.filter(
