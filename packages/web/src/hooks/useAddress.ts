@@ -6,6 +6,8 @@ export interface Address {
   reply?: MessageReply;
   /** Undefined while the suggestion is good enough. */
   chosen?: string[];
+  /** Mentions added after a manual choice. Unlike the choice, these follow edits. */
+  byMention?: string[];
   /** The group for which Everyone or Whoever is the default, in an open discussion. */
   everyone?: string[];
   whoever?: string[];
@@ -58,7 +60,11 @@ export function useAddress(
   useEffect(() => addressStore.set(threadId, address), [threadId, address]);
   const change = useCallback(
     (changes: Partial<Address>) =>
-      setAddress((before) => ({ ...before, ...changes })),
+      setAddress((before) => ({
+        ...before,
+        ...("chosen" in changes && { byMention: undefined }),
+        ...changes,
+      })),
     [],
   );
   return [address, change];

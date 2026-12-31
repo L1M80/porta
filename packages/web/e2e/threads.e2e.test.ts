@@ -387,6 +387,33 @@ describe("a shared thread", () => {
       expect(message.audience).toContain(invited.id);
   });
 
+  it("keeps the keyboard and addresses only the agent tapped on a phone", async () => {
+    await phone.becomePhone();
+    const { thread } = await post<CreateThreadResponse>("/api/threads", {
+      agents: ["claude-code", "codex"].map((adapterId) => ({
+        adapterId,
+        environmentId: "local",
+        cwd: "/work/porta",
+      })),
+    });
+    await phone.navigate(harness.url(threadUrl(thread)));
+    await phone.tap(".chat-input:enabled");
+    await phone.fill(".chat-input", "Ask @co");
+    await phone.tap('[aria-label="Mention"] [role="option"]');
+    await phone.waitFor('document.activeElement.value === "Ask @codex "');
+    expect(await phone.exists('[aria-label="Mention"]')).toBe(false);
+    await phone.tap(".chat-send-btn");
+    await phone.waitForText("Put a small cache in front of the store.");
+    const response = await fetch(
+      `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
+    );
+    const snapshot = (await response.json()) as ThreadSnapshot;
+    const codex = snapshot.thread.participants.find(
+      (p) => p.handle === "codex",
+    );
+    expect(snapshot.messages[0].to).toEqual([codex!.id]);
+  });
+
   it("begins with several agents and updates each agent's effort independently", async () => {
     await phone.becomePhone();
     await phone.navigate(harness.url("/porta"));

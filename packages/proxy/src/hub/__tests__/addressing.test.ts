@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Message, Participant } from "../../contract/index.js";
-import { findMentions, findQuotedMessage } from "../addressing.js";
+import {
+  findMentions,
+  findQuotedMessage,
+  mentionBefore,
+} from "../addressing.js";
 
 const participant = (handle: string): Participant => ({
   id: handle,
@@ -59,6 +63,32 @@ describe("findMentions", () => {
       expect(mentioned(`@codex\n${row}`)).toEqual(["codex"]);
     },
   );
+});
+
+describe("mentionBefore", () => {
+  it.each([
+    ["@", ""],
+    ["聞いて、@Co", "co"],
+    ["@codex and @claude-", "claude-"],
+    ["`@one` then @two", "two"],
+    ["~~~\n@codex\n~~~\n@c", "c"],
+  ])("offers a completion for %j", (prefix, query) => {
+    expect(mentionBefore(prefix)).toBe(query);
+  });
+
+  it.each([
+    "dev@co",
+    "https://host/@co",
+    "@@co",
+    "@co ",
+    "@co.",
+    "  > @co",
+    "`npm i @co",
+    "```ts\n@co",
+    "@co\n~~~\n@co",
+  ])("leaves %j alone", (prefix) => {
+    expect(mentionBefore(prefix)).toBeUndefined();
+  });
 });
 
 describe("findQuotedMessage", () => {

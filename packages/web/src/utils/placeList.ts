@@ -1,6 +1,19 @@
 /** What a list keeps free: a gap to its button, and as much to the edge. */
 const MARGIN = 8;
 
+/** Keep an open list within reach while the phone keyboard moves. */
+export function watchList(list: HTMLElement, anchor: Element) {
+  const place = () => placeList(list, anchor);
+  const viewport = window.visualViewport;
+  place();
+  viewport?.addEventListener("resize", place);
+  viewport?.addEventListener("scroll", place);
+  return () => {
+    viewport?.removeEventListener("resize", place);
+    viewport?.removeEventListener("scroll", place);
+  };
+}
+
 /**
  * Puts the list of a button below it, or above it if it does not fit there. It
  * begins at the left edge of the button, or ends at the right one. Without

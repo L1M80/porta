@@ -17,6 +17,7 @@
 }
 
 .chat-input-wrap {
+  position: relative;
   max-width: 860px;
   margin: 0 auto;
   width: 100%;
@@ -378,6 +379,20 @@
   color: var(--text-tertiary);
   margin-left: 8px;
   text-align: right;
+}
+
+.mention-list .model-option {
+  gap: 8px;
+  min-height: 40px;
+}
+
+.mention-list .model-option-label {
+  font-weight: 600;
+}
+
+.mention-list .model-option-meta {
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .model-quota {

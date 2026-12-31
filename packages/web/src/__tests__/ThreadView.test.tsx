@@ -419,6 +419,54 @@ describe("ThreadView", () => {
     return thread;
   };
 
+  it("completes only present agents and addresses just this message to the choice", async () => {
+    const thread = {
+      ...joining,
+      participants: [...joining.participants, agent("gone", { leftAt: at(8) })],
+    };
+    openThread({ thread });
+    await ask("Whoever wants to");
+    await write("@");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    await userEvent.click(list("Who answers"));
+    expect(screen.getByRole("listbox")).toHaveAccessibleName("Who answers");
+    await userEvent.keyboard("cl");
+    expect(screen.getByRole("listbox")).toHaveAccessibleName("Mention");
+    await userEvent.keyboard("{Enter}");
+    expect(post).not.toHaveBeenCalled();
+    expect(receiver()).toBe("claude");
+    await userEvent.keyboard("Review this{Enter}");
+    expect(post.mock.lastCall![1]).toMatchObject({
+      text: "@claude Review this",
+      to: ["claude"],
+    });
+    expect(receiver()).toBe("Whoever wants to");
+  });
+
+  it("keeps both recipients when a mention is inserted before another one", async () => {
+    openThread();
+    await write("@codex review{Home}@cl{Tab}{Enter}");
+    expect(post.mock.lastCall![1]).toMatchObject({
+      text: "@claude @codex review",
+      to: ["codex", "claude"],
+    });
+  });
+
+  it("keeps a manual choice but drops a shorter handle completed to a second session", async () => {
+    const thread = participants("codex", "claude", "codex-2");
+    openThread({ thread });
+    await ask("claude");
+    await write("@codex");
+    expect(receiver()).toBe("codex and claude");
+    cleanup();
+    openThread({ thread });
+    await write("-2{Tab}Review this{Enter}");
+    expect(post.mock.lastCall![1]).toMatchObject({
+      text: "@codex-2 Review this",
+      to: ["claude", "codex-2"],
+    });
+  });
+
   it("asks whoever a message names, also right after an invitation", async () => {
     const change = openThread();
     const thread = await inviteReviewer(change);
