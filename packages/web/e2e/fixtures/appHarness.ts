@@ -395,7 +395,13 @@ class CdpPage {
 
   /** Opens a drop-down list, and takes one of its options. */
   async select(name: string, option: string, within = "body") {
-    await this.click(`${within} [role="combobox"][aria-label="${name}"]`);
+    const selector = `${within} [role="combobox"][aria-label="${name}"]`;
+    // A live update can show the last choice before the save finishes.
+    await this.waitFor(
+      `document.querySelector(${JSON.stringify(selector)})?.disabled === false`,
+      { description: `${selector} to be enabled` },
+    );
+    await this.click(selector);
     await this.clickText(".model-option-label", option);
   }
 
