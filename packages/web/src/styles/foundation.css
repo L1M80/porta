@@ -119,3 +119,20 @@ body {
   width: 100%;
   overflow: hidden;
 }
+
+.panel-divider {
+  position: relative;
+  flex: none;
+  z-index: 5;
+  width: 8px;
+  /* Leave the scrollbar on the left of this edge usable. */
+  margin: 0 -7px 0 -1px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.panel-divider:is(:hover, :focus-visible, :active) {
+  background: linear-gradient(var(--accent), var(--accent)) left / 2px 100%
+    no-repeat;
+}

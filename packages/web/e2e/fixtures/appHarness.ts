@@ -321,6 +321,21 @@ class CdpPage {
     );
   }
 
+  /** Drag across the page, so hit testing and pointer capture both take part. */
+  async dragAcross(from: number, to: number, y: number) {
+    for (const [type, x, buttons] of [
+      ["mousePressed", from, 1],
+      ["mouseMoved", to, 1],
+      ["mouseReleased", to, 0],
+    ] as const) {
+      await this.connection.send(
+        "Input.dispatchMouseEvent",
+        { type, x, y, button: "left", buttons, clickCount: 1 },
+        this.sessionId,
+      );
+    }
+  }
+
   async pressEscape() {
     for (const type of ["rawKeyDown", "keyUp"]) {
       await this.connection.send(
@@ -380,7 +395,13 @@ class CdpPage {
 
   /** Opens a drop-down list, and takes one of its options. */
   async select(name: string, option: string, within = "body") {
-    await this.click(`${within} [role="combobox"][aria-label="${name}"]`);
+    const selector = `${within} [role="combobox"][aria-label="${name}"]`;
+    // A live update can show the last choice before the save finishes.
+    await this.waitFor(
+      `document.querySelector(${JSON.stringify(selector)})?.disabled === false`,
+      { description: `${selector} to be enabled` },
+    );
+    await this.click(selector);
     await this.clickText(".model-option-label", option);
   }
 

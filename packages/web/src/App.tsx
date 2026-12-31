@@ -12,6 +12,7 @@ import { AddProjectDialog } from "./components/AddProjectDialog";
 import { ConversationPage } from "./components/ConversationPage";
 import { NewChatPage, type NewChatChoice } from "./components/NewChatPage";
 import { PageHeader } from "./components/PageHeader";
+import { PanelDivider } from "./components/PanelDivider";
 import { SearchModal } from "./components/SearchModal";
 import { SessionOpener } from "./components/SessionOpener";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -23,7 +24,7 @@ import { addressStore } from "./hooks/useAddress";
 import { useAgentDirectory } from "./hooks/useAgentDirectory";
 import { useConversations } from "./hooks/useConversations";
 import { usePolling } from "./hooks/usePolling";
-import { isMobile } from "./hooks/useViewport";
+import { isMobile, useViewport } from "./hooks/useViewport";
 import { useWorkspaces, slugFromUri } from "./hooks/useWorkspaces";
 import { draftStore, placeStore, useDraftText } from "./hooks/useDraftText";
 import { useImagePicker } from "./hooks/useImagePicker";
@@ -175,6 +176,7 @@ function ChatView() {
   /** The open conversation with Antigravity. */
   const activeId = threadId ? null : (chatId ?? null);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isMobile());
+  const mobile = useViewport(isMobile);
   const [isSearching, setSearching] = useState(false);
   const [addingProject, setAddingProject] = useState(false);
   const [removingProject, setRemovingProject] = useState<FolderProject>();
@@ -607,6 +609,7 @@ function ChatView() {
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen((v) => !v)}
       />
+      {sidebarOpen && !mobile && <PanelDivider panel="sidebar" />}
       {/* Mobile backdrop: tap to close sidebar */}
       {sidebarOpen && (
         <div

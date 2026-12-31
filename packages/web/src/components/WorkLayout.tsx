@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import type { WorkPanel } from "../hooks/useWorkPanel";
 import { IconX } from "./Icons";
+import { PanelDivider } from "./PanelDivider";
 import { Modal } from "./ui/Dialog";
 import { IconButton } from "./ui/IconButton";
 
@@ -64,7 +65,15 @@ export function WorkLayout({ work, tabs, children }: Props) {
               <div className="work-panel" ref={attach} />
             </Modal>
           ) : (
-            <aside className="work-panel" aria-label="Work" ref={attach} />
+            <>
+              <PanelDivider panel="work-panel" />
+              <aside
+                className="work-panel"
+                id="work-panel"
+                aria-label="Work"
+                ref={attach}
+              />
+            </>
           )}
           {createPortal(<Panel work={work} tabs={tabs} />, panel)}
         </Activity>

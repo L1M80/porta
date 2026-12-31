@@ -101,8 +101,11 @@ calls and plans stay here. Questions, approvals, errors and stop controls
 stay in the conversation.
 
 The **Work** button opens and closes this panel independently of the thread
-list. On a wide screen Porta remembers whether Work was open. On a phone,
-it slides over the conversation.
+list. To resize either side panel, drag the edge next to the conversation or
+focus it and use the left and right arrow keys. Porta remembers each width
+and whether Work was open on a wide screen. Double-click an edge or press
+Enter to restore its default. On a phone the panels slide over the conversation
+instead.
 
 ## Begin with several agents
 
