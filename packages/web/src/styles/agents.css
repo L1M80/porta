@@ -435,6 +435,11 @@ button.quote {
   margin-top: 8px;
 }
 
+.modal-actions > .modal-btn-primary:only-child {
+  width: auto;
+  margin-inline-start: auto;
+}
+
 .modal-btn:disabled {
   opacity: 0.45;
   cursor: default;

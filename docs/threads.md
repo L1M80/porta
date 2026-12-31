@@ -59,6 +59,9 @@ The folder stays in the sidebar on all your devices, even with no chats. Use
 **+** beside it to start another thread in that exact folder. **… → Remove
 project** forgets the shortcut without deleting any files or chats.
 
+To delete a thread, choose **… → Delete** beside it in the sidebar and
+confirm. The agents keep their own sessions.
+
 ## Talk to one agent
 
 Start a new chat, choose the agent and the project folder, and write. Choose the
