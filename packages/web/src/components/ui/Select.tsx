@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { placeList } from "../../utils/placeList";
+import { watchList } from "../../utils/placeList";
 
 export interface SelectOption {
   value: string;
@@ -54,15 +54,7 @@ export function Select({
   useLayoutEffect(() => {
     if (!isOpen) return;
     const [button, list] = root.current!.children as Iterable<HTMLElement>;
-    const place = () => placeList(list, button);
-    const viewport = window.visualViewport;
-    place();
-    viewport?.addEventListener("resize", place);
-    viewport?.addEventListener("scroll", place);
-    return () => {
-      viewport?.removeEventListener("resize", place);
-      viewport?.removeEventListener("scroll", place);
-    };
+    return watchList(list, button);
   }, [isOpen, options.length]);
 
   useLayoutEffect(() => {
@@ -94,9 +86,12 @@ export function Select({
       event.preventDefault();
     };
     document.addEventListener("pointerdown", onPointerDown);
+    // Typing in the field that kept focus can open its own mention list.
+    document.addEventListener("input", close);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("input", close);
       document.removeEventListener("keydown", onKeyDown);
       if (isWithKeyboard) button.focus();
     };

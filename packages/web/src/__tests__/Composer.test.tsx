@@ -40,6 +40,94 @@ afterEach(() => {
 });
 
 describe("Composer", () => {
+  describe("mention completion", () => {
+    const team = [
+      { name: "Codex", handle: "codex" },
+      { name: "Claude Code", handle: "cc" },
+    ];
+
+    it("filters by name or handle and accepts without sending", async () => {
+      render(<Page mentionable={team} />);
+      await userEvent.type(field(), "ねえ、@");
+      expect(screen.getAllByRole("option")).toHaveLength(2);
+      await userEvent.keyboard("{ArrowUp}");
+      const choice = screen.getByRole("option", { selected: true });
+      expect(choice).toHaveTextContent("@cc");
+      expect(field()).toHaveAttribute("aria-activedescendant", choice.id);
+      await userEvent.keyboard("{ArrowDown}{Enter}@CL{Tab}");
+      expect(field()).toHaveValue("ねえ、@codex @cc ");
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(deliver).not.toHaveBeenCalled();
+      await userEvent.keyboard("確認して{Enter}");
+      expect(sent()).toEqual([["ねえ、@codex @cc 確認して", undefined]]);
+    });
+
+    it("replaces just the handle under the caret and keeps typing there", async () => {
+      render(<Page mentionable={team} />);
+      await userEvent.type(field(), "Ask @codex to test it.");
+      const input = field() as HTMLTextAreaElement;
+      input.setSelectionRange(6, 6);
+      fireEvent.click(input);
+      await userEvent.click(screen.getByRole("option", { name: /@cc/ }));
+      expect(input).toHaveFocus();
+      expect(input).toHaveValue("Ask @cc to test it.");
+      await userEvent.keyboard("how ");
+      expect(input).toHaveValue("Ask @cc how to test it.");
+    });
+
+    it("keeps the rest of the line when inserting before a word or punctuation", async () => {
+      render(<Page mentionable={team} />);
+      await userEvent.type(
+        field(),
+        "codex --help!{Home}@{ArrowDown}{Tab}{End}{ArrowLeft} @co{Enter}",
+      );
+      expect(field()).toHaveValue("@cc codex --help @codex!");
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("does not send on key repeat when Enter confirmed a mention", async () => {
+      render(<Page mentionable={team} />);
+      await userEvent.type(field(), "@co{Enter}");
+      fireEvent.keyDown(field(), { key: "Enter", repeat: true });
+      expect(field()).toHaveValue("@codex ");
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("dismisses on Escape, selection or blur, and leaves non-matches alone", async () => {
+      render(<Page mentionable={team} />);
+      await userEvent.type(field(), "@c{Escape}");
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(field()).toHaveValue("@c");
+      await userEvent.keyboard("o");
+      fireEvent.select(field(), {
+        target: { selectionStart: 2, selectionEnd: 3 },
+      });
+      expect(screen.queryByRole("listbox")).toBeNull();
+      await userEvent.keyboard("c");
+      expect(screen.getByRole("listbox")).toBeVisible();
+      await userEvent.click(document.body);
+      expect(screen.queryByRole("listbox")).toBeNull();
+      await userEvent.type(field(), " @other{Enter}");
+      expect(sent()).toEqual([["@cc @other", undefined]]);
+    });
+
+    it("leaves IME confirmation and phone newlines to the keyboard", async () => {
+      vi.stubGlobal("innerWidth", 390);
+      render(<Page mentionable={team} />);
+      await userEvent.type(field(), "@c");
+      fireEvent.compositionStart(field());
+      expect(screen.queryByRole("listbox")).toBeNull();
+      fireEvent.compositionEnd(field());
+      expect(screen.getByRole("listbox")).toBeVisible();
+      for (const key of [{ isComposing: true }, { keyCode: 229 }]) {
+        expect(fireEvent.keyDown(field(), { key: "Tab", ...key })).toBe(true);
+      }
+      await userEvent.keyboard("{Enter}");
+      expect(field()).toHaveValue("@c\n");
+      expect(screen.queryByRole("listbox")).toBeNull();
+    });
+  });
+
   it("sends the text, and begins a new message", async () => {
     render(<Page />);
     expect(send()).toBeDisabled();

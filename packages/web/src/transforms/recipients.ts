@@ -1,9 +1,12 @@
 /** Works out which agents the next message is for. */
 
-import { findMentions } from "../../../proxy/src/hub/addressing.js";
+import {
+  findMentions,
+  participantName,
+} from "../../../proxy/src/hub/addressing.js";
 import { driverOf } from "../../../proxy/src/access-options.js";
 import { HUMAN_ID } from "../../../proxy/src/hub/thread-state.js";
-import type { Message, Participant } from "../contract";
+import type { AgentInfo, Message, Participant } from "../contract";
 
 export const everyoneOptions = [
   { value: "everyone", label: "Everyone", note: "Highest confidence first" },
@@ -13,6 +16,25 @@ export const everyoneOptions = [
     note: "Independent answers",
   },
 ];
+
+export interface MentionTarget {
+  name: string;
+  handle: string;
+  agent?: Pick<AgentInfo, "adapterId">;
+}
+
+/** Before a thread exists, handles depend on the order of the invitations. */
+export function invitedAgents(
+  agents: (AgentInfo | undefined)[],
+): MentionTarget[] {
+  const targets: MentionTarget[] = [];
+  for (const agent of agents) {
+    // Do not guess which of two sessions gets a suffix while loading.
+    if (!agent) return [];
+    targets.push({ ...participantName(agent, targets), agent });
+  }
+  return targets;
+}
 
 /** The agents that a text mentions, in the order they joined. */
 export function mentionedIn(text: string, agents: Participant[]): string[] {

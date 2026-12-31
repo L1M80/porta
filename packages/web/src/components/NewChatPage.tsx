@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { renumberMentions } from "../../../proxy/src/hub/addressing.js";
 import {
   NEW_CHAT,
   newChatOutbox,
@@ -49,7 +50,7 @@ import { Typing } from "./ui/Busy";
 import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
 import { Select } from "./ui/Select";
-import { everyoneOptions } from "../transforms/recipients";
+import { everyoneOptions, invitedAgents } from "../transforms/recipients";
 
 /** What the human has chosen for the next chat. Else it is what is usual. */
 export interface NewChatChoice {
@@ -136,6 +137,20 @@ export function NewChatPage({
       ? ANTIGRAVITY
       : agentLabel(environments, ref);
   const infoOf = (ref: AgentRef) => findAgent(environments, ref)?.agent;
+  const group = [agent, ...others];
+  const mentionable = invitedAgents(group.map(infoOf));
+  const changeGroup = (next: NewChatChoice) => {
+    // Removing or replacing an earlier session can change @codex-2 to @codex.
+    const members = [next.agent ?? agent, ...(next.others ?? [])];
+    const updated = invitedAgents(members.map(infoOf));
+    const changes = new Map<string, string>();
+    updated.forEach(({ handle }, i) => {
+      const old = mentionable[group.indexOf(members[i])]?.handle;
+      if (old && old !== handle) changes.set(old.toLowerCase(), handle);
+    });
+    if (changes.size) onTextChange(renumberMentions(text, changes));
+    onChoose(next);
+  };
   const info = infoOf(agent);
   const hasDraft = text.trim() !== "" || picker.images.length > 0;
   const access = useNewAccess(info, choice.access, hasDraft);
@@ -392,7 +407,7 @@ export function NewChatPage({
                   environments={environments}
                   value={agent}
                   onChange={(next) =>
-                    onChoose(
+                    changeGroup(
                       isSameAgent(agent, next)
                         ? { ...choice, agent: next }
                         : { agent: next, folder: choice.folder, others },
@@ -470,7 +485,7 @@ export function NewChatPage({
                   icon={<IconX size={12} />}
                   label={`Remove ${nameOf(other)}`}
                   onClick={() =>
-                    onChoose({
+                    changeGroup({
                       ...choice,
                       driverIndex:
                         others.length === 1 || choice.driverIndex === index + 1
@@ -489,6 +504,7 @@ export function NewChatPage({
       </div>
       <Composer
         draft={{ ...draft, setText: write }}
+        mentionable={isShared ? mentionable : undefined}
         onSend={send}
         disabled={isAntigravity ? !isConnected : !!unavailable}
         isWaiting={lacksFolder || isStarting}

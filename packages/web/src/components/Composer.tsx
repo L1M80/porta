@@ -1,31 +1,22 @@
 import {
-  useImperativeHandle,
-  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
-  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
 import type { Draft } from "../hooks/useDraft";
 import type { ImagePicker } from "../hooks/useImagePicker";
-import { isMobile } from "../hooks/useViewport";
+import type { MentionTarget } from "../transforms/recipients";
 import { IMAGE_TYPES } from "../utils/imageAttachments";
 import { IconPaperclip, IconReply, IconX } from "./Icons";
+import { MessageField } from "./MessageField";
 import { IconButton } from "./ui/IconButton";
 import { Problem } from "./ui/Problem";
 
-const MAX_HEIGHT = 200;
-
-/**
- * Whether the human was writing in the field that has just gone. A chat takes
- * the place of the page that it began on, and they go on writing there.
- */
-let wasWriting = false;
-
 interface Props {
   draft: Draft;
+  mentionable?: MentionTarget[];
   onSend: () => void;
   /** Nobody can be asked. */
   disabled?: boolean;
@@ -47,6 +38,7 @@ interface Props {
 /** The place to write a message, with pictures. The same for every agent. */
 export function Composer({
   draft: { text, setText, picker, input },
+  mentionable,
   onSend,
   disabled = false,
   isWaiting = false,
@@ -58,8 +50,6 @@ export function Composer({
   above,
   children,
 }: Props) {
-  const field = useRef<HTMLTextAreaElement>(null);
-  useImperativeHandle(input, () => field.current!);
   const [isDropTarget, setDropTarget] = useState(false);
   const { images, isPreparing, problem } = picker;
   const canSend =
@@ -67,30 +57,6 @@ export function Composer({
     !isWaiting &&
     !isPreparing &&
     (text.trim() !== "" || images.length > 0);
-
-  useLayoutEffect(() => {
-    const element = field.current!;
-    if (wasWriting) element.focus();
-    return () => {
-      wasWriting = document.activeElement === element;
-      // Only for a page that is there at once.
-      queueMicrotask(() => (wasWriting = false));
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const element = field.current!;
-    element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT)}px`;
-  }, [text]);
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    // On a phone, Enter starts a new line. With an input method, it confirms.
-    if (event.key !== "Enter" || event.shiftKey) return;
-    if (isComposing(event) || isMobile()) return;
-    event.preventDefault();
-    if (canSend) onSend();
-  };
 
   const onPaste = (event: ClipboardEvent) => {
     // Word and Excel add a picture of the text that they copy.
@@ -108,7 +74,7 @@ export function Composer({
     const isControl = (target as Element).closest(
       "button, input, .model-selector",
     );
-    if (!isControl) field.current?.focus();
+    if (!isControl) input.current?.focus();
   };
 
   return (
@@ -142,22 +108,17 @@ export function Composer({
             />
           </div>
         )}
-        <div className="chat-input-top">
-          <textarea
-            ref={field}
-            className="chat-input"
-            aria-label="Message"
-            placeholder={placeholder}
-            value={text}
-            onChange={({ target }) => setText(target.value)}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            rows={1}
-            disabled={disabled}
-            // Unlike a disabled one, it keeps the focus.
-            readOnly={isPreparing}
-          />
-        </div>
+        <MessageField
+          input={input}
+          text={text}
+          setText={setText}
+          mentionable={mentionable}
+          placeholder={placeholder}
+          onSend={canSend ? onSend : undefined}
+          onPaste={onPaste}
+          disabled={disabled}
+          readOnly={isPreparing}
+        />
         <div className="chat-input-bottom">
           <div className="chat-input-bottom-left">
             <AttachButton picker={picker} disabled={disabled || isPreparing} />
@@ -186,10 +147,6 @@ export function Composer({
     </div>
   );
 }
-
-/** Safari ends the composition before it reports the key that confirms it. */
-const isComposing = ({ nativeEvent }: KeyboardEvent): boolean =>
-  nativeEvent.isComposing || nativeEvent.keyCode === 229;
 
 /** A picture that was copied in a browser comes as HTML as well. */
 const hasText = (html: string): boolean =>

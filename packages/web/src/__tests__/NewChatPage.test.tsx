@@ -334,6 +334,36 @@ describe("NewChatPage", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   };
 
+  it("completes the numbered handle of a second session before the first send", async () => {
+    create.mockResolvedValue(created);
+    kept = { others: [{ ...agent("codex"), nativeSessionId: "s2" }] };
+    render(<Page />);
+    await userEvent.type(field(), "@co");
+    await userEvent.click(screen.getByRole("option", { name: /@codex-2/ }));
+    expect(field()).toHaveValue("@codex-2 ");
+    await userEvent.keyboard("Review this{Enter}");
+    expect(create.mock.calls[0][0].message?.text).toBe("@codex-2 Review this");
+  });
+
+  it("follows a numbered session when an earlier invitation is removed", async () => {
+    create.mockResolvedValue(created);
+    kept = {
+      others: ["a", "b"].map((nativeSessionId) => ({
+        ...agent("codex"),
+        nativeSessionId,
+      })),
+    };
+    render(<Page first="claude" />);
+    await userEvent.type(field(), "@co{ArrowDown}{Tab}Review `@codex-2`");
+    expect(field()).toHaveValue("@codex-2 Review `@codex-2`");
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Remove codex" })[0],
+    );
+    expect(field()).toHaveValue("@codex Review `@codex-2`");
+    await click("Send");
+    expect(create.mock.calls[0][0].agents[1].nativeSessionId).toBe("b");
+  });
+
   it("assigns one Driver, retaining that agent when another is removed", async () => {
     create.mockResolvedValue(created);
     render(<Page />);

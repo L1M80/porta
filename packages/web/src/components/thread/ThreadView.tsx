@@ -100,8 +100,10 @@ export function ThreadView({
   const [dialog, setDialog] = useState<"invite" | "details" | null>(
     startsWithInvite ? "invite" : null,
   );
-  const [{ reply, chosen, everyone, whoever, parallel }, changeAddress] =
-    useAddress(threadId, draftText !== "" || picker.images.length > 0);
+  const [
+    { reply, chosen, byMention = [], everyone, whoever, parallel },
+    changeAddress,
+  ] = useAddress(threadId, draftText !== "" || picker.images.length > 0);
   const { problem: actionProblem, run: act } = useAction();
   // A permission change can still be in flight after the settings close.
   const accessChange = useAction();
@@ -180,7 +182,6 @@ export function ThreadView({
   const hasLeft = (id: string) =>
     participants.some((person) => person.id === id && person.leftAt);
   const repliedTo = messages.find(({ id }) => id === reply?.messageId);
-  const choice = chosen?.filter((id) => !hasLeft(id)) ?? [];
   const { discussion } = state.thread;
   const isOpen = discussion?.open && discussion.status === "active";
   const suggested = suggestRecipients(draftText, agents, messages, {
@@ -190,6 +191,10 @@ export function ThreadView({
   // Both group choices outrank the Driver and live-work suggestions. A
   // mention or reply addresses just that message, not the next one.
   const mentions = mentionedIn(draftText, agents);
+  const choice = [
+    ...(chosen?.filter((id) => !hasLeft(id)) ?? []),
+    ...byMention.filter((id) => mentions.includes(id)),
+  ];
   const groupChoice = (ids: string[], parallel?: boolean) => ({
     everyone: ids.length > 1 && ids.length === agents.length ? ids : undefined,
     whoever: isOpen && !ids.length ? agents.map(({ id }) => id) : undefined,
@@ -261,9 +266,14 @@ export function ThreadView({
 
   const write = (text: string) => {
     if (chosen) {
-      const before = new Set([...chosen, ...mentions]);
-      const added = mentionedIn(text, agents).filter((id) => !before.has(id));
-      if (added.length > 0) changeAddress({ chosen: [...chosen, ...added] });
+      // Completing @codex-2 must not also ask @codex just because the
+      // shorter handle was complete for a moment.
+      const next = mentionedIn(text, agents);
+      const kept = byMention.filter((id) => next.includes(id));
+      const before = new Set([...chosen, ...mentions, ...kept]);
+      const added = next.filter((id) => !before.has(id));
+      if (added.length || kept.length !== byMention.length)
+        changeAddress({ byMention: [...kept, ...added] });
     }
     handleDraftChange(text);
   };
@@ -389,6 +399,7 @@ export function ThreadView({
       </ChatArea>
       <Composer
         draft={{ ...draft, setText: write }}
+        mentionable={agents}
         isWaiting={accessChange.busy}
         onSend={send}
         placeholder={

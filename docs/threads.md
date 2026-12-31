@@ -162,9 +162,14 @@ these messages.
 ## Choose who answers
 
 With more than one agent, the message field says who answers, and you can choose
-another one, or everyone. To ask some of them, mention them in your message, such as
-`@codex @claude-code`. If you reply to a message, its author answers. Right after an
-invitation, Porta suggests the new agent unless you have assigned a Driver.
+another one, or everyone. Type `@` to see the agents in the thread, even when
+writing the first message. Keep typing a name or handle to narrow the list.
+Tap a suggestion, or use ↑ and ↓ then Tab or Enter on a computer. This inserts
+the handle without sending. Esc closes the list. You can mention several
+agents, for example `@codex @claude`.
+
+If you reply to a message, its author answers. Right after an invitation,
+Porta suggests the new agent unless you have assigned a Driver.
 
 If you choose **Nobody**, your message stays in the thread as a note. The agents read
 it before their next answer. While agents

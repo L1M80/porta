@@ -73,7 +73,12 @@ import {
 } from "../environments/types.js";
 import { hasInName } from "../name-search.js";
 import { withTimeout } from "../with-timeout.js";
-import { findMentions, findQuotedMessage } from "./addressing.js";
+import {
+  findMentions,
+  findQuotedMessage,
+  HUMAN_HANDLE,
+  participantName,
+} from "./addressing.js";
 import { readResponse } from "./approval-response.js";
 import { DataLock } from "./data-lock.js";
 import { claimTask, invalidatedAssignments, taskChange } from "./tasks.js";
@@ -664,7 +669,7 @@ export class ThreadHub {
         id: HUMAN_ID,
         kind: "human",
         name: "You",
-        handle: "you",
+        handle: HUMAN_HANDLE,
         joinedAt: now(),
       },
     ];
@@ -3360,10 +3365,7 @@ function newParticipant(
 ): Participant {
   const { invite, adapter, history } = prepared;
   const joinedAfterTurn = joining && history?.turns.at(-1)?.id;
-  const taken = new Set(existing.map((participant) => participant.handle));
-  let number = 1;
-  let handle = adapter.handle;
-  while (taken.has(handle)) handle = `${adapter.handle}-${++number}`;
+  const { name, handle } = former ?? participantName(adapter, existing);
 
   // A new agent works in the same folder as the others on its machine.
   const neighbor = existing.find(
@@ -3371,15 +3373,11 @@ function newParticipant(
   );
   const cwd =
     history?.session.project?.path ?? invite.cwd ?? neighbor?.agent?.cwd;
-  const { id, name } = former ?? {
-    id: shortId("p"),
-    name: number === 1 ? adapter.name : `${adapter.name} ${number}`,
-  };
   return {
-    id,
+    id: former?.id ?? shortId("p"),
     kind: "agent",
     name,
-    handle: former?.handle ?? handle,
+    handle,
     joinedAt: now(),
     agent: {
       environmentId: invite.environmentId,
