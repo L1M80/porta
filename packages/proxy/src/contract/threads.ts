@@ -157,7 +157,11 @@ export interface Run {
    * Porta only asked how much the agent wants to speak. From 0 to 1, as soon as
    * it has said so.
    */
-  bid?: { confidence?: number };
+  bid?: {
+    confidence?: number;
+    /** The result arrived after this round had given up on the vote. */
+    ignored?: true;
+  };
   /** What the agent may do. Decided when the run starts. */
   access: AccessLevel;
   /** The assignment in force when this turn began. */

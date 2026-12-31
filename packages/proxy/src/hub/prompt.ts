@@ -65,6 +65,8 @@ export interface PromptInput {
   role?: Run["role"];
   taskId?: string;
   work?: string;
+  /** Only the previous snapshot on this very same live turn. */
+  previousWork?: string;
   handoff?: string;
   /** Direct requests in this batch, not old requests included for context. */
   questions?: string[];
@@ -191,9 +193,11 @@ export function buildPrompt(input: PromptInput): Prompt {
   const nameOf = (id: string) => {
     const person = state.participants.get(id);
     if (id === participant.id) return "you";
-    return person?.kind === "agent"
+    if (person?.kind !== "agent") return "the user";
+    // The roster already pairs each active agent's unique handle and name.
+    return person.leftAt
       ? `${person.name} (agent, @${person.handle})`
-      : "the user";
+      : `agent @${person.handle}`;
   };
   const others = state.agents().filter((agent) => agent.id !== participant.id);
 
@@ -319,26 +323,45 @@ export function buildPrompt(input: PromptInput): Prompt {
     if (!input.goal && !input.isBid) request.push(rulesOf(state.discussion));
   }
 
+  // Never merge author boundaries. Adjacent Porta sentences can share one
+  // labelled line, except for the pass marker read by answerIn on session import.
+  const instructions = request.reduce<string[]>((lines, sentence) => {
+    if (!lines.length || sentence.startsWith(OFFER))
+      lines.push(label(sentence));
+    else lines[lines.length - 1] += " " + sentence;
+    return lines;
+  }, []);
+  const goal = input.goal?.goal;
+  const sourceId = auto?.requestId ?? input.goal?.goalState?.messageId;
+  const inline =
+    goal &&
+    messages.find(
+      (m) => m.id === sourceId && m.authorId === HUMAN_ID && m.text === goal,
+    );
+  const goalLine =
+    goal &&
+    (auto
+      ? label(
+          `Goal summary by ${nameOf(auto.agentId)} ${inline ? "matches" : "for"} user message ${state.messageNumber(auto.requestId)}`,
+        ) + (inline ? "." : ":\n" + asQuote(goal))
+      : label("Ongoing goal set by the user:") +
+        (inline ? ` message ${state.messageNumber(inline.id)}.` : "\n" + goal));
   return {
     ...result,
     context: [
-      introduction.map(label).join("\n"),
-      ...(input.work ? [label("Shared work:") + "\n" + input.work] : []),
-      ...(input.handoff ? [label("Task handoff:") + "\n" + input.handoff] : []),
-      ...(input.goal?.goal
+      label(introduction.join(" ")),
+      ...(input.work
         ? [
-            auto
-              ? label(
-                  `Goal summary by ${nameOf(auto.agentId)} for user message ${state.messageNumber(auto.requestId)}:`,
-                ) +
-                "\n" +
-                asQuote(input.goal.goal)
-              : label("Ongoing goal set by the user:") + "\n" + input.goal.goal,
+            input.steering && input.work === input.previousWork
+              ? label("Shared work unchanged.")
+              : label("Shared work:") + "\n" + input.work,
           ]
         : []),
+      ...(input.handoff ? [label("Task handoff:") + "\n" + input.handoff] : []),
+      ...(goalLine ? [goalLine] : []),
       ...messages.map(describe),
     ].join("\n\n"),
-    text: request.map(label).join("\n"),
+    text: instructions.join("\n"),
   };
 }
 

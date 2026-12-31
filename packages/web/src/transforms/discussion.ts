@@ -8,6 +8,7 @@
 import {
   bidFor,
   conversation,
+  countedConfidence,
   hasOnlyRead,
   highestBid,
   isUnsentOffer,
@@ -71,18 +72,25 @@ export function bidsOn(
   people: Map<string, Participant>,
 ): string {
   // An agent can be asked again about the same message. Its last word counts.
-  const latest = new Map(
-    runs.flatMap(({ triggerId, participantId, bid }) =>
-      triggerId === messageId && bid?.confidence !== undefined
-        ? [[participantId, bid.confidence] as const]
-        : [],
-    ),
-  );
+  const latest = new Map<string, { score: number; counted: boolean }>();
+  for (const run of runs) {
+    if (run.triggerId !== messageId || run.bid?.confidence === undefined)
+      continue;
+    latest.set(run.participantId, {
+      score: run.bid.confidence,
+      counted: countedConfidence(run) !== undefined,
+    });
+  }
   return [...latest]
-    .sort(([, a], [, b]) => b - a)
-    .map(([id, confidence]) => {
-      const number = confidence.toFixed(2).replace(/0$/, "");
-      return `${people.get(id)?.name} ${number}`;
+    .sort(
+      ([, a], [, b]) =>
+        Number(b.counted) - Number(a.counted) || b.score - a.score,
+    )
+    .map(([id, { score, counted }]) => {
+      // Rounding can turn different bids into an apparent tie, or a yes into zero.
+      const number = Number.isInteger(score) ? score.toFixed(1) : String(score);
+      const note = counted ? "" : " (not counted)";
+      return `${people.get(id)?.name} ${number}${note}`;
     })
     .join(" · ");
 }

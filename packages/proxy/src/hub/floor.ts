@@ -1,7 +1,7 @@
 /** One ballot per ordered group request, separate from automatic discussion. */
 import type { Message, PostMessageRequest, Run } from "../contract/index.js";
 import { findMentions } from "./addressing.js";
-import { quotaOf } from "./listeners.js";
+import { countedConfidence, quotaOf } from "./listeners.js";
 import type { ThreadState } from "./thread-state.js";
 
 /** Never put a vote in front of a correction, or wait for a busy session to vote. */
@@ -76,7 +76,7 @@ export function waitingForFloor(
       // We can move on while a timed-out vote is stopping. Its own
       // session must still be free before it takes another request.
       if (!answer || !vote.finishedAt) continue;
-      const score = vote.bid?.confidence ?? -1;
+      const score = countedConfidence(vote) ?? -1;
       if (score > best) {
         winner = answer;
         best = score;

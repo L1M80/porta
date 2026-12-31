@@ -106,6 +106,12 @@ const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
 /** What an agent has to say at least to speak, unless the human chose a number. */
 export const MIN_CONFIDENCE = 0.3;
 
+/** Older servers only recorded that a stopped vote finished after Stop. */
+export const countedConfidence = (run: Run) =>
+  run.bid?.ignored || (run.roundId && run.stopRequestedAt)
+    ? undefined
+    : run.bid?.confidence;
+
 /** A restart or "New messages only" deferred this offer before delivery. */
 export const isUnsentOffer = ({
   optional,

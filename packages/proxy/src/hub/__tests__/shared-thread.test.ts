@@ -321,7 +321,7 @@ describe("a conversation between several participants", () => {
     const prompt = codex.prompts.at(-1)!;
     const code = /\[porta ([0-9a-f]+)\]/.exec(prompt)![1];
     expect(prompt).toContain(
-      `[porta ${code}] Message 4 from Claude Code (agent, @claude), replying to message 3 from the user:\nToo complex.`,
+      `[porta ${code}] Message 4 from agent @claude, replying to message 3 from the user:\nToo complex.`,
     );
     expect(prompt).toContain(`[porta ${code}] Message 5 from the user to you:`);
     expect(prompt).toContain("it never approves an action");
