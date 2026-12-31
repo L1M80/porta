@@ -4,10 +4,24 @@ import type { Discussion, Message, Run, WorkTask } from "../contract/index.js";
 import { HubError } from "./errors.js";
 import { isUnfinished, HUMAN_ID, type ThreadState } from "./thread-state.js";
 import { claimTask, overlap, waitsFor } from "./tasks.js";
+import { substitute, type Connected } from "./quota.js";
 
-export const newInput = (state: ThreadState, after: number, read?: string[]) =>
+export const newInput = (
+  state: ThreadState,
+  after: number,
+  read?: string[],
+  taskId?: string,
+) =>
   state.messages.some(
-    (m) => m.authorId === HUMAN_ID && m.seq > after && !read?.includes(m.id),
+    (m) =>
+      m.authorId === HUMAN_ID &&
+      m.seq > after &&
+      !read?.includes(m.id) &&
+      (!m.taskId ||
+        (taskId
+          ? m.taskId === taskId
+          : state.tasks.get(m.taskId)?.goalMessageId ===
+            state.discussion?.goalState?.messageId)),
   );
 
 /** A queued review covers the work at submission, not at dispatch. */
@@ -38,12 +52,14 @@ export function outdatedAssignment(state: ThreadState, run: Run) {
     !task ||
     task.revision !== run.taskRevision ||
     !!waitsFor(state, task) ||
-    (run.role === "reviewer" && newInput(state, workStarted(state, run)))
+    (run.role === "reviewer" &&
+      newInput(state, workStarted(state, run), undefined, run.taskId))
   );
 }
 
 export interface Assignment {
   task: WorkTask;
+  takeoverOf?: string;
   participantId: string;
   messageId: string;
   role: "driver" | "reviewer";
@@ -56,6 +72,7 @@ export function nextAssignment(
   discussion: Discussion,
   working: Run[],
   tasks: WorkTask[],
+  connected: Connected,
 ): Assignment | string | undefined {
   const pending = tasks.filter((t) => !t.done);
   if (!pending.length) return;
@@ -63,7 +80,7 @@ export function nextAssignment(
   const owner = driverOf(state.agents());
   const reviews = pending.filter((task) => {
     const report = task.reviewOf && state.message(task.reviewOf);
-    return report && !newInput(state, report.seq);
+    return report && !newInput(state, report.seq, undefined, task.id);
   });
   let reason: string | undefined;
   for (const task of pending) {
@@ -85,18 +102,49 @@ export function nextAssignment(
       reason = "Check the assignment for " + task.id + ".";
       continue;
     }
-    if (working.some((r) => r.participantId === participantId)) continue;
+    const messageId = checking ? task.reviewOf! : goal.messageId!;
+    const assignee = substitute(
+      state,
+      discussion,
+      participantId,
+      messageId,
+      checking,
+      connected,
+      task,
+    );
+    if (typeof assignee === "string") {
+      reason = assignee;
+      continue;
+    }
+    if (working.some((r) => r.participantId === assignee.participantId))
+      continue;
+    const replacement: WorkTask | undefined = !assignee.takeoverOf
+      ? undefined
+      : checking
+        ? { ...task, reviewerId: assignee.participantId }
+        : {
+            ...task,
+            driverId: assignee.participantId,
+            reviewerId:
+              task.reviewerId === assignee.participantId
+                ? participantId
+                : task.reviewerId,
+          };
     try {
       return {
-        task: claimTask(state, {
-          id: task.id,
-          revision: task.revision,
-          role,
-          participantId,
-        }),
+        task: claimTask(
+          state,
+          {
+            id: task.id,
+            revision: task.revision,
+            role,
+            participantId: assignee.participantId,
+          },
+          replacement,
+        ),
         role,
-        participantId,
-        messageId: checking ? task.reviewOf! : goal.messageId!,
+        ...assignee,
+        messageId,
       };
     } catch (e) {
       if (!(e instanceof HubError)) throw e;
@@ -157,7 +205,12 @@ export function taskAfterRun(
     task.revision !== ended.taskRevision
   )
     return;
-  const changed = newInput(state, workStarted(state, ended));
+  const changed = newInput(
+    state,
+    workStarted(state, ended),
+    undefined,
+    ended.taskId,
+  );
   const children = waitsFor(state, task);
   const { reviewOf, ...rest } = task;
   const next = { ...rest, revision: task.revision + 1 };

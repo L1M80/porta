@@ -762,8 +762,8 @@ function giveResultOfTurn(fields) {
   });
 }
 
-function fail(message) {
-  const text = `API Error: 400 ${message}`;
+function fail(message, status = 400) {
+  const text = `API Error: ${status} ${message}`;
   const error = {
     id: randomUUID(),
     type: "message",
@@ -781,7 +781,7 @@ function fail(message) {
     is_api_error_message: true,
   });
   record({ type: "assistant", message: error, isApiErrorMessage: true });
-  giveResultOfTurn({ is_error: true, result: text });
+  giveResultOfTurn({ is_error: true, result: text, api_error_status: status });
 }
 
 async function play(steps) {
@@ -794,7 +794,7 @@ async function play(steps) {
       const input = { file_path: step.write, content: step.content };
       await use({ ...step, use: "Write", input, hang: true });
     } else if ("print" in step) print(step.print);
-    else if ("fail" in step) fail(step.fail);
+    else if ("fail" in step) fail(step.fail, step.status);
     else if ("unstreamed" in step) canStream = false;
     else if ("wait" in step) {
       await Promise.race([pause(step.wait), untilInterrupted()]);

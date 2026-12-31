@@ -12,6 +12,7 @@ import {
   isUnsentOffer,
   listeners,
   nextInRotation,
+  volunteers,
   MIN_CONFIDENCE,
 } from "../../../proxy/src/hub/listeners.js";
 import { hasRead } from "../../../proxy/src/hub/thread-state.js";
@@ -112,7 +113,12 @@ export function usedUp({
 }
 
 /** Whether another agent has its turn next. Nobody works in between. */
-export function goesOn({ thread, messages, runs }: ThreadState): boolean {
+export function goesOn({
+  thread,
+  messages,
+  runs,
+  tasks,
+}: ThreadState): boolean {
   const { discussion, participants } = thread;
   if (discussion?.status !== "active") return false;
   const limit = usedUp(discussion);
@@ -121,9 +127,15 @@ export function goesOn({ thread, messages, runs }: ThreadState): boolean {
   const isUsedUp = limit !== undefined;
   if (discussion.goal || discussion.waiting.length > 0) return !isUsedUp;
   if (!discussion.open && !discussion.roundRobin) return false;
-  const agents = activeAgents(participants);
   // Older pages come in later, so the runs are not in order.
   const inOrder = Object.values(runs).sort(byStart);
+  const agents = volunteers(
+    discussion,
+    activeAgents(participants),
+    messages,
+    inOrder,
+    !!tasks?.some((t) => !t.done && (t.driverId || t.reviewerId)),
+  );
   if (discussion.roundRobin)
     return !isUsedUp && !!nextInRotation(agents, messages, inOrder);
   // Whoever wants to speak most still does, even when the budget is used up.

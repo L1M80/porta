@@ -224,7 +224,11 @@ export function ThreadView({
   const toAnybody = isOpen && !recipients.length;
   const targets = followUpTargets(
     working,
+    messages,
     toAnybody ? agents.map(({ id }) => id) : recipients,
+    repliedTo?.taskId,
+    toAnybody,
+    driver?.id,
   );
   const runIds = targets.map(({ run }) => run.id);
   const group = (toAnybody ? "open:" : "") + runIds.join(",");

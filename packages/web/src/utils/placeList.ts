@@ -34,7 +34,11 @@ export function placeList(list: HTMLElement, button: Element): void {
 /** What one can see around an element. Some of its parents cut the rest off. */
 function visibleFrame(element: Element) {
   const { visualViewport: screen, innerWidth, innerHeight } = window;
-  let top = screen?.offsetTop ?? 0;
+  // The keyboard of a phone moves the page up. Safari then measures from the top
+  // of the screen, and other browsers from where the page began. `offsetTop` is
+  // the same in both, so the page itself has to tell where the screen begins.
+  const page = document.documentElement.getBoundingClientRect();
+  let top = screen ? page.top + screen.pageTop : 0;
   let left = 0;
   let bottom = top + (screen?.height ?? innerHeight);
   let right = innerWidth;

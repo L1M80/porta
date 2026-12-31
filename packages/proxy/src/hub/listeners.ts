@@ -11,6 +11,49 @@ import type {
   Run,
 } from "../contract/index.js";
 import { hasRead, HUMAN_ID, isOwnMessage } from "./thread-state.js";
+import { taskFor } from "./follow-up.js";
+import { driverOf } from "../access-options.js";
+
+/** A deadline is advisory until it passes. An unknown reset lasts until
+ * the user resumes or the participant succeeds on a direct request. */
+export function quotaOf(discussion: Discussion, id: string) {
+  const limit = discussion.quota?.[id];
+  return limit?.resetAt && Date.parse(limit.resetAt) <= Date.now()
+    ? undefined
+    : limit;
+}
+
+/** Filter before bidding, not after a model has already read the thread.
+ * Explicit requests, review and verification have their own dispatch paths. */
+export function volunteers(
+  discussion: Discussion,
+  team: Participant[],
+  messages: Message[],
+  runs: Run[],
+  assigned: boolean,
+) {
+  const available = team.filter((p) => !quotaOf(discussion, p.id));
+  const last = messages.at(-1);
+  if (!last) return [];
+  const driver = driverOf(team);
+  if (last.taskId) {
+    if (!last.toAnybody) return [];
+    const byId = new Map(messages.map((m) => [m.id, m]));
+    const worker = runs
+      .filter(
+        (r) => !r.bid && taskFor(r, byId.get(r.triggerId)) === last.taskId,
+      )
+      .at(-1);
+    return available.filter((p) => p.id === worker?.participantId);
+  }
+  if (!driver && !assigned) return available;
+  // A directed conversation already has its speakers. Merely seeing
+  // their progress does not constitute a request to review it.
+  const request = messages.filter((m) => m.authorId === HUMAN_ID).at(-1);
+  if (request?.to.length || request?.taskId) return [];
+  if (!driver) return available;
+  return available.filter((p) => p.id === driver.id);
+}
 
 const WENT_WRONG: ReadonlySet<Run["status"]> = new Set([
   "failed",

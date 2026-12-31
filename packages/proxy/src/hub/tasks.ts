@@ -172,6 +172,12 @@ export function taskChange(
       ...cleanFields(state, request.fields),
       id: task.id,
       ...(task.goalMessageId ? { goalMessageId: task.goalMessageId } : {}),
+      ...(task.goalMessageId &&
+      (task.fixedAssignment ||
+        task.driverId !== request.fields.driverId ||
+        task.reviewerId !== request.fields.reviewerId)
+        ? { fixedAssignment: true }
+        : {}),
       revision: task.revision + 1,
       done: task.done,
     };
@@ -260,8 +266,12 @@ type Claim = Pick<StartTaskRequest, "id" | "participantId" | "role"> & {
   revision?: number;
 };
 
-export function claimTask(state: ThreadState, claim: Claim): WorkTask {
-  const task = state.tasks.get(claim.id);
+export function claimTask(
+  state: ThreadState,
+  claim: Claim,
+  replacement?: WorkTask,
+): WorkTask {
+  const task = replacement ?? state.tasks.get(claim.id);
   if (!task) throw notFound("task");
   const assigned = claim.role === "driver" ? task.driverId : task.reviewerId;
   if (

@@ -65,6 +65,7 @@ export interface PromptInput {
   role?: Run["role"];
   taskId?: string;
   work?: string;
+  handoff?: string;
   /** Direct requests in this batch, not old requests included for context. */
   questions?: string[];
   continuing?: boolean;
@@ -322,6 +323,7 @@ export function buildPrompt(input: PromptInput): Prompt {
     context: [
       introduction.map(label).join("\n"),
       ...(input.work ? [label("Shared work:") + "\n" + input.work] : []),
+      ...(input.handoff ? [label("Task handoff:") + "\n" + input.handoff] : []),
       ...(input.goal?.goal
         ? [
             auto

@@ -92,9 +92,12 @@ import {
   type TaskVerdict,
 } from "./goal-board.js";
 import { report } from "./goal.js";
+import { unsafeActions } from "./quota.js";
 import { workContext } from "./work-context.js";
+import { handoffFor, handoffScope } from "./handoff.js";
 import {
   followUpTargets,
+  taskFor,
   missedQuestions,
   settleSteer,
   withoutLiveInput,
@@ -128,7 +131,7 @@ import {
   type CheckedImage,
 } from "./images.js";
 import { voters, waitingForFloor } from "./floor.js";
-import { bidFor, newestFor } from "./listeners.js";
+import { bidFor, newestFor, volunteers } from "./listeners.js";
 import {
   finishedAfterAll,
   importTurns,
@@ -237,7 +240,11 @@ const LOOK_UP_MS = 10_000;
 interface LiveRun {
   handle?: AdapterRun;
   autoGoal?: AutoGoal;
-  taskVerdict?: { outcome: TaskVerdict; planner: boolean };
+  taskVerdict?: {
+    outcome: TaskVerdict;
+    planner: boolean;
+    handoff?: Run["handoff"];
+  };
   /** Ordered delivery. Even a very fast finish waits for pending receipts. */
   steering?: Promise<void>;
   /** The reader knows that it goes out as soon as the session is free. */
@@ -292,6 +299,7 @@ interface SeenSession {
 }
 
 interface LiveThread {
+  checkingReplacements?: boolean;
   id: string;
   state: ThreadState;
   recent: ThreadEvent[];
@@ -1051,6 +1059,9 @@ export class ThreadHub {
     }
     const to = recipientsOf(state, request);
     const task = start && claimTask(state, start);
+    const linked =
+      task?.id ??
+      (request.replyTo && state.message(request.replyTo.messageId)?.taskId);
     this.checkDeadline(thread);
     const canAnybodyAnswer =
       state.discussion?.open && state.discussion.status === "active";
@@ -1065,6 +1076,7 @@ export class ThreadHub {
       ...(to.length === 0 && canAnybodyAnswer ? { toAnybody: true } : {}),
       audience: state.agents().map((agent) => agent.id),
       ...(request.replyTo ? { replyTo: request.replyTo } : {}),
+      ...(linked ? { taskId: linked } : {}),
       clientMessageId: request.clientMessageId,
       status: "complete",
     };
@@ -1076,10 +1088,25 @@ export class ThreadHub {
     }
     const { followUp } = request;
     // Whoever may inform active workers without assigning them a reply.
-    const readers = message.toAnybody ? message.audience : message.to;
     const targets = followUp
-      ? followUpTargets(state.unfinishedRuns(), readers)
+      ? followUpTargets(
+          state.unfinishedRuns(),
+          state.messages,
+          message.toAnybody ? message.audience : message.to,
+          linked,
+          message.toAnybody,
+          driverOf(state.agents())?.id,
+        ).filter(({ run }) => followUp.runIds.includes(run.id))
       : [];
+    const readers = message.toAnybody
+      ? targets.map((t) => t.run.participantId)
+      : message.to;
+    if (
+      !linked &&
+      targets[0]?.scope &&
+      targets.every((t) => t.scope === targets[0].scope)
+    )
+      message.taskId = targets[0].scope;
     const pending: { runId: string; update: Steer }[] = [];
     const interrupt: Run[] = [];
     const round = voters(state, message, request);
@@ -1102,9 +1129,7 @@ export class ThreadHub {
         continue;
       }
       const target = targets.find(
-        ({ run }) =>
-          run.participantId === participantId &&
-          followUp?.runIds.includes(run.id),
+        ({ run }) => run.participantId === participantId,
       );
       const active = target?.run;
       const live = active && thread.live.get(active.id);
@@ -1209,7 +1234,7 @@ export class ThreadHub {
       triggerId: message.id,
       steering: true,
       taskId: run.taskId,
-      work: workContext(thread, run),
+      work: workContext(thread, run, handoffScope(state, run)),
       role: run.role,
       access: run.access,
     });
@@ -1417,6 +1442,11 @@ export class ThreadHub {
     // The client did not hear that it has asked already, or another one has.
     const known = [...state.runs.values()].find((r) => r.retryOf === runId);
     if (known) return known;
+    if ([...state.runs.values()].some((r) => r.takeoverOf === runId))
+      throw conflict(
+        "not_retryable",
+        "Another agent has taken over this work.",
+      );
     if (run.taskId && run.goalMessageId)
       throw conflict("not_retryable", "Resume the goal to retry this task.");
     if (
@@ -1580,10 +1610,10 @@ export class ThreadHub {
   }
 
   /** Starts everything that may start now. Never throws. */
-  private advance(thread: LiveThread): void {
+  private advance(thread: LiveThread, ready?: ReadonlySet<string>): void {
     const isCurrent = this.threads.get(thread.id) === thread;
     if (this.stopped || this.problem || !isCurrent) return;
-    if (this.attempt("start a turn", () => this.startTurns(thread)))
+    if (this.attempt("start a turn", () => this.startTurns(thread, ready)))
       this.reportRest(thread);
     else this.advanceLater(thread);
   }
@@ -1597,7 +1627,7 @@ export class ThreadHub {
     thread.retryTimer.unref();
   }
 
-  private startTurns(thread: LiveThread): void {
+  private startTurns(thread: LiveThread, ready?: ReadonlySet<string>): void {
     const { state } = thread;
     this.checkDeadline(thread);
     const pending = state.unfinishedRuns();
@@ -1646,8 +1676,44 @@ export class ThreadHub {
       )
     )
       return;
-    const next = nextTurn(state, open);
+    if (thread.checkingReplacements) return;
+    const candidates = new Set<Participant>();
+    const next = nextTurn(state, open, (p) => {
+      if (ready) return ready.has(p.id);
+      candidates.add(p);
+      return true;
+    });
     if (!next) return;
+    if (next.takeoverOf && !ready) {
+      // A configured adapter may be offline. Check availability without
+      // inference, then select again against the latest state, before claiming.
+      thread.checkingReplacements = true;
+      const discussionId = state.discussion.id;
+      const available = new Set<string>();
+      void Promise.all(
+        [...candidates].map(async (p) => {
+          try {
+            const adapter = this.agents.find(p.agent!);
+            if (
+              !adapter ||
+              (!p.agent!.nativeSessionId && !adapter.capabilities.newSessions)
+            )
+              return;
+            const status = await withTimeout(adapter.status(), LOOK_UP_MS);
+            if (status.state === "ready") available.add(p.id);
+          } catch {
+            /* Unable to confirm availability. */
+          }
+        }),
+      ).then(() => {
+        thread.checkingReplacements = false;
+        this.advance(
+          thread,
+          state.discussion?.id === discussionId ? available : undefined,
+        );
+      });
+      return;
+    }
     const { turns, optional, bid, goalStep, discussion, assignment } = next;
     this.commit(
       thread,
@@ -1667,6 +1733,7 @@ export class ThreadHub {
             ? { goalMessageId: discussion.goalState.messageId }
             : {}),
           ...(goalStep ? { goalStep } : {}),
+          ...(next.takeoverOf ? { takeoverOf: next.takeoverOf } : {}),
           ...(assignment
             ? {
                 taskId: assignment.task.id,
@@ -1717,7 +1784,12 @@ export class ThreadHub {
   /** Tells how it went once nobody works any more, and nobody is next. */
   private reportRest(thread: LiveThread): void {
     const { state, justEnded } = thread;
-    if (justEnded.size === 0 || state.unfinishedRuns().length > 0) return;
+    if (
+      thread.checkingReplacements ||
+      justEnded.size === 0 ||
+      state.unfinishedRuns().length > 0
+    )
+      return;
     const run = lastEnded(state.messages, [...state.runs.values()]);
     const isNews = run !== undefined && justEnded.has(run.id);
     justEnded.clear();
@@ -1782,7 +1854,11 @@ export class ThreadHub {
       index < 0 ? batch.length : batch.findIndex((m) => m.seq > message.seq);
     const before = slot.messageIds.slice(0, cut);
     const after = slot.messageIds.slice(cut);
-    if (slot.taskId === source?.taskId && canBatch(batch, message))
+    if (
+      slot.taskId === source?.taskId &&
+      state.message(slot.triggerId)?.taskId === message.taskId &&
+      canBatch(batch, message)
+    )
       return [questions([...before, message.id, ...after], slot)];
     const next = questions([message.id]);
     if (index < 0 || !before.length) return [next];
@@ -1886,7 +1962,20 @@ export class ThreadHub {
         state.discussion?.goalState?.messageId !== run.goalMessageId ||
         state.discussion?.status === "ended" ||
         expiredDiscussion(state.discussion));
-    if (live.cancelRequested || participant.leftAt || over) {
+    // A user may have scoped the conversation while a volunteer waited
+    // for its session. Drop obsolete offers before starting inference.
+    const offTopic =
+      run.automatic &&
+      run.optional &&
+      state.discussion &&
+      !volunteers(
+        state.discussion,
+        state.agents(),
+        state.messages,
+        [...state.runs.values()],
+        state.hasAssignments(),
+      ).some((p) => p.id === participant.id);
+    if (live.cancelRequested || participant.leftAt || over || offTopic) {
       this.finish(thread, runId, { status: "canceled", text: "" });
       return;
     }
@@ -1957,7 +2046,20 @@ export class ThreadHub {
     const missed = state.messagesIn(participant.id, seen?.beside ?? new Set());
     // Whatever the human asks again is a request, wherever it was before.
     for (const id of asked) missed.delete(id);
-    const unread = state.messages.filter(({ id }) => wanted.has(id));
+    const handoff = handoffFor(
+      state,
+      run,
+      wanted,
+      (id) => this.artifact(thread.id, id),
+      (id) => this.activity(thread.id, id),
+    );
+    const unread = state.messages.filter(
+      (m) =>
+        wanted.has(m.id) &&
+        (!handoff ||
+          (asked.includes(m.id) && m.authorId === HUMAN_ID) ||
+          handoff.include(m)),
+    );
     const lost = this.lostImages(thread, unread);
     const messages = unread.map((message) => withoutImages(message, lost));
     const undelivered = messages.filter(
@@ -1994,7 +2096,15 @@ export class ThreadHub {
     // Bids only need to read. Automatic review does not turn an agent's
     // message into a human request, especially in another Codex window.
     const driver = driverOf(state.agents());
-    const role = run.taskId ? run.role : roleOf(participant.id, driver);
+    const linkedTask = trigger.taskId && state.tasks.get(trigger.taskId);
+    const reviewing =
+      (run.takeoverOf && run.goalStep === "verify") ||
+      (!run.goalStep && linkedTask && linkedTask.reviewerId === participant.id);
+    const role = run.taskId
+      ? run.role
+      : reviewing
+        ? "reviewer"
+        : roleOf(participant.id, driver);
     const access = turnAccess(agent, adapter.capabilities.accessLevels, {
       role,
       bid: !!run.bid,
@@ -2005,7 +2115,8 @@ export class ThreadHub {
       role,
       questions: asked,
       taskId: run.taskId,
-      work: workContext(thread, run),
+      work: workContext(thread, run, handoff?.ids),
+      handoff: handoff?.text,
       continuing: !!run.continueAfter,
       goal,
       goalStep: run.goalStep,
@@ -2027,6 +2138,7 @@ export class ThreadHub {
         .flatMap(({ id }) => (lost.has(id) ? id : [])),
     );
     const notice = joined(
+      run.takeoverOf ? this.takeoverNotice(state, run) : undefined,
       bid?.notice,
       leftOutNotice(prompt.leftOut, prompt.imagesLeftOut),
       missing.size > 0
@@ -2087,8 +2199,8 @@ export class ThreadHub {
         if (started.goalMessageId && state.runs.get(runId)?.taskId)
           this.advance(thread);
       },
-      (outcome) => {
-        live.taskVerdict = { outcome, planner: !started.taskId };
+      (outcome, handoff) => {
+        live.taskVerdict = { outcome, planner: !started.taskId, handoff };
       },
     );
     live.handle = adapter.startRun(
@@ -2140,6 +2252,18 @@ export class ThreadHub {
     const { name, agent } = state.participants.get(run.participantId)!;
     const machine = this.agents.environmentName(agent!.environmentId);
     return `${machine} is offline. ${name} gets this message when it is back.`;
+  }
+
+  private takeoverNotice(state: ThreadState, run: Run) {
+    const source = state.runs.get(run.takeoverOf!)!;
+    return (
+      nameOf(state, run) +
+      " took over " +
+      (run.taskId ?? "this goal") +
+      " because " +
+      nameOf(state, source) +
+      " reached its quota."
+    );
   }
 
   /** Says how to get an agent back that Porta does not offer any more. */
@@ -2275,6 +2399,7 @@ export class ThreadHub {
           to: [],
           audience,
           runId: run.id,
+          ...(run.taskId ? { taskId: run.taskId } : {}),
           progress: true,
           status: "complete",
         }
@@ -2611,10 +2736,19 @@ export class ThreadHub {
   ): void {
     const { state } = thread;
     const live = thread.live.get(run.id);
-    const pause =
-      (run.goalMessageId ||
-        state.discussion?.goalState?.auto?.runId === run.id) &&
-      result.status === "completed"
+    const unsafeTransfer =
+      result.error?.code === "quota_exhausted" &&
+      (!live ||
+        !this.currentTurn(thread, live, run) ||
+        isLost(run) ||
+        outdatedAssignment(state, run) ||
+        live.unconfirmed.size ||
+        unsafeActions(state, run, live.activity.values()));
+    const pause = unsafeTransfer
+      ? "Check the previous attempt before continuing after a quota limit."
+      : (run.goalMessageId ||
+            state.discussion?.goalState?.auto?.runId === run.id) &&
+          result.status === "completed"
         ? live?.lookedUp || live?.handle?.lookupOnly
           ? "The goal reply was recovered after losing the connection."
           : live?.cancelRequested
@@ -2700,6 +2834,15 @@ export class ThreadHub {
       current && !isOldNews && !plan
         ? taskAfterRun(state, run, ended, reply, status)
         : undefined;
+    if (
+      current &&
+      !isOldNews &&
+      !plan &&
+      reply &&
+      live?.taskVerdict?.handoff &&
+      !outdatedAssignment(state, run)
+    )
+      ended.handoff = live.taskVerdict.handoff;
     const discussion = discussionAfterRun(
       state,
       state.participants.get(run.participantId)!,
@@ -3456,6 +3599,7 @@ function replyOf(
   );
   const mentioned = findMentions(text, others).map((agent) => agent.id);
   const quotedAuthor = quoted && state.message(quoted.messageId)?.authorId;
+  const taskId = taskFor(run, state.message(run.triggerId));
   const to =
     mentioned.length > 0
       ? mentioned
@@ -3471,6 +3615,7 @@ function replyOf(
     to,
     audience: others.map((agent) => agent.id),
     replyTo: quoted ?? { messageId: run.triggerId },
+    ...(taskId ? { taskId } : {}),
     runId: run.id,
     status: status === "completed" ? "complete" : "interrupted",
   };

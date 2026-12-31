@@ -97,6 +97,11 @@ export function LiveRun({
         </TurnHeader>
       )}
       {problem && <Problem>{problem}</Problem>}
+      {run.takeoverOf && run.notice && (
+        <p className="work-note" role="status">
+          {run.notice}
+        </p>
+      )}
       {acknowledgement && !run.progressId && (
         <Bubble text={acknowledgement} machine={machine} />
       )}

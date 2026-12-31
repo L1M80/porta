@@ -978,6 +978,40 @@ describe("the work of the agent", () => {
     expect(result).toEqual({ status: "completed", text: "It is fine." });
   });
 
+  it("only treats an exhausted model as quota at a terminal provider error", async () => {
+    const message =
+      "You have exhausted your capacity on this model. Quota resets at 2030-01-01T00:00:00Z";
+    const reply = await play(async (agent) => {
+      await agent.say(message);
+    });
+    expect(reply.result.status).toBe("completed");
+    const { result } = await play(async (agent) => {
+      agent.add({
+        type: "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+        status: STATUS.done,
+        errorMessage: { error: { userErrorMessage: message } },
+      });
+    });
+    expect(result.error).toEqual({
+      code: "quota_exhausted",
+      message,
+      resetAt: "2030-01-01T00:00:00.000Z",
+    });
+  });
+
+  it("does not transfer work for a per-minute throttle", async () => {
+    const { result } = await play(async (agent) => {
+      agent.add({
+        type: "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+        status: STATUS.done,
+        errorMessage: {
+          error: { userErrorMessage: "Quota exceeded for requests per minute" },
+        },
+      });
+    });
+    expect(result.error?.code).toBe("agent_error");
+  });
+
   it("does not take away the answer when nothing to show follows, or an error", async () => {
     const { recorder, result } = await play(async (agent) => {
       agent.add(answer("It is fine."));

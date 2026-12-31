@@ -116,7 +116,8 @@ export function afterGoalTurn(
   const changedSince = (turn: Run) => {
     const since = workStarted(state, turn);
     return (
-      newInput(state, since) || (!turn.taskId && state.goalWorkSeq > since)
+      newInput(state, since, undefined, turn.taskId) ||
+      (!turn.taskId && state.goalWorkSeq > since)
     );
   };
   const changed = changedSince(run);

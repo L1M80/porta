@@ -50,11 +50,19 @@ export function Select({
   const chosen = options.find((option) => option.value === value);
   const groups = [...new Set(options.map(({ group }) => group))];
 
-  // The options can come after the list has opened.
+  // Options and the keyboard's final position can arrive after opening.
   useLayoutEffect(() => {
     if (!isOpen) return;
     const [button, list] = root.current!.children as Iterable<HTMLElement>;
-    placeList(list, button);
+    const place = () => placeList(list, button);
+    const viewport = window.visualViewport;
+    place();
+    viewport?.addEventListener("resize", place);
+    viewport?.addEventListener("scroll", place);
+    return () => {
+      viewport?.removeEventListener("resize", place);
+      viewport?.removeEventListener("scroll", place);
+    };
   }, [isOpen, options.length]);
 
   useLayoutEffect(() => {

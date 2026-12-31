@@ -6,6 +6,7 @@ import type { ApprovalResponse, RunError } from "../../contract/index.js";
 import { AgentProcess, type AgentCommand } from "../agent-process.js";
 import { MCP_SERVER, ToolServer, withoutProxy } from "../mcp.js";
 import { RunEmitter } from "../run-emitter.js";
+import { providerFailure } from "../provider-failure.js";
 import {
   AdapterError,
   toRunError,
@@ -216,7 +217,22 @@ export class ClaudeRun implements AdapterRun {
     }
     if (this.halted) return { ...this.halted, text, notice };
     const problem = result ? explain(result) : this.explainExit(exitReason);
-    return { status: "failed", text, error: toRunError(problem), notice };
+    const window = this.live?.turn.rejectedWindow;
+    const error =
+      result &&
+      !(problem instanceof AdapterError) &&
+      !uncheckedActions(result.errors)
+        ? providerFailure(
+            problem.message,
+            window &&
+              result.is_error === true &&
+              result.api_error_status === 429
+              ? true
+              : undefined,
+            window?.resetsAt,
+          )
+        : toRunError(problem);
+    return { status: "failed", text, error, notice };
   }
 
   /** What the human has to know, however the run ended. */

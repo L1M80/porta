@@ -42,6 +42,8 @@ interface LiveTurnOptions {
 export class LiveTurn {
   /** How the turn went, as far as Claude Code has said. */
   result: Json | undefined;
+  /** A rejected usage window, not a request-per-minute throttle. */
+  rejectedWindow?: { resetsAt?: number };
   /** Changes when the human sends "/clear", which starts an empty session. */
   sessionId: string;
   private isIdle = true;
@@ -126,6 +128,19 @@ export class LiveTurn {
   receive(line: Json): void {
     const isFromSubagent = Boolean(line.parent_tool_use_id);
     switch (line.type) {
+      case "rate_limit_event": {
+        if (isFromSubagent) return;
+        const info = asRecord(line.rate_limit_info);
+        this.rejectedWindow =
+          info.status === "rejected" &&
+          /^(five_hour|seven_day(?:_\w+)?)$/.test(asText(info.rateLimitType))
+            ? {
+                resetsAt:
+                  typeof info.resetsAt === "number" ? info.resetsAt : undefined,
+              }
+            : undefined;
+        return;
+      }
       case "command_lifecycle":
         if (line.command_uuid === this.options.promptId) this.onAccepted();
         // "queued" is the CLI's receipt. "started" can come much later,

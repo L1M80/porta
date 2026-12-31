@@ -549,6 +549,32 @@ describe("the answer", () => {
     });
   });
 
+  it.each([
+    ["rejected", "quota_exhausted"],
+    ["allowed_warning", "agent_error"],
+  ])(
+    "distinguishes a %s usage window from a transient 429",
+    async (status, code) => {
+      const { result } = await play([
+        {
+          print: {
+            type: "rate_limit_event",
+            rate_limit_info: {
+              status,
+              rateLimitType: "five_hour",
+              resetsAt: 2_000_000_000,
+            },
+          },
+        },
+        { fail: "Too many requests", status: 429 },
+      ]);
+      expect(result.error?.code).toBe(code);
+      expect(result.error?.resetAt).toBe(
+        code === "quota_exhausted" ? new Date(2e12).toISOString() : undefined,
+      );
+    },
+  );
+
   it("explains that the person has to sign in", async () => {
     const { result } = await play([
       { fail: "Not logged in · Please run /login" },

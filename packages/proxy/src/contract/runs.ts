@@ -17,10 +17,14 @@ export type RunErrorCode =
   | "unfinished"
   /** The agent did not confirm a stop in time. It may still be working. */
   | "stop_unconfirmed"
+  /** The provider confirmed its usage cap at the end of this turn. */
+  | "quota_exhausted"
   | "agent_error";
 
 export interface RunError {
   code: RunErrorCode;
+  /** Provider's next usage window, when supplied. ISO 8601. */
+  resetAt?: string;
   /** Written for the person reading the thread. */
   message: string;
 }

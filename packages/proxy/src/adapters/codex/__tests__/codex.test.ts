@@ -557,6 +557,30 @@ describe("a turn", () => {
     });
   });
 
+  it.each([
+    ["usageLimitExceeded", "quota_exhausted"],
+    ["rateLimitExceeded", "agent_error"],
+    ["unauthorized", "agent_error"],
+  ])(
+    "uses the terminal Codex reason %s, not an account sample or text",
+    async (codexErrorInfo, code) => {
+      const { result } = await codex.complete(
+        codex.adapter(),
+        script({
+          fail: "Usage limit reached",
+          codexErrorInfo,
+          rateLimits: {
+            primary: { usedPercent: 100, resetsAt: 2_000_000_000 },
+          },
+        }),
+      );
+      expect(result.error?.code).toBe(code);
+      expect(result.error?.resetAt).toBe(
+        code === "quota_exhausted" ? new Date(2e12).toISOString() : undefined,
+      );
+    },
+  );
+
   it("says what to do when Codex is not signed in", async () => {
     const message = "unexpected status 401 Unauthorized: Missing bearer";
     const { result } = await codex.complete(codex.adapter(), {

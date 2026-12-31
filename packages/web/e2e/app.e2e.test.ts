@@ -189,6 +189,92 @@ describe("web e2e", () => {
     });
   });
 
+  // The keyboard covers the end of the screen, and moves the page up. Safari then
+  // measures from the top of the screen, and Chrome from where the page began.
+  // There is no keyboard here, so the page is told what each of them would say.
+  it.each(["Safari", "Chrome"])(
+    "shows every option above the keyboard of a phone, as in %s",
+    async (browser) => {
+      const keyboard = 400;
+      const moved = browser === "Safari" ? keyboard : 0;
+      await page!.becomePhone();
+      await page!.navigate(harness!.url("/porta"));
+      await page!.waitForText("Mock Default");
+      await page!.tap(".chat-input:enabled");
+      await page!.fill(".chat-input", "Keep typing");
+      const isWriting = `document.activeElement.matches(".chat-input")`;
+      await page!.waitFor(isWriting);
+
+      await page!.evaluate(`(() => {
+        const behind = document.createElement("div");
+        behind.style.cssText =
+          "position: absolute; top: 100%; width: 1px; height: ${keyboard}px";
+        document.body.append(behind);
+        scrollTo(0, ${moved});
+        Object.defineProperty(window, "visualViewport", {
+          value: Object.assign(new EventTarget(),{
+            offsetTop: ${keyboard},
+            pageTop: ${keyboard},
+            height: innerHeight - ${keyboard},
+          }),
+        });
+      })()`);
+      expect(await page!.evaluate("scrollY")).toBe(moved);
+
+      /** The options that one can see from top to bottom. */
+      const inSight = () =>
+        page!.evaluate<string[]>(`(() => {
+          const isOnScreen = (y) =>
+            y > ${keyboard - moved} && y < innerHeight - ${moved};
+          return [...document.querySelectorAll('[role="option"]')]
+            .filter((option) => {
+              const { left, right, top, bottom } = option.getBoundingClientRect();
+              const x = (left + right) / 2;
+              return [top + 1, bottom - 1].every(
+                (y) =>
+                  isOnScreen(y) &&
+                  option.contains(document.elementFromPoint(x, y)),
+              );
+            })
+            .map((option) => option.firstChild.textContent);
+        })()`);
+      for (const [name, options] of [
+        ["Model", ["Mock Default"]],
+        ["Planner mode", ["Fast", "Plan"]],
+      ] as const) {
+        const list = `[role="listbox"][aria-label="${name}"]`;
+        await page!.tap(`[role="combobox"][aria-label="${name}"]`);
+        await page!.waitFor(`!!document.querySelector('${list}')`);
+        expect(await inSight()).toEqual(options);
+        const size = () =>
+          page!.evaluate<number>(
+            `parseFloat(document.querySelector('${list}').style.maxHeight)`,
+          );
+        const height = await size();
+        await page!.evaluate(
+          `visualViewport.pageTop += 20; visualViewport.dispatchEvent(new Event("scroll"))`,
+        );
+        expect(await size()).toBe(height - 20);
+        await page!.evaluate(
+          `visualViewport.pageTop -= 20; visualViewport.dispatchEvent(new Event("resize"))`,
+        );
+        expect(await size()).toBe(height);
+        await page!.tap(`${list} > :last-child`);
+        await page!.waitFor(`!document.querySelector('${list}')`);
+        // Whoever writes goes on with it, so the keyboard stays.
+        expect(await page!.evaluate(isWriting)).toBe(true);
+        expect(await page!.evaluate("document.activeElement.value")).toBe(
+          "Keep typing",
+        );
+      }
+      expect(
+        await page!.evaluate(
+          `document.querySelector('[aria-label="Planner mode"]').textContent`,
+        ),
+      ).toContain("Plan");
+    },
+  );
+
   const TASK: TranscriptItem = { kind: "user_message", text: "Run the tests" };
 
   const WAITING_COMMAND: TranscriptItem = {
