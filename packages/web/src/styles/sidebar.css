@@ -1,17 +1,16 @@
 /* ── Sidebar ── */
 
 .sidebar {
-  width: var(--sidebar-width);
-  min-width: var(--sidebar-width);
+  width: var(--panel-width, var(--sidebar-width));
+  min-width: 200px;
+  max-width: max(200px, 100vw - 380px);
+  flex-shrink: 0;
   height: 100%;
   background: var(--bg-secondary);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition:
-    width 0.2s ease,
-    min-width 0.2s ease;
 }
 
 .sidebar.sidebar-collapsed {

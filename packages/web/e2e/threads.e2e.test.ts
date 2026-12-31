@@ -1043,15 +1043,18 @@ describe("a shared thread", () => {
       ],
     });
     const url = harness.url(threadUrl(thread));
-    const widths = () => desktop.evaluate<number[]>(
-      `[".sidebar", ".work-main", ".work-panel"].map(s =>
+    const widths = () =>
+      desktop.evaluate<number[]>(
+        `[".sidebar", ".work-main", ".work-panel"].map(s =>
         Math.round(document.querySelector(s).getBoundingClientRect().width)
       )`,
-    );
+      );
     await desktop.resize(1500);
     await desktop.navigate(url);
     await desktop.waitFor(`!!document.querySelector(".chat-input")`);
-    if (await desktop.exists('button[aria-label="Work"][aria-expanded="false"]'))
+    if (
+      await desktop.exists('button[aria-label="Work"][aria-expanded="false"]')
+    )
       await desktop.click('button[aria-label="Work"]');
     await desktop.waitFor(`!!document.querySelector("aside.work-panel")`);
     const [left, chat, right] = await widths();
@@ -1066,7 +1069,15 @@ describe("a shared thread", () => {
     await desktop.waitFor(`!!document.querySelector("aside.work-panel")`);
     await expect.poll(widths).toEqual(resized);
     await desktop.resize(1100);
-    await expect.poll(async () => (await widths())[1]).toBeGreaterThanOrEqual(320);
+    await expect.poll(async () => (await widths())[2]).toBeLessThan(resized[2]);
+    const narrow = await widths();
+    expect(narrow[1]).toBeGreaterThanOrEqual(320);
+    expect(narrow[0] + narrow[1] + narrow[2]).toBe(1100);
+    // Already at the limit; pressing further must not replace the wider preference.
+    await desktop.evaluate(
+      `document.querySelector('[role="separator"][aria-controls="work-panel"]')
+        .dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowLeft", bubbles:true}))`,
+    );
     await desktop.resize(1500);
     await expect.poll(widths).toEqual(resized);
   });

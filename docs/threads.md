@@ -103,8 +103,9 @@ stay in the conversation.
 The **Work** button opens and closes this panel independently of the thread
 list. To resize either side panel, drag the edge next to the conversation or
 focus it and use the left and right arrow keys. Porta remembers each width
-and whether Work was open on a wide screen. On a phone the panels slide over
-the conversation instead.
+and whether Work was open on a wide screen. Double-click an edge or press
+Enter to restore its default. On a phone the panels slide over the conversation
+instead.
 
 ## Begin with several agents
 

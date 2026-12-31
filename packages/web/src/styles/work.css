@@ -20,7 +20,8 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  width: clamp(340px, 32vw, 480px);
+  width: var(--panel-width, clamp(340px, 32vw, 480px));
+  max-width: max(304px, 100% - 420px);
   border-left: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
 }
@@ -39,6 +40,7 @@
 
 .work-drawer > .work-panel {
   width: min(480px, 100vw - 44px);
+  max-width: none;
   animation: work-slide-in 200ms ease-out;
 }
 

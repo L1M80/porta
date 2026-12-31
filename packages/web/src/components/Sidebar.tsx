@@ -194,7 +194,7 @@ export function Sidebar({
 
   // ── Open state ──
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" id="sidebar">
       <div className="sidebar-header">
         <span className="sidebar-brand" title={connection}>
           Porta
