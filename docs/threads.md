@@ -401,6 +401,12 @@ after its subtasks. Independent tasks can run together if their Drivers
 and work areas are separate. With a token budget, tasks run one at a time.
 The final check covers the whole goal.
 
+While a goal is running, a free agent can answer **Whoever** or a teammate's
+mention before picking up another task. A busy Driver keeps its own session;
+other agents do not take over its work just to answer. These conversations
+count toward the discussion limits, but do not submit or verify work. A live
+update to a running task stays with that task.
+
 Use **Pause** to edit the plan between turns, then **Resume**. Only tasks
 created by agents for this goal run automatically. They use the discussion's
 permissions and limits. A thread Driver, if chosen, owns implementation.

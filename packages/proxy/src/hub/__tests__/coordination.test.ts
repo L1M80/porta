@@ -112,6 +112,334 @@ it.each(["open", "rotation"])(
   },
 );
 
+it("answers Whoever and a teammate before a pending task, while unrelated research continues", async () => {
+  const research = gate();
+  hub.updateParticipant(thread.id, alpha, { driver: true });
+  c.script = async () => {
+    await research.opened;
+    return "Research done.";
+  };
+  a.script = async ({ tools }) => {
+    if (a.started.length === 1) {
+      await tools!.call("tasks_plan", {
+        tasks: [{ key: "parse", title: "Implement parser", reviewer: "gamma" }],
+      });
+      return "Planned.";
+    }
+    if (a.started.length === 2) {
+      if (tools)
+        throw new Error("A side conversation must not replan the active goal");
+      return "@beta Can you check the diagram?";
+    }
+    return ready;
+  };
+  b.script = () => "The diagram is correct.\nGoal: blocked";
+  hub.discuss(thread.id, { action: "start", open: true, maxTurns: 12 });
+  thread.post("@gamma Investigate another issue");
+  await thread.waitFor(() => expect(c.started).toHaveLength(1));
+  thread.post("@alpha Plan the parser");
+  await thread.waitFor(() => expect(thread.runs[1].status).toBe("completed"));
+  const before = discussion().goalState;
+  expect(board()[0]).toMatchObject({ driverId: alpha, reviewerId: gamma });
+  const question = thread.post("What about the diagram?", { to: [] });
+  try {
+    await thread.waitFor(() =>
+      expect(thread.runs[3]?.status).toBe("completed"),
+    );
+    expect(thread.runs.map((r) => r.participantId)).toEqual([
+      gamma,
+      alpha,
+      alpha,
+      beta,
+    ]);
+    expect(thread.runs[0].status).toBe("running");
+    expect(thread.runs[2]).toMatchObject({
+      triggerId: question.id,
+      role: "driver",
+      access: "ask",
+    });
+    expect(thread.runs[3].triggerId).toBe(thread.runs[2].replyId);
+    expect(a.prompts[1]).toContain(question.text);
+    expect(b.prompts[0]).toContain("check the diagram");
+    for (const run of thread.runs.slice(2)) {
+      expect(run.taskId).toBeUndefined();
+      expect(run.goalStep).toBeUndefined();
+    }
+    expect(a.started[1].prompt).not.toContain("Goal:");
+    expect(b.started[0].prompt).not.toContain("Goal:");
+    expect(discussion()).toMatchObject({
+      status: "active",
+      turnsUsed: 2,
+      goalState: before,
+      waiting: [],
+    });
+    expect(board()[0].revision).toBe(1);
+  } finally {
+    c.script = b.script = () => verified;
+    research.open();
+  }
+  await thread.settled();
+  expect(thread.runs[4]).toMatchObject({
+    participantId: alpha,
+    taskId: "T1",
+    goalStep: "progress",
+  });
+  expect(board()[0].done).toBe(true);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("lets a free addressee speak while a goal task is running, preserving both reserved turns", async () => {
+  const work = gate();
+  a.script = async ({ tools }) => {
+    await plan(tools!);
+    await work.opened;
+    return ready;
+  };
+  b.script = () => "@gamma Which output do you recommend?";
+  c.script = () => "Use CSV.\nGoal: verified";
+  start(2);
+  await thread.waitFor(() => expect(thread.runs[0].taskId).toBe("T1"));
+  thread.post("@beta Check the format.");
+  try {
+    await thread.waitFor(() =>
+      expect(thread.runs[2]?.status).toBe("completed"),
+    );
+    expect(thread.runs[2]).toMatchObject({
+      participantId: gamma,
+      automatic: true,
+    });
+    expect(discussion()).toMatchObject({ status: "active", turnsUsed: 2 });
+    expect(thread.runs[0].status).toBe("running");
+  } finally {
+    work.open();
+  }
+  await thread.settled();
+  expect(discussion().endReason).toBe("turn_limit");
+  expect(board()[0].done).toBe(false);
+  expect(thread.runs).toHaveLength(3);
+});
+
+it("takes one round of bids from free agents for Whoever without giving the winner the goal", async () => {
+  const research = gate();
+  const vote = gate();
+  c.script = async () => {
+    await research.opened;
+    return "Research complete.";
+  };
+  a.script = async ({ prompt }) => {
+    if (!isBid(prompt)) return "Discuss this version.\nGoal: ready";
+    await vote.opened;
+    return "Confidence: 0.95";
+  };
+  b.script = () => "Confidence: 0.75";
+  work(task("Research a separate issue", gamma));
+  await thread.waitFor(() => expect(c.started).toHaveLength(1));
+  hub.discuss(thread.id, { action: "start", goal, open: true, maxTurns: 1 });
+  const question = thread.post("Which version?", { to: [] });
+  try {
+    await thread.waitFor(() =>
+      expect(thread.runs[2]?.status).toBe("completed"),
+    );
+    expect(thread.runs).toHaveLength(3);
+    // A completed task is now the last message, not the open question.
+    research.open();
+    await thread.waitFor(() => expect(thread.runs[0].status).toBe("completed"));
+    vote.open();
+    await thread.waitFor(() =>
+      expect(thread.runs[3]?.status).toBe("completed"),
+    );
+    expect(
+      thread.runs.slice(1).map((r) => [r.participantId, !!r.bid, r.triggerId]),
+    ).toEqual([
+      [alpha, true, question.id],
+      [beta, true, question.id],
+      [alpha, false, question.id],
+    ]);
+    expect(discussion()).toMatchObject({
+      turnsUsed: 1,
+      endReason: "turn_limit",
+      goalState: { checking: false },
+    });
+  } finally {
+    vote.open();
+    research.open();
+  }
+  await thread.settled();
+});
+
+it("handles a task worker's question before retrying, without duplicating a requested review", async () => {
+  hub.updateParticipant(thread.id, alpha, { driver: true });
+  a.script = async ({ tools }) => {
+    if (a.started.length === 1) {
+      await plan(tools!);
+      return "@beta Which output format?\nGoal: continue";
+    }
+    if (a.started.length === 2) return "@beta Please review.\nGoal: ready";
+    return ready;
+  };
+  b.script = () => (b.started.length === 1 ? "CSV.\nGoal: blocked" : verified);
+  start();
+  await thread.settled();
+  expect(
+    thread.runs.map((r) => [r.participantId, r.taskId, r.goalStep]),
+  ).toEqual([
+    [alpha, "T1", "progress"],
+    [beta, undefined, undefined],
+    [alpha, "T1", "progress"],
+    [beta, "T1", "verify"],
+    [alpha, undefined, "progress"],
+    [beta, undefined, "verify"],
+  ]);
+  expect(b.prompts[0]).toContain("Which output format?");
+  expect(b.started[0].prompt).not.toContain("Goal:");
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("keeps a direct question's follow-on mention separate after a checkpoint finishes", async () => {
+  const checkpoint = gate();
+  const answer = gate();
+  a.script = async () => {
+    await checkpoint.opened;
+    return "In progress.\nGoal: continue";
+  };
+  b.script = async () => {
+    await answer.opened;
+    return "@gamma Check the diagram.";
+  };
+  c.script = () => "Looks good.\nGoal: blocked";
+  start(2);
+  await thread.waitFor(() => expect(a.started).toHaveLength(1));
+  thread.post("@beta Look at this diagram.");
+  await thread.waitFor(() => expect(b.started).toHaveLength(1));
+  checkpoint.open();
+  await thread.waitFor(() => expect(thread.runs[0].status).toBe("completed"));
+  answer.open();
+  await thread.settled();
+  expect(c.started[0].prompt).not.toContain("Goal:");
+  expect(discussion().goalState?.checkpoint?.messageId).toBe(
+    thread.runs[0].replyId,
+  );
+});
+
+it("does not use a losing bid as an offer to take over the goal", async () => {
+  const research = gate();
+  c.script = async () => {
+    await research.opened;
+    return "";
+  };
+  a.script = ({ prompt, request }) =>
+    isBid(prompt)
+      ? "Confidence: 0.95"
+      : request.optional
+        ? "[pass]"
+        : "Which release?\nGoal: blocked";
+  b.script = () => "Confidence: 0.7";
+  thread.post("@gamma Investigate");
+  await thread.waitFor(() => expect(c.started).toHaveLength(1));
+  hub.discuss(thread.id, { action: "start", goal, open: true, maxTurns: 5 });
+  const question = thread.post("Which version?", { to: [] });
+  try {
+    await thread.waitFor(() =>
+      expect(thread.runs[3]?.status).toBe("completed"),
+    );
+  } finally {
+    research.open();
+  }
+  await thread.settled();
+  expect(thread.runs[3].triggerId).toBe(question.id);
+  expect(thread.runs[4]).toMatchObject({
+    participantId: alpha,
+    goalStep: "progress",
+  });
+  expect(b.started).toHaveLength(1);
+});
+
+it("uses an explicit request to the goal verifier only once", async () => {
+  hub.updateParticipant(thread.id, alpha, { driver: true });
+  a.script = () =>
+    a.started.length === 1 ? "@beta Check the parser.\nGoal: ready" : ready;
+  b.script = () =>
+    b.started.length === 1 ? "Missing tests.\nGoal: continue" : verified;
+  start();
+  await thread.settled();
+  expect(thread.runs.map((r) => r.goalStep)).toEqual([
+    "progress",
+    "verify",
+    "progress",
+    "verify",
+  ]);
+  expect(discussion().endReason).toBe("goal_verified");
+});
+
+it("does not duplicate a Whoever steer or start another session for a busy Driver", async () => {
+  const work = gate();
+  hub.updateParticipant(thread.id, alpha, { driver: true });
+  a.steer = vi.fn(async () => true);
+  a.script = async () => {
+    await work.opened;
+    return ready;
+  };
+  thread.post("@alpha Look into this");
+  await thread.waitFor(() => expect(thread.runs[0].canSteer).toBe(true));
+  hub.discuss(thread.id, { action: "start", goal, open: true, maxTurns: 1 });
+  const question = thread.post("One more detail", {
+    to: [],
+    followUp: { mode: "steer", runIds: [thread.runs[0].id] },
+  });
+  await thread.waitFor(() =>
+    expect(thread.runs[0].messageIds).toContain(question.id),
+  );
+  expect(thread.runs).toHaveLength(1);
+  work.open();
+  await thread.settled();
+  expect(a.steer).toHaveBeenCalledOnce();
+  expect(thread.runs).toHaveLength(2);
+  expect(thread.runs[1]).toMatchObject({
+    participantId: alpha,
+    goalStep: "progress",
+  });
+});
+
+it("accounts for a running task when the side conversation uses up the remaining budget", async () => {
+  const finish = gate();
+  hub.updateParticipant(thread.id, alpha, { driver: true });
+  a.script = async ({ tools, usage }) => {
+    await plan(tools!);
+    await finish.opened;
+    usage({ inputTokens: 10000, outputTokens: 5000, totalTokens: 15000 });
+    return ready;
+  };
+  b.script = () => "@gamma Can you check?";
+  c.script = ({ usage }) => {
+    usage({ inputTokens: 30000, outputTokens: 20000, totalTokens: 50000 });
+    return "@beta One more question.";
+  };
+  hub.discuss(thread.id, {
+    action: "start",
+    goal,
+    open: true,
+    maxTurns: 10,
+    tokenBudget: 50000,
+  });
+  await thread.waitFor(() => expect(thread.runs[0].taskId).toBe("T1"));
+  thread.post("@beta Check something else");
+  try {
+    await thread.waitFor(() =>
+      expect(thread.runs[2]?.status).toBe("completed"),
+    );
+    expect(discussion().status).toBe("active");
+    expect(thread.runs).toHaveLength(3);
+  } finally {
+    finish.open();
+  }
+  await thread.settled();
+  expect(discussion()).toMatchObject({
+    tokensUsed: 65000,
+    endReason: "token_budget",
+  });
+  expect(thread.runs).toHaveLength(3);
+});
+
 it("delivers a live task correction only to that worker, even with another job in flight", async () => {
   const wait = gate();
   a.steer = vi.fn(async (_request: SteerRequest) => true);
