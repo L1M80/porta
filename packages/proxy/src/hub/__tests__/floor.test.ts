@@ -142,6 +142,31 @@ describe("the floor for Volunteers", () => {
     });
   });
 
+  it("delivers a formatted counter-question once after enabling discussion on a Volunteers reply", async () => {
+    await setup([second, third]);
+    const question = "### `@gamma` への再質問\n\n改めて `@gamma` に聞きたい。";
+    second.script = withBid(0.9, ({ request }) =>
+      request.optional ? "First idea." : question,
+    );
+    third.script = withBid(0.8, ({ request }) =>
+      request.optional ? "`@beta` What about cost?" : "It fits.",
+    );
+    await thread.ask("Discuss options.", { to, volunteers: true });
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 6 });
+    await thread.settled();
+    const reply = thread.message("再質問");
+    expect(reply.text).toBe(question);
+    expect(reply.to).toEqual([to[1]]);
+    expect(thread.runs).toHaveLength(6);
+    expect(thread.runs.at(-1)).toMatchObject({
+      participantId: to[1],
+      triggerId: reply.id,
+      automatic: true,
+    });
+    expect(third.prompts[2]).toContain(question);
+    expect(thread.transcript.at(-1)).toBe("gamma: It fits.");
+  });
+
   it("delivers both mentions to a non-speaker once, after the round but before unrelated goal work finishes", async () => {
     const fourth = new ScriptedAdapter({ id: "delta", name: "delta" });
     await setup([first, second, third, fourth]);

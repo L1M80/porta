@@ -19,19 +19,27 @@ export function participantName(
 /** Shorter quotes match too many messages to mean one of them. */
 const MIN_QUOTE_CHARS = 12;
 
-/**
- * Text the author wrote as prose. Code and quotes mention nobody. An agent can
- * repeat one character without end, so no expression may try it again and again.
- */
-function prose(text: string, keepOffsets = false): string {
-  const omit = (part: string) => (keepOffsets ? " ".repeat(part.length) : "");
-  return text
-    .replace(
-      /^(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(^\1[^\n]*$|$(?![\s\S]))/gm,
-      omit,
-    )
-    .replace(/`[^`\n]*`/g, omit)
-    .replace(/^[ \t]*>.*$/gm, omit);
+// Agents sometimes style an addressee as `@handle`. Keep the handle (group
+// one), but not a literal field like "Example: `@handle`" or a code fragment.
+const AGENT_INLINE =
+  /[:：][ \t]*`@[\w-]+`(?=[.。]?[ \t]*$)|`(@[\w-]+)`|`[^`\n]*`/gm;
+
+/** Keep the scan linear even for long runs of the same character. */
+function prose(
+  text: string,
+  mode: "human" | "agent" | "offsets" = "human",
+): string {
+  const omit = (part: string) =>
+    mode === "offsets" ? " ".repeat(part.length) : "";
+  const outsideBlocks = text.replace(
+    /^(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(^\1[^\n]*$|$(?![\s\S]))/gm,
+    omit,
+  );
+  const plain =
+    mode === "agent"
+      ? outsideBlocks.replace(AGENT_INLINE, "$1")
+      : outsideBlocks.replace(/`[^`\n]*`/g, omit);
+  return plain.replace(/^[ \t]*>.*$/gm, omit);
 }
 
 const MENTION = /(?<![\w@./-])@([\w-]*)/g;
@@ -56,7 +64,7 @@ export function renumberMentions(
   text: string,
   changes: ReadonlyMap<string, string>,
 ) {
-  const visible = prose(text, true);
+  const visible = prose(text, "offsets");
   return text.replace(MENTION, (token, word: string, at: number) => {
     const handle = handleOf(word);
     const next = changes.get(handle);
@@ -70,12 +78,13 @@ export function renumberMentions(
 export function findMentions(
   text: string,
   participants: Participant[],
+  author: "human" | "agent" = "human",
 ): Participant[] {
   const byHandle = new Map(
     participants.map((p) => [p.handle.toLowerCase(), p]),
   );
   const found = new Set<Participant>();
-  for (const [, handle] of prose(text).matchAll(MENTION)) {
+  for (const [, handle] of prose(text, author).matchAll(MENTION)) {
     if (!handle) continue;
     const participant = byHandle.get(handleOf(handle));
     if (participant) found.add(participant);

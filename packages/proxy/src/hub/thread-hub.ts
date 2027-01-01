@@ -3754,7 +3754,9 @@ function replyOf(
       (message) => message.authorId !== authorId && mayRead(message, authorId),
     ),
   );
-  const mentioned = findMentions(text, others).map((agent) => agent.id);
+  const mentioned = findMentions(text, others, "agent").map(
+    (agent) => agent.id,
+  );
   const quotedAuthor = quoted && state.message(quoted.messageId)?.authorId;
   const taskId = taskFor(run, state.message(run.triggerId));
   // Volunteers can explicitly address a teammate. Quoting an earlier
