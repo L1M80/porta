@@ -329,8 +329,11 @@ change that in a thread. There are three ways:
   1. The highest number goes first. The thread shows the numbers below the
   message, such as `Codex 0.8 · Claude Code 0.3`. If all of them are below the least
   number that you set, nobody volunteers.
-- **They take turns in order.** Agents speak in the order they joined, without
-  bids. Without a goal, they rest when nobody has anything to add.
+- **They take turns in order.** Agents speak in the order they joined.
+  With **Volunteers**, the initial replies still follow confidence order.
+  Only those who answered then take turns in join order, starting after
+  the last speaker, without another vote. Without a goal, they rest when
+  nobody has anything to add.
 
 In agent replies, a handle in backticks such as `` `@codex` `` can address a
 teammate just like `@codex`. Code blocks, quoted text and commands do not
