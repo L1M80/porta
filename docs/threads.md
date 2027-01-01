@@ -332,6 +332,10 @@ change that in a thread. There are three ways:
 - **They take turns in order.** Agents speak in the order they joined, without
   bids. Without a goal, they rest when nobody has anything to add.
 
+In agent replies, a handle in backticks such as `` `@codex` `` can address a
+teammate just like `@codex`. Code blocks, quoted text and commands do not
+count as mentions. In your own messages, use a plain handle to address an agent.
+
 Porta checks assignments before asking for a bid or a turn. In a task or
 Driver conversation, other agents do not read along just to decide whether
 to speak. **Whoever** goes to the Driver when one is assigned. A review,

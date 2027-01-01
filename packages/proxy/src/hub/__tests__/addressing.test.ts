@@ -54,6 +54,42 @@ describe("findMentions", () => {
     expect(mentioned(text)).toEqual([]);
   });
 
+  it("treats a formatted participant handle in an agent's prose like a plain mention", () => {
+    const text =
+      "### 2. `@Codex` への質問\n\n@claude にも `@codex` と `@Claude-2` にも聞きたい。";
+    expect(findMentions(text, everyone, "agent").map((p) => p.id)).toEqual([
+      "codex",
+      "claude",
+      "claude-2",
+    ]);
+    expect(mentioned(text)).toEqual(["claude"]);
+  });
+
+  it.each([
+    "`npm i @codex` or `@codex/package`",
+    "Use `` `@codex` `` to spell the literal markup.",
+    "Code: ```one `@codex` and ``@claude`` end```",
+    "```md\n`@codex`\n```",
+    "~~~\n`@codex`",
+    "  > `@codex` please check",
+    "Example: `@codex`",
+    "例：`@codex`。",
+    "`@codexical` and `@you`",
+  ])("keeps literals out of agent recipients in %j", (text) => {
+    expect(findMentions(text, everyone, "agent")).toEqual([]);
+  });
+
+  it("resumes addressing after a longer code span with unmatched inner backticks", () => {
+    const text =
+      "Syntax: ``a `@claude` and a spare ` here``. `@codex`, check it.";
+    expect(findMentions(text, everyone, "agent")).toEqual([everyone[0]]);
+  });
+
+  it("keeps questions in a new paragraph after an unmatched backtick", () => {
+    const text = "Literal: `\n\n`@codex` please check.";
+    expect(findMentions(text, everyone, "agent")).toEqual([everyone[0]]);
+  });
+
   // The whole server waits for this. With more work for each further
   // character, it would run into the timeout.
   it.each(["`", "\n", "\r\n"])(
@@ -61,6 +97,9 @@ describe("findMentions", () => {
     (piece) => {
       const row = piece.repeat(150_000 / piece.length);
       expect(mentioned(`@codex\n${row}`)).toEqual(["codex"]);
+      expect(findMentions("`@codex`\n" + row, everyone, "agent")).toEqual([
+        everyone[0],
+      ]);
     },
   );
 });
