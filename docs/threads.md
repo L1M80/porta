@@ -211,9 +211,10 @@ to the agent at work.
 ## Assign a Driver
 
 When you start with several agents, or in **Participants and settings**, choose
-one **Driver** to do the work. The other agents become **Reviewers**. They
-are asked not to make changes, even if you ask one of them directly. If you
-choose **Auto** for a Reviewer, it keeps automatic approval review. Otherwise
+one **Driver** to do the work by default. The other agents become **Reviewers**.
+Unless assigned as a task's Driver, they are asked not to make changes,
+even if you ask one of them directly. If you choose **Auto** for a Reviewer,
+it keeps automatic approval review. Otherwise
 Porta uses the agent's restricted level where available. With Auto or an agent
 that controls its own permissions, review only is an instruction, not a file
 lock. The Driver still needs the [permissions](#permissions) for the job.
@@ -229,8 +230,9 @@ Open **Work → Tasks** to follow the team's work or add tasks yourself. A
 parent groups subtasks; **Depends on** sets the order. Finish the children
 before marking their parent done.
 
-Choose a Driver and, optionally, a different Reviewer per task. Those roles
-apply to that task's turns instead of the thread defaults. Check the message
+**New task** suggests the thread Driver when one is set. You can choose
+another Driver and a separate Reviewer for each task. Picking the current
+Reviewer as Driver swaps the two roles on that task only. Check the message
 and send it to start work or request review. Tasks added by hand never
 start agents automatically. An agent's plan can run automatically only
 as part of a [goal in an active discussion](#work-toward-a-goal).
@@ -426,7 +428,9 @@ update to a running task stays with that task.
 
 Use **Pause** to edit the plan between turns, then **Resume**. Only tasks
 created by agents for this goal run automatically. They use the discussion's
-permissions and limits. A thread Driver, if chosen, owns implementation.
+permissions and limits. The thread Driver can delegate individual tasks to
+other team members. They implement those tasks and handle any requested
+changes. The thread Driver remains responsible for the overall goal.
 
 Already discussing? Use `/goal` or open the gear, check **Work toward a goal**,
 enter the goal and choose **Save**. The speaking policy, deadline, usage and
@@ -440,9 +444,10 @@ The first limit reached prevents new turns, including verification. With no
 limits, the agents may keep using your quota until they finish, get stuck or
 you intervene.
 
-With a Driver, progress and corrections go to the Driver without bids. Only
-a separate Reviewer can verify the result. A new user message during a check
-prevents it from completing the goal on outdated instructions.
+The thread Driver handles progress and corrections for the whole goal
+without bids. Only a separate Reviewer can verify the result. A new user
+message during a check prevents it from completing the goal on outdated
+instructions.
 
 Without a Driver or a task plan, direct questions and volunteer bids work as
 usual. If nobody has the next turn, Porta asks one agent to assess progress

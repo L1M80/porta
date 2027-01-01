@@ -97,8 +97,8 @@ export function ThreadDetails({
             }}
           />
           <span className="hint">
-            Only the Driver should make changes. Others review, even when you
-            ask Everyone. Change assignments between turns.
+            The Driver makes changes and others review by default. Tasks can
+            assign different roles. Change thread roles between turns.
           </span>
         </Field>
       )}

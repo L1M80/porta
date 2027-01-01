@@ -206,7 +206,6 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
     if (!agent) throw invalid("Choose a participant handle from this team.");
     return agent.id;
   };
-  const owner = driverOf(team);
   const scope = run.goalMessageId ?? run.triggerId;
   const keyOf = (key: string) => "plan#" + scope + "#" + key;
   const known = (key: string) => state.createdTasks.get(keyOf(key));
@@ -232,9 +231,8 @@ export function planTasks(state: ThreadState, run: Run, input: unknown) {
   };
   const batch = tasks.flatMap(
     ({ key, title, parent, dependsOn = [], driver, reviewer, paths = [] }) => {
+      // The thread Driver owns the plan, not necessarily every task in it.
       const driverId = driver ? find(driver) : run.participantId;
-      if (owner && driverId !== owner.id)
-        throw invalid("Keep the thread's chosen Driver.");
       const reviewerId = reviewer
         ? find(reviewer)
         : team.find((p) => p.id !== driverId)?.id;

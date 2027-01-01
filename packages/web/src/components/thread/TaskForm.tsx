@@ -80,30 +80,39 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
     if (isSaved) onClose();
   };
 
-  /** Nobody can review their own work, so `other` cannot be chosen as well. */
-  const person = (
-    key: "driverId" | "reviewerId",
-    label: string,
-    other: string,
-  ) => (
-    <Field label={label}>
-      <Select
-        label={label}
-        value={entries[key]}
-        placeholder={NONE.label}
-        options={[
-          NONE,
-          ...agents.map(({ id, name, handle }) => ({
-            value: id,
-            label: name,
-            note: `@${handle}`,
-            disabled: id === other,
-          })),
-        ]}
-        onChange={(id) => change({ [key]: id })}
-      />
-    </Field>
-  );
+  /** Swap a pair in one edit, never assign both roles to the same person. */
+  const person = (key: "driverId" | "reviewerId", label: string) => {
+    const other = key === "driverId" ? "reviewerId" : "driverId";
+    const current = agents.find(({ id }) => id === entries[key]);
+    return (
+      <Field label={label}>
+        <Select
+          label={label}
+          value={entries[key]}
+          placeholder={NONE.label}
+          options={[
+            NONE,
+            ...agents.map(({ id, name, handle }) => ({
+              value: id,
+              label: name,
+              note:
+                `@${handle}` +
+                (id === entries[other] && current ? " · Swap roles" : ""),
+              disabled:
+                key === "reviewerId" && id === entries[other] && !current,
+            })),
+          ]}
+          onChange={(id) =>
+            change({
+              [key]: id,
+              ...(id &&
+                id === entries[other] && { [other]: current?.id ?? "" }),
+            })
+          }
+        />
+      </Field>
+    );
+  };
 
   return (
     <form className="task-form" onSubmit={(event) => void save(event)}>
@@ -129,8 +138,8 @@ export function TaskForm({ thread, tasks, task, parentId, onClose }: Props) {
         />
       </Field>
       <div className="task-people">
-        {person("driverId", "Driver", entries.reviewerId)}
-        {person("reviewerId", "Reviewer", entries.driverId)}
+        {person("driverId", "Driver")}
+        {person("reviewerId", "Reviewer")}
       </div>
       <Field label="Files">
         <textarea

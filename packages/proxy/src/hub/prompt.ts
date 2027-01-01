@@ -287,7 +287,7 @@ export function buildPrompt(input: PromptInput): Prompt {
       request.push(
         input.taskId
           ? "You are the Driver for " + input.taskId + "."
-          : "You are the Driver, the only agent responsible for making changes.",
+          : "You are the Driver for this thread.",
       );
     } else if (input.role === "reviewer") {
       request.push(
