@@ -66,18 +66,17 @@ export function substitute(
   const message = state.message(messageId);
   const driver = driverOf(state.agents());
   const name = owner.name + " reached its quota.";
-  if (task?.fixedAssignment || (!review && driver))
+  if (task?.fixedAssignment || (!review && driver?.id === participantId))
     return name + " Change the assignment or wait for quota to reset.";
-  // Without a thread Driver the planner's roles apply only to that task.
+  // The thread Driver can review work delegated to someone else.
   const candidates = state.agents().filter((p) => {
     const agent = p.agent!;
     return (
       discussion.goalState!.team.includes(p.id) &&
       !quotaOf(discussion, p.id) &&
       (!review ||
-        (p.id !== task?.driverId &&
-          p.id !== message?.authorId &&
-          p.id !== driver?.id)) &&
+        (p.id !== (task?.driverId ?? driver?.id) &&
+          p.id !== message?.authorId)) &&
       (review || agent.access !== "plan") &&
       agent.environmentId === owner.agent!.environmentId &&
       agent.cwd === owner.agent!.cwd &&

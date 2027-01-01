@@ -444,6 +444,38 @@ describe("the form", () => {
     expect(button("New task")).toHaveFocus();
   });
 
+  it("swaps a goal task's roles when its Reviewer is picked as Driver", async () => {
+    show({
+      thread: threadWith("auto"),
+      tasks: [
+        task("T1", {
+          goalMessageId: "m1",
+          driverId: "codex",
+          reviewerId: "claude",
+        }),
+      ],
+    });
+    await open("T1");
+    await click("Edit");
+    await choose("Driver", "claude");
+    expect(list("Driver")).toHaveTextContent("claude");
+    expect(list("Reviewer")).toHaveTextContent("codex");
+    await click("Save");
+    expect(save).toHaveBeenCalledExactlyOnceWith("th_1", {
+      action: "edit",
+      id: "T1",
+      revision: 1,
+      fields: {
+        title: "Title of T1",
+        driverId: "claude",
+        reviewerId: "codex",
+        dependsOn: [],
+        paths: [],
+      },
+    });
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("adds a subtask that cannot wait for what it is part of", async () => {
     show({ tasks: [task("T1"), task("T2", { parentId: "T1" }), task("T3")] });
     await open("T1");

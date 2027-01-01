@@ -155,7 +155,74 @@ it("plans, claims, fixes a review, unblocks a successor, then verifies the whole
   await expect(graph(claim!)).rejects.toThrow();
 });
 
-it("keeps manual work separate, rejects cycles atomically and cannot promote a Reviewer", async () => {
+it.each(["tool", "final line", "board edit"])(
+  "uses the task Driver for work and corrections, then restores thread roles (%s)",
+  async (via) => {
+    const alpha = thread.participant("alpha");
+    const beta = thread.participant("beta");
+    const entry = { key: "cache", title: "Cache", driver: "@beta" };
+    let reviews = 0;
+    a.script = async ({ tools }) => {
+      if (a.started.length === 1) {
+        if (via === "final line")
+          return (
+            "Split up the work.\nGoal: plan " +
+            JSON.stringify({ tasks: [entry] })
+          );
+        await tools!.call("tasks_plan", {
+          tasks: [via === "tool" ? entry : { key: "cache", title: "Cache" }],
+        });
+        if (via === "board edit") hub.discuss(thread.id, { action: "pause" });
+        return planned;
+      }
+      if (!(await graph(tools!)).currentTask) return whole;
+      reviews++;
+      if (reviews === 1) return "Handle eviction too.\nGoal: continue";
+      return review;
+    };
+    b.script = async ({ tools }) => {
+      if (!(await graph(tools!)).currentTask) return review;
+      await tools!.call("tasks_report", { outcome: "submitted" });
+      return reviews ? "Fixed eviction.\nGoal: ready" : done;
+    };
+    start();
+    await thread.settled();
+    if (via === "board edit") {
+      const task = tasks()[0];
+      expect(task).toMatchObject({ driverId: alpha, reviewerId: beta });
+      hub.task(thread.id, {
+        action: "edit",
+        id: task.id,
+        revision: task.revision,
+        fields: { ...task, driverId: beta, reviewerId: alpha },
+      });
+      hub.discuss(thread.id, { action: "resume" });
+      await thread.settled();
+    }
+    expect(tasks()).toMatchObject([
+      { driverId: beta, reviewerId: alpha, done: true },
+    ]);
+    expect(thread.runs.map((r) => [r.taskId, r.participantId, r.role])).toEqual(
+      [
+        [undefined, alpha, "driver"],
+        ["T1", beta, "driver"],
+        ["T1", alpha, "reviewer"],
+        ["T1", beta, "driver"],
+        ["T1", alpha, "reviewer"],
+        [undefined, alpha, "driver"],
+        [undefined, beta, "reviewer"],
+      ],
+    );
+    expect(b.prompts[0]).toContain("You are the Driver for T1.");
+    expect(a.prompts[1]).toContain("You are a Reviewer for T1.");
+    expect(b.prompts[1]).toContain("Handle eviction too.");
+    expect(b.started[0]).toMatchObject({ access: "auto", unasked: true });
+    expect(a.started[1]).toMatchObject({ access: "ask", unasked: true });
+    expect(discussion().endReason).toBe("goal_verified");
+  },
+);
+
+it("keeps manual work separate and rejects cycles, self-review and unknown assignees atomically", async () => {
   const faults: string[] = [];
   a.script = async ({ tools }) => {
     for (const request of [
@@ -165,7 +232,8 @@ it("keeps manual work separate, rejects cycles atomically and cannot promote a R
           { key: "b", title: "B" },
         ],
       },
-      { tasks: [{ key: "a", title: "A", driver: "beta" }] },
+      { tasks: [{ key: "a", title: "A", driver: "beta", reviewer: "beta" }] },
+      { tasks: [{ key: "a", title: "A", driver: "absent" }] },
       { tasks: [{ key: "a", title: "A", dependsOn: ["T1"] }] },
       {
         tasks: [
@@ -189,7 +257,7 @@ it("keeps manual work separate, rejects cycles atomically and cannot promote a R
   const manual = hub.task(thread.id, { action: "create", fields });
   start();
   await thread.settled();
-  expect(faults).toHaveLength(5);
+  expect(faults).toHaveLength(6);
   expect(tasks()).toEqual([manual]);
   expect(discussion().endReason).toBe("goal_verified");
 });
@@ -1356,11 +1424,8 @@ it.each([true, false])(
 );
 
 it.each([true, false])(
-  "runs only disjoint branches together (overlap %s)",
+  "runs only disjoint branches together even with a thread Driver (overlap %s)",
   async (overlap) => {
-    hub.updateParticipant(thread.id, thread.participant("alpha"), {
-      driver: false,
-    });
     const hold = gate();
     a.script = async ({ tools }) => {
       if (a.started.length === 1) {

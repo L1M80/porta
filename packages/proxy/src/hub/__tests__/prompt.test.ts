@@ -239,10 +239,7 @@ describe("buildPrompt", () => {
 
   it.each([
     [undefined, []],
-    [
-      "driver",
-      ["You are the Driver, the only agent responsible for making changes."],
-    ],
+    ["driver", ["You are the Driver for this thread."]],
     [
       "reviewer",
       [

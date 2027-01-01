@@ -654,6 +654,39 @@ it("transfers an exhausted writer once with confirmed files and an independent r
   expect(thread.transcript.join(" ")).not.toContain("Late report");
 });
 
+it.each(["driver", "reviewer"])(
+  "can use the thread Driver as a replacement for a delegated task's %s",
+  async (role) => {
+    hub.updateParticipant(thread.id, alpha, { driver: true });
+    a.script = async ({ tools }) => {
+      if (a.started.length > 1) return role === "driver" ? ready : verified;
+      await tools!.call("tasks_plan", {
+        tasks: [
+          { key: "parse", title: "Parse", driver: "beta", reviewer: "gamma" },
+        ],
+      });
+      return "Assigned.\nGoal: continue";
+    };
+    b.script = role === "driver" ? quota : () => ready;
+    c.script = role === "reviewer" ? quota : () => verified;
+    start(4);
+    await thread.settled();
+    const failed = thread.runs.find((r) => r.error?.code === "quota_exhausted");
+    expect(failed).toBeDefined();
+    expect(thread.runs.find((r) => r.takeoverOf)).toMatchObject({
+      participantId: alpha,
+      taskId: "T1",
+      role,
+      takeoverOf: failed!.id,
+    });
+    expect(board()[0]).toMatchObject({
+      driverId: role === "driver" ? alpha : beta,
+      reviewerId: role === "reviewer" ? alpha : gamma,
+      done: true,
+    });
+  },
+);
+
 it("replaces a quota-limited reviewer without letting the writer approve its work", async () => {
   hub.updateParticipant(thread.id, alpha, { driver: true });
   a.script = async ({ tools, prompt }) => {
@@ -861,6 +894,7 @@ it("keeps a refused steer scoped to its task while the queued turn waits", async
 });
 
 it("does not reassign a task after the user chose its worker", async () => {
+  hub.updateParticipant(thread.id, alpha, { driver: true });
   a.script = async ({ tools }) => {
     await tools!.call("tasks_plan", {
       tasks: [{ key: "cache", title: "Parser" }],

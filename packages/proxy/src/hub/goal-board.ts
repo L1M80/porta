@@ -1,5 +1,4 @@
 /** A human goal can run its own graph. Other tasks are never candidates. */
-import { driverOf } from "../access-options.js";
 import type { Discussion, Message, Run, WorkTask } from "../contract/index.js";
 import { HubError } from "./errors.js";
 import { isUnfinished, HUMAN_ID, type ThreadState } from "./thread-state.js";
@@ -77,7 +76,6 @@ export function nextAssignment(
   const pending = tasks.filter((t) => !t.done);
   if (!pending.length) return;
   const goal = discussion.goalState!;
-  const owner = driverOf(state.agents());
   const reviews = pending.filter((task) => {
     const report = task.reviewOf && state.message(task.reviewOf);
     return report && !newInput(state, report.seq, undefined, task.id);
@@ -94,11 +92,7 @@ export function nextAssignment(
       continue;
     const participantId = checking ? task.reviewerId : task.driverId;
     const role = checking ? "reviewer" : "driver";
-    if (
-      !participantId ||
-      !goal.team.includes(participantId) ||
-      (owner && owner.id !== task.driverId)
-    ) {
+    if (!participantId || !goal.team.includes(participantId)) {
       reason = "Check the assignment for " + task.id + ".";
       continue;
     }
