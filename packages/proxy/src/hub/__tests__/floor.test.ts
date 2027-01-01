@@ -107,12 +107,125 @@ describe("the floor for Volunteers", () => {
     vote.open();
     await thread.settled();
     expect(third.prompts[1]).toContain("Covered, @gamma.");
+    expect(thread.message("Covered").to).toEqual([to[1]]);
     expect(thread.transcript).toEqual([
       "You: What changed?",
       "beta: Covered, @gamma.",
     ]);
     expect(thread.runs).toHaveLength(4);
     expect(thread.snapshot.thread.discussion?.waiting).toEqual([]);
+  });
+
+  it("delivers a mention back to an earlier speaker without another ballot", async () => {
+    await setup([second, third]);
+    second.script = withBid(0.9, ({ request }) =>
+      request.optional ? "Use a cache." : "One minute.",
+    );
+    third.script = withBid(0.7, () => "@beta What TTL?");
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
+    await thread.ask("What should we do?", { to, volunteers: true });
+    expect(thread.transcript).toEqual([
+      "You: What should we do?",
+      "beta: Use a cache.",
+      "gamma: @beta What TTL?",
+      "beta: One minute.",
+    ]);
+    expect(thread.runs).toHaveLength(5);
+    expect(thread.runs.at(-1)).toMatchObject({
+      automatic: true,
+      triggerId: thread.message("What TTL?").id,
+    });
+    expect(second.prompts[2]).toContain("@beta What TTL?");
+    expect(thread.snapshot.thread.discussion).toMatchObject({
+      turnsUsed: 1,
+      waiting: [],
+    });
+  });
+
+  it("delivers both mentions to a non-speaker once, after the round but before unrelated goal work finishes", async () => {
+    const fourth = new ScriptedAdapter({ id: "delta", name: "delta" });
+    await setup([first, second, third, fourth]);
+    const work = gate();
+    const last = gate();
+    first.script = async () => {
+      await work.opened;
+      return "Still working.\nGoal: continue";
+    };
+    second.script = withBid(0.9, () => "@delta What format?");
+    third.script = withBid(0.6, async () => {
+      await last.opened;
+      return "@delta What size?";
+    });
+    fourth.script = withBid(0, () => "A small CSV.");
+    hub.discuss(thread.id, { action: "start", goal: "Build it", maxTurns: 2 });
+    await thread.waitFor(() => expect(first.started).toHaveLength(1));
+    thread.post("How should we export it?", { to, volunteers: true });
+    try {
+      await thread.waitFor(() => expect(third.started).toHaveLength(2));
+      expect(thread.runs.filter((r) => r.automatic)).toHaveLength(1);
+      last.open();
+      await thread.waitFor(() =>
+        expect(thread.transcript).toContain("delta: A small CSV."),
+      );
+      expect(fourth.prompts[1]).toContain("@delta What format?");
+      expect(fourth.prompts[1]).toContain("@delta What size?");
+      expect(thread.runs.at(-1)?.duringGoal).toBe(thread.runs[0].triggerId);
+    } finally {
+      last.open();
+      work.open();
+    }
+    await thread.settled();
+    expect(fourth.started).toHaveLength(2);
+    expect(thread.snapshot.thread.discussion?.endReason).toBe("turn_limit");
+  });
+
+  it("keeps the address without asking for a reply when discussion is off", async () => {
+    await setup([second, third]);
+    second.script = withBid(1, () => "@gamma Check this.");
+    third.script = withBid(0, () => "Not asked.");
+    await thread.ask("Any ideas?", { to, volunteers: true });
+    expect(thread.message("Check this").to).toEqual([to[1]]);
+    expect(third.started).toHaveLength(1);
+  });
+
+  it("keeps a mention for a teammate still speaking in a different round", async () => {
+    await setup([second, third]);
+    const finish = gate();
+    second.script = withBid(1, async ({ request }) => {
+      if (!request.optional) return "Yes.";
+      await finish.opened;
+      return "First result.";
+    });
+    third.script = () => "Confidence: 0";
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
+    thread.post("First topic", { to, volunteers: true });
+    await thread.waitFor(() => expect(second.started).toHaveLength(2));
+    third.script = withBid(1, () => "@beta Does that still apply?");
+    thread.post("Second topic", { to, volunteers: true });
+    await thread.waitFor(() =>
+      expect(thread.snapshot.thread.discussion?.waiting).toEqual([
+        { participantId: to[0], messageId: thread.message("still apply").id },
+      ]),
+    );
+    finish.open();
+    await thread.settled();
+    expect(second.prompts[2]).toContain("@beta Does that still apply?");
+    expect(thread.transcript.at(-1)).toBe("beta: Yes.");
+  });
+
+  it("does not call anyone back for a quote or a handle in code", async () => {
+    await setup([second, third]);
+    second.script = withBid(1, () => "Use a small cache.");
+    third.script = withBid(
+      0.5,
+      () => "> Use a small cache.\n\nExample: `@beta`",
+    );
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
+    await thread.ask("Any ideas?", { to, volunteers: true });
+    const reply = thread.message("Example:");
+    expect(reply.replyTo?.messageId).toBe(thread.message("Use a small").id);
+    expect(reply.to).toEqual([]);
+    expect(thread.runs).toHaveLength(4);
   });
 
   it("gives every tied volunteer one turn, even if the first vote takes longer than Everyone allows", async () => {
@@ -208,9 +321,10 @@ describe("the floor for Volunteers", () => {
     const finish = gate();
     first.script = withBid(1, async () => {
       await finish.opened;
-      return "First";
+      return "@beta Your turn.";
     });
     second.script = withBid(0.6, () => "Not after Stop");
+    hub.discuss(thread.id, { action: "start", open: true, maxTurns: 4 });
     thread.post("Who knows?", { to, volunteers: true });
     const vote = thread.runs.find((r) => r.bid && r.participantId === to[0])!;
     await thread.waitFor(() => expect(first.started).toHaveLength(2));
