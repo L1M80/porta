@@ -19,10 +19,44 @@ export function participantName(
 /** Shorter quotes match too many messages to mean one of them. */
 const MIN_QUOTE_CHARS = 12;
 
-// Agents sometimes style an addressee as `@handle`. Keep the handle (group
-// one), but not a literal field like "Example: `@handle`" or a code fragment.
-const AGENT_INLINE =
-  /[:：][ \t]*`@[\w-]+`(?=[.。]?[ \t]*$)|`(@[\w-]+)`|`[^`\n]*`/gm;
+/** Agents sometimes style an addressee as `@handle`. Longer code spans can
+ * themselves contain literal examples of that syntax. Pair equal-length
+ * delimiters up front so unmatched runs never rescan the rest of the reply. */
+function agentProse(text: string): string {
+  type Span = { start: number; width: number; end?: number };
+  const spans: Span[] = [];
+  const last = new Map<number, Span>();
+  for (const match of text.matchAll(/`+|\n(?=[ \t]*\r?\n)/g)) {
+    if (match[0] === "\n") {
+      last.clear(); // An unmatched delimiter cannot consume another paragraph.
+      continue;
+    }
+    const span = { start: match.index, width: match[0].length };
+    const previous = last.get(span.width);
+    if (previous) previous.end = span.start;
+    last.set(span.width, span);
+    spans.push(span);
+  }
+  const parts: string[] = [];
+  let from = 0;
+  for (const { start, width, end } of spans) {
+    if (start < from || end === undefined) continue;
+    const before = text.slice(from, start);
+    parts.push(before);
+    from = end + width;
+    if (width !== 1) continue;
+    const body = text.slice(start + width, end);
+    if (!/^@[\w-]+$/.test(body)) continue;
+    // A label and literal value alone, e.g. "Example: `@handle`".
+    if (
+      /[:：][ \t]*$/.test(before) &&
+      /^[.。]?[ \t]*(?:[\r\n]|$)/.test(text.slice(from))
+    )
+      continue;
+    parts.push(body);
+  }
+  return parts.join("") + text.slice(from);
+}
 
 /** Keep the scan linear even for long runs of the same character. */
 function prose(
@@ -35,11 +69,9 @@ function prose(
     /^(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(^\1[^\n]*$|$(?![\s\S]))/gm,
     omit,
   );
-  const plain =
-    mode === "agent"
-      ? outsideBlocks.replace(AGENT_INLINE, "$1")
-      : outsideBlocks.replace(/`[^`\n]*`/g, omit);
-  return plain.replace(/^[ \t]*>.*$/gm, omit);
+  const quotes = /^[ \t]*>.*$/gm;
+  if (mode === "agent") return agentProse(outsideBlocks.replace(quotes, omit));
+  return outsideBlocks.replace(/`[^`\n]*`/g, omit).replace(quotes, omit);
 }
 
 const MENTION = /(?<![\w@./-])@([\w-]*)/g;

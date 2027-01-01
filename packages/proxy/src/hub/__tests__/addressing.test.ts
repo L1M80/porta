@@ -67,6 +67,8 @@ describe("findMentions", () => {
 
   it.each([
     "`npm i @codex` or `@codex/package`",
+    "Use `` `@codex` `` to spell the literal markup.",
+    "Code: ```one `@codex` and ``@claude`` end```",
     "```md\n`@codex`\n```",
     "~~~\n`@codex`",
     "  > `@codex` please check",
@@ -75,6 +77,17 @@ describe("findMentions", () => {
     "`@codexical` and `@you`",
   ])("keeps literals out of agent recipients in %j", (text) => {
     expect(findMentions(text, everyone, "agent")).toEqual([]);
+  });
+
+  it("resumes addressing after a longer code span with unmatched inner backticks", () => {
+    const text =
+      "Syntax: ``a `@claude` and a spare ` here``. `@codex`, check it.";
+    expect(findMentions(text, everyone, "agent")).toEqual([everyone[0]]);
+  });
+
+  it("keeps questions in a new paragraph after an unmatched backtick", () => {
+    const text = "Literal: `\n\n`@codex` please check.";
+    expect(findMentions(text, everyone, "agent")).toEqual([everyone[0]]);
   });
 
   // The whole server waits for this. With more work for each further
