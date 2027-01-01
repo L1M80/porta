@@ -29,6 +29,7 @@ import type {
   TokenUsage,
 } from "../contract/index.js";
 import { conflict, invalid } from "./errors.js";
+import { volunteerRound } from "./floor.js";
 import { afterGoalTurn, newGoal } from "./goal.js";
 import { recordQuota, substitute, type Connected } from "./quota.js";
 import {
@@ -383,9 +384,14 @@ export function nextTurn(
     goal?.checking &&
     goal.checkpoint?.messageId === t.messageId &&
     goal.checkpoint.participantId === t.participantId;
-  const available = discussion.waiting.filter(
-    (t) => !busy.has(t.participantId) && !forCheck(t),
-  );
+  const available = discussion.waiting.filter((t) => {
+    if (busy.has(t.participantId) || forCheck(t)) return false;
+    // A named handoff can run alongside unrelated goal work, but not
+    // ahead of the remaining speakers in its own Volunteers round.
+    const source = state.message(t.messageId)?.runId;
+    const round = source && volunteerRound(state.runs.get(source));
+    return !round || !working.some((r) => volunteerRound(r) === round);
+  });
   const asked =
     (goal && available.find((t) => !quotaOf(discussion, t.participantId))) ??
     available[0];
@@ -892,6 +898,21 @@ function repeatedHandoff(
   return false;
 }
 
+/** Later volunteers already read the mention in their slot. Stopping a
+ * vote or an answer must not bring that agent back in the same round. */
+function coveredByRound(state: ThreadState, run: Run, to: string) {
+  const round = volunteerRound(run);
+  if (!round) return false;
+  const slot = state
+    .runsOf(to)
+    .filter((r) => r.roundId === round)
+    .at(-1);
+  return (
+    !!slot &&
+    (isUnfinished(slot) || slot.status === "canceled" || !!slot.stopRequestedAt)
+  );
+}
+
 /**
  * The discussion after a run ended, or undefined when nothing changes.
  * `before` is the run as it was, `after` as it will be saved.
@@ -951,6 +972,7 @@ export function discussionAfterRun(
           (id) =>
             id !== counterpart &&
             (!restrictTeam || goal.team.includes(id)) &&
+            !coveredByRound(state, after, id) &&
             !repeatedHandoff(state, after, reply, id),
         )
       : [];

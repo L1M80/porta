@@ -184,10 +184,13 @@ agent for one message.
   agent that bids above zero gets a turn, highest first. Ties follow recipient
   order. Each speaker reads the previous answers and can pass if the point
   has been covered. Voting ends as soon as everyone responds, or after
-  60 seconds. A zero, missing or late bid means no turn. Scores that
+  60 seconds. A zero, missing or late bid means no turn in that round. Scores that
   arrive after the vote was stopped are marked **not counted**. If nobody
   volunteers, nobody answers. This works even with discussion off and does
-  not start another round of bids.
+  not start another round of bids. With [discussion](#let-agents-answer-each-other)
+  enabled, a speaker can still ask a teammate by `@handle`. A later speaker
+  reads the mention on their turn. Otherwise the named agent can answer
+  after the round, without another vote.
 - **Everyone** asks for an answer from each agent. This is also the usual
   order for the first message in a new group. Available agents bid together
   once, using the same confidence scores as in an open discussion. The highest

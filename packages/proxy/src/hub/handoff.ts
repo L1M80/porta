@@ -2,6 +2,7 @@
  * It is not another message and does not consume the omitted transcript. */
 import type { Message, Run, RunActivity, WorkTask } from "../contract/index.js";
 import { posix } from "node:path";
+import { volunteerRound } from "./floor.js";
 import { taskFor } from "./follow-up.js";
 import { report } from "./goal.js";
 import { HUMAN_ID, mayRead, type ThreadState } from "./thread-state.js";
@@ -271,6 +272,13 @@ export function handoffFor(
     for (const m of [goal, state.message(auto.requestId)])
       if (visible(m) && m.authorId === HUMAN_ID) recent.add(m.id);
   }
+  // Volunteers read the earlier replies. Once the round closes, several
+  // speakers can share one handoff: include only their unread mentions.
+  const round = trigger.volunteers
+    ? trigger.id
+    : !run.goalStep &&
+      trigger.runId &&
+      volunteerRound(state.runs.get(trigger.runId));
   return {
     ids,
     text(board?: Pick<WorkTask, "id" | "title" | "revision">[]) {
@@ -296,9 +304,10 @@ export function handoffFor(
     include: (m: Message) =>
       recent.has(m.id) ||
       (m.id === trigger.id && !run.goalStep && visible(m)) ||
-      (!!trigger.volunteers &&
+      (!!round &&
+        (trigger.volunteers || m.to.includes(reader)) &&
         !!m.runId &&
-        state.runs.get(m.runId)?.roundId === trigger.id &&
+        state.runs.get(m.runId)?.roundId === round &&
         visible(m)),
   };
 }

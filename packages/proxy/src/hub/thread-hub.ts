@@ -134,7 +134,7 @@ import {
   withoutImages,
   type CheckedImage,
 } from "./images.js";
-import { voters, waitingForFloor } from "./floor.js";
+import { volunteerRound, voters, waitingForFloor } from "./floor.js";
 import {
   bidFor,
   conversation,
@@ -1829,7 +1829,7 @@ export class ThreadHub {
   private watchFloor(thread: LiveThread, run: Run, live: LiveRun): void {
     if (run.bid && !run.roundId) return;
     // Optional group answers hold the floor until the final reply or pass.
-    if (run.roundId && run.optional && !run.bid) return;
+    if (volunteerRound(run)) return;
     const voluntary =
       run.roundId && thread.state.message(run.roundId)?.volunteers;
     live.floorTimer = setTimeout(
@@ -2628,7 +2628,7 @@ export class ThreadHub {
         }
         if (
           !run.bid &&
-          !(run.roundId && run.optional) &&
+          !volunteerRound(run) &&
           !run.acknowledgement &&
           !live.cancelRequested &&
           item.kind === "agent_message" &&
@@ -3757,8 +3757,10 @@ function replyOf(
   const mentioned = findMentions(text, others).map((agent) => agent.id);
   const quotedAuthor = quoted && state.message(quoted.messageId)?.authorId;
   const taskId = taskFor(run, state.message(run.triggerId));
+  // Volunteers can explicitly address a teammate. Quoting an earlier
+  // speaker still links the reply without inviting them to speak again.
   const to =
-    mentioned.length > 0
+    mentioned.length > 0 || volunteerRound(run)
       ? mentioned
       : others
           .filter((agent) => agent.id === quotedAuthor)
@@ -3769,8 +3771,7 @@ function replyOf(
     authorId,
     text,
     createdAt: earlier?.createdAt ?? now(),
-    // A mention in this round is not a second invitation to speak.
-    to: run.roundId && run.optional ? [] : to,
+    to,
     audience: others.map((agent) => agent.id),
     replyTo: quoted ?? { messageId: run.triggerId },
     ...(taskId ? { taskId } : {}),

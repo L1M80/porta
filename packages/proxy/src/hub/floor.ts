@@ -4,6 +4,10 @@ import { findMentions } from "./addressing.js";
 import { countedConfidence, quotaOf } from "./listeners.js";
 import type { ThreadState } from "./thread-state.js";
 
+/** A Volunteers speaking slot, not a vote or a spontaneous discussion turn. */
+export const volunteerRound = (run?: Run) =>
+  run?.optional && !run.bid ? run.roundId : undefined;
+
 /** Never put a vote in front of a correction, or wait for a busy session to vote. */
 export function voters(
   state: ThreadState,
