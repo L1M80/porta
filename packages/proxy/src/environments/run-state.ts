@@ -77,6 +77,8 @@ const requestKey = (approvalId: string) => `approval:${approvalId}`;
 
 function keyOf(event: RunEvent): string {
   switch (event.type) {
+    case "steer_started":
+      return `steer_started:${event.promptId}`;
     case "activity":
       return `activity:${event.id}`;
     case "approval":

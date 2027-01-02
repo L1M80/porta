@@ -290,7 +290,7 @@ assigning a reply. **Add to current work** sends each message in order to
 the workers marked **live**. A reply about a task goes to its worker.
 With several unrelated tasks in progress, name the agent or reply to the task.
 Others can read it on their next turn. This does not start a separate
-answer from everyone or stop anyone. Choose **Next turn only** to skip live
+answer from everyone. Choose **Next turn only** to skip live
 delivery. A bid for the floor is not a working turn.
 
 For a direct correction, address the agent at work. With one direct request in
@@ -300,8 +300,10 @@ progress and no other suggested recipient, Porta suggests that agent. Check
 - **Add to current work** is the default when available. Porta sends the
   correction to the specific turn shown. Codex, Claude Code and Antigravity
   can take updates on turns started here, including on an up-to-date connected
-  machine. The agent may finish a tool call before reading the update. The
-  permissions of the current turn do not change.
+  machine. Claude Code gives human updates priority. It can move a running
+  command to the background and take the update while the command continues
+  in Activity. If it cannot, it may interrupt the current response. Other
+  agents may finish a tool call first. Permissions do not change.
 - **Queue for next turn** lets the current answer finish first. This is also
   the fallback for agents without live input, turns in another client,
   recovered turns, or when a message is already waiting. Porta groups waiting
@@ -310,8 +312,9 @@ progress and no other suggested recipient, Porta suggests that agent. Check
   what they have done and continue with the correction. It does not undo
   changes. If Porta cannot confirm the stop, it does not send the correction.
 
-Each recipient has its own delivery status. **Received during work** means
-the agent accepted the update, not that it applied the change. If the agent
+Each recipient has its own delivery status. **Update accepted** means the
+agent's client has the message. **Picked up during work** means the update
+has appeared in the active turn, not that the change was made. If the agent
 refuses the delivery, the update waits for the next turn. If delivery is
 uncertain, check its work before sending again: Porta will not replay it.
 Before posting an answer Porta checks for newer requests. It flags unconfirmed
@@ -561,7 +564,7 @@ still have a running child. If the agent does not report how a child ended,
 Porta leaves its status unknown.
 
 Claude Code can continue a subagent of the same session by ID, including in
-Auto. Messaging other sessions, background commands, reminders and separate
+Auto. Messaging other sessions, reminders and separate
 project copies stay off. Codex work belongs to the turn that launched it.
 
 A picture from another website appears as a link. Otherwise a message could make

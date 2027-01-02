@@ -290,6 +290,7 @@ const runEvent = variant<"type", RunEvent>("type", {
   }),
   hint: object({ text }),
   accepted: object({ nativeTurnId: text, canSteer: optional(flag) }),
+  steer_started: object({ promptId: text }),
   draft: object({ offset: count, text }),
   activity: object({ id: text, item: activityItem }),
   approval: object({ request: approvalRequest }),

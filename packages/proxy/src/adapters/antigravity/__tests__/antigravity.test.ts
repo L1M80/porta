@@ -168,6 +168,9 @@ describe("live input", () => {
       status: "completed",
       text: "Revised.",
     });
+    expect(recorder.of("steer_started").map((e) => e.promptId)).toEqual(
+      updates.map((update) => update.promptId),
+    );
     expect(JSON.stringify(recorder.of("activity"))).not.toContain("Original.");
     expect(await run.steer!(input(nativeTurnId, "Too late"))).toBe(false);
     expect(porta.server.bodiesOf("SendUserCascadeMessage")).toHaveLength(3);

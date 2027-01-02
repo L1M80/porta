@@ -594,7 +594,9 @@ async function run(step, block) {
     listTasks();
     system("task_started", task);
     const text = `Workflow launched in background. Task ID: ${step.background}`;
-    const known = { status: "async_launched", taskId: step.background };
+    const known = ["Bash", "PowerShell"].includes(step.use)
+      ? { backgroundTaskId: step.background }
+      : { status: "async_launched", taskId: step.background };
     giveResult(block.id, text, false, step.result ?? known);
     return;
   }
@@ -946,7 +948,8 @@ function settings() {
 }
 
 function receive(line) {
-  if (line.type === "user" && line.priority === "next" && turn) {
+  if (line.type === "user" && line.priority && turn) {
+    log({ kind: "steer", priority: line.priority, origin: line.origin });
     tell({
       type: "command_lifecycle",
       command_uuid: line.uuid,

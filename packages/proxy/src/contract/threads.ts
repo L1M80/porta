@@ -178,6 +178,8 @@ export interface Run {
     /** For matching inputs in a session without native prompt IDs. */
     inputKey?: string;
     status: "sending" | "accepted" | "unknown";
+    /** The native turn picked up this input. Not proof of a change. */
+    started?: true;
   }[];
   /** A queued correction waits for this specific turn to stop. */
   continueAfter?: string;

@@ -44,6 +44,7 @@ export interface ScriptTools {
   prompt: string;
   /** Replaces the text the agent is writing. */
   write(text: string): void;
+  pickUp(promptId: string): void;
   activity(id: string, item: ActivityItem): void;
   usage(usage: TokenUsage): void;
   /** Says why the agent waits. An empty text ends that. */
@@ -340,6 +341,10 @@ export class ScriptedAdapter implements AgentAdapter {
           request,
           prompt: wholePrompt(request),
           signal: abort.signal,
+          pickUp: (promptId) =>
+            broadcast(`steer_started:${promptId}`, (e) =>
+              e.emit({ type: "steer_started", promptId }),
+            ),
           write: (value) => {
             turn.answer = value;
             broadcast("draft", (e) => e.setDraft(value));

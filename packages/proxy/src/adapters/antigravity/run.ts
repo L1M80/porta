@@ -94,6 +94,7 @@ export class AntigravityRun implements AdapterRun {
   private prompt = "";
   private model?: string;
   private readonly steerKeys: string[] = [];
+  private readonly pendingInputs = new Map<number, string>();
   private readonly canSteer: boolean;
   /** From here on, only Antigravity can tell what became of the message. */
   private isSent: boolean;
@@ -171,7 +172,8 @@ export class AntigravityRun implements AdapterRun {
       }
       // The stream can show the input before the RPC returns. Never retry a
       // lost receipt: the next invocation may already include the correction.
-      this.steerKeys.push(keyOfUpdate(request));
+      const index = this.steerKeys.push(keyOfUpdate(request)) - 1;
+      this.pendingInputs.set(index, request.promptId);
       try {
         await send();
         return true;
@@ -187,6 +189,7 @@ export class AntigravityRun implements AdapterRun {
         )
           throw err;
         this.steerKeys.pop();
+        this.pendingInputs.delete(index);
         return false;
       }
     });
@@ -343,6 +346,15 @@ export class AntigravityRun implements AdapterRun {
     );
   }
 
+  private confirmInputs(indices: number[] = []): void {
+    for (const index of indices) {
+      const promptId = this.pendingInputs.get(index);
+      if (!promptId) continue;
+      this.pendingInputs.delete(index);
+      this.emitter.emit({ type: "steer_started", promptId });
+    }
+  }
+
   private receive(offset: number, window: NativeStep[]): void {
     this.expectNews();
     const known = Math.max(0, offset - this.start);
@@ -369,6 +381,7 @@ export class AntigravityRun implements AdapterRun {
       return;
     }
 
+    this.confirmInputs(turn.steerIndices);
     const goesOn = this.report.update(turn);
     // Somebody answered in Antigravity, and the agent needs a moment to start.
     if (goesOn) conversationSignals.emit("activate", this.conversationId);
@@ -453,6 +466,7 @@ export class AntigravityRun implements AdapterRun {
           notice,
         });
       }
+      this.confirmInputs(turn.steerIndices);
       if (isInDoubt) {
         this.isInDoubt = false;
         this.steps = steps;

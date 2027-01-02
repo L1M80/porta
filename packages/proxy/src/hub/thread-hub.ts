@@ -1324,6 +1324,14 @@ export class ThreadHub {
         );
         if (thread.live.get(runId) !== live) return;
         const latest = state.runs.get(runId)!;
+        // The turn can pick it up before the RPC replies, even if that reply
+        // is lost. Never demote a confirmed input or queue a second copy.
+        if (
+          latest.steers?.some(
+            (s) => s.promptId === update.promptId && s.started,
+          )
+        )
+          return;
         // A plain Stop must not start work. A Stop and continue, however,
         // must include even a preceding correction that never left Porta.
         const continuing = state
@@ -2465,6 +2473,7 @@ export class ThreadHub {
     switch (event.type) {
       case "session":
       case "accepted":
+      case "steer_started":
       case "usage":
         this.attempt("record a run", () =>
           this.applyRunEvent(thread, run, live, event),
@@ -2578,6 +2587,15 @@ export class ThreadHub {
         });
         // What the run has waited for can be over now, and belongs before it.
         void this.importNews(thread, run.participantId);
+        return;
+      }
+      case "steer_started": {
+        const update = run.steers?.find((s) => s.promptId === event.promptId);
+        if (!update || update.started) return;
+        this.commit(thread, {
+          type: "run.saved",
+          run: settleSteer(run, { ...update, started: true }, true),
+        });
         return;
       }
       case "accepted":

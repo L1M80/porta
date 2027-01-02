@@ -387,6 +387,10 @@ describe("a turn", () => {
     };
     expect(await run.steer!({ ...update, nativeTurnId: "stale" })).toBe(false);
     expect(await run.steer!(update)).toBe(true);
+    await recorder.until(() => recorder.of("steer_started")[0]);
+    expect(recorder.of("steer_started")).toEqual([
+      { type: "steer_started", promptId: update.promptId },
+    ]);
     expect(codex.sent("turn/steer").map((c) => c.params)).toEqual([
       {
         threadId: recorder.of("session")[0].nativeSessionId,
