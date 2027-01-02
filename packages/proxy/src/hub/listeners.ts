@@ -10,9 +10,17 @@ import type {
   Participant,
   Run,
 } from "../contract/index.js";
-import { hasRead, HUMAN_ID, isOwnMessage } from "./thread-state.js";
+import {
+  hasRead,
+  HUMAN_ID,
+  isOwnMessage,
+  isUnfinished,
+} from "./thread-state.js";
 import { taskFor } from "./follow-up.js";
 import { driverOf } from "../access-options.js";
+
+const latestRequest = (messages: Message[], through = Infinity) =>
+  messages.filter((m) => m.authorId === HUMAN_ID && m.seq <= through).at(-1);
 
 /** A recovered reply can be newer than the first post after startup, but
  * belongs to the work that was already running before it. */
@@ -23,11 +31,18 @@ export function conversation(
 ): { messages: Message[]; runs: Run[] } {
   const { restart, resumeOfferId } = discussion;
   // Intervening chat must not replace a winning bid from before restart.
-  if (resumeOfferId)
+  if (resumeOfferId) {
+    const offer = messages.find((m) => m.id === resumeOfferId);
+    if (!offer) return { messages: [], runs: [] };
+    // A resumed rotation still needs the ballot that selected its speakers.
+    const request = latestRequest(messages, offer.seq);
+    if (request?.volunteers && request !== offer)
+      return { messages: [request, offer], runs };
     return {
-      messages: messages.filter((m) => m.id === resumeOfferId),
+      messages: [offer],
       runs: runs.filter((r) => r.triggerId === resumeOfferId),
     };
+  }
   if (!restart) return { messages, runs };
   const old = new Set(
     runs
@@ -75,10 +90,26 @@ export function volunteers(
   const available = team.filter((p) => !quotaOf(discussion, p.id));
   const last = messages.at(-1);
   if (!last) return [];
-  // The explicit ballot already invited everyone. Do not start another
-  // ballot (or a rotation) on the replies or when everyone passes.
-  const request = messages.filter((m) => m.authorId === HUMAN_ID).at(-1);
-  if (request?.volunteers) return [];
+  const request = latestRequest(messages);
+  if (request?.volunteers) {
+    // The ballot replaces bidding, not rotation. Only actual speakers
+    // join the rotation, and only on replies belonging to this round.
+    if (!discussion.roundRobin || request.taskId || last.taskId) return [];
+    const speakers = new Set<string>();
+    const replies = new Set<string>();
+    for (const run of runs) {
+      if (run.bid) continue;
+      const slot = run.roundId === request.id;
+      if (slot && isUnfinished(run)) return [];
+      if (!run.replyId || run.status !== "completed" || run.stopRequestedAt)
+        continue;
+      if (slot) speakers.add(run.participantId);
+      if (slot || (run.automatic && replies.has(run.triggerId)))
+        replies.add(run.replyId);
+    }
+    if (!replies.has(last.id)) return [];
+    return available.filter((p) => speakers.has(p.id));
+  }
   const driver = driverOf(team);
   if (last.taskId) {
     if (!last.toAnybody) return [];
@@ -250,9 +281,18 @@ export function nextInRotation(
   runs: Run[],
   busy?: ReadonlySet<string>,
 ) {
-  const candidates = listeners(agents, messages, runs);
   const last = messages.at(-1);
   if (!last || last.status !== "complete") return undefined;
+  // A slow speaker can release the floor to new questions, but the next
+  // speaker in this rotation must see their answer (or wait for a pass).
+  if (
+    runs.some(
+      (r) =>
+        r.automatic && !r.bid && r.triggerId === last.id && isUnfinished(r),
+    )
+  )
+    return undefined;
+  const candidates = listeners(agents, messages, runs);
   const index = agents.findIndex((agent) => agent.id === last.authorId);
   for (let offset = 1; offset <= agents.length; offset++) {
     const agent = agents[(index + offset) % agents.length];

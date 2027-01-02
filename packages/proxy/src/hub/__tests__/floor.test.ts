@@ -116,6 +116,92 @@ describe("the floor for Volunteers", () => {
     expect(thread.snapshot.thread.discussion?.waiting).toEqual([]);
   });
 
+  it("rotates after one ballot until the other speakers have nothing to add", async () => {
+    const fourth = new ScriptedAdapter({ id: "delta", name: "delta" });
+    await setup([second, third, first, fourth]);
+    const beta = ["Second", "Fourth"];
+    const gamma = ["First", "Third", "Fifth"];
+    first.script = withBid(0, () => "Not invited");
+    second.script = withBid(0.2, () => beta.shift() ?? "[pass]");
+    third.script = withBid(0.98, () => gamma.shift() ?? "[pass]");
+    fourth.script = withBid(0.5, () => "[pass]");
+    hub.discuss(thread.id, { action: "start", roundRobin: true, maxTurns: 20 });
+    await thread.ask("Discuss", { to, volunteers: true });
+    expect(thread.transcript).toEqual([
+      "You: Discuss",
+      "gamma: First",
+      "beta: Second",
+      "gamma: Third",
+      "beta: Fourth",
+      "gamma: Fifth",
+    ]);
+    expect(third.prompts[2]).toContain("Second");
+    expect(second.prompts[2]).toContain("Third");
+    expect(thread.runs.filter((r) => r.bid)).toHaveLength(4);
+    expect(first.started).toHaveLength(1);
+    expect(fourth.started).toHaveLength(2);
+    expect(thread.snapshot.thread.discussion).toMatchObject({
+      status: "active",
+      turnsUsed: 4,
+    });
+  });
+
+  it("follows join order after the last volunteer, waiting for each answer and respecting the limit", async () => {
+    await setup([first, second, third], { floorMs: 20 });
+    const finish = gate();
+    first.script = withBid(0.7, () => "Alpha");
+    third.script = withBid(1, () => "Gamma");
+    second.script = withBid(0.9, async () => {
+      if (second.started.length === 2) return "Beta";
+      await finish.opened;
+      return "More from beta";
+    });
+    hub.discuss(thread.id, { action: "start", roundRobin: true, maxTurns: 2 });
+    thread.post("Discuss", { to, volunteers: true });
+    try {
+      await thread.waitFor(() => expect(second.started).toHaveLength(3));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(third.started).toHaveLength(2);
+    } finally {
+      finish.open();
+    }
+    await thread.settled();
+    expect(thread.transcript).toEqual([
+      "You: Discuss",
+      "gamma: Gamma",
+      "beta: Beta",
+      "alpha: Alpha",
+      "beta: More from beta",
+      "gamma: Gamma",
+    ]);
+    expect(third.prompts[2]).toContain("More from beta");
+    expect(thread.snapshot.thread.discussion?.endReason).toBe("turn_limit");
+  });
+
+  it("keeps the original speakers when explicitly resuming an interrupted rotation", async () => {
+    const fourth = new ScriptedAdapter({ id: "delta", name: "delta" });
+    const agents = [second, third, fourth];
+    await setup(agents);
+    second.script = withBid(0.5, () => "Second");
+    third.script = withBid(0, () => "Not a speaker");
+    fourth.script = withBid(1, () => "First");
+    await thread.ask("Discuss", { to, volunteers: true });
+    hub.discuss(thread.id, { action: "start", roundRobin: true, maxTurns: 1 });
+    expect(thread.runs.at(-1)).toMatchObject({
+      status: "queued",
+      participantId: to[2],
+    });
+    hub.stop();
+    ({ hub } = await lab.start({ local: agents }));
+    thread = new ThreadUnderTest(hub, thread.id);
+    expect(fourth.started).toHaveLength(2);
+    fourth.script = () => "Another point";
+    hub.discuss(thread.id, { action: "resumePrevious" });
+    await thread.settled();
+    expect(thread.transcript.at(-1)).toBe("delta: Another point");
+    expect(third.started).toHaveLength(1);
+  });
+
   it("delivers a mention back to an earlier speaker without another ballot", async () => {
     await setup([second, third]);
     second.script = withBid(0.9, ({ request }) =>

@@ -220,6 +220,39 @@ describe("goesOn", () => {
     );
   const read = run("r1", { status: "completed", messageIds: ["m1", "m2"] });
 
+  it("continues the latest Volunteers ballot only in rotation and only on its own replies", () => {
+    const question = { ...asked, to: ["codex", "claude"], volunteers: true };
+    const first = message("first", 6, {
+      authorId: "codex",
+      audience: ["claude"],
+    });
+    const messages = [question, first, { ...said, seq: 7 }];
+    const slot = {
+      roundId: question.id,
+      optional: true,
+      status: "completed",
+    } as const;
+    const runs = [
+      run("first", { ...slot, messageIds: ["m1"], replyId: first.id }),
+      { ...answer, ...slot, messageIds: ["m1", first.id] },
+    ];
+    const rotation = { open: undefined, roundRobin: true };
+    expect(after({}, { messages, runs })).toBe(false);
+    expect(after(rotation, { messages, runs })).toBe(true);
+    expect(after(rotation, { messages, runs: [...runs, read] })).toBe(false);
+    const late = message("late", 8, {
+      authorId: "claude",
+      audience: ["codex"],
+    });
+    expect(after(rotation, { messages: [...messages, late], runs })).toBe(
+      false,
+    );
+    const newer = { ...question, id: "next", seq: 8 };
+    expect(after(rotation, { messages: [...messages, newer], runs })).toBe(
+      false,
+    );
+  });
+
   it("holds while an agent has not read the newest message for it", () => {
     expect(after({})).toBe(true);
     expect(after({}, { runs: [answer, read] })).toBe(false);
