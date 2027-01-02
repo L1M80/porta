@@ -92,6 +92,7 @@ export class CodexRun implements AdapterRun {
   private quotaReset?: number;
   /** Not certain to be the run's own turn until the prompt is accepted. */
   private turnId = "";
+  private readonly pendingInputs = new Set<string>();
   /** Codex can have the prompt, and goes on with it when Porta leaves. */
   private goesOnAlone = false;
   /** The sessions of this run: its own and those of its subagents. */
@@ -142,6 +143,8 @@ export class CodexRun implements AdapterRun {
       !("send" in this.task)
     )
       return false;
+    // item/started can arrive before the turn/steer response.
+    this.pendingInputs.add(promptId);
     try {
       const { turnId } = await codex.request<{ turnId: string }>("turn/steer", {
         threadId: this.threadId,
@@ -152,7 +155,10 @@ export class CodexRun implements AdapterRun {
       if (turnId === nativeTurnId) return true;
     } catch (err) {
       // Only a negative RPC response is a definite refusal.
-      if (err instanceof AdapterError && !codex.isOver) return false;
+      if (err instanceof AdapterError && !codex.isOver) {
+        this.pendingInputs.delete(promptId);
+        return false;
+      }
       throw err;
     }
     throw new Error("Codex acknowledged a different turn.");
@@ -327,7 +333,12 @@ export class CodexRun implements AdapterRun {
    * the first client, and answers with that turn.
    */
   private async identify(message: UserMessage): Promise<void> {
-    if (this.emitter.promptAccepted) return;
+    if (this.emitter.promptAccepted) {
+      const promptId = message.clientId;
+      if (promptId && this.pendingInputs.delete(promptId))
+        this.emitter.emit({ type: "steer_started", promptId });
+      return;
+    }
     if (isPromptOf(this.task, message)) return this.accept();
     this.turnId = "";
     if ("lookUp" in this.task) return this.findOut(this.task.lookUp);

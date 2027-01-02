@@ -55,15 +55,22 @@ export function settleSteer(
   const steers = (run.steers ?? []).flatMap((entry): Steer[] => {
     if (entry.promptId !== update.promptId) return [entry];
     if (received === false) return [];
-    return [{ ...entry, status: received ? "accepted" : "unknown" }];
+    return [
+      {
+        ...entry,
+        status: received ? "accepted" : "unknown",
+        ...(update.started ? { started: true } : {}),
+      },
+    ];
   });
   return {
     ...run,
     steers,
     canSteer: received === true && run.canSteer,
-    messageIds: received
-      ? [...run.messageIds, update.messageId]
-      : run.messageIds,
+    messageIds:
+      received && !run.messageIds.includes(update.messageId)
+        ? [...run.messageIds, update.messageId]
+        : run.messageIds,
   };
 }
 

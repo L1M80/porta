@@ -48,7 +48,9 @@ export class LiveTurn {
   sessionId: string;
   private isIdle = true;
   private isInterrupted = false;
-  private backgroundTasks = 0;
+  private backgroundTasks: Json[] = [];
+  /** A shell started in the background (e.g. a server) need not ever exit. */
+  private readonly independentShells = new Set<string>();
   private doneTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** The answer so far. */
@@ -88,20 +90,21 @@ export class LiveTurn {
     return this.items.has(callId);
   }
 
-  /** Keep the same process and permissions. Do not detach a running tool. */
+  /** Native human input lets Claude move eligible work out of the way. */
   async steer(uuid: string, content: Json[]): Promise<boolean> {
     if (
       !this.options.emitter.promptAccepted ||
       this.options.emitter.finished ||
       this.isInterrupted ||
-      this.result
+      (this.result && !this.hasBackgroundWork)
     )
       return false;
     await new Promise<void>((resolve, reject) => {
       this.pending.set(uuid, { resolve, reject });
       this.options.send({
         type: "user",
-        priority: "next",
+        priority: "now",
+        origin: { kind: "human" },
         uuid,
         session_id: "",
         parent_tool_use_id: null,
@@ -115,6 +118,7 @@ export class LiveTurn {
     if (!this.pending.has(uuid)) return;
     this.pending.get(uuid)!.resolve();
     this.pending.delete(uuid);
+    this.options.emitter.emit({ type: "steer_started", promptId: uuid });
     clearTimeout(this.doneTimer);
     // If the preceding answer won the race, Claude starts a second response
     // in this process. Do not post the superseded text or its handoffs.
@@ -231,7 +235,7 @@ export class LiveTurn {
         this.isIdle = line.state === "idle";
         return this.endWhenIdle();
       case "background_tasks_changed":
-        this.backgroundTasks = asRecords(line.tasks).length;
+        this.backgroundTasks = asRecords(line.tasks);
         // Another turn normally begins a moment after a task has ended.
         return this.endWhenIdle(this.options.followUpMs);
       case "task_started":
@@ -244,13 +248,19 @@ export class LiveTurn {
     }
   }
 
+  private get hasBackgroundWork(): boolean {
+    return this.backgroundTasks.some(
+      (task) => !this.independentShells.has(asText(task.task_id)),
+    );
+  }
+
   /**
    * One prompt can lead to several turns with a result each, because the end
    * of background work starts another one. Only an idle session is done.
    */
   private endWhenIdle(delayMs = 0): void {
     clearTimeout(this.doneTimer);
-    if (!this.result || !this.isIdle || this.backgroundTasks > 0) return;
+    if (!this.result || !this.isIdle || this.hasBackgroundWork) return;
     // An earlier result can arrive just before Claude starts the correction.
     this.doneTimer = setTimeout(
       this.options.onDone,
@@ -330,6 +340,14 @@ export class LiveTurn {
       const id = asText(block.tool_use_id);
       const item = this.items.get(id);
       if (!item) continue;
+      // A foreground command moved aside for a correction still belongs to
+      // this run. Wait for its notification, not just the early tool result.
+      if (
+        item.kind === "command" &&
+        asText(result.backgroundTaskId) &&
+        !result.backgroundedToDeliverMessage
+      )
+        this.independentShells.add(asText(result.backgroundTaskId));
       if (isInBackground(item, result)) this.inBackground.add(id);
       if (this.inBackground.has(id)) continue;
       // The result of a call that was denied or interrupted only repeats that.

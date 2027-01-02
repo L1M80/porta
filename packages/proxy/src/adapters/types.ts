@@ -198,6 +198,8 @@ export type RunEvent =
   | { type: "hint"; text: string }
   /** The agent has the prompt. From here on it must not be sent again. */
   | { type: "accepted"; nativeTurnId: string; canSteer?: boolean }
+  /** A live input appeared in the turn, not just in the client's queue. */
+  | { type: "steer_started"; promptId: string }
   /** Keep `offset` characters of the current draft, then append `text`. */
   | { type: "draft"; offset: number; text: string }
   /** Same `id` again means the item changed. */

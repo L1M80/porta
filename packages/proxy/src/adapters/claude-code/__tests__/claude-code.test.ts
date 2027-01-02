@@ -59,6 +59,12 @@ it("adds a live correction to the same process, confirmed by its command UUID", 
     text: "Updated.",
   });
   expect(claude.prompts()).toEqual(["Review the design", "Add tests."]);
+  expect(claude.updates()).toEqual([
+    { kind: "steer", priority: "now", origin: { kind: "human" } },
+  ]);
+  expect(recorder.of("steer_started")).toEqual([
+    { type: "steer_started", promptId: update.promptId },
+  ]);
   expect(await run.steer!(update)).toBe(false);
 });
 
@@ -90,6 +96,7 @@ it.each(["later", "never"])(
         ? { status: "completed", text: "Corrected." }
         : { status: "interrupted", error: { code: "unfinished" } },
     );
+    expect(recorder.of("steer_started")).toHaveLength(when === "later" ? 1 : 0);
   },
 );
 
@@ -1016,15 +1023,63 @@ describe("work in the background", () => {
     ]);
   });
 
-  it("does not include a server, which would never end", async () => {
+  it("does not wait forever for an independently launched server", async () => {
     const server = { command: "pnpm dev", run_in_background: true };
     const { recorder, result } = await play([
       { use: "Bash", input: server, background: "b1" },
-      { say: "I started it with & instead." },
+      { say: "Started a server." },
     ]);
     expect(result).toMatchObject({ status: "completed" });
     expect(itemsOf(recorder)).toMatchObject([
-      { kind: "command", command: "pnpm dev", status: "failed" },
+      { kind: "command", command: "pnpm dev", status: "canceled" },
+    ]);
+  });
+
+  it("takes a correction before the shell finishes and keeps its real outcome", async () => {
+    const respond = join(claude.cwd, "respond");
+    const finish = join(claude.cwd, "finish");
+    claude.next({
+      kind: "steps",
+      steps: [
+        {
+          use: "Bash",
+          input: { command: "pnpm test" },
+          background: "b1",
+          result: {
+            backgroundTaskId: "b1",
+            backgroundedToDeliverMessage: true,
+          },
+        },
+        { waitFor: respond },
+        { say: "Updated." },
+        { endTurn: true, idle: true },
+        { waitFor: finish },
+        { finish: "b1", status: "failed" },
+        { say: "A test failed." },
+      ],
+    });
+    const { run, recorder } = start();
+    await recorder.until(() => recorder.of("activity")[0]);
+    const { nativeTurnId } = recorder.of("accepted")[0];
+    const promptId = randomUUID();
+    const input = { nativeTurnId, promptId, prompt: "Change focus." };
+    expect(await run.steer!(input)).toBe(true);
+    await recorder.until(() => recorder.of("steer_started")[0]);
+    mkdirSync(respond);
+    await recorder.until(() => recorder.draft() === "Updated." || undefined);
+    // Another correction must not wait for the command after an idle result.
+    expect(await run.steer!({ ...input, promptId: randomUUID() })).toBe(true);
+    await recorder.until(() => recorder.of("steer_started")[1]);
+    expect(recorder.of("activity").map((e) => e.item.status)).toEqual([
+      "running",
+    ]);
+    mkdirSync(finish);
+    expect(await recorder.result()).toMatchObject({
+      status: "completed",
+      text: "A test failed.",
+    });
+    expect(itemsOf(recorder)).toMatchObject([
+      { kind: "command", status: "failed" },
     ]);
   });
 

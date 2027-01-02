@@ -554,7 +554,7 @@ describe("a shared thread", () => {
     await send(phone, "Test eviction too");
     for (const page of [phone, desktop]) {
       await page.waitForText("Added the patch and an eviction test.");
-      await page.waitForText("Codex: received during work");
+      await page.waitForText("Codex: picked up during work");
     }
     const response = await fetch(
       `http://127.0.0.1:${API_PORT}/api/threads/${thread.id}`,
@@ -565,7 +565,7 @@ describe("a shared thread", () => {
         role: "driver",
         access: "edit",
         status: "completed",
-        steers: [{ status: "accepted" }],
+        steers: [{ status: "accepted", started: true }],
       },
     ]);
   });
@@ -686,7 +686,7 @@ describe("a shared thread", () => {
     await phone.select("Who answers", "Whoever wants to");
     await phone.waitForText("Codex: live");
     await send(phone, "Include cache tests");
-    await phone.waitForText("Codex: received during work");
+    await phone.waitForText("Codex: update accepted");
     await send(phone, "Test eviction too");
     await phone.waitForText("Added the patch and an eviction test.");
     const response = await fetch(`http://127.0.0.1:${API_PORT}${path}`);

@@ -205,8 +205,11 @@ function operationOf({ type }: Json): FileOperation | undefined {
  * True when the tool only started something that goes on, like a workflow. A
  * subagent has a status of its own for that.
  */
-export const isInBackground = (item: ActivityItem, { status }: Json): boolean =>
-  item.kind !== "subagent" && status === "async_launched";
+export const isInBackground = (item: ActivityItem, result: Json): boolean =>
+  item.kind !== "subagent" &&
+  (result.status === "async_launched" ||
+    result.detachedToolCall === true ||
+    (item.kind === "command" && !!asText(result.backgroundTaskId)));
 
 /**
  * The item once nothing more comes from its tool. Leave out the status when

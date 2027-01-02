@@ -184,8 +184,6 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       ...(options.configDir ? { CLAUDE_CONFIG_DIR: options.configDir } : {}),
       // Makes Claude Code say when it has nothing more to do.
       CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
-      // A server in the background would never let the turn end.
-      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
     };
     this.timing = { ...DEFAULT_TIMING, ...options.timing };
     this.transcripts = new Transcripts(this.configDir);

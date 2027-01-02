@@ -21,6 +21,8 @@ export interface NativeTurn {
   /** Position of the first step, which is the user's message. */
   index: number;
   steps: NativeStep[];
+  /** Which live inputs are actually in this turn, in order of appearance. */
+  steerIndices?: number[];
 }
 
 export type TurnOutcome =
@@ -56,8 +58,11 @@ export function splitTurns(
               liveInputKey(parent.id, item.text, item.attachments),
             )
           : -1;
-      if (match >= 0) remaining.splice(match, 1);
-      else turns.push({ id: turnId(index, step), index, steps: [] });
+      if (parent && match >= 0) {
+        // Keep the original indices, including for identical corrections.
+        remaining[match] = "";
+        (parent.steerIndices ??= []).push(match);
+      } else turns.push({ id: turnId(index, step), index, steps: [] });
     } else if (knownId && step._corrupted && index === positionOf(knownId)) {
       turns.push({ id: knownId, index, steps: [] });
     }

@@ -18,12 +18,13 @@ import {
 const isOffer = (prompt: string) => prompt.includes("reply only with [pass]");
 const PASS = "[pass]";
 
-const waiting = new Map<string, (text: string) => void>();
+const waiting = new Map<string, (text: string, promptId: string) => void>();
 const codexScript: AgentScript = async ({
   tools,
   nativeTurnId,
   request: { images = [] },
   prompt,
+  pickUp,
   write,
   activity,
   ask,
@@ -116,7 +117,10 @@ const codexScript: AgentScript = async ({
       text: "Checking the cache without the GUI.",
     });
     return new Promise<string>((resolve) => {
-      waiting.set(nativeTurnId, resolve);
+      waiting.set(nativeTurnId, (text, promptId) => {
+        pickUp(promptId);
+        resolve(text);
+      });
       signal.addEventListener("abort", () => {
         waiting.delete(nativeTurnId);
         resolve("");
@@ -194,7 +198,7 @@ const codex = new ScriptedAdapter({
   name: "Codex",
   script: codexScript,
 });
-codex.steer = async ({ nativeTurnId, context, prompt }) => {
+codex.steer = async ({ nativeTurnId, context, prompt, promptId }) => {
   const finish = waiting.get(nativeTurnId);
   if (!finish) return false;
   if (context?.includes("Include cache tests")) return true;
@@ -203,6 +207,7 @@ codex.steer = async ({ nativeTurnId, context, prompt }) => {
     [context, prompt].some((text) => text?.includes("Test eviction too"))
       ? "Added the patch and an eviction test."
       : "No eviction test.",
+    promptId,
   );
   return true;
 };

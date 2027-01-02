@@ -27,9 +27,11 @@ export function deliveryNotes(
         steer.messageId,
         steer.status === "sending"
           ? "sending update…"
-          : steer.status === "accepted"
-            ? "received during work"
-            : "delivery uncertain — check before resending",
+          : steer.status === "unknown"
+            ? "delivery uncertain — check before resending"
+            : steer.started
+              ? "picked up during work"
+              : "update accepted",
       );
     }
     if (run.automatic || !isUnfinished(run)) continue;

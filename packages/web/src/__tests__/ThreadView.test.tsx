@@ -274,8 +274,30 @@ describe("follow-ups", () => {
         }),
       ],
     });
-    expect(screen.getByText(/codex: received during work/)).toHaveTextContent(
+    expect(screen.getByText(/codex: update accepted/)).toHaveTextContent(
       "claude: not received live",
+    );
+  });
+
+  it("distinguishes pickup from a receipt for the same input per agent", () => {
+    const receipt = {
+      messageId: "m2",
+      promptId: "p",
+      status: "accepted",
+    } as const;
+    openThread({
+      thread: joining,
+      messages: [ANSWERED[0], message("m2", 7, { to: ["codex", "claude"] })],
+      runs: [
+        { ...active, steers: [receipt] },
+        run("r2", {
+          participantId: "claude",
+          steers: [{ ...receipt, promptId: "p2", started: true }],
+        }),
+      ],
+    });
+    expect(screen.getByText(/codex: update accepted/)).toHaveTextContent(
+      "claude: picked up during work",
     );
   });
 

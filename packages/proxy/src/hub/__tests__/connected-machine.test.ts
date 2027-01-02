@@ -94,11 +94,41 @@ it("sends a correction across a real link without opening another turn", async (
     followUp: { mode: "steer", runIds: [run().id] },
   });
   await thread.waitFor(() => expect(run().messageIds).toContain(correction.id));
+  expect(run().steers?.[0].started).toBeUndefined();
+  turn.pickUp("not a correction on this turn");
+  turn.pickUp(run().steers![0].promptId);
+  await thread.waitFor(() => expect(run().steers?.[0].started).toBe(true));
   turn.finish("Done.");
   await thread.settled();
   expect(seen).toEqual(["Include tests."]);
   expect(agent.started).toHaveLength(1);
   expect(run().steers?.[0].status).toBe("accepted");
+  expect(run().messageIds.filter((id) => id === correction.id)).toHaveLength(1);
+});
+
+it("keeps each pickup when it arrives before a negative receipt", async () => {
+  const prompts: string[] = [];
+  agent.steer = async ({ promptId }) => {
+    prompts.push(promptId);
+    (await agent.turn()).pickUp(promptId);
+    return false;
+  };
+  thread.post("Start.");
+  const turn = await agent.turn();
+  await thread.waitFor(() => expect(run().canSteer).toBe(true));
+  const ids = ["First.", "Second."].map(
+    (message) =>
+      thread.post(message, { followUp: { mode: "steer", runIds: [run().id] } })
+        .id,
+  );
+  await thread.waitFor(() =>
+    expect(run().steers?.map((s) => s.started)).toEqual([true, true]),
+  );
+  turn.finish("Done.");
+  await thread.settled();
+  expect(thread.runs).toHaveLength(1);
+  expect(run().messageIds.slice(-2)).toEqual(ids);
+  expect(run().steers?.map((s) => s.promptId)).toEqual(prompts);
 });
 
 it("retains live input identities across a new machine process without replaying the input", async () => {

@@ -30,6 +30,7 @@ const FAKE = fileURLToPath(
 type LogEntry =
   | { kind: "start"; args: string[]; cwd: string; env: string[] }
   | { kind: "prompt"; text: string }
+  | { kind: "steer"; priority: string; origin?: { kind: string } }
   | { kind: "image"; image: Attachment }
   | { kind: "attached"; path: string }
   | { kind: "tool"; tool: string; result: ToolResult }
@@ -144,6 +145,10 @@ export class ClaudeHarness {
 
   prompts(): string[] {
     return this.logged("prompt").map(({ text }) => text);
+  }
+
+  updates() {
+    return this.logged("steer");
   }
 
   images(): Attachment[] {
