@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 import { renderMarkdown } from "../utils/markdown";
 import { CopyButton } from "./ui/CopyButton";
 
@@ -24,7 +24,25 @@ export const MarkdownContent = memo(function MarkdownContent({
 
 /** While an agent writes, everything above the last part stays as it is. */
 const Html = memo(function Html({ html }: { html: string }) {
-  return <div dangerouslySetInnerHTML={{ __html: html }} />;
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!html.includes("<span data-math=")) return;
+    const equations =
+      root.current!.querySelectorAll<HTMLElement>("[data-math]");
+    let current = true;
+    // Keep the source readable if this chunk is unavailable. A streamed
+    // answer may already have replaced these nodes by the time it arrives.
+    void import("../utils/typeset").then(
+      ({ typeset }) => {
+        if (current) equations.forEach(typeset);
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [html]);
+  return <div ref={root} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 interface CodeProps {
