@@ -71,6 +71,10 @@ thread. On a computer the message field also has the permissions.
 With one agent, ordinary messages go through as written.
 When you stop and continue, Porta also asks it to check what it has already done.
 
+Messages display TeX math inline with `$p(R,P)$` or `\(p(R,P)\)`, and on
+its own line with `$$…$$` or `\[…\]`. Use backticks to show the notation
+itself. Copying a message keeps the original text.
+
 The sidebar also lists the sessions that you have had with Codex and Claude Code
 in a terminal or an editor. Open one to go on with it in Porta. What you do in the
 other client later shows up in the thread as well. The search also finds older

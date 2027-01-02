@@ -160,6 +160,38 @@
 
 /* ── Markdown prose ── */
 
+[data-math] {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+[data-math="inline"] {
+  display: inline-block;
+  vertical-align: middle;
+  margin: -0.1em 0;
+}
+
+/* KaTeX uses invisible spacers for indices and fractions. Keep those
+   from giving a short inline formula scrollbars of its own. */
+[data-math="inline"] > .katex {
+  display: block;
+  width: max-content;
+  overflow: clip;
+  padding: 0.1em;
+  font-size: 1.12em;
+}
+
+[data-math="display"] {
+  display: block;
+}
+
+[data-math] .katex-display {
+  min-width: max-content;
+  margin: 0.5em 0;
+}
+
 .message-body h1,
 .message-body h2,
 .message-body h3,

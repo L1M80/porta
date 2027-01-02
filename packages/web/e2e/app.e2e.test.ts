@@ -113,6 +113,32 @@ describe("web e2e", () => {
     expect(await page!.bodyText()).toContain("Inspecting mock conversation state.");
   });
 
+  it("typesets both sides of a chat and scrolls long equations inside the bubble", async () => {
+    const app = harness!;
+    app.api.createConversation("conv-math", {
+      items: [
+        { kind: "user_message", text: "確率は$p(R_i,P)$ですか？" },
+        { kind: "agent_message", text: "$$\n" + "x_i + ".repeat(45) + "1\n$$" },
+      ],
+    });
+    await page!.resize(375);
+    await page!.navigate(app.url("/porta/conv-math"));
+    await page!.waitFor('document.querySelectorAll(".message math").length === 2');
+    await page!.waitFor('document.fonts.status === "loaded"');
+    expect(await page!.count(".message.user .katex")).toBe(1);
+    expect(await page!.count(".message.assistant .katex-display")).toBe(1);
+    expect(
+      await page!.evaluate(`(() => {
+        const inline = document.querySelector('[data-math="inline"]');
+        const formula = document.querySelector('[data-math="display"]');
+        const bubble = formula.closest(".message-body");
+        return inline.scrollWidth <= inline.clientWidth && inline.scrollHeight <= inline.clientHeight &&
+          formula.scrollWidth > formula.clientWidth &&
+          bubble.scrollWidth <= bubble.clientWidth && bubble.getBoundingClientRect().right <= innerWidth;
+      })()`),
+    ).toBe(true);
+  });
+
   it("keeps a message that fails while something else is open", async () => {
     const app = harness!;
     app.api.createConversation("conv-other", { summary: "Another chat" });
